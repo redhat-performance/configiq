@@ -1,0 +1,28 @@
+# Every image builds from the repository root so it can reach the shared
+# services/ tree and LICENSE, so this list keeps local build output, virtualenvs
+# and secrets out of the context. .git is deliberately kept: the frontend image
+# runs scripts/inject-build-metadata.js, which reads `git rev-parse` and
+# `git describe`.
+#
+# Every pattern is recursive. A bare name here matches only at the context root,
+# which would let a service-level node_modules or .env.local through.
+**/node_modules
+**/.next
+**/.next-dev
+**/out
+**/playwright-report
+**/test-results
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/*.tsbuildinfo
+**/.DS_Store
+
+# Local environment files. Build metadata is regenerated inside the image, and
+# the gateway URLs are read server-side at runtime, so no env file is a build
+# input — including one a developer keeps beside a service.
+**/.env
+**/.env.local
+**/.env.*.local
