@@ -187,6 +187,16 @@ describe('pull request description check', () => {
     expect(stripComments('a<!-- <!-- hidden -->b-->c')).toBe('ab-->c')
   })
 
+  it('checks a body far past the platform size cap without backtracking', () => {
+    // A run of unclosed comment openers is the shape that made the replaced
+    // expression quadratic. This is a regression canary, not a benchmark.
+    const body = '<!--'.repeat(65_536)
+    const started = performance.now()
+
+    expect(() => checkDescription(body, template)).not.toThrow()
+    expect(performance.now() - started).toBeLessThan(250)
+  })
+
   it('keeps a comment opener that an author put in a fenced example', () => {
     // `sections` ignores fenced blocks, so the literal opener is harmless.
     // Treating it as a real comment would swallow the closing fence and the
