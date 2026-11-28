@@ -28,10 +28,17 @@ SENSITIVE_COLUMN_PATTERN = re.compile(
     r"(?:email|e-mail|auth[_ -]?token|access[_ -]?token|secret|password|authorization|cookie|ip[_ -]?address|user[_ -]?id|hostname|host[_ -]?name)",
     re.IGNORECASE,
 )
+# Each unbounded class is bounded to its protocol limit (RFC 5321 local part,
+# DNS label, and top-level domain) so a value with no closing literal cannot
+# make the engine backtrack quadratically. The length cap in
+# validate_public_frame() is the backstop for the whole cell.
 SENSITIVE_VALUE_PATTERN = re.compile(
-    r"(?:https?://|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b[a-z0-9-]+\.(?:internal|private|local|cluster)\b)",
+    r"(?:https?://"
+    r"|[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}"
+    r"|\b[a-z0-9-]{1,63}\.(?:internal|private|local|cluster)\b)",
     re.IGNORECASE,
 )
+MAX_SENSITIVE_SCAN_CHARS = 64 * 1024
 CLASSIFICATION_COLUMNS = {
     "model", "model_id", "accelerator", "pair_id", "version", "backend", "backend_version",
     "tp", "pp", "dp", "ep", "cp", "tp_prefill", "tp_decode",
@@ -366,6 +373,11 @@ def validate_public_frame(frame: pd.DataFrame) -> None:
     if sensitive_columns:
         raise ValueError(f"ground-truth parquet contains potentially sensitive columns: {sensitive_columns}")
     string_values = frame.select_dtypes(include=["object", "string"]).astype("string").melt(value_name="value")["value"].dropna().astype(str)
+    oversized = string_values.str.len() > MAX_SENSITIVE_SCAN_CHARS
+    if oversized.any():
+        raise ValueError(
+            f"ground-truth parquet has a value longer than {MAX_SENSITIVE_SCAN_CHARS} characters"
+        )
     sensitive_values = string_values[string_values.str.contains(SENSITIVE_VALUE_PATTERN, regex=True)]
     if not sensitive_values.empty:
         raise ValueError("ground-truth parquet contains potentially sensitive URL, email, or internal-host values")

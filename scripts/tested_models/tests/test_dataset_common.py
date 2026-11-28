@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pandas as pd
 import pytest
-from dataset_common import load_approved_models, normalize_rows, validate_public_frame
+from dataset_common import (
+    MAX_SENSITIVE_SCAN_CHARS,
+    load_approved_models,
+    normalize_rows,
+    validate_public_frame,
+)
 from stage5_common import aggregate_measurements, measurement_kinds
 
 
@@ -229,6 +235,31 @@ def test_normalize_rows_rejects_non_version_guidellm_value() -> None:
 def test_normalize_rows_rejects_sensitive_values(value: str) -> None:
     with pytest.raises(ValueError, match="sensitive"):
         normalize_rows([{"model": value, "version": "vllm-0.6.2"}], "model", "H200")
+
+
+def test_normalize_rows_scans_a_long_benign_value_quickly() -> None:
+    # A run of characters with no closing literal is the shape that made the
+    # old expression quadratic. 16 KiB is enough to fail an unbounded class
+    # without making a regressed run stall the whole suite.
+    started = time.monotonic()
+    frame = normalize_rows([{"version": "a" * 16_384}], "org/model", "H200")
+
+    assert len(frame) == 1
+    assert time.monotonic() - started < 0.5
+
+
+def test_normalize_rows_still_finds_a_sensitive_value_after_a_long_prefix() -> None:
+    with pytest.raises(ValueError, match="sensitive"):
+        normalize_rows(
+            [{"version": "a" * 4_096 + " person@example.com"}], "org/model", "H200"
+        )
+
+
+def test_normalize_rows_rejects_a_value_longer_than_the_scan_cap() -> None:
+    with pytest.raises(ValueError, match="longer than"):
+        normalize_rows(
+            [{"version": "a" * (MAX_SENSITIVE_SCAN_CHARS + 1)}], "org/model", "H200"
+        )
 
 
 def test_normalize_rows_returns_dataframe_for_empty_source() -> None:
