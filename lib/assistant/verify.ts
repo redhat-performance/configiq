@@ -148,9 +148,52 @@ function magnitudeExponent(factor: number): number {
 }
 
 const URL_PATTERN = /\bhttps?:\/\/[^\s)]+/gi;
-const MARKDOWN_LINK_PATTERN = /\[([^\]]*)\]\([^)]*\)/g;
-/** Ordered-list markers such as `1.` or `2)` are not claims. */
-const LIST_MARKER_PATTERN = /^\s*\d+[.)]\s+/gm;
+/**
+ * Ordered-list markers such as `1.` or `2)` are not claims. Indentation is
+ * spaces or tabs only: `\s` also matches a line break, so at every start of a
+ * multiline run it would scan to the end of the string looking for a digit.
+ */
+const LIST_MARKER_PATTERN = /^[ \t]*\d+[.)][ \t]+/gm;
+
+/**
+ * Replace `[text](url)` with `text` in one pass.
+ *
+ * The equivalent regex (`/\[([^\]]*)\]\([^)]*\)/g`) scans forward from every
+ * unmatched `[` to the end of the string, so a long run of openers costs
+ * quadratic time. This walks the string once and jumps past each link it
+ * consumes, matching the same leftmost-link semantics. Exported so the test
+ * suite can compare it with the reference expression on short inputs.
+ */
+export function stripMarkdownLinks(text: string): string {
+  const parts: string[] = [];
+  let copied = 0;
+  let open = -1;
+  for (let cursor = 0; cursor < text.length; ) {
+    const character = text[cursor];
+    if (character === '[') {
+      if (open === -1) open = cursor;
+      cursor += 1;
+      continue;
+    }
+    if (character === ']') {
+      if (text[cursor + 1] === '(' && open !== -1) {
+        const close = text.indexOf(')', cursor + 2);
+        if (close === -1) break;
+        parts.push(text.slice(copied, open), text.slice(open + 1, cursor));
+        copied = close + 1;
+        cursor = close + 1;
+        open = -1;
+        continue;
+      }
+      open = -1;
+      cursor += 1;
+      continue;
+    }
+    cursor += 1;
+  }
+  parts.push(text.slice(copied));
+  return parts.join('');
+}
 
 export interface NumberClaim {
   /** The matched text, for the user-facing explanation. */
@@ -162,10 +205,7 @@ export interface NumberClaim {
 }
 
 function stripNonProse(text: string): string {
-  return text
-    .replace(URL_PATTERN, ' ')
-    .replace(MARKDOWN_LINK_PATTERN, '$1')
-    .replace(LIST_MARKER_PATTERN, ' ');
+  return stripMarkdownLinks(text.replace(URL_PATTERN, ' ')).replace(LIST_MARKER_PATTERN, ' ');
 }
 
 function normalizeUnitWord(word: string): string | null {
