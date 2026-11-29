@@ -177,6 +177,9 @@ def test_simulators_endpoint_lists_identity_label_description_and_version():
         "blis": app_module.blis_release(),
     }
     assert all(isinstance(version, str) and version for version in versions.values())
+    # Releases carry the leading `v` their upstream tags use. BLIS reports the
+    # release a pinned commit descends from, not the pseudo-version it prints.
+    assert all(version.startswith("v") for version in versions.values())
     # Each simulator also reports the git commit of the artifact it runs, so
     # the footer can identify the build rather than only the release.
     revisions = {entry["id"]: entry["revision"] for entry in body["simulators"]}
@@ -815,7 +818,7 @@ def test_blis_recommend_normalizes_fractional_concurrency_like_aisim():
 
 
 def test_backends_endpoint_reports_the_engine_release_the_build_models(monkeypatch):
-    monkeypatch.setattr(app_module, "blis_release", lambda: "0.19.0")
+    monkeypatch.setattr(app_module, "blis_release", lambda: "v0.19.0")
     monkeypatch.setattr(
         app_module,
         "_blis_engines",
@@ -837,7 +840,7 @@ def test_backends_endpoint_reports_the_engine_release_the_build_models(monkeypat
     assert response.status_code == 200
     body = response.json()
     assert body["simulator"] == "blis"
-    assert body["simulator_version"] == "0.19.0"
+    assert body["simulator_version"] == "v0.19.0"
     assert body["recommend_search"] == "single"
     assert set(body["objectives"]) == {
         "min_gpus", "throughput_demand", "pareto", "concurrency_capacity",

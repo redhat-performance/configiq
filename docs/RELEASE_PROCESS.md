@@ -48,11 +48,13 @@ The sidebar footer shows:
 - **ConfigIQ build**: version (from git tag, via `NEXT_PUBLIC_GIT_VERSION`) and
   short commit (via `NEXT_PUBLIC_GIT_COMMIT`)
 - **Every simulator**: label, version, and git commit, from `GET /simulators`,
-  in that endpoint's order. Each simulator reports the commit of the artifact
-  this image runs: AISim's comes from the SDK wheel's direct-URL release
-  tag; BLIS's from the `BLIS_COMMIT` build arg. `revision` is null when the
-  artifact does not report a commit, and the footer then shows the version
-  only.
+  in that endpoint's order. Versions use the leading `v` the upstream projects
+  tag releases with. Each simulator reports the commit of the artifact this
+  image runs: AISim's comes from the SDK wheel's direct-URL release tag; BLIS's
+  from the `BLIS_COMMIT` build arg. A BLIS commit build reports the upstream
+  release it descends from, not the pseudo-version that names the commit, so
+  the footer stays one line. `revision` is null when the artifact does not
+  report a commit, and the footer then shows the version only.
 
 The footer lives in `components/layout/AppShell.tsx` and reads simulator identity
 from the catalog API, so adding a simulator needs no footer change.
@@ -143,10 +145,10 @@ image cannot pair a binary with a different build's catalog:
 |---|---|
 | `BLIS_REPOSITORY` | the fork holding the `deploy/api` branch, while the build is a source build |
 | `BLIS_COMMIT` | the commit the binary and `/simulators` revision report |
-| `BLIS_BASE_TAG` | the highest release the pinned commit descends from; the fetch reaches back to it so the toolchain can name the commit's pseudo-version, and naming an older release makes that version claim a pre-release of code the build already contains |
+| `BLIS_BASE_TAG` | the highest release the pinned commit descends from; the fetch reaches back to it so the toolchain can name the commit's pseudo-version, and naming an older release makes that version claim a pre-release of code the build already contains. It is also the `v`-prefixed release `/simulators` reports for a commit build |
 | `BLIS_FETCH_DEPTH` | how far back that fetch goes; it must reach `BLIS_BASE_TAG` |
 | `BLIS_GO_VERSION` | the `go` directive of that commit |
-| `BLIS_VERSION` | what `blis version` prints for it, without the leading `v` (a Go pseudo-version while no release tag contains the commit) |
+| `BLIS_VERSION` | what `blis version` prints for it, without the leading `v` (a Go pseudo-version while no release tag contains the commit); the build proves the binary matches it |
 
 To move to a new BLIS build:
 
@@ -157,15 +159,18 @@ To move to a new BLIS build:
    `BLIS_VERSION` to the pseudo-version `blis version` prints. The reported
    version is a build fact, never a literal that can drift from the binary: the
    build fails if `blis version --json` reports a version other than the one
-   `BLIS_VERSION` states, and the Python test pins the commit the footer shows.
+   `BLIS_VERSION` states. `/simulators` shows the upstream release (`v`-prefixed)
+   beside the pinned commit; a pseudo-version names a commit, not a release, so
+   the footer does not print it.
 2. Set `BLIS_COMMIT` to the commit the release tag points at (`git rev-parse
    vX.Y.Z`): the binary embeds no revision, so this is the only source for the
    git commit the footer shows. The default `BLIS_VERSION` may omit it, because
    the service resolves the default build's commit; any other build without a
    commit reports no revision.
-3. Update `DEFAULT_BLIS_RELEASE` and `DEFAULT_BLIS_COMMIT` in
-   `tools/api_service/blis/runtime.py`. Do not add an engine-version table: the
-   build reports the release its kernel prices, and the adapter forwards it.
+3. Update `DEFAULT_BLIS_RELEASE`, `DEFAULT_BLIS_VERSION`, and
+   `DEFAULT_BLIS_COMMIT` in `tools/api_service/blis/runtime.py`. Do not add an
+   engine-version table: the build reports the release its kernel prices, and
+   the adapter forwards it.
 4. Rebuild the image and confirm the new binary reports the build:
    `/usr/local/bin/blis version --json`, `blis catalog list --json`, then
    `GET /simulators` and `GET /backends?simulator=blis`.

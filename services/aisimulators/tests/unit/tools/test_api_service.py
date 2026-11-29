@@ -4923,6 +4923,33 @@ class TestSimulatorRevision:
         monkeypatch.setenv("BLIS_COMMIT", "abc1234")
         assert app_module.blis_commit() == "abc1234"
 
+    def test_blis_release_reports_the_upstream_release_with_a_v_prefix(self, monkeypatch):
+        monkeypatch.delenv("BLIS_VERSION", raising=False)
+        monkeypatch.delenv("BLIS_BASE_TAG", raising=False)
+
+        assert app_module.blis_release() == "v0.19.1"
+
+        # A commit build reports the release it descends from; the pseudo-version
+        # names the commit and is too long for the footer.
+        monkeypatch.setenv("BLIS_VERSION", "0.19.2-0.20261127005804-694802f59d85")
+        assert app_module.blis_release() == "v0.19.1"
+
+        monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
+        assert app_module.blis_release() == "v0.20.1"
+
+        # A release build's tag wins over a stale base tag.
+        monkeypatch.setenv("BLIS_VERSION", "0.21.0")
+        assert app_module.blis_release() == "v0.21.0"
+
+    def test_aisim_release_reports_the_sdk_version_with_a_v_prefix(self, monkeypatch):
+        import aisimulate
+
+        monkeypatch.setattr(aisimulate, "__version__", "0.15.0")
+        assert app_module._installed_aisimulate_version() == "v0.15.0"
+
+        monkeypatch.setattr(aisimulate, "__version__", "v0.15.0")
+        assert app_module._installed_aisimulate_version() == "v0.15.0"
+
 
 # ─── engine limits (include=engine) ──────────────────────────────────────────
 

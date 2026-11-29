@@ -481,8 +481,12 @@ paths:
                           type: string
                           nullable: true
                           description: |
-                            The simulator release this deployment runs, or null
-                            when the artifact does not report one.
+                            The simulator release this deployment runs, with
+                            the leading `v` its upstream tags use, or null when
+                            the artifact does not report one. For a BLIS commit
+                            build this is the upstream release the pinned
+                            commit descends from, not the Go pseudo-version
+                            that names the commit.
                         revision:
                           type: string
                           nullable: true

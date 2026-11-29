@@ -95,6 +95,12 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def _with_v_prefix(version: str) -> str:
+    """Render a release with the leading `v` its upstream tags use."""
+    version = version.strip()
+    return version if version.startswith("v") else f"v{version}"
+
+
 def _installed_aisimulate_version() -> str | None:
     """The installed SDK release, or None when it cannot be determined.
 
@@ -105,7 +111,7 @@ def _installed_aisimulate_version() -> str | None:
         from aisimulate import __version__
 
         if isinstance(__version__, str) and __version__.strip():
-            return __version__.strip()
+            return _with_v_prefix(__version__)
     except Exception:  # pragma: no cover - the wheel ships __version__
         logger.debug(
             "aisimulate.__version__ unavailable; using package metadata",
@@ -117,7 +123,7 @@ def _installed_aisimulate_version() -> str | None:
     # package kept its name.
     for name in ("aisim", "aisimulate"):
         try:
-            return distribution_version(name)
+            return _with_v_prefix(distribution_version(name))
         except Exception:
             logger.debug("No installed distribution metadata for %s", name, exc_info=True)
     logger.warning("Could not determine the installed AISim SDK version")

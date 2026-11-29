@@ -74,9 +74,10 @@ Once they land in a tagged release, the build stage returns to the published
 multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. The version the image reports is the pseudo-version `blis version`
-prints for the pinned commit, because no release tag contains it; the build
-fails if the binary prints anything else.
+this build. For the pinned commit build, the image reports the upstream release
+the commit descends from (with the leading `v`) beside the pinned commit; the
+build fails if the binary's pseudo-version differs from the one the image
+states.
 
 BLIS v0.19 embeds its catalog and coefficient registry in the binary and
 refuses the external clones earlier releases read, so a run takes neither
@@ -842,11 +843,15 @@ Bayesian sampler enables JAX x64 process-wide and is not the default.
 `SWEEP_SEED` defaults to 42. A one-GPU total window runs one aggregate trial,
 since it cannot contain a P/D deployment.
 
-The image sets `BLIS_VERSION` and `BLIS_COMMIT`. `BLIS_VERSION` is the build
-reported by `/simulators`, `/backends`, and in every prediction's provenance;
-`BLIS_COMMIT` is the git commit it was built from, reported as `revision` in
-`/simulators`. BLIS reads its
-embedded catalog and coefficient registry, so only its binary path is required:
+The image sets `BLIS_BASE_TAG`, `BLIS_VERSION`, and `BLIS_COMMIT`. For a build
+from a pinned commit, `BLIS_BASE_TAG` is the upstream release it descends from
+and is what `/simulators`, `/backends`, and prediction provenance report as
+`version`/`simulator_version` (with the leading `v`); `BLIS_VERSION` is the
+pseudo-version the build proves with `blis version`, so the reported release
+cannot drift from the binary. A release build sets `BLIS_VERSION` to its tag
+instead. `BLIS_COMMIT` is the git commit it was built from, reported as
+`revision` in `/simulators`. BLIS reads its embedded catalog and coefficient
+registry, so only its binary path is required:
 
 ```bash
 blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
@@ -854,14 +859,14 @@ blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
 ```
 
 To move to a new BLIS build, bump `BLIS_COMMIT` (and `BLIS_GO_VERSION` when the
-commit's `go` directive moves), `BLIS_VERSION` to what `blis version` prints for
-it, and `DEFAULT_BLIS_RELEASE` /
-`DEFAULT_BLIS_COMMIT` in `tools/api_service/blis/runtime.py` together. The engine
-release the build models is reported by the binary, so no code names it.
-`BLIS_COMMIT` may be omitted only for the default build, whose commit the service
-resolves; another build without it reports no revision. When a release carries
-the commands, replace the build stage with its image and keep `BLIS_VERSION` the
-human-facing release. See
+commit's `go` directive moves), `BLIS_BASE_TAG` to the release it descends from,
+`BLIS_VERSION` to what `blis version` prints for it, and `DEFAULT_BLIS_RELEASE` /
+`DEFAULT_BLIS_VERSION` / `DEFAULT_BLIS_COMMIT` in
+`tools/api_service/blis/runtime.py` together. The engine release the build models
+is reported by the binary, so no code names it. `BLIS_COMMIT` may be omitted only
+for the default build, whose commit the service resolves; another build without
+it reports no revision. When a release carries the commands, replace the build
+stage with its image and keep `BLIS_VERSION` the human-facing release. See
 [docs/RELEASE_PROCESS.md](../../docs/RELEASE_PROCESS.md#bumping-blis).
 
 
