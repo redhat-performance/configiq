@@ -111,6 +111,25 @@ async function advertisedAlternates(page: Page) {
 // of letting the second one inherit a budget the first one already spent.
 const parityBudget = (count: number) => test.setTimeout(300_000 * Math.max(1, count))
 
+/**
+ * Run one alternate's case on its own page.
+ *
+ * `prepareCase` seeds the simulator and backend with `page.addInitScript`, and
+ * an init script runs on every navigation of the page it was registered on.
+ * Reusing one page for several alternates leaves scripts from earlier ones
+ * installed, and Playwright does not define their execution order, so an
+ * earlier alternate can overwrite the current profile before the app loads.
+ * A fresh page per alternate keeps each seeded profile isolated.
+ */
+async function withAlternatePage(page: Page, run: (alternate: Page) => Promise<void>) {
+  const alternate = await page.context().newPage()
+  try {
+    await run(alternate)
+  } finally {
+    await alternate.close()
+  }
+}
+
 test('Predict performance / every advertised simulator / parity', async ({ page }, testInfo) => {
   // The default workload carries a shared prefix (200 tokens in the shipped
   // preset). Keep that shape explicit so a change to the default cannot drop
@@ -120,11 +139,13 @@ test('Predict performance / every advertised simulator / parity', async ({ page 
   parityBudget(alternates.length)
   for (const entry of alternates) {
     await test.step(entry.label, async () => {
-      const model = parityModel(entry.models)
-      const parallelism = modelParallelism[model] ?? 1
-      await checkPredict(page, testInfo, model, sanityWorkload, paritySystem(entry.systems), baselineConcurrencyPreset, parallelism, {
-        requireSuccess: true,
-        simulator: entry.id,
+      await withAlternatePage(page, async alternate => {
+        const model = parityModel(entry.models)
+        const parallelism = modelParallelism[model] ?? 1
+        await checkPredict(alternate, testInfo, model, sanityWorkload, paritySystem(entry.systems), baselineConcurrencyPreset, parallelism, {
+          requireSuccess: true,
+          simulator: entry.id,
+        })
       })
     })
   }
@@ -138,14 +159,16 @@ test('Recommend sizing / every advertised simulator / parity', async ({ page }, 
   parityBudget(alternates.length)
   for (const entry of alternates) {
     await test.step(entry.label, async () => {
-      const model = parityModel(entry.models)
-      await checkRecommend(page, testInfo, model, sanityWorkload, paritySystem(entry.systems), {
-        action: 'sizing',
-        goal: 'latency',
-        concurrency: baselineConcurrencyPreset,
-      }, {
-        requireSuccess: true,
-        simulator: entry.id,
+      await withAlternatePage(page, async alternate => {
+        const model = parityModel(entry.models)
+        await checkRecommend(alternate, testInfo, model, sanityWorkload, paritySystem(entry.systems), {
+          action: 'sizing',
+          goal: 'latency',
+          concurrency: baselineConcurrencyPreset,
+        }, {
+          requireSuccess: true,
+          simulator: entry.id,
+        })
       })
     })
   }
@@ -156,11 +179,13 @@ test('KV cache / every advertised simulator / parity', async ({ page }, testInfo
   parityBudget(alternates.length)
   for (const entry of alternates) {
     await test.step(entry.label, async () => {
-      const model = parityModel(entry.models)
-      const parallelism = modelParallelism[model] ?? 1
-      await checkKvCache(page, testInfo, model, sanityWorkload, paritySystem(entry.systems), baselineConcurrencyPreset, parallelism, {
-        requireSuccess: true,
-        simulator: entry.id,
+      await withAlternatePage(page, async alternate => {
+        const model = parityModel(entry.models)
+        const parallelism = modelParallelism[model] ?? 1
+        await checkKvCache(alternate, testInfo, model, sanityWorkload, paritySystem(entry.systems), baselineConcurrencyPreset, parallelism, {
+          requireSuccess: true,
+          simulator: entry.id,
+        })
       })
     })
   }
