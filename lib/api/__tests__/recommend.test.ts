@@ -1114,6 +1114,22 @@ describe('callRecommend', () => {
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_NO_CONFIGURATION')
   })
 
+  it('keeps a capability 422 distinct from a no-fit answer', async () => {
+    const detail = 'BLIS cannot represent a fully cached prompt: prefix must be shorter than isl'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({ detail }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    // The service explained a constraint; it did not report an empty search.
+    expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
+    expect((result as RecommendErrorResponse).error.message).toBe(detail)
+  })
+
   it('maps a Pydantic validation detail on 422 to INVALID_REQUEST', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false,

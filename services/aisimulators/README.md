@@ -434,8 +434,16 @@ own default.
 
 Both `/predict` and `/recommend` accept `prefix`, the shared prefix cached as a
 subset of `isl`; a value larger than `isl` or a supplied context limit is
-rejected with 422. `/predict` forwards it to the simulator so the cached tokens
-reduce prefill, and `/recommend` applies the capacity credit described below.
+rejected with 422. The contract is simulator-neutral: `prefix=200, isl=2048`
+means 200 cached tokens and 1848 uncached tokens, and the peak context stays
+`isl + osl`. AISim consumes the pair as stated. BLIS instead prepends
+`--prefix-tokens` to `--prompt-tokens`, so the adapter asks BLIS to generate
+only the `isl - prefix` suffix while keeping `--prefix-tokens` at the requested
+prefix. That keeps the served prompt at `isl` tokens, so a scenario sized at
+`isl + osl` can serve it. A fully cached prompt (`prefix == isl`) has no
+positive suffix for BLIS to generate and is rejected with 422. `/predict`
+forwards the translated request to the simulator so the cached tokens reduce
+prefill, and `/recommend` also applies the capacity credit described below.
 
 BLIS `/predict` supports both colocated and prefill/decode-disaggregated vLLM
 scenarios. P/D requests require a `fabric` from `GET /networks`, the same GPU
@@ -448,7 +456,10 @@ simulate one total request.
 
 The run also pins the prompt and output token distributions to the requested
 ISL/OSL (`min = max = requested`, stdev 0), so a prompt longer than BLIS's
-default 7000-token ceiling is simulated instead of rejected.
+default 7000-token ceiling is simulated instead of rejected. With a shared
+prefix the pinned prompt is the uncached suffix above, so
+`prompt-tokens + prefix-tokens == isl`.
+
 BLIS `/recommend` searches aggregate TP candidates
 for `min_gpus` and `throughput_demand`. It defaults to `roce-200g` when the
 `fabric` field is omitted and also searches bounded P/D TP and worker-count

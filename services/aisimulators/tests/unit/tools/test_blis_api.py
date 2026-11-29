@@ -212,6 +212,21 @@ def test_blis_predict_returns_selected_simulator_and_provenance_without_memory_f
     run_aisimulate.assert_not_called()
 
 
+def test_blis_predict_forwards_the_full_prompt_and_shared_prefix():
+    with patch("tools.api_service.app._blis_estimate", return_value=_prediction()) as run_blis:
+        response = client.post(
+            "/predict",
+            json={**ESTIMATE_BODY, "simulator": "blis", "prefix": 200},
+        )
+
+    assert response.status_code == 200
+    # A prefix is a subset of isl at this boundary; the adapter translates it
+    # into the simulator's own prompt convention.
+    sent = run_blis.call_args.args[0]
+    assert sent.isl == 2048
+    assert sent.prefix == 200
+
+
 def test_blis_predict_reports_the_runs_own_pool_memory():
     prediction = SimpleNamespace(
         **_prediction().__dict__,
@@ -458,8 +473,8 @@ def test_unknown_simulator_is_an_explicit_error_not_a_substitution():
     assert memory.status_code == 422
 
 
-def test_blis_recommend_dispatches_to_blis_only():
-    outcome = SimpleNamespace(
+def _recommend_outcome() -> SimpleNamespace:
+    return SimpleNamespace(
         configs=[{
             "total_gpus_needed": 2,
             "replicas_needed": 1,
@@ -479,6 +494,10 @@ def test_blis_recommend_dispatches_to_blis_only():
         }],
         search_summary={"strategy": "tensor_parallel_only", "candidate_gpus": [1, 2]},
     )
+
+
+def test_blis_recommend_dispatches_to_blis_only():
+    outcome = _recommend_outcome()
     with (
         patch("tools.api_service.app._blis_recommend", return_value=outcome) as run_blis,
         patch("tools.api_service.app._run_aisimulate_recommendation") as run_aisimulate,
@@ -490,6 +509,22 @@ def test_blis_recommend_dispatches_to_blis_only():
     assert response.json()["configs"][0]["provenance"]["simulator"] == "blis"
     run_blis.assert_called_once()
     run_aisimulate.assert_not_called()
+
+
+def test_blis_recommend_forwards_the_full_prompt_and_shared_prefix():
+    outcome = _recommend_outcome()
+    with patch("tools.api_service.app._blis_recommend", return_value=outcome) as run_blis:
+        response = client.post(
+            "/recommend",
+            json={**RECOMMEND_BODY, "simulator": "blis", "prefix": 200},
+        )
+
+    assert response.status_code == 200
+    # A prefix is a subset of isl at this boundary; the adapter translates it
+    # into the simulator's own prompt convention.
+    sent = run_blis.call_args.args[0]
+    assert sent.isl == 2048
+    assert sent.prefix == 200
 
 
 def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():

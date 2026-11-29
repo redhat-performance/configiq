@@ -594,10 +594,66 @@ def _scenario_request(
     )
 
 
-def _metrics_summary(metrics: dict[str, Any], total_gpus: int) -> dict[str, float | None]:
+def _context_limit(scenario: ScenarioRequest) -> int:
+    """The served context window BLIS enforces for this scenario."""
+    if scenario.prefill_pool is not None and scenario.decode_pool is not None:
+        return min(scenario.prefill_pool.max_model_len, scenario.decode_pool.max_model_len)
+    if scenario.max_model_len is not None:
+        return scenario.max_model_len
+    if scenario.model.context_length is not None:
+        return scenario.model.context_length
+    return scenario.isl + scenario.osl
+
+
+def _unservable_detail(
+    scenario: ScenarioRequest,
+    *,
+    prefix: int,
+) -> str:
+    """Name the constraint that made BLIS refuse the generated requests."""
+    limit = _context_limit(scenario)
+    required = scenario.isl + scenario.osl
+    if prefix > 0:
+        fresh = max(scenario.isl - prefix, 0)
+        workload = (
+            f"{scenario.isl} prompt tokens ({prefix} shared prefix + {fresh} fresh)"
+        )
+    else:
+        workload = f"{scenario.isl} prompt tokens"
+    detail = (
+        f"{workload} plus {scenario.osl} output tokens need {required} tokens of "
+        f"context, but the served context window is {limit} tokens."
+    )
+    if required > limit:
+        return f"{detail} Raise max_seq_len to at least {required} or shorten isl/osl."
+    return (
+        f"{detail} The request may not fit this deployment's KV cache; raise "
+        "max_seq_len, use more GPUs, or shorten the workload."
+    )
+
+
+def _metrics_summary(
+    metrics: dict[str, Any],
+    total_gpus: int,
+    *,
+    scenario: ScenarioRequest | None = None,
+    prefix: int = 0,
+) -> dict[str, float | None]:
     completed = metrics.get("completed_requests")
     if not isinstance(completed, (int, float)) or completed <= 0:
         dropped = metrics.get("dropped_unservable", 0)
+        dropped = dropped if isinstance(dropped, (int, float)) else 0
+        if scenario is not None:
+            generated = metrics.get("generated_requests")
+            count = (
+                f"{int(dropped)} of {int(generated)} request(s)"
+                if isinstance(generated, (int, float)) and generated
+                else f"{int(dropped)} request(s)"
+            )
+            reason = "marked unservable" if dropped > 0 else "could not complete"
+            raise BlisUnsupportedRequest(
+                f"BLIS {reason} {count}: {_unservable_detail(scenario, prefix=prefix)}"
+            )
         raise BlisUnsupportedRequest(
             f"BLIS completed no requests (dropped_unservable={dropped}); no performance estimate is available"
         )
@@ -615,7 +671,13 @@ def _metrics_summary(metrics: dict[str, Any], total_gpus: int) -> dict[str, floa
         "power_w": None,
     }
     if summary["ttft_ms"] is None or summary["tpot_ms"] is None:
-        raise BlisExecutionError("BLIS completed requests but omitted TTFT or ITL metrics")
+        # A completed run with no latency aggregate is a result the adapter
+        # cannot report, not a service outage. Let the caller see it as an
+        # explicitly unsupported answer instead of a 5xx.
+        raise BlisUnsupportedRequest(
+            "BLIS completed requests but reported no TTFT or ITL metric; no "
+            "performance estimate is available for this workload."
+        )
     return summary
 
 
@@ -897,7 +959,9 @@ def _estimate_disagg(request: EstimateInput, resolved: _ResolvedRequest) -> Blis
         }
 
     return BlisPrediction(
-        summary=_metrics_summary(metrics, total_gpus),
+        summary=_metrics_summary(
+            metrics, total_gpus, scenario=scenario, prefix=request.prefix
+        ),
         provenance=_provenance(resolved, request.model_path, request.system, engine_version=engine_version),
         serving_config=None,
         warnings=_model_warnings(resolved, model_config_provided=request.model_config_provided) + (
@@ -1026,7 +1090,9 @@ def estimate(request: EstimateInput) -> BlisPrediction:
     engine_version = _reported_engine_version(result, resolved)
     total_gpus = request.tp * request.pp * request.dp
     return BlisPrediction(
-        summary=_metrics_summary(metrics, total_gpus),
+        summary=_metrics_summary(
+            metrics, total_gpus, scenario=scenario, prefix=request.prefix
+        ),
         provenance=_provenance(resolved, request.model_path, request.system, engine_version=engine_version),
         serving_config=_serving_config(result, engine_version, resolved.engine_kind),
         warnings=_model_warnings(resolved, model_config_provided=request.model_config_provided) + (
@@ -2048,6 +2114,9 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
     timed_out = False
     execution_failures: list[BlisExecutionError] = []
     engine_version: str | None = None
+    unservable = 0
+    no_metrics = 0
+    unservable_scenario: ScenarioRequest | None = None
 
     for index, candidate in enumerate(candidates):
         remaining = total_budget_seconds - (time.monotonic() - started)
@@ -2082,19 +2151,25 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
             continue
         evaluated.append(candidate)
         completed = metrics.get("completed_requests")
-        if not isinstance(completed, (int, float)) or completed <= 0:
-            continue
         dropped = metrics.get("dropped_unservable", 0)
         dropped = dropped if isinstance(dropped, (int, float)) else 0
+        if not isinstance(completed, (int, float)) or completed <= 0:
+            if dropped > 0:
+                unservable += 1
+                unservable_scenario = unservable_scenario or scenario
+            continue
         # A closed-loop recommendation treats a dropped request as a failed
         # candidate. Demand runs keep measuring it so the shortfall can be
         # reported, but a drop still fails demand compliance below.
         if dropped and not demand:
+            unservable += 1
+            unservable_scenario = unservable_scenario or scenario
             continue
         ttft = metrics.get("ttft_mean_ms")
         itl = metrics.get("itl_mean_ms")
         e2e = metrics.get("e2e_mean_ms")
         if not all(isinstance(value, (int, float)) for value in (ttft, itl, e2e)):
+            no_metrics += 1
             continue
         if not demand:
             if request.request_latency is not None:
@@ -2253,10 +2328,33 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
         if not demand and at_end_of_gpu_group and len(feasible) >= request.top_n:
             break
 
+    # When the search evaluated candidates and none of them could serve the
+    # generated requests, say why instead of returning the generic no-fit
+    # message. A latency miss or a spent budget is not this case.
+    all_unservable = bool(evaluated) and unservable == len(evaluated)
+    unservable_explanation = (
+        "No evaluated configuration could serve this workload: "
+        f"{_unservable_detail(unservable_scenario, prefix=request.prefix)}"
+        if all_unservable and unservable_scenario is not None
+        else None
+    )
+    # A completed run with no latency aggregate is an answer this adapter
+    # cannot report, not a silent no-fit. Name it when it hit every candidate.
+    no_metrics_explanation = (
+        "BLIS completed every evaluated candidate but reported no TTFT or ITL "
+        "metric; no performance recommendation is available for this workload."
+        if no_metrics and no_metrics == len(evaluated)
+        else None
+    )
+
     if demand:
         if not demand_measured:
             if candidates and len(execution_failures) == len(evaluated):
                 raise execution_failures[-1]
+            if unservable_explanation is not None:
+                raise BlisUnsupportedRequest(unservable_explanation)
+            if no_metrics_explanation is not None:
+                raise BlisUnsupportedRequest(no_metrics_explanation)
             return BlisRecommendation(
                 configs=[],
                 provenance=_provenance(
@@ -2325,6 +2423,10 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
 
     if not feasible and candidates and len(execution_failures) == len(evaluated):
         raise execution_failures[-1]
+    if not feasible and unservable_explanation is not None:
+        raise BlisUnsupportedRequest(unservable_explanation)
+    if not feasible and no_metrics_explanation is not None:
+        raise BlisUnsupportedRequest(no_metrics_explanation)
     feasible.sort(key=lambda config: (
         config["total_gpus_needed"],
         -(config["tokens_per_second"] or 0),

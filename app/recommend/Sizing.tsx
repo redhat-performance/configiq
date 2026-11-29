@@ -222,6 +222,8 @@ function friendlyErrorTitle(code: string | null): string {
   switch (code) {
     case 'AISIM_TIMEOUT': return 'Request timed out';
     case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found';
+    case 'AISIM_UNSUPPORTED': return 'Request not supported';
+    case 'AISIM_BUSY': return 'Sizing service busy';
     case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable';
     case 'AISIM_NOT_CONFIGURED': return 'Service not configured';
     case 'AISIM_INVALID_RESPONSE': return 'Unexpected response';
@@ -238,6 +240,10 @@ function friendlyErrorMessage(code: string | null, raw: string): string {
       return 'The AISimulators service took too long to respond. This can happen with complex configurations.';
     case 'AISIM_NO_CONFIGURATION':
       return raw || 'No valid GPU configuration found for this model and hardware combination.';
+    case 'AISIM_UNSUPPORTED':
+      return raw || 'The selected simulator cannot model this request.';
+    case 'AISIM_BUSY':
+      return raw || 'Another search is already running. Try again shortly.';
     case 'SIMULATOR_MISMATCH':
       return raw;
     case 'AISIM_UNAVAILABLE':
@@ -261,6 +267,10 @@ function friendlyErrorHint(code: string | null): string {
       return 'Try again, or try a smaller model or simpler configuration.';
     case 'AISIM_NO_CONFIGURATION':
       return 'Try a different GPU system or adjust the requested configuration.';
+    case 'AISIM_UNSUPPORTED':
+      return 'Change the input named in the message, or choose a model, GPU system, backend, or simulator that supports it.';
+    case 'AISIM_BUSY':
+      return 'Wait a few seconds and try again.';
     case 'SIMULATOR_MISMATCH':
       return 'The server did not confirm the requested simulator. The application will not substitute another simulator.';
     case 'AISIM_UNAVAILABLE':

@@ -204,7 +204,9 @@ export async function fetchEstimateAsInferenceResult(
   const data = await res.json()
 
   if (!res.ok || data?.status === 'failed') {
-    const code = (data?.error as Record<string, unknown>)?.code as string ?? 'AISIM_NO_CONFIGURATION'
+    // A failed response that names no code is malformed, not a no-fit answer:
+    // reporting it as "no configuration" would invent a cause.
+    const code = (data?.error as Record<string, unknown>)?.code as string ?? 'AISIM_INVALID_RESPONSE'
     const message = (data?.error as Record<string, unknown>)?.message as string ?? data?.detail as string ?? 'AISimulators prediction failed'
     throw new EstimateError(code, message)
   }

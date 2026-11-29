@@ -1,0 +1,51 @@
+/**
+ * Classify an AISimulators error response into the code the UI acts on.
+ *
+ * The service answers two different client-actionable conditions with 422: a
+ * request it cannot represent (a capability or constraint limit, with a message
+ * naming it) and a search that evaluated the workload and found nothing that
+ * meets it. Collapsing both into "no configuration" hides the first behind a
+ * generic title, so the two get distinct codes and the message is always
+ * forwarded unchanged.
+ */
+
+export interface UpstreamErrorContext {
+  /** The upstream returned a request-validation list instead of one message. */
+  validation?: boolean
+}
+
+/**
+ * The service's own wording for a completed search that found no fit. These
+ * are answers, not capability limits: the request was representable, the
+ * search simply ran out of configurations that met it.
+ */
+const NO_FIT_PHRASES = [
+  'no configuration meets the specified requirements',
+  'no gpu configuration on',
+  'reached its time budget',
+  'no deployment_mode has a viable parallel config',
+  'noviableparallelconfig',
+]
+
+export function isNoFitMessage(message: string): boolean {
+  const lower = message.toLowerCase()
+  return NO_FIT_PHRASES.some(phrase => lower.includes(phrase))
+}
+
+export function classifyUpstreamStatus(
+  status: number,
+  message: string,
+  context: UpstreamErrorContext = {},
+): string {
+  if (status === 401 || status === 403) return 'AUTH_REQUIRED'
+  if (status === 404) return 'MODEL_NOT_FOUND'
+  if (status === 429) return 'AISIM_BUSY'
+  if (status === 504) return 'AISIM_TIMEOUT'
+  if (status >= 500) return 'AISIM_UNAVAILABLE'
+  if (status === 422) {
+    if (context.validation) return 'INVALID_REQUEST'
+    return isNoFitMessage(message) ? 'AISIM_NO_CONFIGURATION' : 'AISIM_UNSUPPORTED'
+  }
+  if (status >= 400) return 'INVALID_REQUEST'
+  return 'AISIM_INVALID_RESPONSE'
+}

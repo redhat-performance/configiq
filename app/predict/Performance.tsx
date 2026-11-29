@@ -1836,6 +1836,8 @@ export default function Performance() {
                  : testErrorCode === 'MODEL_NOT_FOUND' ? 'Model not found'
                  : testErrorCode === 'SIMULATOR_MISMATCH' ? 'Simulator mismatch'
                   : testErrorCode === 'AISIM_NO_CONFIGURATION' ? 'No valid configuration found'
+                  : testErrorCode === 'AISIM_UNSUPPORTED' ? 'Request not supported'
+                  : testErrorCode === 'AISIM_BUSY' ? 'Sizing service busy'
                   : testErrorCode === 'AISIM_TIMEOUT' ? 'Request timed out'
                 : testErrorCode === 'AISIM_UNAVAILABLE' ? 'Sizing service unavailable'
                 : 'Estimate failed'}
@@ -1862,6 +1864,15 @@ export default function Performance() {
             ) : testErrorCode === 'AISIM_TIMEOUT' ? (
               <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
                 The sizing engine took too long to respond. Try again, or use a smaller model or simpler configuration.
+              </div>
+            ) : testErrorCode === 'AISIM_UNSUPPORTED' ? (
+              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
+                <p style={{ margin: '0 0 10px' }}>{testError}</p>
+                <p style={{ margin: '0' }}>Change the input named above, or choose a model, GPU system, backend, or simulator that supports it.</p>
+              </div>
+            ) : testErrorCode === 'AISIM_BUSY' ? (
+              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
+                Another search is already running. Wait a few seconds and try again.
               </div>
             ) : testErrorCode === 'MODEL_NOT_FOUND' ? (
               <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
