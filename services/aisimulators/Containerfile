@@ -101,7 +101,7 @@ LABEL org.opencontainers.image.licenses=Apache-2.0
 # The upstream release the pinned BLIS commit descends from, reported by
 # GET /simulators with the build commit alongside. The Go pseudo-version
 # `blis version` prints names that commit, not a release, and is too long for
-# the footer; a release build sets BLIS_VERSION to its tag instead.
+# the footer; a release build sets BLIS_VERSION to its tag without the `v`.
 # Keep in step with the build stage above.
 ARG BLIS_BASE_TAG=v0.19.1
 # The BLIS build fact proven at build time: the Go pseudo-version `blis version`

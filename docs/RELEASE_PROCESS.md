@@ -154,14 +154,14 @@ To move to a new BLIS build:
 
 1. For a release, resolve the release image's multi-arch index digest and put
    the tag plus digest in the build stage, replacing the source build; set
-   `BLIS_VERSION` to the human-facing release. For a commit build, set
-   `BLIS_REPOSITORY`, `BLIS_COMMIT`, `BLIS_BASE_TAG` and `BLIS_GO_VERSION`, and
-   `BLIS_VERSION` to the pseudo-version `blis version` prints. The reported
-   version is a build fact, never a literal that can drift from the binary: the
-   build fails if `blis version --json` reports a version other than the one
-   `BLIS_VERSION` states. `/simulators` shows the upstream release (`v`-prefixed)
-   beside the pinned commit; a pseudo-version names a commit, not a release, so
-   the footer does not print it.
+   `BLIS_VERSION` to that release without the leading `v`. For a commit build,
+   set `BLIS_REPOSITORY`, `BLIS_COMMIT`, `BLIS_BASE_TAG` and
+   `BLIS_GO_VERSION`, and `BLIS_VERSION` to the pseudo-version `blis version`
+   prints. The reported version is a build fact, never a literal that can drift
+   from the binary: the build fails if `blis version --json` reports a version
+   other than the one `BLIS_VERSION` states. `/simulators` shows the upstream
+   release (`v`-prefixed) beside the pinned commit; a pseudo-version names a
+   commit, not a release, so the footer does not print it.
 2. Set `BLIS_COMMIT` to the commit the release tag points at (`git rev-parse
    vX.Y.Z`): the binary embeds no revision, so this is the only source for the
    git commit the footer shows. The default `BLIS_VERSION` may omit it, because

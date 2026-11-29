@@ -849,7 +849,8 @@ and is what `/simulators`, `/backends`, and prediction provenance report as
 `version`/`simulator_version` (with the leading `v`). The build verifies only
 `BLIS_VERSION`, the pseudo-version `blis version` prints; it cannot prove that
 `BLIS_BASE_TAG` is the highest release tag the commit descends from, so a bump
-must set it explicitly. A release build sets `BLIS_VERSION` to its tag instead.
+must set it explicitly. A release build sets `BLIS_VERSION` to its tag without
+the leading `v`; the runtime adds that prefix for display.
 `BLIS_COMMIT` is the git commit it was built from, reported as `revision` in
 `/simulators`. BLIS reads its embedded catalog and coefficient registry, so
 only its binary path is required:
@@ -867,7 +868,8 @@ commit descends from, `BLIS_VERSION` to what `blis version` prints for it, and
 is reported by the binary, so no code names it. `BLIS_COMMIT` may be omitted only
 for the default build, whose commit the service resolves; another build without
 it reports no revision. When a release carries the commands, replace the build
-stage with its image and keep `BLIS_VERSION` the human-facing release. See
+stage with its image and keep `BLIS_VERSION` the release tag without its
+leading `v`. See
 [docs/RELEASE_PROCESS.md](../../docs/RELEASE_PROCESS.md#bumping-blis).
 
 
