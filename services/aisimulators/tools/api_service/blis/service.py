@@ -605,22 +605,23 @@ def _context_limit(scenario: ScenarioRequest) -> int:
     return scenario.isl + scenario.osl
 
 
-def _context_controls(scenario: ScenarioRequest) -> str:
+def _context_controls(scenario: ScenarioRequest, required: int) -> str:
     """The request fields that raise this scenario's served context window.
 
     A disaggregated scenario prefers its pool overrides over `max_seq_len`, so
     naming `max_seq_len` alone would leave the shortfall in place after a retry.
+    Every pool whose own limit is below what the workload needs must be raised,
+    not only the one that happens to be the smallest.
     """
     if scenario.prefill_pool is None or scenario.decode_pool is None:
         return "max_seq_len"
-    limit = _context_limit(scenario)
     controls = [
         field
         for field, pool in (
             ("prefill_max_seq_len", scenario.prefill_pool),
             ("decode_max_seq_len", scenario.decode_pool),
         )
-        if pool.max_model_len <= limit
+        if pool.max_model_len < required
     ]
     return " and ".join(controls) or "max_seq_len"
 
@@ -646,8 +647,8 @@ def _unservable_detail(
     )
     if required > limit:
         return (
-            f"{detail} Raise {_context_controls(scenario)} to at least {required} "
-            "or shorten isl/osl."
+            f"{detail} Raise {_context_controls(scenario, required)} to at least "
+            f"{required} or shorten isl/osl."
         )
     return (
         f"{detail} The request may not fit this deployment's KV cache; raise "
