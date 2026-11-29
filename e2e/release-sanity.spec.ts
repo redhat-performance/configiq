@@ -28,20 +28,7 @@ type SanityTool = 'predict' | 'kv' | 'recommend'
 const knownUnavailable: Record<string, {
   reason: string
   failures: Record<SanityTool, NonNullable<CaseOptions['expectFailure']>>
-}> = {
-  // Gated Hugging Face repository: the sizing service cannot download
-  // config.json without a Hub token, on every deployment. Predict and sizing
-  // report the credential failure; the memory endpoint reports the same model
-  // as having no performance data, so its code is the pin there.
-  'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block': {
-    reason: 'gated model without Hub credentials',
-    failures: {
-      predict: { code: 'AUTH_REQUIRED', messageIncludes: 'HuggingFace returned HTTP error 401' },
-      kv: { code: 'AISIM_UNSUPPORTED' },
-      recommend: { code: 'AISIM_UNAVAILABLE', messageIncludes: 'HuggingFace returned HTTP error 401' },
-    },
-  },
-}
+}> = {}
 
 function optionsFor(model: string, tool: SanityTool, testInfo: TestInfo): CaseOptions {
   const known = knownUnavailable[model]
