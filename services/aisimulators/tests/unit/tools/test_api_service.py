@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from tools.api_service import app as app_module
 from tools.api_service.app import MemoryBreakdown, app
+from tools.api_service.blis import runtime as blis_runtime
 
 client = TestClient(app)
 
@@ -4902,10 +4903,7 @@ class TestSimulatorRevision:
     def test_blis_commit_follows_its_release_and_never_drifts(self, monkeypatch):
         monkeypatch.delenv("BLIS_COMMIT", raising=False)
         monkeypatch.delenv("BLIS_VERSION", raising=False)
-        assert (
-            app_module.blis_commit()
-            == "694802f59d852c3f1c4dfdac5dd2bd0249618642"
-        )
+        assert app_module.blis_commit() == blis_runtime.DEFAULT_BLIS_COMMIT
 
         # An overridden version without its commit must report no revision
         # rather than the default build's commit.
@@ -4914,11 +4912,8 @@ class TestSimulatorRevision:
 
         # The default build resolves its commit even when the image sets only
         # BLIS_VERSION, as the Containerfile does.
-        monkeypatch.setenv("BLIS_VERSION", "0.19.2-0.20261127005804-694802f59d85")
-        assert (
-            app_module.blis_commit()
-            == "694802f59d852c3f1c4dfdac5dd2bd0249618642"
-        )
+        monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
+        assert app_module.blis_commit() == blis_runtime.DEFAULT_BLIS_COMMIT
 
         monkeypatch.setenv("BLIS_COMMIT", "abc1234")
         assert app_module.blis_commit() == "abc1234"
@@ -4927,12 +4922,12 @@ class TestSimulatorRevision:
         monkeypatch.delenv("BLIS_VERSION", raising=False)
         monkeypatch.delenv("BLIS_BASE_TAG", raising=False)
 
-        assert app_module.blis_release() == "v0.19.1"
+        assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
         # A commit build reports the release it descends from; the pseudo-version
         # names the commit and is too long for the footer.
-        monkeypatch.setenv("BLIS_VERSION", "0.19.2-0.20261127005804-694802f59d85")
-        assert app_module.blis_release() == "v0.19.1"
+        monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
+        assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
         monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
         assert app_module.blis_release() == "v0.20.1"

@@ -846,12 +846,13 @@ since it cannot contain a P/D deployment.
 The image sets `BLIS_BASE_TAG`, `BLIS_VERSION`, and `BLIS_COMMIT`. For a build
 from a pinned commit, `BLIS_BASE_TAG` is the upstream release it descends from
 and is what `/simulators`, `/backends`, and prediction provenance report as
-`version`/`simulator_version` (with the leading `v`); `BLIS_VERSION` is the
-pseudo-version the build proves with `blis version`, so the reported release
-cannot drift from the binary. A release build sets `BLIS_VERSION` to its tag
-instead. `BLIS_COMMIT` is the git commit it was built from, reported as
-`revision` in `/simulators`. BLIS reads its embedded catalog and coefficient
-registry, so only its binary path is required:
+`version`/`simulator_version` (with the leading `v`). The build verifies only
+`BLIS_VERSION`, the pseudo-version `blis version` prints; it cannot prove that
+`BLIS_BASE_TAG` is the highest release tag the commit descends from, so a bump
+must set it explicitly. A release build sets `BLIS_VERSION` to its tag instead.
+`BLIS_COMMIT` is the git commit it was built from, reported as `revision` in
+`/simulators`. BLIS reads its embedded catalog and coefficient registry, so
+only its binary path is required:
 
 ```bash
 blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
@@ -859,9 +860,9 @@ blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
 ```
 
 To move to a new BLIS build, bump `BLIS_COMMIT` (and `BLIS_GO_VERSION` when the
-commit's `go` directive moves), `BLIS_BASE_TAG` to the release it descends from,
-`BLIS_VERSION` to what `blis version` prints for it, and `DEFAULT_BLIS_RELEASE` /
-`DEFAULT_BLIS_VERSION` / `DEFAULT_BLIS_COMMIT` in
+commit's `go` directive moves), `BLIS_BASE_TAG` to the highest release tag the
+commit descends from, `BLIS_VERSION` to what `blis version` prints for it, and
+`DEFAULT_BLIS_RELEASE` / `DEFAULT_BLIS_VERSION` / `DEFAULT_BLIS_COMMIT` in
 `tools/api_service/blis/runtime.py` together. The engine release the build models
 is reported by the binary, so no code names it. `BLIS_COMMIT` may be omitted only
 for the default build, whose commit the service resolves; another build without
