@@ -236,17 +236,18 @@ function displayedTileValue(page: Page, name: RegExp) {
  * use. This is a capability check, not a version check: the workflow pins the
  * checked-out commit to the deployed build before any case runs.
  *
- * The model comes from the simulator's own catalogue, so a simulator that
- * prices its own model IDs is checked against that list rather than the
- * deployment's tested-model list. The presets are deployment inputs shared by
- * every simulator.
+ * Model membership follows the catalogue's own completeness claim. A simulator
+ * that reports a complete list cannot price a model it does not name, so a case
+ * must not run one. A simulator that also resolves models outside its list says
+ * nothing by omission, and only the deployment's tested-model list can be
+ * asserted there. The presets are deployment inputs shared by every simulator.
  */
 export async function verifyDeployedPreset(
   page: Page,
   model: string,
   workload: WorkloadPreset,
-  concurrency?: ConcurrencyPreset,
-  catalogModels?: readonly string[],
+  concurrency: ConcurrencyPreset | undefined,
+  catalog: Pick<LiveSimulatorCatalog, 'id' | 'models' | 'modelsExhaustive'>,
 ) {
   const response = await page.request.get('/config.json')
   expect(response.ok(), 'The deployed UI configuration must be available').toBeTruthy()
@@ -255,8 +256,11 @@ export async function verifyDeployedPreset(
     workloadPresets?: Array<{ key: string }>
     concurrencyPresets?: Array<{ key: string }>
   }
-  if (catalogModels) {
-    expect(catalogModels, 'The deployed catalog must list this model for the simulator').toContain(model)
+  if (catalog.modelsExhaustive) {
+    expect(
+      catalog.models,
+      `The deployed ${catalog.id} catalog reports a complete model list, so it must list this model`,
+    ).toContain(model)
   } else {
     expect(config.approvedModels, 'The deployed UI must list this approved model').toContain(model)
   }
@@ -278,7 +282,7 @@ export async function checkPredict(
 ) {
   setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
-  await verifyDeployedPreset(page, model, workload, concurrency, target.models)
+  await verifyDeployedPreset(page, model, workload, concurrency, target)
   const system = target.systems.find(item => item.id === systemId)
   expect(system, `The deployed ${target.id} catalog must contain ${systemId}`).toBeDefined()
   await page.addInitScript(() => localStorage.setItem('predict-performance-tour-seen', 'true'))
@@ -386,7 +390,7 @@ export async function checkKvCache(
 ) {
   setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
-  await verifyDeployedPreset(page, model, workload, concurrency, target.models)
+  await verifyDeployedPreset(page, model, workload, concurrency, target)
   const system = target.systems.find(item => item.id === systemId)
   expect(system, `The deployed ${target.id} catalog must contain ${systemId}`).toBeDefined()
   await page.goto('/kv-cache')
@@ -508,7 +512,7 @@ export async function checkRecommend(
 ) {
   setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
-  await verifyDeployedPreset(page, model, workload, scenario.concurrency, target.models)
+  await verifyDeployedPreset(page, model, workload, scenario.concurrency, target)
   const { systems, objectives } = target
   const system = systems.find(item => item.id === systemId)
   expect(system, `The deployed catalog must contain ${systemId}`).toBeDefined()
