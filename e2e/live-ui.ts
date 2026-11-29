@@ -117,6 +117,17 @@ interface CaseTarget extends LiveSimulatorCatalog {
 }
 
 /**
+ * Give one case its own budget without lowering a larger one.
+ *
+ * A caller that runs several simulators in one test raises the timeout for the
+ * whole test. Re-setting it to a single case's budget here would cut that
+ * budget short, so only ever raise it.
+ */
+function setCaseTimeout(testInfo: TestInfo) {
+  test.setTimeout(Math.max(testInfo.timeout, 300_000))
+}
+
+/**
  * Resolve the simulator under test and seed the profile the page will read.
  *
  * The profile seeds only the simulator and backend choices. It never seeds a
@@ -265,7 +276,7 @@ export async function checkPredict(
   parallelism: number,
   options: CaseOptions = {},
 ) {
-  test.setTimeout(300_000)
+  setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
   await verifyDeployedPreset(page, model, workload, concurrency, target.models)
   const system = target.systems.find(item => item.id === systemId)
@@ -373,7 +384,7 @@ export async function checkKvCache(
   parallelism: number,
   options: CaseOptions = {},
 ) {
-  test.setTimeout(300_000)
+  setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
   await verifyDeployedPreset(page, model, workload, concurrency, target.models)
   const system = target.systems.find(item => item.id === systemId)
@@ -495,7 +506,7 @@ export async function checkRecommend(
   scenario: RecommendScenario,
   options: CaseOptions = {},
 ) {
-  test.setTimeout(300_000)
+  setCaseTimeout(testInfo)
   const target = await prepareCase(page, options)
   await verifyDeployedPreset(page, model, workload, scenario.concurrency, target.models)
   const { systems, objectives } = target

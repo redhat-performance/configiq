@@ -1,6 +1,7 @@
 import type { RecommendRequest } from './schemas'
 import { parseEngineSection, type EngineSection } from './engine'
 import { gatewayTimeoutSeconds } from './timeout'
+import { classifyUpstreamStatus } from './upstream-errors'
 import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
 import { isRecord, parseFrontierBody } from '../pareto/parse'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
@@ -438,15 +439,9 @@ export async function callRecommend(
     // the service now maps this condition to 422 as well.
     const noViableWindow = detail.includes('NoViableParallelConfig') ||
       detail.includes('no deployment_mode has a viable parallel config')
-    const code = response.status === 504
-      ? 'AISIM_TIMEOUT'
-      : noViableWindow
-        ? 'AISIM_NO_CONFIGURATION'
-      : response.status >= 500
-        ? 'AISIM_UNAVAILABLE'
-        : response.status === 422
-          ? validationError ? 'INVALID_REQUEST' : 'AISIM_NO_CONFIGURATION'
-          : 'AISIM_UNAVAILABLE'
+    const code = noViableWindow
+      ? 'AISIM_NO_CONFIGURATION'
+      : classifyUpstreamStatus(response.status, detail, { validation: validationError })
     return makeError(requestId, code, detail)
   }
 
@@ -991,15 +986,7 @@ export async function callPareto(
         ? body.error.message
         : `Pareto sweep failed (${response.status})`)
     const validationError = parsedDetail?.validation === true
-    const code = response.status === 429
-      ? 'AISIM_BUSY'
-      : response.status === 504
-        ? 'AISIM_TIMEOUT'
-        : response.status === 422
-          ? validationError ? 'INVALID_REQUEST' : 'AISIM_NO_CONFIGURATION'
-          : response.status >= 500
-            ? 'AISIM_UNAVAILABLE'
-            : 'INVALID_REQUEST'
+    const code = classifyUpstreamStatus(response.status, detail, { validation: validationError })
     return { status: 'failed', error: { code, message: detail } }
   }
 

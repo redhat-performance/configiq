@@ -41,10 +41,12 @@ const helpTourCompleted = meter.createCounter('configiq.help.tour.completed', {
 const ERROR_CATEGORIES = new Set([
   'AISIM_ERROR',
   'AISIM_INVALID_RESPONSE',
+  'AISIM_BUSY',
   'AISIM_NO_CONFIGURATION',
   'AISIM_NOT_CONFIGURED',
   'AISIM_TIMEOUT',
   'AISIM_UNAVAILABLE',
+  'AISIM_UNSUPPORTED',
   'AUTH_REQUIRED',
   'COSTINGS_ERROR',
   'COSTINGS_TIMEOUT',

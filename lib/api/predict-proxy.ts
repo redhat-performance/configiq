@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
+import { classifyUpstreamStatus } from '@/lib/api/upstream-errors'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
 
 const DEPRECATION_HEADERS = {
@@ -69,17 +70,18 @@ export async function handlePredict(
 
     if (!res.ok) {
       const d = data as Record<string, unknown>
-      const raw = ((d?.error as Record<string, unknown>)?.message ?? d?.detail ?? '').toString().toLowerCase()
-      let code = res.status === 504
-        ? 'AISIM_TIMEOUT'
-        : res.status >= 500
-          ? 'AISIM_UNAVAILABLE'
-          : 'AISIM_NO_CONFIGURATION'
+      const error = d?.error as Record<string, unknown> | undefined
+      const message = (error?.message ?? d?.detail ?? 'Unknown error').toString()
+      const raw = message.toLowerCase()
+      // A request-validation failure arrives as a list of field errors; a
+      // capability or no-fit answer arrives as one sentence. Keep them apart.
+      let code = classifyUpstreamStatus(res.status, message, {
+        validation: Array.isArray(d?.detail),
+      })
       if (raw.includes('oom') || raw.includes('does not fit in gpu memory')) code = 'OOM'
       else if (raw.includes('moe_ep_size') || raw.includes('moe_tp_size') || raw.includes('moe models')) code = 'MOE_PARAMS_REQUIRED'
       else if (res.status === 401 || raw.includes('authentication') || raw.includes('gated')) code = 'AUTH_REQUIRED'
       else if (res.status === 404 || raw.includes('not found')) code = 'MODEL_NOT_FOUND'
-      const message = ((d?.error as Record<string, unknown>)?.message ?? d?.detail ?? 'Unknown error').toString()
       recordErrorCode(route, code, res.status, model)
       return NextResponse.json(
         { status: 'failed', error: { code, message } },

@@ -634,6 +634,22 @@ describe('fetchEstimateAsInferenceResult - response handling', () => {
     )
   })
 
+  it('does not invent a no-configuration cause for a failed response with no code', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({ detail: 'upstream exploded' }),
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    await expect(fetchEstimateAsInferenceResult(VALID_INPUT)).rejects.toThrow(
+      expect.objectContaining({
+        code: 'AISIM_INVALID_RESPONSE',
+        message: 'upstream exploded',
+      })
+    )
+  })
+
   it('throws error on non-JSON response', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,

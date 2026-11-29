@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { supportedClaims, verifyNumbers } from './verify';
+import { stripMarkdownLinks, supportedClaims, verifyNumbers } from './verify';
 
 const EVIDENCE = [
   'Llama-3.1-70B on an H200 has a KV cache that uses 1,048,576 bytes per token.',
@@ -225,5 +225,49 @@ describe('numeric verifier rate units', () => {
   it('does not read a rate phrase across a sentence boundary', () => {
     const support = supportedClaims(['The batch is 128 tokens. Per second, one request completes.']);
     expect(support.get(128)).toEqual(new Set(['token']));
+  });
+});
+
+describe('markdown link stripping', () => {
+  const reference = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+
+  it('matches the reference expression on every short bracket combination', () => {
+    const alphabet = ['[', ']', '(', ')', 'a'];
+    const compare = (text: string): void => {
+      expect(stripMarkdownLinks(text)).toBe(reference(text));
+    };
+    const build = (prefix: string, remaining: number): void => {
+      compare(prefix);
+      if (remaining === 0) return;
+      for (const character of alphabet) build(prefix + character, remaining - 1);
+    };
+    // Every string over the bracket alphabet up to length six: 19,531 cases.
+    build('', 6);
+  });
+
+  it('keeps the text of a link so its numbers are still verified', () => {
+    const result = verifyNumbers('See [8 GPUs](https://example.com/docs) for this.', []);
+    expect(result.ok).toBe(false);
+    expect(result.unsupported).toContain('8 GPUs');
+  });
+
+  it('stays linear on a long run of unmatched openers', () => {
+    const started = performance.now();
+    expect(stripMarkdownLinks('['.repeat(65_536))).toHaveLength(65_536);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+});
+
+describe('adversarial verifier input', () => {
+  it('checks a long run of unmatched brackets quickly', () => {
+    const started = performance.now();
+    expect(verifyNumbers('['.repeat(65_536), []).ok).toBe(true);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it('checks a long run of blank lines quickly', () => {
+    const started = performance.now();
+    expect(verifyNumbers('\n'.repeat(65_536), []).ok).toBe(true);
+    expect(performance.now() - started).toBeLessThan(250);
   });
 });

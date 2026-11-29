@@ -799,6 +799,52 @@ def _pool_request(role: str, *, nodes: int, tp: int = 4) -> ScenarioPoolRequest:
     )
 
 
+def test_unservable_guidance_names_the_pool_limits_for_a_disaggregated_scenario():
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=replace(_pool_request("prefill", nodes=1), max_model_len=2048),
+        decode_pool=replace(_pool_request("decode", nodes=1), max_model_len=2048),
+    )
+
+    _scenario, deployment = build_documents(request)
+    detail = blis_service._unservable_detail(request, prefix=0)
+
+    assert [pool["engine"]["max_model_len"] for pool in deployment["pools"]] == [2048, 2048]
+    # Raising max_seq_len would leave both pool overrides at their shortfall.
+    assert "Raise prefill_max_seq_len and decode_max_seq_len to at least 2176" in detail
+
+
+def test_unservable_guidance_names_every_short_pool_limit():
+    # Both pools are short of the 2176 tokens the workload needs, even though
+    # only prefill is the smallest. Raising it alone would still fail on decode.
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=replace(_pool_request("prefill", nodes=1), max_model_len=2048),
+        decode_pool=replace(_pool_request("decode", nodes=1), max_model_len=2100),
+    )
+
+    _scenario, deployment = build_documents(request)
+    detail = blis_service._unservable_detail(request, prefix=0)
+
+    assert [pool["engine"]["max_model_len"] for pool in deployment["pools"]] == [2048, 2100]
+    assert "Raise prefill_max_seq_len and decode_max_seq_len to at least 2176" in detail
+
+
+def test_unservable_guidance_names_only_the_limiting_pool():
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=replace(_pool_request("prefill", nodes=1), max_model_len=2048),
+        decode_pool=replace(_pool_request("decode", nodes=1), max_model_len=4096),
+    )
+
+    _scenario, deployment = build_documents(request)
+    detail = blis_service._unservable_detail(request, prefix=0)
+
+    assert [pool["engine"]["max_model_len"] for pool in deployment["pools"]] == [2048, 4096]
+    assert "Raise prefill_max_seq_len to at least 2176" in detail
+    assert "decode_max_seq_len" not in detail
+
+
 def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
     request = _scenario_request(
         fabric="ib-400g",
@@ -1302,9 +1348,9 @@ def test_run_command_passes_the_scenario_directory_without_external_data_paths()
         "/opt/venv/bin/blis", "run",
         "--scenarios", "/tmp/scenarios",
         "--scenario", "generated.yaml",
-        "--prompt-tokens", "2048",
-        "--prompt-tokens-min", "2048",
-        "--prompt-tokens-max", "2048",
+        "--prompt-tokens", "2032",
+        "--prompt-tokens-min", "2032",
+        "--prompt-tokens-max", "2032",
         "--prompt-tokens-stdev", "0",
         "--output-tokens", "128",
         "--output-tokens-min", "128",
@@ -1316,6 +1362,178 @@ def test_run_command_passes_the_scenario_directory_without_external_data_paths()
     ]
     assert "--catalog" not in command
     assert "--registry" not in command
+
+
+def test_run_command_generates_only_the_uncached_suffix_of_a_shared_prefix():
+    runtime = BlisRuntime("/opt/blis")
+    # isl=2048 with a 200-token shared prefix is a 2048-token prompt, not a
+    # 2248-token one. BLIS prepends --prefix-tokens to --prompt-tokens, so the
+    # generator must be asked for the 1848 fresh tokens only.
+    command = build_run_command(runtime, RunRequest(
+        scenario="generated.yaml",
+        scenario_directory="/tmp/scenarios",
+        isl=2048,
+        osl=128,
+        concurrency=1,
+        num_requests=1,
+        prefix_tokens=200,
+    ))
+
+    assert command[command.index("--prompt-tokens") + 1] == "1848"
+    assert command[command.index("--prompt-tokens-min") + 1] == "1848"
+    assert command[command.index("--prompt-tokens-max") + 1] == "1848"
+    assert command[command.index("--prefix-tokens") + 1] == "200"
+
+
+def test_run_command_refuses_a_fully_cached_prompt():
+    runtime = BlisRuntime("/opt/blis")
+    with pytest.raises(BlisUnsupportedRequest, match="fully cached prompt"):
+        build_run_command(runtime, RunRequest(
+            scenario="generated.yaml",
+            scenario_directory="/tmp/scenarios",
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            num_requests=1,
+            prefix_tokens=2048,
+        ))
+
+
+def test_run_command_refuses_a_prefix_longer_than_the_prompt():
+    runtime = BlisRuntime("/opt/blis")
+    with pytest.raises(BlisUnsupportedRequest, match="more prefix tokens than"):
+        build_run_command(runtime, RunRequest(
+            scenario="generated.yaml",
+            scenario_directory="/tmp/scenarios",
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            num_requests=1,
+            prefix_tokens=2049,
+        ))
+
+
+def test_estimate_translates_a_shared_prefix_into_the_runs_fresh_prompt(monkeypatch, catalog):
+    _resolving(monkeypatch, catalog, "/opt/blis", ())
+    calls = []
+
+    def mock_run(_runtime, run_request, *, timeout_seconds):
+        calls.append(run_request)
+        return _result()
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+    recorder = ReplayRecorder(
+        endpoint="/predict",
+        simulator="blis",
+        execution="subprocess",
+        versions={},
+        model_path="Qwen/Qwen3-32B",
+    )
+
+    with capture_into(recorder):
+        prediction = blis_service.estimate(blis_service.EstimateInput(
+            model_path="Qwen/Qwen3-32B",
+            system="h100_sxm",
+            backend="vllm",
+            backend_version=None,
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            tp=1,
+            pp=1,
+            dp=1,
+            max_seq_len=2176,
+            prefix=200,
+        ))
+
+    assert prediction.summary["ttft_ms"] == 80.0
+    # The request still states the full prompt; the adapter translates it into
+    # the uncached suffix BLIS generates beside the shared prefix.
+    run_request = calls[0]
+    assert run_request.isl == 2048
+    assert run_request.prefix_tokens == 200
+    record = recorder.build()
+    assert record is not None
+    command = record.invocations[0].command
+    assert "--prompt-tokens 1848" in command
+    assert "--prompt-tokens-min 1848" in command
+    assert "--prompt-tokens-max 1848" in command
+    assert "--prefix-tokens 200" in command
+
+
+def test_estimate_names_the_context_shortfall_when_blis_drops_the_request(monkeypatch, catalog):
+    _resolving(monkeypatch, catalog, "/opt/blis", ())
+    monkeypatch.setattr(
+        blis_service, "run_blis", lambda *_args, **_kwargs: _result(completed=0, dropped=1)
+    )
+
+    with pytest.raises(BlisUnsupportedRequest, match=r"need 2176 tokens of context.*served context window is 2048"):
+        blis_service.estimate(blis_service.EstimateInput(
+            model_path="Qwen/Qwen3-32B",
+            system="h100_sxm",
+            backend="vllm",
+            backend_version=None,
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            tp=1,
+            pp=1,
+            dp=1,
+            max_seq_len=2048,
+            prefix=200,
+        ))
+
+
+def test_estimate_treats_a_completed_run_without_latency_metrics_as_unsupported(monkeypatch, catalog):
+    _resolving(monkeypatch, catalog, "/opt/blis", ())
+    monkeypatch.setattr(
+        blis_service, "run_blis", lambda *_args, **_kwargs: _result(ttft=None, itl=None)
+    )
+
+    with pytest.raises(BlisUnsupportedRequest, match="reported no TTFT or ITL metric"):
+        blis_service.estimate(blis_service.EstimateInput(
+            model_path="Qwen/Qwen3-32B",
+            system="h100_sxm",
+            backend="vllm",
+            backend_version=None,
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            tp=1,
+            pp=1,
+            dp=1,
+        ))
+
+
+def test_recommend_names_the_context_shortfall_when_every_candidate_drops(monkeypatch, catalog):
+    _resolving(monkeypatch, catalog, "/opt/blis", ())
+    monkeypatch.setattr(
+        blis_service, "run_blis", lambda *_args, **_kwargs: _result(completed=0, dropped=1)
+    )
+
+    with pytest.raises(
+        BlisUnsupportedRequest,
+        match=r"2048 prompt tokens \(200 shared prefix \+ 1848 fresh\).*need 2176 tokens of context.*window is 2048",
+    ):
+        blis_service.recommend(blis_service.RecommendInput(
+            model_path="Qwen/Qwen3-32B",
+            system="h100_sxm",
+            backend="vllm",
+            backend_version=None,
+            isl=2048,
+            osl=128,
+            concurrency=1,
+            request_rate=None,
+            ttft=1000,
+            tpot=30,
+            request_latency=None,
+            prefix=200,
+            min_candidate_gpus=1,
+            max_candidate_gpus=8,
+            top_n=5,
+            search_budget_seconds=60,
+            max_seq_len=2048,
+        ))
 
 
 def test_run_command_passes_p_and_d_instance_counts():
