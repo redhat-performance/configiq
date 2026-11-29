@@ -605,6 +605,26 @@ def _context_limit(scenario: ScenarioRequest) -> int:
     return scenario.isl + scenario.osl
 
 
+def _context_controls(scenario: ScenarioRequest) -> str:
+    """The request fields that raise this scenario's served context window.
+
+    A disaggregated scenario prefers its pool overrides over `max_seq_len`, so
+    naming `max_seq_len` alone would leave the shortfall in place after a retry.
+    """
+    if scenario.prefill_pool is None or scenario.decode_pool is None:
+        return "max_seq_len"
+    limit = _context_limit(scenario)
+    controls = [
+        field
+        for field, pool in (
+            ("prefill_max_seq_len", scenario.prefill_pool),
+            ("decode_max_seq_len", scenario.decode_pool),
+        )
+        if pool.max_model_len <= limit
+    ]
+    return " and ".join(controls) or "max_seq_len"
+
+
 def _unservable_detail(
     scenario: ScenarioRequest,
     *,
@@ -625,7 +645,10 @@ def _unservable_detail(
         f"context, but the served context window is {limit} tokens."
     )
     if required > limit:
-        return f"{detail} Raise max_seq_len to at least {required} or shorten isl/osl."
+        return (
+            f"{detail} Raise {_context_controls(scenario)} to at least {required} "
+            "or shorten isl/osl."
+        )
     return (
         f"{detail} The request may not fit this deployment's KV cache; raise "
         "max_seq_len, use more GPUs, or shorten the workload."
@@ -2341,8 +2364,9 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
     # A completed run with no latency aggregate is an answer this adapter
     # cannot report, not a silent no-fit. Name it when it hit every candidate.
     no_metrics_explanation = (
-        "BLIS completed every evaluated candidate but reported no TTFT or ITL "
-        "metric; no performance recommendation is available for this workload."
+        "BLIS completed every evaluated candidate but reported no TTFT, ITL, or "
+        "end-to-end latency metric; no performance recommendation is available "
+        "for this workload."
         if no_metrics and no_metrics == len(evaluated)
         else None
     )

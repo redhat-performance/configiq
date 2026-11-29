@@ -799,6 +799,36 @@ def _pool_request(role: str, *, nodes: int, tp: int = 4) -> ScenarioPoolRequest:
     )
 
 
+def test_unservable_guidance_names_the_pool_limits_for_a_disaggregated_scenario():
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=replace(_pool_request("prefill", nodes=1), max_model_len=2048),
+        decode_pool=replace(_pool_request("decode", nodes=1), max_model_len=2048),
+    )
+
+    _scenario, deployment = build_documents(request)
+    detail = blis_service._unservable_detail(request, prefix=0)
+
+    assert [pool["engine"]["max_model_len"] for pool in deployment["pools"]] == [2048, 2048]
+    # Raising max_seq_len would leave both pool overrides at their shortfall.
+    assert "Raise prefill_max_seq_len and decode_max_seq_len to at least 2176" in detail
+
+
+def test_unservable_guidance_names_only_the_limiting_pool():
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=replace(_pool_request("prefill", nodes=1), max_model_len=2048),
+        decode_pool=replace(_pool_request("decode", nodes=1), max_model_len=4096),
+    )
+
+    _scenario, deployment = build_documents(request)
+    detail = blis_service._unservable_detail(request, prefix=0)
+
+    assert [pool["engine"]["max_model_len"] for pool in deployment["pools"]] == [2048, 4096]
+    assert "Raise prefill_max_seq_len to at least 2176" in detail
+    assert "decode_max_seq_len" not in detail
+
+
 def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
     request = _scenario_request(
         fabric="ib-400g",
