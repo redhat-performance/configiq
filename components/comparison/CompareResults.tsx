@@ -22,11 +22,12 @@ import {
 import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import FileExportIcon from '@patternfly/react-icons/dist/esm/icons/file-export-icon';
 import FileImportIcon from '@patternfly/react-icons/dist/esm/icons/file-import-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 import TimesIcon from '@patternfly/react-icons/dist/esm/icons/times-icon';
 import TrashIcon from '@patternfly/react-icons/dist/esm/icons/trash-icon';
 import Link from 'next/link';
 
-import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
+import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
 import { useSettings } from '@/contexts/SettingsContext';
 import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
@@ -134,8 +135,8 @@ interface EntryColumnProps {
   onBaseline: (id: string) => void;
   onDetails: (entry: ComparisonEntry) => void;
   onRemove: (entry: ComparisonEntry) => void;
-  /** Set when deployment artifacts are enabled; null hides the action. */
-  onDeploy: ((entry: ComparisonEntry) => void) | null;
+  /** Whether deployment artifacts are enabled in Settings. */
+  deploymentEnabled: boolean;
   /** Why the deploy action is unavailable for this entry, or null. */
   deployDisabledReason: string | null;
 }
@@ -146,7 +147,7 @@ function EntryColumn({
   onBaseline,
   onDetails,
   onRemove,
-  onDeploy,
+  deploymentEnabled,
   deployDisabledReason,
 }: EntryColumnProps) {
   return (
@@ -169,39 +170,44 @@ function EntryColumn({
             isChecked={isBaseline}
             onChange={() => onBaseline(entry.id)}
           />
-          <Button variant="link" size="sm" onClick={() => onDetails(entry)}>
-            Details
-          </Button>
-          {onDeploy != null && (deployDisabledReason == null ? (
-            <Button
-              variant="link"
-              size="sm"
-              onClick={() => onDeploy(entry)}
-              aria-label={`Render a deployment artifact for ${entry.name}`}
-            >
-              Deploy
-            </Button>
-          ) : (
-            <Tooltip content={deployDisabledReason}>
-              <span tabIndex={0}>
-                <Button
-                  variant="link"
-                  size="sm"
-                  isDisabled
-                  aria-label={`Deploy unavailable for ${entry.name}. ${deployDisabledReason}`}
-                >
-                  Deploy
-                </Button>
-              </span>
+          {/* Icon-only actions: every control names its column in its
+              accessible name, because the column heading is a sibling of the
+              button rather than its label. */}
+          <div className={styles.entryIcons} role="group" aria-label={`Actions for ${entry.name}`}>
+            <Tooltip content="Details">
+              <Button
+                variant="control"
+                size="sm"
+                className={styles.iconButton}
+                icon={<InfoCircleIcon />}
+                aria-label={`Details for ${entry.name}`}
+                onClick={() => onDetails(entry)}
+              />
             </Tooltip>
-          ))}
-          <Button
-            variant="plain"
-            size="sm"
-            aria-label={`Remove ${entry.name} from the comparison`}
-            onClick={() => onRemove(entry)}
-            icon={<TrashIcon />}
-          />
+            {deploymentEnabled && (
+              <DeployArtifactButton
+                iconOnly
+                accessibleName={entry.name}
+                engine={entry.deployment?.engine ?? null}
+                system={entry.system}
+                isl={entry.workload.isl ?? 0}
+                osl={entry.workload.osl ?? 0}
+                concurrency={entry.workload.concurrency ?? null}
+                modelConfigData={entry.deployment?.modelConfigData ?? null}
+                disabledReason={deployDisabledReason}
+              />
+            )}
+            <Tooltip content="Remove from comparison">
+              <Button
+                variant="control"
+                size="sm"
+                className={`${styles.iconButton} ${styles.dangerAction}`}
+                icon={<TrashIcon />}
+                aria-label={`Remove ${entry.name} from the comparison`}
+                onClick={() => onRemove(entry)}
+              />
+            </Tooltip>
+          </div>
         </div>
       </div>
     </th>
@@ -215,7 +221,6 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   const [baselineId, setBaselineId] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<Notice>(null);
   const [detailsId, setDetailsId] = React.useState<string | null>(null);
-  const [deployEntryId, setDeployEntryId] = React.useState<string | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
 
@@ -266,13 +271,11 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   // The modal reads the same document as the table, so a figure completed
   // while it is open updates there too.
   const details = entries.find(entry => entry.id === detailsId) ?? null;
-  const deployEntry = entries.find(entry => entry.id === deployEntryId) ?? null;
 
   const replaceDocument = (next: ComparisonDocument) => {
     setDocument(next);
     if (!next.entries.some(entry => entry.id === baselineId)) setBaselineId(null);
     if (!next.entries.some(entry => entry.id === detailsId)) setDetailsId(null);
-    if (!next.entries.some(entry => entry.id === deployEntryId)) setDeployEntryId(null);
   };
 
   const handleExportCsv = () => {
@@ -446,19 +449,6 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
     </Modal>
   );
 
-  const deployModal = (
-    <DeployArtifactDialog
-      isOpen={deployEntry != null}
-      onClose={() => setDeployEntryId(null)}
-      engine={deployEntry?.deployment?.engine ?? null}
-      system={deployEntry?.system ?? ''}
-      isl={deployEntry?.workload.isl ?? 0}
-      osl={deployEntry?.workload.osl ?? 0}
-      concurrency={deployEntry?.workload.concurrency ?? null}
-      modelConfigData={deployEntry?.deployment?.modelConfigData ?? null}
-    />
-  );
-
   if (!loaded) {
     return (
       <div className={styles.page} aria-busy="true">
@@ -528,7 +518,7 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
                       onBaseline={setBaselineId}
                       onDetails={entry => setDetailsId(entry.id)}
                       onRemove={handleRemove}
-                      onDeploy={deploymentEnabled ? entry => setDeployEntryId(entry.id) : null}
+                      deploymentEnabled={deploymentEnabled}
                       deployDisabledReason={comparisonDeployDisabledReason(entry)}
                     />
                   ))}
@@ -580,7 +570,6 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
       )}
 
       {detailsModal}
-      {deployModal}
       {clearModal}
     </div>
   );

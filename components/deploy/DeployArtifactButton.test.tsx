@@ -239,6 +239,36 @@ describe('DeployArtifactButton', () => {
       .toContain('The inputs changed after this result.');
   });
 
+  describe('icon-only mode', () => {
+    it('renders a bordered control named for the result it deploys', async () => {
+      await renderButton({ iconOnly: true, accessibleName: 'Llama · H200' });
+
+      const action = document.querySelector<HTMLButtonElement>(
+        '[aria-label="Deploy artifact for Llama · H200"]',
+      );
+      expect(action).not.toBeNull();
+      expect(action?.textContent).toBe('');
+      expect(action?.className).toContain('pf-m-control');
+    });
+
+    it('keeps the unavailable reason on the control when it is disabled', async () => {
+      await renderButton({
+        iconOnly: true,
+        accessibleName: 'Llama · H200',
+        disabledReason: 'The inputs changed after this result.',
+      });
+
+      const action = document.querySelector<HTMLButtonElement>(
+        '[aria-label^="Deploy artifact unavailable for Llama · H200."]',
+      );
+      expect(action?.disabled).toBe(true);
+      expect(action?.getAttribute('aria-label')).toContain('The inputs changed after this result.');
+      // A disabled button receives no hover or focus, so the tooltip listens on
+      // the span around it.
+      expect(action?.closest('span[tabindex="0"]')).not.toBeNull();
+    });
+  });
+
   it('reports a target list it could not read', async () => {
     vi.mocked(fetchDeployTargets).mockRejectedValue(new DeployError('DEPLOY_UNAVAILABLE', 'unreachable'));
     await renderButton();

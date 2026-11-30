@@ -13,6 +13,11 @@ import {
 } from '@/lib/comparison/types';
 import { CompareResults } from './CompareResults';
 
+const settings = vi.hoisted(() => ({ deploymentEnabled: false }));
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => settings,
+}));
+
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
 
@@ -134,6 +139,7 @@ function sectionMarks(label: string): string[] {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('localStorage', memoryStorage());
+  settings.deploymentEnabled = false;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -281,10 +287,53 @@ describe('CompareResults', () => {
     writeComparison(doc([entry()]));
     await render();
 
-    await act(async () => buttonByText('Details')?.click());
+    const details = host.querySelector<HTMLButtonElement>('[aria-label="Details for Llama · H200"]');
+    await act(async () => details?.click());
 
     expect(document.body.textContent).toContain('Request latency (ms)');
     expect(document.querySelector('a[href="/predict?model=llama&system=h200"]')).not.toBeNull();
+  });
+
+  it('offers each result its own named icon actions', async () => {
+    writeComparison(doc([entry()]));
+    await render();
+
+    const group = host.querySelector('[role="group"][aria-label="Actions for Llama · H200"]');
+    const details = host.querySelector<HTMLButtonElement>('[aria-label="Details for Llama · H200"]');
+    const remove = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Remove Llama · H200 from the comparison"]',
+    );
+
+    expect(group).not.toBeNull();
+    expect(group?.contains(details)).toBe(true);
+    expect(group?.contains(remove)).toBe(true);
+    // Icon-only: the accessible name and the tooltip carry the label, so no
+    // column shows a text control the others do not.
+    expect(details?.textContent).toBe('');
+    expect(remove?.textContent).toBe('');
+  });
+
+  it('offers the deployment action only when deployments are enabled', async () => {
+    writeComparison(doc([entry(), entry({ id: 'b', name: 'Llama · H100', link: '/predict?n=2' })]));
+    await render();
+    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+
+    settings.deploymentEnabled = true;
+    await render();
+
+    // These snapshots predate deployment artifacts, so each control names its
+    // column as well as the reason it cannot render one; two disabled controls
+    // must not share a name.
+    const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label^="Deploy artifact unavailable for "]',
+    ));
+    expect(deploy).toHaveLength(2);
+    expect(deploy.map(button => button.textContent)).toEqual(['', '']);
+    expect(deploy.every(button => button.disabled)).toBe(true);
+    expect(deploy[0].getAttribute('aria-label')).toContain('Llama · H200');
+    expect(deploy[1].getAttribute('aria-label')).toContain('Llama · H100');
+    expect(deploy[0].getAttribute('aria-label'))
+      .toContain('Saved before deployment artifacts were available');
   });
 
   it('exports the set as CSV', async () => {
@@ -342,7 +391,7 @@ describe('CompareResults', () => {
     it('updates the open details view with a filled figure', async () => {
       writeComparison(doc([uncosted()]));
       await render();
-      await act(async () => buttonByText('Details')?.click());
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Details for Llama · H200"]')?.click());
       expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
       await render(costSources());

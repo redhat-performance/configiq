@@ -156,9 +156,49 @@
 .entryActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
   margin-top: 6px;
+}
+
+/* The three per-result actions sit together at the end of the row, away from
+   the baseline choice that belongs to the column as a whole. */
+.entryIcons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* Two classes on purpose: PatternFly's base button stylesheet loads after this
+   module in a production build and sets the same padding, size, and radius at
+   one class of specificity. Repeating the class wins the cascade without
+   reaching for `!important`. See SaveToComparisonButton. */
+.entryIcons .iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+/* PatternFly's danger modifier only styles the secondary and link variants, so
+   the outlined icon action takes the destructive colour from the control
+   tokens: red glyph at rest, red border and a faint red fill on hover, the same
+   red as the Clear all button on this page. */
+.entryIcons .dangerAction {
+  --pf-v6-c-button--m-control--Color: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control__icon--Color: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control--hover__icon--Color: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control--hover--BorderColor: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control--hover--BackgroundColor: color-mix(in srgb, var(--gc-danger, #c9190b) 8%, #fff);
+  --pf-v6-c-button--m-control--m-clicked__icon--Color: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control--m-clicked--BorderColor: var(--gc-danger, #c9190b);
+  --pf-v6-c-button--m-control--m-clicked--BackgroundColor: color-mix(in srgb, var(--gc-danger, #c9190b) 14%, #fff);
 }
 
 .section {
