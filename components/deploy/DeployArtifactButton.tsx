@@ -65,6 +65,11 @@ export function DeployArtifactButton({
       : null);
 
   const label = accessibleName == null ? 'Deploy artifact' : `Deploy artifact for ${accessibleName}`;
+  // The reason alone leaves two columns with identically named disabled
+  // controls, so an unavailable action still says which result it belongs to.
+  const unavailable = accessibleName == null
+    ? `Deploy artifact unavailable. ${reason}`
+    : `Deploy artifact unavailable for ${accessibleName}. ${reason}`;
 
   const button = (
     <Button
@@ -75,7 +80,7 @@ export function DeployArtifactButton({
       onClick={() => setIsOpen(true)}
       isDisabled={reason != null}
       aria-label={reason != null
-        ? `Deploy artifact unavailable. ${reason}`
+        ? unavailable
         : iconOnly ? label : undefined}
     >
       {iconOnly ? null : 'Deploy artifact'}
@@ -84,7 +89,7 @@ export function DeployArtifactButton({
 
   // A labelled link states what it does, so a tooltip would only repeat it. The
   // icon-only control has no visible text, so it always explains itself; when
-  // the action is unavailable the reason replaces the label. The span is the
+  // the action is unavailable the reason follows the label. The span is the
   // hover and focus target because a disabled button receives neither.
   let control: React.ReactNode = button;
   if (reason != null) {

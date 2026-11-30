@@ -259,7 +259,9 @@ describe('DeployArtifactButton', () => {
         disabledReason: 'The inputs changed after this result.',
       });
 
-      const action = document.querySelector<HTMLButtonElement>('[aria-label^="Deploy artifact unavailable."]');
+      const action = document.querySelector<HTMLButtonElement>(
+        '[aria-label^="Deploy artifact unavailable for Llama · H200."]',
+      );
       expect(action?.disabled).toBe(true);
       expect(action?.getAttribute('aria-label')).toContain('The inputs changed after this result.');
       // A disabled button receives no hover or focus, so the tooltip listens on

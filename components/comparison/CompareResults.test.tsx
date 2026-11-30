@@ -314,20 +314,25 @@ describe('CompareResults', () => {
   });
 
   it('offers the deployment action only when deployments are enabled', async () => {
-    writeComparison(doc([entry()]));
+    writeComparison(doc([entry(), entry({ id: 'b', name: 'Llama · H100', link: '/predict?n=2' })]));
     await render();
     expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
 
     settings.deploymentEnabled = true;
     await render();
 
-    // This snapshot predates deployment artifacts, so the control is present
-    // and explains why it cannot render one.
-    const deploy = host.querySelector<HTMLButtonElement>('[aria-label^="Deploy artifact unavailable."]');
-    expect(deploy).not.toBeNull();
-    expect(deploy?.textContent).toBe('');
-    expect(deploy?.disabled).toBe(true);
-    expect(deploy?.getAttribute('aria-label'))
+    // These snapshots predate deployment artifacts, so each control names its
+    // column as well as the reason it cannot render one; two disabled controls
+    // must not share a name.
+    const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label^="Deploy artifact unavailable for "]',
+    ));
+    expect(deploy).toHaveLength(2);
+    expect(deploy.map(button => button.textContent)).toEqual(['', '']);
+    expect(deploy.every(button => button.disabled)).toBe(true);
+    expect(deploy[0].getAttribute('aria-label')).toContain('Llama · H200');
+    expect(deploy[1].getAttribute('aria-label')).toContain('Llama · H100');
+    expect(deploy[0].getAttribute('aria-label'))
       .toContain('Saved before deployment artifacts were available');
   });
 
