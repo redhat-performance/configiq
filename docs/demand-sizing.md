@@ -74,10 +74,11 @@ a capacity proof: in a short overloaded replay the mean latency is dominated by
 queue growth, so subtracting it can shorten the window enough to report a rate at
 or above the target while the server's actual capacity is lower. The effect
 shrinks as the replay lengthens, because the drain tail becomes a smaller share
-of the duration. That is why the response reports `demand.window_seconds` and
-`demand.completed_requests` beside the rate: a near-target result from a short
-replay is not on its own evidence of capacity. Prefer the default replay length
-and a target comfortably inside the measured rate when the margin matters.
+of the duration, but it does not vanish: a server just below the target can still
+report a rate at the target over a long replay. A longer replay alone is not a
+capacity proof. That is why the response reports `demand.window_seconds` and
+`demand.completed_requests` beside the rate: prefer a target comfortably inside
+the measured rate when the margin matters.
 
 ## Coverage, not capability
 

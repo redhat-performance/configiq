@@ -2279,9 +2279,9 @@ def _demand_sustained_rate(metrics: dict[str, Any]) -> float | None:
     overloaded replay the mean latency is dominated by queue growth, so
     subtracting it can shorten the window enough to report a rate at or above
     the target even though the cluster's capacity is lower. The effect shrinks
-    as the replay lengthens. A caller should read the reported window and
-    completed count beside the rate rather than treat a near-target result from
-    a short replay as a capacity proof.
+    as the replay lengthens but does not vanish. A caller should read the
+    reported window and completed count beside the rate rather than treat a
+    near-target result as a capacity proof.
     """
     achieved = _finite_metric(
         metrics, "request_throughput_rps", "requests_per_second", "request_rate"
