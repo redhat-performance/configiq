@@ -50,6 +50,13 @@
       "description": "How predicted configurations are checked against measured data."
     },
     {
+      "slug": "demand-sizing",
+      "title": "Throughput demand sizing",
+      "file": "docs/demand-sizing.md",
+      "order": 62,
+      "description": "Size a deployment from a target request rate: what `met` means, how the search covers the GPU range, and how to read an unmet result."
+    },
+    {
       "slug": "validation-scorecard",
       "title": "Simulator scorecard",
       "file": "docs/validation-scorecard.md",

@@ -41,6 +41,7 @@ function result(overrides: Partial<RecommendResult> = {}): RecommendResult {
     requestId: 'rec-1',
     status: 'completed',
     simulator: 'aisimulate',
+    fabric: null,
     mode: 'agg',
     recommendation: {
       gpusNeeded: 4,

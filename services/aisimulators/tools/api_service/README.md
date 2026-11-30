@@ -24,7 +24,12 @@ Find optimal GPU configuration for a workload.
 `sla_mode=none`), `concurrency_capacity` (fewest GPUs holding
 `target_concurrency` sequences, requires `sla_mode=none`), or `pareto` (the
 efficiency frontier). A demand result includes a measured `demand` block; an
-unmet target returns 200 with `demand.met=false` and the best observed rate. A
+unmet target returns 200 with `demand.met=false` and the best observed rate.
+Demand sizing is a service-owned GPU ladder over `throughput_per_gpu`, with the
+selection predicate applied to the candidate ledger for AISim; BLIS enumerates
+its own grid. See
+[Throughput demand sizing](../../../../docs/demand-sizing.md) for the user-facing
+contract. A
 Pareto result includes every evaluated `candidate` and the simulator's
 `views.pareto_front` (AISim samples it; BLIS enumerates a grid). BLIS
 requests never fall back to AISim. See the service README and OpenAPI spec

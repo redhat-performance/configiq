@@ -877,6 +877,10 @@ class SweepMeta(BaseModel):
     #: fit floor. Clients must render this rather than derive a window.
     window_min_gpus: int | None = None
     window_max_gpus: int | None = None
+    #: GPU sizes the search actually evaluated, ascending. A shortfall can be a
+    #: budget truncation, so coverage is reported rather than implied by the
+    #: window. None when no candidate was evaluated.
+    evaluated_gpus: list[int] | None = None
     #: The configured candidate ceiling and the ceiling the selected search
     #: actually used. A simulator hardware limit can make the effective value
     #: lower than the configured one; an AISim fit floor that needs
@@ -926,6 +930,9 @@ class RecommendConfig(BaseModel):
     memory_breakdown: MemoryBreakdown | None = None
     engine: EngineSection | None = None
     # Disagg detail (present for disagg results)
+    #: The inter-node fabric the disagg topology transferred KV over. Present
+    #: only for a disaggregated result whose simulator models a fabric.
+    fabric: str | None = None
     prefill_config: WorkerConfig | None = None
     decode_config: WorkerConfig | None = None
     mode: str = "agg"
@@ -1431,9 +1438,10 @@ _DEMAND_REQUESTS_PER_LOAD_UNIT = 5
 #: share this budget. Kept below the gateway timeout so the caller still gets
 #: the best observed result instead of a proxy timeout.
 _DEMAND_SEARCH_BUDGET_S = 50
-#: First window a demand search tries. The window doubles until the offered
-#: rate is met, the effective ceiling is reached, or the time budget is spent.
-#: This is a search starting point, not a GPU cap: the ceiling still applies.
+#: Width of the first demand window. Bands are contiguous and each next upper
+#: bound doubles until the offered rate is met, the effective ceiling is
+#: reached, or the time budget is spent. This is a search starting point, not a
+#: GPU cap: the ceiling still applies.
 _DEMAND_WINDOW_START_GPUS = 8
 #: Do not start another demand window with less time than this remaining.
 _DEMAND_MIN_WINDOW_S = 5
@@ -1463,6 +1471,21 @@ def _demand_requests_per_load_unit() -> int:
     return _positive_int_env("DEMAND_REQUESTS_PER_LOAD_UNIT", _DEMAND_REQUESTS_PER_LOAD_UNIT)
 
 
+def _demand_offered_requests(rate: float) -> int:
+    """Requests one demand replay generates.
+
+    Mirrors the pinned SDK's `Workload.resolved_request_count` for the
+    open-loop synthetic traffic this service sends: the stop ratio becomes
+    `num_request_ratio`, so the count is `max(1, round(num_request_ratio *
+    request_rate))`. Both sides use Python's `round` on the same floats, so the
+    mirror is exact.
+
+    Guarded by `test_demand_offered_requests_matches_sdk`, which compares
+    against the installed SDK and skips when the wheel is unavailable.
+    """
+    return max(1, round(_demand_requests_per_load_unit() * rate))
+
+
 def _demand_search_budget_seconds() -> int:
     return _positive_int_env("DEMAND_SEARCH_BUDGET_S", _DEMAND_SEARCH_BUDGET_S)
 
@@ -1482,23 +1505,33 @@ def _effective_gpu_window(req: "RecommendRequest") -> tuple[int, int]:
 
 
 def _demand_gpu_windows(req: "RecommendRequest") -> list[tuple[int, int]]:
-    """Windows a demand search tries, smallest first.
+    """Windows a demand search tries, smallest first and non-overlapping.
 
     A demand sweep cannot use the SDK's smallest-first ordering: `min_gpus` is
     rejected without an SLA, so the search is driven by `throughput_per_gpu`
     and samples the whole GPU range uniformly. Sampling 16 trials from a
     thousand-shape space effectively randomises the cluster size. Bounding the
-    first window keeps every candidate near the low end, and doubling it only
+    first window keeps every candidate near the low end, and widening it only
     when the rate is unmet grows the search instead of skipping over it.
+
+    Bands are contiguous with a doubling upper bound — `(1, 8)`, `(9, 16)`,
+    `(17, 32)` — so no window re-samples a size an earlier window already
+    ruled out. Overlapping bands spent trials on shapes the ladder had already
+    measured, and the post-hoc dedupe could not recover that spend.
     """
-    lower, ceiling = _effective_gpu_window(req)
-    upper = min(ceiling, max(lower, _demand_start_window_gpus()))
+    lower_limit, ceiling = _effective_gpu_window(req)
+    first_upper = min(ceiling, lower_limit + max(1, _demand_start_window_gpus()) - 1)
     windows: list[tuple[int, int]] = []
-    while True:
+    lower = lower_limit
+    upper = first_upper
+    while lower <= ceiling:
         windows.append((lower, upper))
         if upper >= ceiling:
-            return windows
-        upper = min(ceiling, upper * 2)
+            break
+        lower = upper + 1
+        # The next boundary doubles, so each band's width grows geometrically.
+        upper = min(ceiling, max(lower, upper * 2))
+    return windows or [(lower_limit, min(ceiling, lower_limit))]
 
 
 def _is_no_viable_config(error: Exception) -> bool:
@@ -1614,6 +1647,22 @@ def _reported_search_modes(reported: Any) -> list[Literal["agg", "disagg"]] | No
         return None
     modes = [mode for mode in _DEPLOYMENT_MODES if any(item == mode for item in reported)]
     return modes or None
+
+
+def _reported_evaluated_gpus(reported: Any) -> list[int] | None:
+    """Normalise a simulator's own evaluated-GPU report into ascending sizes.
+
+    A simulator that reports nothing gets no field rather than an empty list,
+    so a client can tell "no search" from "searched no GPUs".
+    """
+    if not isinstance(reported, (list, tuple)):
+        return None
+    sizes = {
+        int(item)
+        for item in reported
+        if isinstance(item, (int, float)) and not isinstance(item, bool) and item > 0
+    }
+    return sorted(sizes) or None
 
 
 #: Candidate topologies name a deployment mode the way the SDK configures it.
@@ -2293,6 +2342,24 @@ def _gpu_count_for_ranking(record: Any) -> float:
     return float(used)
 
 
+def _evaluated_gpu_sizes(records: list[Any]) -> list[int] | None:
+    """GPU counts the ledger actually evaluated, ascending and deduplicated.
+
+    Coverage is reported from the candidates that ran, not from the window the
+    search was allowed to use: a budget stop or a skipped window can leave the
+    window wider than the answer. None when nothing was evaluated, so a client
+    can tell "no search" from "searched these sizes".
+    """
+    sizes = {
+        int(used)
+        for record in records
+        if isinstance((used := getattr(record, "used_gpus", None)), int)
+        and not isinstance(used, bool)
+        and used > 0
+    }
+    return sorted(sizes) or None
+
+
 def _demand_record_signature(record: Any) -> str:
     """Stable identity for a candidate shape across separate demand windows."""
     topology = getattr(getattr(record, "provenance", None), "topology", None) or {}
@@ -2320,13 +2387,20 @@ def _select_demand_record(
 
     Compliance uses the sustained arrival-window rate rather than
     `completed / duration`, which includes the final response drain and would
-    mark every candidate with a non-zero latency as unmet.
+    mark every candidate with a non-zero latency as unmet. A record must also
+    have served every request the replay generated: a run that completed fewer
+    is not a valid throughput measurement, whatever its rate says.
     """
+    offered = _demand_offered_requests(target_rps)
     measured: list[tuple[Any, float]] = []
     for record in records:
         if _candidate_status(record) != "feasible":
             continue
-        sustained = _demand_sustained_rate(record.metrics or {})
+        metrics = record.metrics or {}
+        completed = _finite_metric(metrics, "completed_requests")
+        if completed is None or completed < offered:
+            continue
+        sustained = _demand_sustained_rate(metrics)
         if sustained is None:
             continue
         measured.append((record, sustained))
@@ -2409,8 +2483,9 @@ def _sweep_meta(result: Any, req: RecommendRequest, *, window: tuple[int, int]) 
     counts = getattr(result, "counts", None)
     provenance = getattr(result, "provenance", None)
     evaluated = getattr(counts, "evaluated", None)
+    ledger = getattr(result, "candidates", []) or []
     if not isinstance(evaluated, int):
-        evaluated = len(getattr(result, "candidates", []) or [])
+        evaluated = len(ledger)
     window_min_gpus, window_max_gpus = window
     configured_max_gpus = _max_candidate_gpus()
     max_trials, _, _ = _recommendation_trial_budget(
@@ -2432,6 +2507,7 @@ def _sweep_meta(result: Any, req: RecommendRequest, *, window: tuple[int, int]) 
         strict_sla=req.sla_mode == "enforce",
         window_min_gpus=window_min_gpus,
         window_max_gpus=window_max_gpus,
+        evaluated_gpus=_evaluated_gpu_sizes(ledger),
         configured_max_gpus=configured_max_gpus,
         # The sweep started at the fit floor, so the ceiling it was allowed to
         # reach follows the same policy the resolver used.
@@ -2552,11 +2628,18 @@ def _run_demand_windows(
         evaluated=evaluated,
         feasible=feasible if searched else None,
         timed_out=timed_out if searched else None,
+        # Coverage comes from the merged ledger so a shape remeasured in a
+        # later band is counted once.
+        evaluated_gpus=_evaluated_gpu_sizes(records),
         # Only the wall-clock ladder budget can set this flag. Trial spend is
         # reported by `max_trials` and `evaluated`.
         budget_exhausted=budget_exhausted,
         strict_sla=False,
-        window_min_gpus=last[0],
+        # The ladder's floor and the furthest band it attempted. The floor is
+        # the first band's lower bound, not the last band's: with contiguous
+        # bands that value would read as "we searched from 9 GPUs", which is
+        # false.
+        window_min_gpus=windows[0][0],
         window_max_gpus=last[1],
         configured_max_gpus=_max_candidate_gpus(),
         effective_max_gpus=windows[-1][1],
@@ -5386,6 +5469,10 @@ def post_recommend(
                 strict_sla=req.sla_mode == "enforce",
                 window_min_gpus=1,
                 window_max_gpus=summary.get("effective_max_gpus"),
+                # BLIS reports the sizes its candidate grid reached in its own
+                # search summary; mirror them into the shared sweep facts so a
+                # client reads one field for both simulators.
+                evaluated_gpus=_reported_evaluated_gpus(summary.get("evaluated_gpus")),
                 configured_max_gpus=summary.get("configured_max_gpus"),
                 effective_max_gpus=summary.get("effective_max_gpus"),
                 # BLIS reports the modes its candidate grid covered in its own

@@ -130,6 +130,12 @@ export interface RecommendSweepMeta {
   strictSla: boolean | null
   windowMinGpus: number | null
   windowMaxGpus: number | null
+  /**
+   * GPU sizes the search actually evaluated, ascending, as the API reported
+   * them. Null when no candidate was evaluated: coverage, not a capability
+   * claim, and a budget-truncated search is visible here.
+   */
+  evaluatedGpus: number[] | null
   /** Deployment's configured candidate ceiling. */
   configuredMaxGpus: number | null
   /** Ceiling the search actually used; may exceed the configured value. */
@@ -157,6 +163,12 @@ export interface RecommendResult {
   capacityOptions?: RecommendCapacityOption[]
   /** Run-control facts for the sweep that produced the candidates. */
   sweep?: RecommendSweepMeta
+  /**
+   * Inter-node fabric a disaggregated result was simulated over, as resolved
+   * by the service. Null for an aggregate result or a simulator that models no
+   * fabric.
+   */
+  fabric: string | null
   /** Serving mode the recommender chose. Disagg splits prefill/decode pools. */
   mode: ServingMode
   recommendation: {
@@ -611,6 +623,9 @@ function parseRecommendPayload(
         strictSla: typeof sweepRaw.strict_sla === 'boolean' ? sweepRaw.strict_sla : null,
         windowMinGpus: typeof sweepRaw.window_min_gpus === 'number' ? sweepRaw.window_min_gpus : null,
         windowMaxGpus: typeof sweepRaw.window_max_gpus === 'number' ? sweepRaw.window_max_gpus : null,
+        evaluatedGpus: Array.isArray(sweepRaw.evaluated_gpus)
+          ? sweepRaw.evaluated_gpus.filter((gpu): gpu is number => typeof gpu === 'number')
+          : null,
         configuredMaxGpus: typeof sweepRaw.configured_max_gpus === 'number' ? sweepRaw.configured_max_gpus : null,
         effectiveMaxGpus: typeof sweepRaw.effective_max_gpus === 'number' ? sweepRaw.effective_max_gpus : null,
         modesSearched: Array.isArray(sweepRaw.modes_searched)
@@ -719,6 +734,7 @@ function parseRecommendPayload(
     weights: reportedText(best.gemm),
     kvCache: reportedText(best.kvcache),
   }
+  const fabric = reportedText(best.fabric)
 
   const isCapacityObjective = request.objective === 'concurrency_capacity'
   const requiredValues = [
@@ -768,6 +784,7 @@ function parseRecommendPayload(
       ? parseCapacityOptions(rawData, request, requestId, startTime)
       : undefined,
     sweep,
+    fabric,
     debug: parseDebugRecord(rawData.debug),
     mode,
     recommendation: {

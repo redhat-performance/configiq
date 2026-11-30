@@ -174,7 +174,7 @@ describe('submittedInputsMatch', () => {
     const params: SubmittedRecommendParams = { ...baseParams, fabric: undefined }
     const inputs: CurrentRecommendInputs = {
       ...baseInputs,
-      effectiveFabric: resolveSearchFabric(true, true, true, 'roce-200g', 'disagg'),
+      effectiveFabric: resolveSearchFabric(true, 'capacity', true, 'roce-200g', 'disagg'),
     }
     expect(inputs.effectiveFabric).toBeUndefined()
     expect(submittedInputsMatch(params, inputs)).toBe(true)
@@ -280,34 +280,58 @@ describe('submittedInputsMatch for Pareto sweeps', () => {
 
 describe('resolveSearchFabric', () => {
   it('omits the fabric when the backend does not require one', () => {
-    expect(resolveSearchFabric(false, false, true, 'roce-200g', 'disagg')).toBeUndefined()
+    expect(resolveSearchFabric(false, 'latency', true, 'roce-200g', 'disagg')).toBeUndefined()
   })
 
-  it('omits the fabric for aggregate-only goals', () => {
-    expect(resolveSearchFabric(true, true, true, 'roce-200g', 'disagg')).toBeUndefined()
-    // A sweep over an aggregate-only goal omits it too.
-    expect(resolveSearchFabric(true, true, true, 'roce-200g', 'disagg')).toBeUndefined()
+  it('omits the fabric for capacity, which is aggregate-only', () => {
+    expect(resolveSearchFabric(true, 'capacity', true, 'roce-200g', 'disagg')).toBeUndefined()
   })
 
   it('keeps a selected fabric when disaggregated serving supports it', () => {
-    expect(resolveSearchFabric(true, false, true, 'roce-200g', 'disagg')).toBe('roce-200g')
+    expect(resolveSearchFabric(true, 'latency', true, 'roce-200g', 'disagg')).toBe('roce-200g')
   })
 
   it('sends null for an aggregated run even when a fabric is selected', () => {
-    expect(resolveSearchFabric(true, false, true, 'roce-200g', 'agg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', true, 'roce-200g', 'agg')).toBeNull()
   })
 
   it('sends null when no fabric was selected or disaggregation needs none', () => {
-    expect(resolveSearchFabric(true, false, true, null, 'disagg')).toBeNull()
-    expect(resolveSearchFabric(true, false, true, '', 'disagg')).toBeNull()
-    expect(resolveSearchFabric(true, false, false, 'roce-200g', 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', true, null, 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', true, '', 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', false, 'roce-200g', 'disagg')).toBeNull()
   })
 
   it('keeps a selected fabric for a disaggregated sweep', () => {
     // The Pareto frontier reads the same view, so a P/D view names its fabric.
-    expect(resolveSearchFabric(true, false, true, 'roce-200g', 'disagg')).toBe('roce-200g')
-    expect(resolveSearchFabric(true, false, true, null, 'disagg')).toBeNull()
-    expect(resolveSearchFabric(true, false, true, '', 'disagg')).toBeNull()
-    expect(resolveSearchFabric(true, false, false, 'roce-200g', 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', true, 'roce-200g', 'disagg')).toBe('roce-200g')
+    expect(resolveSearchFabric(true, 'latency', true, null, 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', true, '', 'disagg')).toBeNull()
+    expect(resolveSearchFabric(true, 'latency', false, 'roce-200g', 'disagg')).toBeNull()
+  })
+
+  describe('for demand sizing', () => {
+    it('omits the field for an untouched control so the simulator default resolves', () => {
+      // Undefined is not "no fabric": the service applies its documented
+      // default, so the search still covers P/D.
+      expect(resolveSearchFabric(true, 'demand', true, null, null)).toBeUndefined()
+    })
+
+    it('sends null for an explicit None choice', () => {
+      expect(resolveSearchFabric(true, 'demand', true, '', null)).toBeNull()
+    })
+
+    it('sends the named fabric the control shows', () => {
+      expect(resolveSearchFabric(true, 'demand', true, 'ib-400g', null)).toBe('ib-400g')
+      expect(resolveSearchFabric(true, 'demand', false, 'ib-400g', null)).toBe('ib-400g')
+    })
+
+    it('ignores the serving-mode pin, which demand does not send', () => {
+      expect(resolveSearchFabric(true, 'demand', true, 'ib-400g', 'agg')).toBe('ib-400g')
+      expect(resolveSearchFabric(true, 'demand', true, 'ib-400g', 'disagg')).toBe('ib-400g')
+    })
+
+    it('omits the field when the backend models no fabric', () => {
+      expect(resolveSearchFabric(false, 'demand', true, 'ib-400g', null)).toBeUndefined()
+    })
   })
 })

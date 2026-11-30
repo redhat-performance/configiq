@@ -1927,32 +1927,120 @@ def test_recommend_searches_pd_when_disaggregated_is_named(monkeypatch, catalog)
     assert any(config["mode"] == "disagg" for config in result.configs)
 
 
-def test_recommend_demand_stays_aggregated_with_a_named_fabric(monkeypatch, catalog):
+def _patch_demand_runtime(monkeypatch, catalog, *, gpus_per_node: int = 4) -> list:
+    """Install the runtime/catalog and return the list of executed run requests."""
     runtime = BlisRuntime("/opt/blis")
     monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
     monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
     monkeypatch.setattr(
         blis_service,
         "load_system_spec",
-        lambda _system: {"node": {"num_gpus_per_node": 4}},
+        lambda _system: {"node": {"num_gpus_per_node": gpus_per_node}},
     )
-    monkeypatch.setattr(
-        blis_service,
-        "run_blis",
-        lambda _runtime, run_request, *, timeout_seconds: _demand_replay(
-            run_request.num_requests, 12.0
-        ),
-    )
+    calls: list = []
+
+    def mock_run(_runtime, run_request, *, timeout_seconds):
+        calls.append(run_request)
+        # A disaggregated candidate is the only one with role instances.
+        achieved = 12.0 if run_request.prefill_instances else 4.0
+        return _demand_replay(run_request.num_requests, achieved)
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+    return calls
+
+
+def test_recommend_demand_searches_pd_and_reports_the_resolved_fabric(monkeypatch, catalog):
+    calls = _patch_demand_runtime(monkeypatch, catalog)
     request = _demand_recommend_input()
     result = blis_service.recommend(blis_service.RecommendInput(
         **{**request.__dict__, "fabric": "ib-400g", "mode": "disagg"}
     ))
 
-    # A rate-driven replay cannot attach a P/D transfer fabric, so naming one
-    # keeps the run aggregate-only rather than implying a topology it did not
-    # simulate.
+    assert result.demand is not None
+    assert result.demand.met is True
+    assert result.search_summary["modes_searched"] == ["agg", "disagg"]
+    winner = result.configs[0]
+    assert winner["mode"] == "disagg"
+    # The resolved topology is a reported assumption, not inferred by a client.
+    assert winner["fabric"] == "ib-400g"
+    # A demand run's admission cap is the measured concurrency, not the raw
+    # request slice it generated.
+    assert winner["prefill_config"]["batch_size"] == 32
+    assert winner["decode_config"]["batch_size"] == 32
+    # The early stop leaves the group that met the rate; it never reaches the
+    # larger 4-GPU candidates.
+    assert max(run.num_requests for run in calls) == 50
+
+
+def test_recommend_demand_stops_at_the_first_group_that_sustains_the_rate(monkeypatch, catalog):
+    calls = _patch_demand_runtime(monkeypatch, catalog)
+    request = _demand_recommend_input()
+    result = blis_service.recommend(blis_service.RecommendInput(
+        **{**request.__dict__, "fabric": "ib-400g", "mode": "disagg"}
+    ))
+
+    # 1 GPU cannot sustain the rate; the 2-GPU group can, so the 4-GPU group is
+    # never run.
+    assert result.search_summary["evaluated_gpus"] == [1, 2]
+    assert len(calls) == 3
+
+
+def test_recommend_demand_stays_aggregated_when_the_mode_is_aggregated(monkeypatch, catalog):
+    _patch_demand_runtime(monkeypatch, catalog)
+    request = _demand_recommend_input()
+    result = blis_service.recommend(blis_service.RecommendInput(
+        **{**request.__dict__, "fabric": "ib-400g", "mode": "agg"}
+    ))
+
     assert result.search_summary["modes_searched"] == ["agg"]
     assert all(config["mode"] == "agg" for config in result.configs)
+    assert all(
+        any("Aggregated serving was requested" in warning for warning in config["warnings"])
+        for config in result.configs
+    )
+
+
+def test_recommend_demand_stays_aggregated_without_a_fabric(monkeypatch, catalog):
+    _patch_demand_runtime(monkeypatch, catalog)
+
+    result = blis_service.recommend(_demand_recommend_input())
+
+    assert result.search_summary["modes_searched"] == ["agg"]
+    assert all(
+        any("No network fabric was selected" in warning for warning in config["warnings"])
+        for config in result.configs
+    )
+
+
+def test_recommend_demand_warning_names_an_engine_without_pd_roles(monkeypatch, catalog):
+    _patch_demand_runtime(monkeypatch, catalog)
+    monkeypatch.setattr(
+        blis_service,
+        "cached_engines",
+        lambda _binary: (
+            BlisEngine(
+                kind="vllm",
+                modeled_version="0.31.0",
+                modeled_commit=None,
+                build_version=None,
+                roles=("colocated",),
+            ),
+        ),
+    )
+    request = _demand_recommend_input()
+
+    result = blis_service.recommend(blis_service.RecommendInput(
+        **{**request.__dict__, "fabric": "ib-400g"}
+    ))
+
+    assert result.search_summary["modes_searched"] == ["agg"]
+    assert all(
+        any(
+            "models vllm for colocated serving only" in warning
+            for warning in config["warnings"]
+        )
+        for config in result.configs
+    )
 
 
 def test_run_command_uses_rate_and_omits_concurrency():

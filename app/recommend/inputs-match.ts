@@ -1,4 +1,4 @@
-import type { RecommendObjective } from '@/contexts/RecommendContext'
+import type { RecommendObjective, SizingGoal } from '@/contexts/RecommendContext'
 
 /**
  * The subset of a submitted recommend request that can make the visible form
@@ -59,26 +59,37 @@ export interface CurrentRecommendInputs {
  * This is the single place the page decides between the three meanings the
  * contract gives the field:
  *
- * - `undefined` — omit it. An aggregate-only goal makes no topology claim, and
- *   a backend that models no fabric has nothing to name, and an unpinned mode
- *   leaves the fabric to the service's documented default so it can search
- *   either deployment.
+ * - `undefined` — omit it. Capacity makes no topology claim, a backend that
+ *   models no fabric has nothing to name, an untouched demand control keeps
+ *   the simulator's documented default, and an unpinned latency mode leaves
+ *   the fabric to the service so it can search either deployment.
  * - `null` — ask the service for aggregate candidates only. A backend that
- *   cannot model prefill/decode, or an explicitly aggregated mode, cannot use a
- *   fabric.
+ *   cannot model prefill/decode, an explicitly aggregated mode, or demand's
+ *   explicit "None" cannot use a fabric.
  * - a name — the topology the search should model.
  *
- * Both actions read the same serving mode, so the control, the payload, and
- * the copied link cannot describe different topologies.
+ * Demand and the latency goals read the same field through different inputs,
+ * so the control, the payload, and the copied link cannot describe different
+ * topologies.
  */
 export function resolveSearchFabric(
   fabricRequired: boolean,
-  aggregateOnlyGoal: boolean,
+  goal: SizingGoal,
   disaggSupported: boolean,
   selectedFabric: string | null,
   servingMode: 'agg' | 'disagg' | null,
 ): string | null | undefined {
-  if (!fabricRequired || aggregateOnlyGoal) return undefined
+  // Capacity is aggregate-only: it makes no topology claim.
+  if (!fabricRequired || goal === 'capacity') return undefined
+  if (goal === 'demand') {
+    // Demand chooses the topology directly. An untouched control keeps the
+    // simulator's documented default (field omitted); "None" is an explicit
+    // aggregate-only request; a name is the fabric to model. No serving-mode
+    // pin is involved.
+    if (selectedFabric == null) return undefined
+    if (selectedFabric === '') return null
+    return selectedFabric
+  }
   // No pinned mode: naming a fabric here would settle the deployment the page
   // deliberately left to the service.
   if (servingMode == null) return undefined

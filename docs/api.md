@@ -47,7 +47,9 @@ actually chose; when a field is omitted the service resolves it.
 
 `objective='min_gpus'` with `sla_mode='enforce'` requires exactly one of
 `target_concurrency` or `target_request_rate`. The demand and capacity
-objectives have their own requirements, described in the OpenAPI spec.
+objectives have their own requirements, described in the OpenAPI spec. See
+[Throughput demand sizing](demand-sizing.md) for what `demand.met`, the
+arrival-window rate, and the search coverage fields mean.
 
 `POST /predict` requires a model, a GPU system, and explicit parallelism. It
 does not search: it evaluates the configuration you give it. It also accepts

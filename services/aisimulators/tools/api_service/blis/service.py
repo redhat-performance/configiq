@@ -2093,13 +2093,12 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
     # whether this run searches P/D: an unknown fabric must fail rather than be
     # ignored because the search happens to be aggregate-only.
     fabric = resolved.catalog.resolve_network(request.fabric) if request.fabric else None
-    # Demand runs replay open-loop traffic and are aggregate-only: the adapter
-    # cannot attach a P/D transfer fabric to a rate-driven run it did not search.
-    # An aggregated serving mode asks for that same aggregate-only search even
-    # when a fabric is present. Pareto does not use this path.
+    # A P/D run transfers KV between pools, and BLIS prices that transfer
+    # through a named fabric. An aggregated serving mode asks for an
+    # aggregate-only search even when a fabric is present. Pareto does not use
+    # this path.
     include_disagg = (
         fabric is not None
-        and not demand
         and request.mode != "agg"
         and resolved.supports_roles(("prefill", "decode"))
     )
@@ -2303,26 +2302,37 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
         }
         if candidate.mode == "agg":
             common_config.update({"tp": candidate.tp, "pp": 1, "dp": 1})
-            if demand:
-                common_config["warnings"].append(
-                    "BLIS throughput-demand sizing is aggregate-only; P/D candidates were not searched."
-                )
-            elif request.mode == "agg":
+            if request.mode == "agg":
                 common_config["warnings"].append(
                     "Aggregated serving was requested; BLIS P/D candidates were not searched."
                 )
-            elif not include_disagg:
+            elif fabric is None:
                 common_config["warnings"].append(
                     "No network fabric was selected; BLIS P/D candidates were not searched."
                 )
+            elif not resolved.supports_roles(("prefill", "decode")):
+                modelled = (
+                    ", ".join(resolved.engine.roles)
+                    if resolved.engine is not None
+                    else "no reported roles"
+                )
+                common_config["warnings"].append(
+                    f"BLIS models {resolved.engine_kind} for {modelled} serving only; "
+                    "P/D candidates were not searched."
+                )
         else:
             common_config.update({
+                # The resolved fabric is a topology assumption, so the result
+                # names it rather than leaving a client to infer one.
+                "fabric": fabric,
                 "prefill_config": {
                     "tp": candidate.prefill_tp,
                     "pp": 1,
                     "dp": 1,
                     "num_workers": candidate.prefill_workers,
-                    "batch_size": concurrency,
+                    # A demand run's admission cap is the measured concurrency,
+                    # not the raw request slice it generated.
+                    "batch_size": batch_size,
                     "backend_version": engine_version,
                 },
                 "decode_config": {
@@ -2330,7 +2340,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                     "pp": 1,
                     "dp": 1,
                     "num_workers": candidate.decode_workers,
-                    "batch_size": concurrency,
+                    "batch_size": batch_size,
                     "backend_version": engine_version,
                 },
             })
@@ -2349,8 +2359,20 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
             feasible.append(common_config)
 
         at_end_of_gpu_group = index + 1 == len(candidates) or candidates[index + 1].total_gpus > candidate.total_gpus
-        if not demand and at_end_of_gpu_group and len(feasible) >= request.top_n:
-            break
+        if at_end_of_gpu_group:
+            if not demand and len(feasible) >= request.top_n:
+                break
+            # A demand search keeps every candidate at the same GPU count
+            # together so its highest-rate/lowest-latency tie-break stays exact,
+            # then stops at the first group that satisfied the rate. Later
+            # groups are larger, and selection prefers the fewest GPUs.
+            # Aggregate-only demand searches keep measuring every candidate.
+            if (
+                demand
+                and include_disagg
+                and any(entry["met"] for entry in demand_measured)
+            ):
+                break
 
     # When the search evaluated candidates and none of them could serve the
     # generated requests, say why instead of returning the generic no-fit

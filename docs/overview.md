@@ -36,6 +36,8 @@ AISimulators and aicostings services without exposing service URLs to the browse
 - [Tested-model validation](tested-models.md): measured pairs and classifiers
 - [Pareto validation](pareto-validation.md): predictions checked against
   measured data
+- [Throughput demand sizing](demand-sizing.md): what `met` means when sizing
+  from a target request rate, and how to read an unmet result
 - [Simulator scorecard](validation-scorecard.md): prediction agreement scored
   across every measured model and GPU
 - [MCP server](mcp-server.md): connect Claude and other MCP clients to ConfigIQ

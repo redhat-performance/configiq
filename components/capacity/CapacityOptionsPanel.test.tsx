@@ -49,6 +49,7 @@ function result(gpus: number, ttftMs: number, perGpu: number): RecommendResult {
     requestId: 'size_test',
     status: 'completed',
     simulator: 'aisim',
+    fabric: null,
     mode: 'agg',
     recommendation: {
       gpusNeeded: gpus,

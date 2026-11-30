@@ -495,7 +495,11 @@ def _recommend_outcome() -> SimpleNamespace:
             "simulator": "blis",
             "provenance": _prediction().provenance,
         }],
-        search_summary={"strategy": "tensor_parallel_only", "candidate_gpus": [1, 2]},
+        search_summary={
+            "strategy": "tensor_parallel_only",
+            "candidate_gpus": [1, 2],
+            "evaluated_gpus": [1],
+        },
     )
 
 
@@ -510,7 +514,97 @@ def test_blis_recommend_dispatches_to_blis_only():
     assert response.status_code == 200
     assert response.json()["simulator"] == "blis"
     assert response.json()["configs"][0]["provenance"]["simulator"] == "blis"
+    # The simulator's own coverage report is mirrored into the shared sweep
+    # facts rather than left for a client to infer from the window.
+    assert response.json()["sweep"]["evaluated_gpus"] == [1]
     run_blis.assert_called_once()
+    run_aisimulate.assert_not_called()
+
+
+DEMAND_BODY = {
+    "model_path": RECOMMEND_BODY["model_path"],
+    "system": RECOMMEND_BODY["system"],
+    "isl": RECOMMEND_BODY["isl"],
+    "osl": RECOMMEND_BODY["osl"],
+    "objective": "throughput_demand",
+    "sla_mode": "none",
+    "target_request_rate": 10,
+    "simulator": "blis",
+    "fabric": "ib-400g",
+}
+
+
+def _blis_demand_outcome() -> SimpleNamespace:
+    return SimpleNamespace(
+        configs=[{
+            "total_gpus_needed": 2,
+            "replicas_needed": 1,
+            "num_total_gpus": 2,
+            "bs": 32,
+            "ttft": 80,
+            "tpot": 20,
+            "request_latency": 2640,
+            "tokens_per_second": 500,
+            "tokens_per_second_per_gpu": 250,
+            "tokens_per_second_per_user": 15.6,
+            "concurrency": 32,
+            "request_rate": 12,
+            "mode": "disagg",
+            "fabric": "ib-400g",
+            "simulator": "blis",
+            "provenance": _prediction().provenance,
+            "prefill_config": {
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+            },
+            "decode_config": {
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+            },
+        }],
+        demand=SimpleNamespace(
+            target_rps=10.0,
+            achieved_rps=12.0,
+            met=True,
+            observed_concurrency=31.7,
+            window_seconds=4.2,
+            completed_requests=50,
+            evaluated_configurations=3,
+            best_observed_rps=12.0,
+        ),
+        search_summary={
+            "strategy": "aggregate_tp_and_pd_grid",
+            "candidate_gpus": [1, 2, 4],
+            "evaluated_gpus": [1, 2],
+            "modes_searched": ["agg", "disagg"],
+            "candidate_configurations": 5,
+            "evaluated_configurations": 3,
+            "effective_max_gpus": 4,
+            "budget_exhausted": False,
+        },
+    )
+
+
+def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
+    outcome = _blis_demand_outcome()
+    with (
+        patch("tools.api_service.app.run_blis_recommend", return_value=outcome) as run_blis,
+        patch("tools.api_service.app._run_aisimulate_recommendation") as run_aisimulate,
+    ):
+        response = client.post("/recommend", json=DEMAND_BODY)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["simulator"] == "blis"
+    assert payload["demand"]["met"] is True
+    assert payload["demand"]["simulator"] == "blis"
+    assert payload["chosen_mode"] == "disagg"
+    # The fabric is a reported assumption, not echoed request state a client
+    # has to reconstruct.
+    assert payload["configs"][0]["fabric"] == "ib-400g"
+    assert payload["sweep"]["evaluated_gpus"] == [1, 2]
+    assert payload["sweep"]["modes_searched"] == ["agg", "disagg"]
+    sent = run_blis.call_args.args[0]
+    assert sent.demand is True
+    assert sent.fabric == "ib-400g"
     run_aisimulate.assert_not_called()
 
 

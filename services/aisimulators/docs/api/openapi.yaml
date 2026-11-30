@@ -150,8 +150,11 @@ paths:
 
         BLIS supports `throughput_demand` on its pinned release by replaying
         open-loop traffic with `--rate` and a request count scaled from the
-        rate. BLIS demand results are aggregate-only and report
-        `demand.simulator="blis"`.
+        rate. When the request resolves a fabric and the engine models prefill
+        and decode, the demand search covers both aggregate and P/D candidates
+        and reports the modes it reached in `sweep.modes_searched`; an explicit
+        `fabric: null` or `mode=agg` keeps it aggregate-only with a warning.
+        Demand results report `demand.simulator="blis"`.
 
         Use the `include` query parameter to enrich each config with optional
         detail sections:
@@ -989,14 +992,17 @@ components:
           nullable: true
           minLength: 1
           description: |
-            Inter-node fabric for topology-aware P/D candidates. BLIS: omitting
-            the field applies the catalog default (`roce-200g`, reported by
-            GET /networks), while an explicit `null` asks for aggregate
-            candidates only. An unknown fabric name is rejected with 422 even
-            when the search excludes P/D, because a named fabric is a topology
-            assumption the caller made. BLIS concurrency-capacity sizing is
-            aggregate-only and rejects an explicit non-null fabric. AISim
-            does not consume this field and rejects a non-null value.
+            Inter-node fabric for topology-aware P/D candidates. For a
+            simulator that models P/D through a fabric, omitting the field
+            applies that simulator's catalog default (`roce-200g` for the
+            pinned deployment, reported by GET /networks), while an explicit
+            `null` asks for aggregate candidates only. The service writes the
+            resolved fabric into a disaggregated result; it never relies on a
+            simulator's own default. An unknown fabric name is rejected with
+            422 even when the search excludes P/D, because a named fabric is a
+            topology assumption the caller made. Concurrency-capacity sizing
+            is aggregate-only and rejects an explicit non-null fabric. A
+            simulator that does not consume a fabric rejects a non-null value.
           default: null
         mode:
           type: string
@@ -1020,11 +1026,14 @@ components:
             when the request resolves to no fabric, and advertises that in
             `disaggregation_requires_fabric` on GET /backends.
 
-            `mode=disagg` is accepted with `objective=throughput_demand`:
-            AISim searches P/D for that goal, while BLIS demand sizing
-            replays open-loop traffic without a P/D transfer fabric and stays
-            aggregated. The response reports what was searched in
-            `sweep.modes_searched` rather than echoing this field.
+            `mode=disagg` is accepted with `objective=throughput_demand`: a
+            demand search covers both aggregate and P/D candidates when the
+            serving engine models both roles and `mode` is not `agg`. A
+            simulator that prices the P/D KV transfer through a network fabric
+            also needs a resolved fabric. `mode=agg`, a missing fabric for such
+            a simulator, or an engine without both roles keeps the search
+            aggregate-only and warns why. The response reports what was
+            searched in `sweep.modes_searched` rather than echoing this field.
           default: null
 
     RecommendResponse:
@@ -1379,6 +1388,16 @@ components:
           type: integer
           nullable: true
           description: Highest GPU count in the window the service actually searched.
+        evaluated_gpus:
+          type: array
+          nullable: true
+          description: |
+            GPU sizes the search actually evaluated, ascending. Derived from
+            the candidate ledger (AISim) or the enumerated grid (BLIS), so a
+            wall-clock stop or a skipped window is visible as coverage rather
+            than implied by the configured window. Null when no candidate was
+            evaluated.
+          items: { type: integer }
         configured_max_gpus:
           type: integer
           nullable: true
@@ -1592,6 +1611,13 @@ components:
           $ref: '#/components/schemas/MemoryBreakdown'
 
         # Disaggregated detail (present for disagg results)
+        fabric:
+          type: string
+          nullable: true
+          description: |
+            Inter-node fabric the disaggregated topology transferred KV over,
+            as resolved by the service. Present only for a disaggregated result
+            whose simulator models a fabric; null otherwise.
         prefill_config:
           nullable: true
           description: Prefill worker parallelism and serving config (disaggregated results only).

@@ -270,34 +270,7 @@ when an SLA exists, and the validators require an SLA for `min_gpus`.
 
 ### Demand-mode budgets
 
-Throughput-demand sizing uses its own run control so it does not borrow the
-closed-loop sizing budget:
-
-| Setting | Default | Purpose |
-|---|---|---|
-| `DEMAND_MAX_TRIALS` | 16 | Total demand trial budget |
-| `DEMAND_PARALLELISM` | 4 | Concurrent candidate evaluations |
-| `DEMAND_CANDIDATE_TIMEOUT_S` | 15 | Per-candidate wall budget |
-| `DEMAND_REQUESTS_PER_LOAD_UNIT` | 5 | Requests per load unit for the constant-rate stop rule |
-| `DEMAND_SEARCH_BUDGET_S` | 50 | Whole-ladder wall budget |
-| `DEMAND_WINDOW_START_GPUS` | 8 | First GPU window; doubles until met or capped |
-
-Demand search walks a growing GPU window (`8, 16, 32, …` up to the effective
-ceiling) and stops at the first window that sustains the rate. A window that
-cannot hold the model is skipped; each window's trial and timeout budgets are
-reduced to the time remaining. The request carries no GPU bounds, so the
-service owns the ladder; the 50-second ladder budget stays inside the
-90-second gateway timeout.
-
-Demand selection prefers the fewest GPUs that sustain the rate, then the highest
-sustained rate, then the lowest E2E latency. When nothing complies, the response
-is 200 with `met=false` and the best observed rate; a request with no feasible
-measured candidate returns 422.
-
-Compliance uses the arrival-window rate `completed / (duration - mean_e2e)`,
-not `completed / duration`. A replay is timed to its last completion, so the
-latter appends one response latency and marks even a correctly sized cluster
-unmet. `demand.window_seconds` reports that same arrival window.
+Throughput-demand sizing has its own page: [Throughput demand sizing](demand-sizing.md).
 
 ### Timing
 

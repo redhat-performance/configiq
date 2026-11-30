@@ -153,11 +153,22 @@ const BLIS_PD_EXTERNAL_RESPONSE = {
     candidate_configurations: 32,
     evaluated_configurations: 10,
   },
+  sweep: {
+    algorithm: 'enumerate',
+    evaluated: 10,
+    feasible: 2,
+    budget_exhausted: false,
+    window_min_gpus: 1,
+    window_max_gpus: 8,
+    evaluated_gpus: [4, 6],
+    modes_searched: ['agg', 'disagg'],
+  },
   configs: [{
     ...BLIS_EXTERNAL_RESPONSE.configs[0],
     total_gpus_needed: 6,
     num_total_gpus: 6,
     mode: 'disagg',
+    fabric: 'ib-400g',
     tp: null,
     pp: null,
     dp: null,
@@ -880,7 +891,35 @@ describe('callRecommend', () => {
       expect(result.phases.decode?.tensorParallelSize).toBe(2)
       expect(result.searchSummary?.modes_searched).toEqual(['agg', 'disagg'])
       expect(result.searchSummary?.evaluated_configurations).toBe(10)
+      // The resolved fabric and the sizes the grid reached are reported facts,
+      // not values the client infers from the request.
+      expect(result.fabric).toBe('ib-400g')
+      expect(result.sweep?.evaluatedGpus).toEqual([4, 6])
     }
+  })
+
+  it('reports no fabric and no evaluated sizes when the API omits them', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(BLIS_EXTERNAL_RESPONSE))
+
+    const result = await callRecommend({ ...VALID_REQUEST, simulator: 'blis' })
+
+    expect(result.status).toBe('completed')
+    if (result.status === 'completed') {
+      expect(result.fabric).toBeNull()
+      expect(result.sweep).toBeUndefined()
+    }
+  })
+
+  it('parses an empty evaluated-GPU report as no coverage rather than an empty claim', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...BLIS_PD_EXTERNAL_RESPONSE,
+      sweep: { ...BLIS_PD_EXTERNAL_RESPONSE.sweep, evaluated_gpus: null },
+    }))
+
+    const result = await callRecommend({ ...VALID_REQUEST, simulator: 'blis', fabric: 'ib-400g' })
+
+    expect(result.status).toBe('completed')
+    if (result.status === 'completed') expect(result.sweep?.evaluatedGpus).toBeNull()
   })
 
   it('sends one request without GPU bounds for a single-search simulator', async () => {

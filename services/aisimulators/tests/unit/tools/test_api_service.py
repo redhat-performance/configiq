@@ -9,6 +9,7 @@ requiring the Rust native extension or performance databases.
 
 from __future__ import annotations
 
+import itertools
 import sys
 import threading
 import time
@@ -641,7 +642,7 @@ def _demand_metrics(
     *,
     gpus: int = 2,
     e2e_ms: float = 2000.0,
-    window_s: float = 10.0,
+    window_s: float | None = None,
     completed: float | None = None,
 ) -> dict:
     """Metrics for a run that offered `offered_rps` for `window_s` seconds.
@@ -650,8 +651,21 @@ def _demand_metrics(
     recorded throughput is `completed / (window + e2e)` while the arrival-window
     rate is `completed / window`. Deriving both from the same numbers keeps the
     fixture physically consistent with the compliance check.
+
+    The default request count is at least what a default-target demand run
+    offers, so a fixture that is not deliberately broken still satisfies the
+    completion-integrity guard.
     """
-    requests = completed if completed is not None else round(offered_rps * window_s)
+    if completed is None:
+        base_window = 10.0 if window_s is None else window_s
+        requests: float = max(
+            round(offered_rps * base_window),
+            app_module._demand_offered_requests(10.0),
+        )
+    else:
+        requests = completed
+    if window_s is None:
+        window_s = requests / offered_rps if offered_rps > 0 and requests > 0 else 10.0
     duration_ms = window_s * 1000.0 + e2e_ms
     return {
         "request_throughput_rps": requests / (duration_ms / 1000.0),
@@ -662,6 +676,25 @@ def _demand_metrics(
         "mean_tpot_ms": 18.0,
         "output_throughput_tok_s": offered_rps * 128,
     }
+
+
+def test_demand_offered_requests_matches_sdk():
+    """The mirrored request count must equal the pinned SDK's own resolution.
+
+    The service owns the count because the ledger does not report it. Both
+    sides use Python's `round` on the same floats, so the mirror is exact. The
+    SDK wheel is not installed on every developer machine, so this skips there
+    rather than pretending the mirror is verified.
+    """
+    config = pytest.importorskip("aisim.sweeper.config")
+    for rate in (0.05, 0.2, 0.5, 1.0, 2.0, 7.5, 33.3):
+        workload = config.Workload(
+            request_rate=rate,
+            num_request_ratio=app_module._demand_requests_per_load_unit(),
+            isl=4096,
+            osl=512,
+        )
+        assert workload.resolved_request_count() == app_module._demand_offered_requests(rate)
 
 
 VALID_PARETO_BODY = {
@@ -1152,10 +1185,25 @@ class TestSelectDemandRecord:
         assert best == 40.0
         assert measured == 2
 
-    def test_accepts_legacy_throughput_metric_names(self):
-        # The engine runner has used both names for measured request rate. With
-        # no completion count or duration, the reported rate is used directly.
+    def test_a_rate_without_completion_evidence_is_not_a_measurement(self):
+        # The engine runner has used both names for measured request rate, but
+        # a bare rate cannot show that the replay served its own traffic. The
+        # service now requires a completion count, so this stays unmeasured
+        # rather than silently winning.
         record = MockLedgerCandidate(used_gpus=2, metrics={"requests_per_second": 12.0})
+
+        winner, met, best, measured = app_module._select_demand_record([record], 10.0)
+        assert winner is None
+        assert met is False
+        assert best is None
+        assert measured == 0
+
+    def test_reads_the_legacy_rate_when_completion_evidence_is_present(self):
+        # Both rate spellings remain readable; the completion count is what
+        # gates selection.
+        metrics = _demand_metrics(12.0, window_s=10.0)
+        metrics["requests_per_second"] = metrics.pop("request_throughput_rps")
+        record = MockLedgerCandidate(used_gpus=2, metrics=metrics)
 
         winner, met, _, _ = app_module._select_demand_record([record], 10.0)
         assert winner is record
@@ -1227,6 +1275,42 @@ class TestSelectDemandRecord:
         assert met is True
         assert measured == 1
 
+    def test_rejects_a_record_that_did_not_complete_every_request(self):
+        # The run generated the offered request count but served only 8 of
+        # them. Its rate is not a throughput measurement, so it can be neither
+        # the winner nor the best-observed fallback.
+        short = MockLedgerCandidate(
+            candidate_id="short",
+            used_gpus=1,
+            metrics=_demand_metrics(12.0, completed=8),
+        )
+        usable = MockLedgerCandidate(
+            candidate_id="usable", used_gpus=2, metrics=_demand_metrics(4.0)
+        )
+
+        winner, met, best, measured = app_module._select_demand_record(
+            [short, usable], 10.0
+        )
+
+        assert winner is usable
+        assert met is False
+        assert best == 4.0
+        assert measured == 1
+
+    def test_a_shedding_record_alone_is_not_a_measurement(self):
+        short = MockLedgerCandidate(
+            candidate_id="short",
+            used_gpus=1,
+            metrics=_demand_metrics(12.0, completed=8),
+        )
+
+        winner, met, best, measured = app_module._select_demand_record([short], 10.0)
+
+        assert winner is None
+        assert met is False
+        assert best is None
+        assert measured == 0
+
     def test_no_measured_records_returns_nothing(self):
         winner, met, best, measured = app_module._select_demand_record(
             [MockLedgerCandidate(status="infeasible", metrics={})], 10.0
@@ -1263,14 +1347,25 @@ class TestSelectDemandRecord:
 
 
 class TestDemandWindows:
-    def test_ladder_doubles_from_the_start_window_to_the_ceiling(self, monkeypatch):
+    def test_bands_are_contiguous_and_double_their_upper_bound(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "64")
         monkeypatch.delenv("DEMAND_WINDOW_START_GPUS", raising=False)
         request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
 
         assert app_module._demand_gpu_windows(request) == [
-            (1, 8), (1, 16), (1, 32), (1, 64),
+            (1, 8), (9, 16), (17, 32), (33, 64),
         ]
+
+    def test_bands_cover_the_ceiling_without_gaps_or_overlap(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "50")
+        request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
+        windows = app_module._demand_gpu_windows(request)
+
+        assert windows[0][0] == 1
+        assert windows[-1][1] == 50
+        for (_, upper), (lower, _) in itertools.pairwise(windows):
+            # No band re-samples a size an earlier band already ruled out.
+            assert lower == upper + 1
 
     def test_ceiling_below_the_start_window_yields_one_window(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "4")
@@ -1393,9 +1488,37 @@ class TestRunDemandWindows:
         assert [record.candidate_id for record in records] == ["fits"]
         assert sweep.window_min_gpus == 1
         assert sweep.window_max_gpus == 8
+        assert sweep.evaluated_gpus == [8]
         assert sweep.run_id == "run-demand"
         assert sweep.strict_sla is False
         assert sweep.evaluated == 4
+
+    def test_reports_the_ladder_floor_when_a_later_band_stops_it(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
+
+        def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
+            # The first band cannot sustain the rate; the second can.
+            gpus = 8 if window == (1, 8) else 16
+            rate = 4.0 if gpus == 8 else 12.0
+            return MockLedgerRecommendationResult(
+                candidates=[
+                    MockLedgerCandidate(
+                        candidate_id=f"g{gpus}", used_gpus=gpus, metrics=_demand_metrics(rate)
+                    )
+                ],
+                counts=MockRecommendationCounts(evaluated=1, feasible=1, timed_out=0),
+            )
+
+        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
+
+        records, sweep = app_module._run_demand_windows(self._request())
+
+        assert [record.candidate_id for record in records] == ["g8", "g16"]
+        # The floor is the ladder's floor, not the band that happened to stop
+        # it: reporting 9 would claim the ladder started at 9 GPUs.
+        assert sweep.window_min_gpus == 1
+        assert sweep.window_max_gpus == 16
+        assert sweep.evaluated_gpus == [8, 16]
 
     def test_skips_a_window_that_cannot_hold_the_model(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
@@ -1424,7 +1547,7 @@ class TestRunDemandWindows:
 
         records, sweep = app_module._run_demand_windows(self._request())
 
-        assert windows == [(1, 8), (1, 16)]
+        assert windows == [(1, 8), (9, 16)]
         assert [record.candidate_id for record in records] == ["fits"]
         assert sweep.window_max_gpus == 16
         assert sweep.evaluated == 2
@@ -1465,8 +1588,11 @@ class TestRunDemandWindows:
 
         records, sweep = app_module._run_demand_windows(self._request())
 
-        assert windows == [(1, 8), (1, 16)]
+        assert windows == [(1, 8), (9, 16)]
         assert {record.candidate_id for record in records} == {"small", "medium", "large"}
+        # Coverage is the deduped ledger, so a shape remeasured in the second
+        # band is reported once.
+        assert sweep.evaluated_gpus == [2, 4, 8]
         assert sweep.evaluated == 5
         assert sweep.feasible == 4
         assert sweep.timed_out == 1
@@ -2043,6 +2169,13 @@ class TestRecommendDemandEndpoint:
         # The winner, not the SDK's throughput-per-GPU pick, is the response.
         assert data["configs"][0]["total_gpus_needed"] == 2
         assert data["sweep"]["strict_sla"] is False
+        # Coverage is the sizes the ledger measured, reported on the shared
+        # sweep facts.
+        assert data["sweep"]["evaluated_gpus"] == [1, 2]
+        assert data["sweep"]["window_min_gpus"] == 1
+        # A simulator that models no fabric reports none rather than inventing
+        # one.
+        assert data["configs"][0]["fabric"] is None
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_unmet_demand_returns_200_with_best_observed(self, mock_recommend):

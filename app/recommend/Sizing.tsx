@@ -59,6 +59,11 @@ import { AMORT_MONTHS_5YR, HOURS_PER_MONTH, formatLatencyBound } from '@/lib/uti
 
 /** Offered rate a demand run starts from; the UI labels it as the default. */
 const DEFAULT_DEMAND_RATE = 10;
+// The demand fabric control's third state: leave the field unset so the
+// simulator's documented default resolves it. FormSelect needs a string, so the
+// "untouched" null state gets a sentinel distinct from a real fabric name and
+// from the "None" sentinel the link contract uses.
+const FABRIC_SIMULATOR_DEFAULT = '__simulator_default__';
 
 /**
  * The link's own starting points. A field left at one of these is omitted from
@@ -407,12 +412,16 @@ export default function Sizing() {
   const availableObjectives = support?.objectives ?? catalogObjectives;
   const capacitySupported = availableObjectives.includes('concurrency_capacity');
   const paretoSupported = availableObjectives.includes('pareto');
-  // Demand and capacity both report a GPU count without a latency SLA, and
-  // neither searches a topology the page can choose: demand's answer is the
-  // deployment that sustains the rate, and capacity reports aggregated
-  // configurations plus disaggregated comparison options. The page therefore
-  // leaves the topology to the service for both goals.
-  const aggregateOnlyGoal = isDemand || isCapacity;
+  // Demand and capacity both report a GPU count without a latency SLA. Demand
+  // can still search a topology: the fabric control below has three states
+  // (simulator default, none, a named fabric). Capacity reports aggregated
+  // configurations plus disaggregated comparison options and never searches a
+  // topology, so only capacity is aggregate-only.
+  const noLatencySlaGoal = isDemand || isCapacity;
+  // Demand's three-state control reads its raw selection: null is untouched
+  // (omit the field), '' is an explicit "None", and a name is the topology.
+  // The latency goals show the resolved default in their control instead.
+  const fabricSelectionInput = isDemand ? networkFabric : selectedNetworkFabric;
   // The mode the user or a shared link pinned, or null while nothing has pinned
   // one. A null choice is the page's default: it submits no mode, so the
   // service resolves the deployment and the page reports what it resolved.
@@ -422,11 +431,14 @@ export default function Sizing() {
   // so a catalog that offers none leaves nothing to search. Both inputs are
   // capability, never a simulator ID.
   const disaggCapable = disaggSupported
-    && !aggregateOnlyGoal
+    && !noLatencySlaGoal
     && (!fabricRequired || availableNetworks.length > 0);
   // The explicit "None" fabric is an aggregate-only request, so it leaves no P/D
   // topology either.
   const disaggSelectable = disaggCapable && (!fabricRequired || selectedNetworkFabric !== '');
+  // Demand chooses a topology directly through the fabric control rather than
+  // through a serving-mode pin. Capacity has no topology choice.
+  const fabricChoiceAvailable = fabricRequired && (isDemand ? disaggSupported : disaggCapable);
   // Clamp submission; never overwrite the choice. An explicit mode therefore
   // survives a goal or simulator change and applies again as soon as the form
   // can honour it. A pinned prefill/decode mode the form cannot honour falls
@@ -884,9 +896,9 @@ export default function Sizing() {
       read: () => {
         const submitted = resolveSearchFabric(
           fabricRequired,
-          aggregateOnlyGoal,
+          goal,
           disaggSupported,
-          selectedNetworkFabric,
+          fabricSelectionInput,
           servingMode,
         );
         if (submitted === undefined) return undefined;
@@ -894,10 +906,12 @@ export default function Sizing() {
       },
       write: (value, values) => {
         setNetworkFabric(value === FABRIC_NONE ? '' : value);
-        // A named fabric is the topology a pre-mode link described, and "None"
-        // was that link's aggregate-only request. Applied in field order, so a
-        // fabric write settles an inferred pool-length mode.
-        if (values.servingMode == null) {
+        // A named fabric is the topology a pre-mode latency link described, and
+        // "None" was that link's aggregate-only request. Demand's fabric
+        // control *is* its topology choice, so a demand link must not pin a
+        // serving mode. Read the goal from the link itself: this write runs
+        // once, before the goal it applies is visible to the render closure.
+        if (values.goal !== 'demand' && values.servingMode == null) {
           setServingModeChoice(value === FABRIC_NONE ? 'agg' : 'disagg');
         }
       },
@@ -990,15 +1004,15 @@ export default function Sizing() {
       decodeMaxSeqLen: disaggregatedView ? decodeMaxSeqLen : null,
       effectiveFabric: resolveSearchFabric(
         fabricRequired,
-        aggregateOnlyGoal,
+        goal,
         disaggSupported,
-        selectedNetworkFabric,
+        fabricSelectionInput,
         servingMode,
       ),
       servingMode,
     });
     if (!matches) setInputsDirty(true);
-  }, [hydrated, modelFromSettingsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, aggregateOnlyGoal, fabricRequired, disaggSupported, selectedNetworkFabric]);
+  }, [hydrated, modelFromSettingsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, goal, fabricRequired, disaggSupported, fabricSelectionInput]);
 
   const sizingObjective: RecommendObjective = isCapacity
     ? 'concurrency_capacity'
@@ -1012,9 +1026,9 @@ export default function Sizing() {
   const buildRecommendParams = ({ pareto = false }: { pareto?: boolean } = {}): RecommendParams => {
     const fabric = resolveSearchFabric(
       fabricRequired,
-      aggregateOnlyGoal,
+      goal,
       disaggSupported,
-      selectedNetworkFabric,
+      fabricSelectionInput,
       servingMode,
     );
     return {
@@ -1022,7 +1036,7 @@ export default function Sizing() {
       system: gpuSystem,
       isl,
       osl,
-      sla_mode: aggregateOnlyGoal ? 'none' : 'enforce',
+      sla_mode: noLatencySlaGoal ? 'none' : 'enforce',
       objective: sizingObjective,
       ...(isCapacity
         ? { target_concurrency: targetConcurrency }
@@ -1052,12 +1066,13 @@ export default function Sizing() {
       // fabric; null asks for aggregate candidates only; a name is the topology
       // the search should model.
       ...(fabric === undefined ? {} : { fabric }),
-      // The selected serving mode, for a goal that can act on it. Demand and
-      // capacity report the deployment they sized, so a mode here would state a
-      // narrowing the response does not honour. A sweep rejects the field, so
-      // it omits the mode and reports the deployments it covered. An unpinned
-      // view sends nothing, leaving the deployment to the service.
-      ...(pareto || aggregateOnlyGoal || servingMode == null ? {} : { mode: servingMode }),
+      // The selected serving mode, for a goal that can act on it. Demand
+      // chooses a topology through the fabric instead, and capacity reports the
+      // deployments it sized, so a mode here would state a narrowing the
+      // response does not honour. A sweep rejects the field, so it omits the
+      // mode and reports the deployments it covered. An unpinned view sends
+      // nothing, leaving the deployment to the service.
+      ...(pareto || noLatencySlaGoal || servingMode == null ? {} : { mode: servingMode }),
     };
   };
 
@@ -1236,9 +1251,53 @@ export default function Sizing() {
           </div>
         )}
 
-        {fabricRequired && disaggCapable && (
+        {fabricChoiceAvailable && (
           <div style={{ marginTop: 14, maxWidth: 360 }}>
-            {servingMode == null ? (
+            {isDemand ? (
+              <>
+                <label className={styles.fieldLabel} htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                <FormSelect
+                  id="recommend-network-fabric"
+                  // The control carries the request's three meanings directly:
+                  // untouched omits the field, "None" sends null, a name sends
+                  // that fabric. It never writes the serving-mode choice.
+                  value={
+                    networkFabric === null
+                      ? FABRIC_SIMULATOR_DEFAULT
+                      : networkFabric === ''
+                        ? FABRIC_NONE
+                        : networkFabric
+                  }
+                  aria-label="Inter-node fabric"
+                  isDisabled={availableNetworks.length === 0}
+                  onChange={(_, value) => {
+                    setNetworkFabric(
+                      value === FABRIC_SIMULATOR_DEFAULT
+                        ? null
+                        : value === FABRIC_NONE
+                          ? ''
+                          : value,
+                    );
+                    markInputsDirty();
+                  }}
+                >
+                  <FormSelectOption value={FABRIC_SIMULATOR_DEFAULT} label="Simulator default" />
+                  <FormSelectOption value={FABRIC_NONE} label="None (aggregate candidates only)" />
+                  {availableNetworks.map(network => (
+                    <FormSelectOption key={network} value={network} label={network} />
+                  ))}
+                </FormSelect>
+                <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                  {networkFabric === null
+                    ? defaultNetworkFabric
+                      ? `The service resolves ${defaultNetworkFabric} unless another fabric is chosen.`
+                      : 'The service resolves the fabric; the search covers the deployments the simulator supports.'
+                    : networkFabric === ''
+                      ? 'No fabric is sent; the search is aggregated only.'
+                      : `Aggregated and P/D candidates are searched over ${networkFabric}.`}
+                </div>
+              </>
+            ) : servingMode == null ? (
               // An unpinned mode sends no fabric, so naming one here would
               // decide the deployment the page just left to the service.
               <div style={{ fontSize: 13, color: '#3c3f42' }}>
@@ -1420,7 +1479,7 @@ export default function Sizing() {
             {prefix > 0 ? `, prefix ${prefix.toLocaleString()} tokens` : ''}, Maximum TPOT: {tpot} ms, {targetConcurrency} concurrent {targetConcurrency === 1 ? 'user' : 'users'}.
           </>
         )}
-        {!aggregateOnlyGoal && (
+        {!noLatencySlaGoal && (
           <>
             {' '}Serving mode: {describeServingMode(statedServingMode)}.
           </>
@@ -1438,7 +1497,7 @@ export default function Sizing() {
               <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>
                 Serving mode: <Term k="servingMode" />
               </span>
-              {!aggregateOnlyGoal && (
+              {!noLatencySlaGoal && (
                 <span role="group" aria-label="Serving mode" style={{ display: 'contents' }}>
                   <Button
                     className="gc-preset-button"
@@ -1463,16 +1522,16 @@ export default function Sizing() {
                   </Button>
                 </span>
               )}
-              {!aggregateOnlyGoal && disaggregatedView && (
+              {!noLatencySlaGoal && disaggregatedView && (
                 <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>Separate prefill and decode inputs.</span>
               )}
-              {!aggregateOnlyGoal && pinnedViewServedDifferently && (
+              {!noLatencySlaGoal && pinnedViewServedDifferently && (
                 <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
                   The last run returned
                   {reportedServingMode === 'agg' ? ' an aggregated' : ' a disaggregated'} recommendation instead.
                 </span>
               )}
-              {!aggregateOnlyGoal && !disaggSelectable && (
+              {!noLatencySlaGoal && !disaggSelectable && (
                 <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
                   {!disaggSupported
                     ? `The selected simulator does not model prefill/decode disaggregation for ${modeledBackendLabel || 'the selected backend'}.`
@@ -1481,13 +1540,13 @@ export default function Sizing() {
                       : 'Choose a network fabric first.'}
                 </span>
               )}
-              {aggregateOnlyGoal && (
+              {noLatencySlaGoal && (
                 <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
                   {isCapacity
                     ? capacityOffersDisagg
                       ? 'Capacity sizing reports aggregated and disaggregated options; it does not search one serving mode.'
                       : 'Capacity sizing reports the aggregated deployments that hold the target; it does not search one serving mode.'
-                    : 'Demand sizing reports the deployment that sustains the arrival rate; it does not take a serving mode.'}
+                    : 'Demand sizing reports the deployment that sustains the arrival rate; choose a fabric to search aggregated and P/D candidates, or None to keep it aggregated.'}
                 </span>
               )}
             </div>
@@ -1938,6 +1997,7 @@ export default function Sizing() {
                             below target
                           </Label>
                           <span> · target {result.demand?.targetRps ?? resultDemandRate} req/s</span>
+                          {result.sweep?.budgetExhausted && <span> · search incomplete</span>}
                         </>
                       ) : result.demand?.met ? (
                         <Label color="green" isCompact icon={<CheckCircleIcon />}>meets target</Label>
@@ -1969,6 +2029,13 @@ export default function Sizing() {
                       Sustained rate excludes the final response drain, so it is directly comparable to
                       the offered rate.
                     </p>
+                    {result.demand?.met === false && result.sweep?.budgetExhausted && (
+                      <p className={styles.formulaNote}>
+                        The search stopped at its time budget before it finished the GPU ladder, so
+                        this is the best rate among the configurations that were evaluated, not a
+                        proven ceiling. Raise the GPU ceiling or lower the target rate and run again.
+                      </p>
+                    )}
                   </>
                 }
               />
@@ -2143,6 +2210,7 @@ export default function Sizing() {
             <div className={styles.phaseSection}>
               <div className={styles.phaseHeading}>
                 Disaggregated pools <span>per replica — {result.recommendation.gpusPerReplica} GPUs</span>
+                {result.fabric && <span> · {result.fabric}</span>}
               </div>
               <div className={styles.phaseGrid}>
                 {result.phases.prefill && <PhaseTile name="Prefill" icon={<MicrochipIcon />} phase={result.phases.prefill} />}
@@ -2277,7 +2345,13 @@ function sweepCoverageLabel(sweep: RecommendSweepMeta): string {
   const min = sweep.windowMinGpus ?? 1
   const max = sweep.windowMaxGpus ?? min
   const range = min === max ? `${min} GPU${min === 1 ? '' : 's'}` : `${min}–${max} GPUs`
+  // Coverage is what ran, not the window the search was allowed to use. Prefer
+  // the reported GPU sizes; older builds only report a count.
+  const evaluatedGpus = sweep.evaluatedGpus
   const evaluated = sweep.evaluated ?? 0
+  const coverage = evaluatedGpus && evaluatedGpus.length > 0
+    ? `evaluated ${evaluatedGpus.join(', ')} GPU${evaluatedGpus.length === 1 && evaluatedGpus[0] === 1 ? '' : 's'}`
+    : `${evaluated} configuration${evaluated === 1 ? '' : 's'} evaluated`
   const budget = sweep.budgetExhausted ? ' · time budget reached' : ''
   // Report the deployments the run actually covered. The form's deployment
   // view is an input, not a promise: a search can recommend an aggregated
@@ -2287,5 +2361,5 @@ function sweepCoverageLabel(sweep: RecommendSweepMeta): string {
         .map(mode => (mode === 'disagg' ? 'disaggregated' : 'aggregated'))
         .join(' and ')}`
     : ''
-  return `Searched ${range} · ${evaluated} configuration${evaluated === 1 ? '' : 's'} evaluated${budget}${modes}`
+  return `Searched ${range} · ${coverage}${budget}${modes}`
 }

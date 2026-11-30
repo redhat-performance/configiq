@@ -79,7 +79,9 @@ The Performance page has two related controls:
 `POST /predict` takes both `prefix` and `requests_per_load_unit`.
 `POST /recommend` takes `prefix` and credits it when sizing capacity, but not a
 request count: it sizes from demand rather than replaying a fixed number of
-requests. `/memory` takes neither.
+requests. `/memory` takes neither. For the `throughput_demand` objective, see
+[Throughput demand sizing](demand-sizing.md) for what the reported rate and
+`met` mean.
 
 ## Sizing multiple workloads
 

@@ -462,13 +462,15 @@ prefix the pinned prompt is the uncached suffix above, so
 `prompt-tokens + prefix-tokens == isl`.
 
 BLIS `/recommend` searches aggregate TP candidates
-for `min_gpus` and `throughput_demand`. It defaults to `roce-200g` when the
-`fabric` field is omitted and also searches bounded P/D TP and worker-count
-combinations, with one node per pool and DP=PP=1. Send `fabric: null` or
-`mode=agg` to request aggregate-only candidates; the response then warns that
-P/D candidates were not searched. A named fabric is a topology assumption, so
-an unknown one is rejected with 422 even when the search excludes P/D (for
-example `mode=agg`). `concurrency_capacity` is aggregate-only. `pareto`
+for `min_gpus` and also searches bounded P/D TP and worker-count combinations,
+with one node per pool and DP=PP=1. It defaults to `roce-200g` when the
+`fabric` field is omitted, and `throughput_demand` covers both aggregate and P/D
+candidates on the same grid. Send `fabric: null` or `mode=agg` to request
+aggregate-only candidates; the response then warns, naming the cause, that P/D
+candidates were not searched. A named fabric is a topology assumption, so an
+unknown one is rejected with 422 even when the search excludes P/D (for example
+`mode=agg`). A disaggregated result names the resolved fabric in
+`configs[].fabric`. `concurrency_capacity` is aggregate-only. `pareto`
 enumerates both topology modes when a fabric is selected and rejects `mode`,
 because a sweep has no single serving mode to narrow.
 
@@ -485,12 +487,15 @@ only through a fabric (`disaggregation_requires_fabric` on `/backends`, true
 for BLIS) also rejects `mode=disagg` when the request resolves to no fabric.
 Validation reads that capability flag, never the simulator ID.
 
-`mode=disagg` is accepted with `objective=throughput_demand` because AISim
-searches P/D for that goal. BLIS demand sizing replays open-loop traffic and
-attaches no P/D transfer fabric, so its search stays aggregated; the response
-says so in `sweep.modes_searched` (`["agg"]`) rather than echoing the request.
-A client should read that field instead of assuming the requested mode was
-searched.
+`mode=disagg` is accepted with `objective=throughput_demand` for both
+simulators. A demand search covers aggregate and P/D candidates when the serving
+engine models both roles and `mode` is not `agg`. BLIS also prices the P/D KV
+transfer through a fabric, so its demand search stays aggregate-only when the
+request resolves no fabric. `mode=agg`, a missing fabric for BLIS, or an engine
+without both roles keeps the search aggregate-only with a warning that names the
+cause. The response says what ran in `sweep.modes_searched` rather than echoing
+the request, so a client should read that field instead of assuming the
+requested mode was searched.
 
 Both simulators report what the search covered in `sweep.modes_searched`
 (contract values `agg`/`disagg`; null when the simulator reported no search
@@ -512,12 +517,15 @@ achieved rate is measured over the arrival window:
 back to `responses_per_sec` (then `tokens_per_sec / osl`) when duration is
 missing. BLIS times a run to its last completion, so that subtraction removes
 the final response drain and keeps the measured rate comparable to the offered
-rate. A candidate is compliant only when `dropped_unservable == 0` and
-`completed_requests >= num_requests`; when none comply, the response is 200 with
-`demand.met=false` and the best observed rate. Demand searches are
-aggregate-only, and the scheduler cap equals the run's request count, which is a
-run bound rather than a modeled production queue. Any latency target on a
-demand request is rejected with 422.
+rate. A candidate is compliant only when it sustains the target,
+`dropped_unservable == 0`, and `completed_requests >= num_requests`; when none
+comply, the response is 200 with `demand.met=false` and the best observed rate.
+The scheduler cap equals the run's request count, which is a run bound rather
+than a modeled production queue. Any latency target on a demand request is
+rejected with 422. Beyond the compliant checks above, demand search and result
+semantics — including the per-simulator compliance table — are documented once
+in [Throughput demand sizing](../../docs/demand-sizing.md); do not restate them
+here.
 
 BLIS recommendation's candidate ceiling is the same
 `AISIMULATORS_MAX_CANDIDATE_GPUS` service setting used by AISim, further
@@ -597,10 +605,16 @@ The response reports the window actually searched as
 
 ### Throughput-demand sizing
 
+The user-facing contract — what `met` means per simulator, how to read an unmet
+or truncated result, and the search ladder — is in
+[Throughput demand sizing](../../docs/demand-sizing.md). This section keeps the
+service-internal details.
+
 A demand result carries a `demand` block whose values come from the selected
 candidate's replay report, not from the requested target:
 
-- `met` — the selected candidate sustained `target_rps` within a 0.1% tolerance.
+- `met` — the selected candidate sustained `target_rps` within a 0.1% tolerance
+  and completed every request the replay generated.
 - `achieved_rps` — request rate sustained over the arrival window. A replay is
   timed to its final completion, so `completed / duration` appends one response
   latency; `achieved_rps` uses `completed / (duration - mean_e2e)` instead.
@@ -618,6 +632,17 @@ rate, then lowest E2E latency. When none comply, the highest sustained rate wins
 (then fewest GPUs) and the response is still 200 with `met=false`. A request
 that produces no feasible candidate with a rate measurement returns 422.
 
+A record must also report `completed_requests` covering every request the
+service offered. The service mirrors the pinned SDK's request count
+(`max(1, round(requests_per_load_unit x rate))`); a record that completed fewer
+is not a throughput measurement, so it can be neither the compliant winner nor
+the best-observed fallback. `test_demand_offered_requests_matches_sdk` compares
+the mirror against the installed SDK and skips when the wheel is absent. AISim
+does not shed load — an undersized cluster completes every request and merely
+takes longer — so this is an integrity guard, not a capacity test; the
+drain-corrected rate carries the overload signal. The BLIS drop checks stay
+BLIS-only.
+
 AISim demand runs use `DEMAND_MAX_TRIALS` (default 16),
 `DEMAND_PARALLELISM` (default 4), `DEMAND_CANDIDATE_TIMEOUT_S` (default 15) and
 `DEMAND_REQUESTS_PER_LOAD_UNIT` (default 5). The SDK config uses open-loop
@@ -626,16 +651,23 @@ replay length grows with the requested rate. The trial budget is split across
 the searched deployment modes; it is a total, not a per-mode count.
 
 `min_gpus` is rejected without an SLA, so the SDK cannot order a demand search
-smallest-first. The service therefore walks a growing GPU window, starting at
-`DEMAND_WINDOW_START_GPUS` (default 8) and doubling until the offered rate is
-met, the effective ceiling is reached, or the whole-search budget
-`DEMAND_SEARCH_BUDGET_S` (default 50 seconds) is spent. A window that cannot
-hold the model is skipped. The request carries no GPU bounds: the service owns
-the demand ladder as well. Each window draws its own trial budget, and its
-per-candidate timeout is fitted to the time that remains, so the ladder stays
-inside the gateway timeout.
-`sweep.budget_exhausted` is true only when that wall-clock budget stopped the
-ladder; trial spend remains visible in `max_trials`/`evaluated`.
+smallest-first. The service therefore walks a contiguous GPU ladder whose upper
+bound doubles — `(1, 8)`, `(9, 16)`, `(17, 32)`, … — starting from a
+`DEMAND_WINDOW_START_GPUS` (default 8) first band and widening only until the
+offered rate is met, the effective ceiling is reached, or the whole-search
+budget `DEMAND_SEARCH_BUDGET_S` (default 50 seconds) is spent. Contiguous bands
+mean no band re-samples a size an earlier band already ruled out. A band that
+cannot hold the model is skipped. The request carries no GPU bounds: the
+service owns the demand ladder as well. Each band draws its own trial budget,
+and its per-candidate timeout is fitted to the time that remains, so the ladder
+stays inside the gateway timeout.
+`sweep.window_min_gpus` reports the ladder's floor (the first band's lower
+bound), not the last band attempted; `sweep.window_max_gpus` reports the
+furthest band attempted. `sweep.evaluated_gpus` reports the deduped sizes the
+ledger actually measured, so a truncated search is visible as coverage rather
+than implied by the window. `sweep.budget_exhausted` is true only when that
+wall-clock budget stopped the ladder; trial spend remains visible in
+`max_trials`/`evaluated`.
 
 ### Concurrency-capacity sizing
 
