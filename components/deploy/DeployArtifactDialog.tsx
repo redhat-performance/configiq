@@ -361,7 +361,11 @@ export function DeployArtifactDialog({
                 </p>
                 <Checkbox
                   id="deploy-allow-mismatch"
-                  label="Render the evaluated limits against the pinned image"
+                  label={
+                    image.trim() === ''
+                      ? 'Render the evaluated limits against the pinned image'
+                      : 'Render the evaluated limits against the image override'
+                  }
                   description="The mismatch is recorded in PROVENANCE.md and checked by preflight.sh."
                   isChecked={allowMismatch}
                   onChange={(_event, checked) => {

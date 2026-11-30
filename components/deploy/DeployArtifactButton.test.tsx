@@ -240,6 +240,9 @@ describe('DeployArtifactButton', () => {
 
     const checkbox = document.querySelector<HTMLInputElement>('#deploy-allow-mismatch');
     expect(checkbox).not.toBeNull();
+    expect(
+      document.querySelector<HTMLLabelElement>('label[for="deploy-allow-mismatch"]')?.textContent,
+    ).toContain('pinned image');
     await act(async () => checkbox?.click());
 
     await act(async () => buttonNamed('Render artifact').click());
@@ -248,6 +251,26 @@ describe('DeployArtifactButton', () => {
       expect.objectContaining({ allowEngineVersionMismatch: true }),
       expect.any(AbortSignal),
     );
+  });
+
+  it('names the image override in the mismatch consent label', async () => {
+    await renderButton({ engine: engineAtVersion('0.32.0') });
+    await openDialog();
+
+    const image = document.querySelector<HTMLInputElement>('#deploy-image')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        image,
+        'example.com/runtime:1.0',
+      );
+      image.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // The override decides which image is used, so the consent label must not
+    // claim the pinned one.
+    const label = document.querySelector<HTMLLabelElement>('label[for="deploy-allow-mismatch"]');
+    expect(label?.textContent).toContain('image override');
+    expect(label?.textContent).not.toContain('pinned image');
   });
 
   it('renders anyway from a refusal when the catalog names a version mismatch', async () => {
