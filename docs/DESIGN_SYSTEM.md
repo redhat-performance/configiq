@@ -654,9 +654,11 @@ states from the global tokens), and keep the box square:
   `tabIndex={0}` inside the tooltip, because a disabled button receives neither
   hover nor focus. PatternFly's disabled icon is lighter than the legibility
   floor, so override it to `--gc-text-3` and keep a visible border.
-- Destructive icon actions use `--gc-danger` (see *Color Usage*); the outlined
-  control keeps the red to the glyph, with a red border and faint red fill on
-  hover, so it relates to a solid danger button without competing with it.
+- Destructive icon actions use the solid `danger` variant, matching the
+  destructive text buttons on the same page: red fill with the on-danger
+  (white) glyph. Set removal apart from the neutral `control` actions beside it
+  with extra inline space, so a destructive control never reads as one more
+  information or deployment action.
 
 ### Color Usage
 - **Blue (#0066cc)**: Primary actions, links, selected states, tour highlights

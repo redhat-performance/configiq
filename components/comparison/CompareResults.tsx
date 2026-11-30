@@ -199,7 +199,7 @@ function EntryColumn({
             )}
             <Tooltip content="Remove from comparison">
               <Button
-                variant="control"
+                variant="danger"
                 size="sm"
                 className={`${styles.iconButton} ${styles.dangerAction}`}
                 icon={<TrashIcon />}

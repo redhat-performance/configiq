@@ -231,6 +231,20 @@ describe('CompareResults', () => {
     expect(host.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(1);
   });
 
+  it('styles remove as the destructive action, not another neutral icon', async () => {
+    writeComparison(doc([entry()]));
+    await render();
+
+    const details = host.querySelector<HTMLButtonElement>('[aria-label="Details for Llama · H200"]');
+    const remove = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Remove Llama · H200 from the comparison"]',
+    );
+
+    expect(details?.className).toContain('pf-m-control');
+    expect(remove?.className).toContain('pf-m-danger');
+    expect(remove?.className).not.toContain('pf-m-control');
+  });
+
   it('clears every result only after confirmation', async () => {
     writeComparison(doc([entry()]));
     await render();

@@ -186,19 +186,11 @@
   border-radius: 4px;
 }
 
-/* PatternFly's danger modifier only styles the secondary and link variants, so
-   the outlined icon action takes the destructive colour from the control
-   tokens: red glyph at rest, red border and a faint red fill on hover, the same
-   red as the Clear all button on this page. */
+/* Removing a result is the destructive action at the end of the row, so it is a
+   solid danger button like Clear all. The extra space keeps it from reading as
+   a third neutral action beside Details and Deploy. */
 .entryIcons .dangerAction {
-  --pf-v6-c-button--m-control--Color: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control__icon--Color: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control--hover__icon--Color: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control--hover--BorderColor: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control--hover--BackgroundColor: color-mix(in srgb, var(--gc-danger, #c9190b) 8%, #fff);
-  --pf-v6-c-button--m-control--m-clicked__icon--Color: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control--m-clicked--BorderColor: var(--gc-danger, #c9190b);
-  --pf-v6-c-button--m-control--m-clicked--BackgroundColor: color-mix(in srgb, var(--gc-danger, #c9190b) 14%, #fff);
+  margin-inline-start: 8px;
 }
 
 .section {
