@@ -232,7 +232,7 @@ function startedDuring({ before, after }) {
  * attempts. With no expected identity, the first sampled build is the baseline:
  * a local run has no preflight to hand it a pin. The pinned value is the build,
  * so two hosts of one commit are not a change, while a commit change or a case
- * that spans two processes is.
+ * that spans a process started mid-case is.
  */
 export function classifyDrift({ results = [], samples = [], expected = null, graceMs = DEFAULT_GRACE_MS }) {
   const withIdentity = samples.filter(sample => sample.identity)
@@ -259,7 +259,9 @@ export function classifyDrift({ results = [], samples = [], expected = null, gra
   // and stays a failure.
   const changed = [
     ...replaced.map(sample => sample.at),
-    ...crossed.map(pair => pair.after.at),
+    // A restart happened when the process started, not when a later case
+    // happened to observe it: a failure that ended before the restart is real.
+    ...crossed.map(pair => pair.after.identity.bootedAt),
     ...(withIdentity.length > 0 ? unanswered.map(sample => sample.at) : []),
   ].sort()
   const drift = changed.length > 0

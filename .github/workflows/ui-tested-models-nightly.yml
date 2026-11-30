@@ -127,6 +127,18 @@ jobs:
         continue-on-error: true
         run: npm run test:e2e:scheduled:sample -- --shard=${{ matrix.shard }}/6
 
+      # Checkouts older than the per-case samples have no classifier, so keep
+      # the post-test build check for them; for the rest this backs it up.
+      - name: Confirm the deployment still serves the tested build
+        id: confirm
+        if: always() && steps.verify.outcome == 'success'
+        continue-on-error: true
+        env:
+          EXPECTED_COMMIT: ${{ needs.preflight.outputs.commit }}
+          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.build }}
+          REQUIRE_MATCH: '1'
+        run: node guard/scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
+
       # Joins the per-case /api/version samples with the report. A case that ran
       # across a replacement is reported as in transit; one that failed before
       # the first replacement stays a real failure.
@@ -158,6 +170,7 @@ jobs:
           fi
           drift=false
           [ "${{ steps.verify.outputs.drift }}" = "true" ] && drift=true
+          [ "${{ steps.confirm.outputs.drift }}" = "true" ] && drift=true
           [ "${{ steps.classify.outputs.drift }}" = "true" ] && drift=true
           if [ "$drift" = "true" ]; then
             echo "::warning::The dev deployment was replaced during this shard; reporting the run as in transit rather than as a failure."
@@ -165,6 +178,10 @@ jobs:
           fi
           if [ "${{ steps.verify.outcome }}" = "failure" ]; then
             echo "::error::The deployment could not be verified before this shard started."
+            exit 1
+          fi
+          if [ "${{ steps.confirm.outcome }}" = "failure" ]; then
+            echo "::error::The deployment could not be confirmed after this shard finished."
             exit 1
           fi
           if [ "${{ steps.classify.outcome }}" = "failure" ]; then

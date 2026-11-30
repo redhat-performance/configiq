@@ -252,6 +252,26 @@ describe('classifyDrift', () => {
     expect(result.crossedCases).toEqual(['case one'])
   })
 
+  it('separates failures on either side of a restart even when a later case saw it', () => {
+    // The restart is at 07:32:30. A failure that ended at 07:32:15 predates it
+    // and stays real; one that ended at 07:32:45 crossed it and is drifted,
+    // even though the crossed case only sampled the new process at 07:33:00.
+    const result = classifyDrift({
+      results: collectResults(report([
+        { title: 'early', status: 'failed', startTime: '2026-11-30T07:32:05.000Z', duration: 10_000 },
+        { title: 'late', status: 'failed', startTime: '2026-11-30T07:32:35.000Z', duration: 10_000 },
+      ])),
+      samples: [
+        sample('2026-11-30T07:32:00.000Z', identityA, 'before', 'case one'),
+        sample('2026-11-30T07:33:00.000Z', identityARestarted, 'after', 'case one'),
+      ],
+      expected: { commit: commitA, instance: '', bootedAt: '' },
+    })
+    expect(result.realFailures.map(failure => failure.title)).toEqual(['early'])
+    expect(result.driftedFailures.map(failure => failure.title)).toEqual(['late'])
+    expect(result.exitCode).toBe(1)
+  })
+
   it('does not excuse a failure that finished before a same-build restart', () => {
     const result = classifyDrift({
       results: collectResults(report([{ title: 'case one', status: 'failed', startTime: '2026-11-30T07:32:00.000Z', duration: 7_000 }])),

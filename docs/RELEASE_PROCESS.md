@@ -209,13 +209,15 @@ digest, and the same image digest is used by the K2 prefetch script.
 Every image exposes `GET /api/version` with the version and git commit it was
 built from, plus the instance hostname and boot time of the process answering.
 The live e2e workflows read it, check out that commit before running, and pin
-the build rather than one host of it. A case whose after sample came from a
-process that started while it ran, or a commit that changes mid-run, marks the
-run as in transit. A dev run that loses
-its build mid-flight is cancelled and re-dispatched once instead of failing; a
-release run that sees the same is a failure. After deploying a release, trigger
-the **Release sanity (configiq.io)** workflow; the daily and weekly full
-matrices run against `.dev` by design.
+the build rather than one host of it. The dev nightly and weekly workflows also
+sample the answering process before and after every case, so a commit change or
+a case whose after sample came from a process that started while it ran marks
+the run as in transit; it is cancelled and re-dispatched once instead of
+failing. Release sanity has no per-case classifier: it checks that the build
+before and after the suite is the same, so a commit change or an unreachable
+host fails the run, while a same-commit restart alone neither aborts nor fails
+it. After deploying a release, trigger the **Release sanity (configiq.io)**
+workflow; the daily and weekly full matrices run against `.dev` by design.
 
 To pull an image manually:
 
