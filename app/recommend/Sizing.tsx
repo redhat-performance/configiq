@@ -19,8 +19,8 @@ import { exchangeRuns } from '@/lib/debug/types';
 import styles from './Sizing.module.css';
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config';
 import { useRecommend, type RecommendObjective, type RecommendParams, type SizingGoal } from '@/contexts/RecommendContext';
-import type { RecommendSweepMeta } from '@/lib/api/recommend';
 import { isMoeConfig, type PhaseConfig } from '@/lib/api/recommend';
+import { recommendCoverageLine } from './coverage';
 import { FrontierPanel } from '@/components/frontier/FrontierPanel';
 import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel';
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
@@ -399,6 +399,11 @@ export default function Sizing() {
 
   // GPU sizer (persistent across navigation)
   const { params, runMode, isLoading, result: primaryResult, error, errorCode, elapsed, debugRequest, debugResponse, debugStatus, debugDuration, frontier, startSizing, startPareto, reset } = useRecommend();
+  // One line for what the run searched: the search summary and the sweep report
+  // overlapping facts, so compose them once instead of printing both.
+  const coverageLine = primaryResult
+    ? recommendCoverageLine({ searchSummary: primaryResult.searchSummary, sweep: primaryResult.sweep })
+    : null;
   // Three sizing goals share one Calculate flow. `demand` asks how many GPUs
   // sustain an arrival rate; `latency` enforces the TTFT/TPOT (or E2E) SLA;
   // `capacity` asks how many GPUs hold N sequences at full context. Both
@@ -1838,21 +1843,12 @@ export default function Sizing() {
           </div>
         ) : undefined}
       >
-        {primaryResult && (primaryResult.searchSummary || primaryResult.sweep?.windowMinGpus != null || !primaryResult.memoryAvailable) && (
+        {primaryResult && (coverageLine != null || !primaryResult.memoryAvailable) && (
           <div style={{ fontSize: 13, color: '#3c3f42' }}>
-            {primaryResult.searchSummary && (
-              <span>
-                Search: {primaryResult.searchSummary.strategy.replaceAll('_', ' ')} · {primaryResult.simulator} · tested {primaryResult.searchSummary.evaluated_configurations ?? primaryResult.searchSummary.evaluated_gpus.length} configurations across {primaryResult.searchSummary.evaluated_gpus.join(', ') || 'none'} GPUs · ceiling {primaryResult.searchSummary.effective_max_gpus} (configured {primaryResult.searchSummary.configured_max_gpus}, hardware {primaryResult.searchSummary.hardware_max_gpus}) · {primaryResult.searchSummary.time_budget_seconds}s{primaryResult.searchSummary.budget_exhausted ? ' time budget reached' : ''}.
-              </span>
-            )}
-            {primaryResult.sweep?.windowMinGpus != null && primaryResult.sweep.windowMaxGpus != null && (
-              <div style={{ marginTop: primaryResult.searchSummary ? 4 : 0 }}>
-                {sweepCoverageLabel(primaryResult.sweep)}
-              </div>
-            )}
+            {coverageLine && <span>{coverageLine}</span>}
             {!primaryResult.memoryAvailable && (
-              <div style={{ marginTop: primaryResult.searchSummary || primaryResult.sweep?.windowMinGpus != null ? 4 : 0 }}>
-                This simulator does not provide memory estimates; the memory tile is hidden.
+              <div style={{ marginTop: coverageLine ? 4 : 0 }}>
+                Memory estimates are unavailable for this result; the memory tile is hidden.
               </div>
             )}
           </div>
@@ -2365,27 +2361,4 @@ export default function Sizing() {
       />
     </div>
   );
-}
-
-function sweepCoverageLabel(sweep: RecommendSweepMeta): string {
-  const min = sweep.windowMinGpus ?? 1
-  const max = sweep.windowMaxGpus ?? min
-  const range = min === max ? `${min} GPU${min === 1 ? '' : 's'}` : `${min}–${max} GPUs`
-  // Coverage is what ran, not the window the search was allowed to use. Prefer
-  // the reported GPU sizes; older builds only report a count.
-  const evaluatedGpus = sweep.evaluatedGpus
-  const evaluated = sweep.evaluated ?? 0
-  const coverage = evaluatedGpus && evaluatedGpus.length > 0
-    ? `evaluated ${evaluatedGpus.join(', ')} GPU${evaluatedGpus.length === 1 && evaluatedGpus[0] === 1 ? '' : 's'}`
-    : `${evaluated} configuration${evaluated === 1 ? '' : 's'} evaluated`
-  const budget = sweep.budgetExhausted ? ' · time budget reached' : ''
-  // Report the deployments the run actually covered. The form's deployment
-  // view is an input, not a promise: a search can recommend an aggregated
-  // deployment after also evaluating P/D, or stop before reaching it.
-  const modes = sweep.modesSearched?.length
-    ? ` · searched ${sweep.modesSearched
-        .map(mode => (mode === 'disagg' ? 'disaggregated' : 'aggregated'))
-        .join(' and ')}`
-    : ''
-  return `Searched ${range} · ${coverage}${budget}${modes}`
 }

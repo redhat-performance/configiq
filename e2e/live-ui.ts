@@ -839,7 +839,7 @@ export async function checkRecommend(
   const memoryTile = page.getByRole('button', { name: /^Peak mem \/ GPU / })
   if (result.memoryAvailable === false) {
     await expect(memoryTile).toHaveCount(0)
-    await expect(page.getByText('This simulator does not provide memory estimates; the memory tile is hidden.')).toBeVisible()
+    await expect(page.getByText('Memory estimates are unavailable for this result; the memory tile is hidden.')).toBeVisible()
   } else {
     await expect(displayedTileValue(page, /^Peak mem \/ GPU /)).toHaveText(`${Math.round(result.memory.value * 10) / 10}GB`)
   }
