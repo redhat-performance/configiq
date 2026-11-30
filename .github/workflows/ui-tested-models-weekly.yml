@@ -157,6 +157,21 @@ jobs:
           --samples test-results
           --json test-results/deploy-drift.json
 
+      # The verdict job reads the uploaded report, not this job's outputs, so a
+      # change seen only by the post-test confirmation must reach the report.
+      - name: Record a post-test change in the shard report
+        if: always() && steps.confirm.outputs.drift == 'true'
+        run: |
+          node -e '
+            const fs = require("node:fs")
+            const path = "test-results/deploy-drift.json"
+            let report = { drift: true, firstDriftAt: null, realFailures: [], driftedFailures: [] }
+            try { report = { ...report, ...JSON.parse(fs.readFileSync(path, "utf8")) } } catch {}
+            report.drift = true
+            fs.mkdirSync("test-results", { recursive: true })
+            fs.writeFileSync(path, JSON.stringify(report) + "\n")
+          '
+
       - name: Decide whether this shard failed for a real reason
         if: always()
         run: |
