@@ -1858,15 +1858,22 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
     summary["strategy"] = "aggregate_tp_capacity"
     engine_payload: dict[str, Any] | None = None
     if request.include_engine:
-        # The capacity probe ran one request per shape. Rebuild that exact
-        # scenario for the winning shape, and state the caller's target
-        # concurrency as the deployment's admission cap: the capacity answer
-        # sizes for it, but the probe did not simulate it.
+        # The capacity probe ran one request per shape. Rebuild the winning
+        # shape and state the limits the capacity answer deploys: the caller's
+        # target concurrency is the deployment's admission cap, split across
+        # replicas, and the window is the per-sequence context this answer was
+        # sized for. The probe's KV pool does not depend on the declared
+        # window, and declaring the model's native window instead could exceed
+        # what one replica holds and fail at startup.
         winner_candidate = _RecommendCandidate(
             mode="agg", total_gpus=winner["tp"], tp=winner["tp"]
         )
         winner_scenario, _, _ = _candidate_scenario(
-            resolved, request, winner_candidate, concurrency=1, fabric=None
+            resolved,
+            replace(request, max_seq_len=context_tokens),
+            winner_candidate,
+            concurrency=1,
+            fabric=None,
         )
         engine_payload = _engine_section_payload(
             request,
@@ -1874,7 +1881,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
             winner_scenario,
             engine_version,
             replicas=winner["replicas"],
-            max_num_seqs=(target, "requested"),
+            max_num_seqs=(max(1, math.ceil(target / winner["replicas"])), "requested"),
         )
     # Capacity bounds total GPUs across replicas; `hardware_max_gpus` is the
     # node width one replica can use.

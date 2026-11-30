@@ -1845,9 +1845,11 @@ components:
         `POST /recommend` reports the section on the recommended config for
         every objective, and a Pareto sweep reports it per row in
         `candidates[].engine` and on each entry in `configs[]`. A
-        concurrency-capacity answer marks `max_num_seqs` as `requested`: the
-        probe runs one request, while the answer sizes the deployment for the
-        caller's target concurrency.
+        concurrency-capacity answer marks each replica's `max_num_seqs` as
+        `requested`: the probe runs one request, while the answer sizes the
+        deployment for the caller's target concurrency split across replicas.
+        Its `max_model_len` is the per-sequence context capacity was sized for,
+        so one replica can hold it.
       properties:
         model:
           type: string

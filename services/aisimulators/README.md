@@ -229,10 +229,12 @@ states is `evaluated`, and one it leaves out is `backend-default` with no value.
 objective (minimum-GPU, throughput demand, and concurrency capacity), and a
 Pareto sweep reports it per row in `candidates[].engine` and on each config in
 `configs[]`, read from the scenario that candidate was evaluated with. A
-concurrency-capacity answer marks `max_num_seqs` as `requested`: the probe runs
-one request, while the answer sizes the deployment for the caller's target
-concurrency, so that limit was not evaluated. A candidate the ledger kept no
-config for reports `engine: null`.
+concurrency-capacity answer marks each replica's `max_num_seqs` as `requested`:
+the probe runs one request, while the answer sizes the deployment for the
+caller's target concurrency split across replicas, so that limit was not
+evaluated. Its `max_model_len` is the per-sequence context capacity was sized
+for, not the model's larger native window, so one replica can hold it. A
+candidate the ledger kept no config for reports `engine: null`.
 
 This section is the sole input to `POST /deploy`, so the deployment is rendered
 from the same numbers the prediction reported.

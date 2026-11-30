@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 
@@ -3334,13 +3335,19 @@ def test_recommend_capacity_reports_the_target_concurrency_as_requested(monkeypa
     engine = result.configs[0]["engine"]
     assert engine["mode"] == "agg"
     agg = engine["agg"]
-    # The probe ran one request; the answer sizes for the target. That cap is
-    # the caller's request, not something the probe evaluated.
-    _assert_field(agg["max_num_seqs"], 8, "requested")
+    # The probe ran one request; the answer sizes for the target. Each replica
+    # admits its share of the caller's concurrency, not the whole target.
     _assert_field(agg["replicas"], result.capacity.replicas)
+    _assert_field(
+        agg["max_num_seqs"],
+        max(1, math.ceil(result.capacity.target_concurrency / result.capacity.replicas)),
+        "requested",
+    )
     _assert_field(agg["tensor_parallel_size"], result.configs[0]["tp"])
-    # The capacity answer's context window is the scenario's served context.
-    _assert_field(agg["max_model_len"], 40960)
+    # The window is the per-sequence context capacity was sized for, not the
+    # model's larger native window, so one replica can hold it.
+    _assert_field(agg["max_model_len"], result.capacity.context_per_sequence_tokens)
+    assert result.capacity.context_per_sequence_tokens == 2048 + 128
 
 
 def test_recommend_pareto_reports_the_engine_of_each_candidate(monkeypatch, catalog):
