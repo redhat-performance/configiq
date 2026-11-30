@@ -79,6 +79,15 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.commit }}
 
+      # The guard scripts come from the workflow's own revision. The workspace
+      # above is the deployed build, which may predate the guard; a stable host
+      # must not fail merely because its checkout has no classifier in it.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: guard
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -93,9 +102,10 @@ jobs:
         id: verify
         continue-on-error: true
         env:
+          EXPECTED_COMMIT: ${{ needs.preflight.outputs.commit }}
           EXPECTED_IDENTITY: ${{ needs.preflight.outputs.build }}
           REQUIRE_MATCH: '1'
-        run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
+        run: node guard/scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
 
       - name: Record the preflight decision
         if: always()
@@ -122,12 +132,15 @@ jobs:
       # the first replacement stays a real failure.
       - name: Classify deployment drift
         id: classify
-        if: always() && steps.verify.outcome == 'success'
+        # Only a checkout that contains the sampling fixture can have written
+        # the samples this reads; a deployed build older than the guard did not
+        # sample, so its shard is judged by the test result alone.
+        if: always() && steps.verify.outcome == 'success' && hashFiles('e2e/live-build.ts') != ''
         continue-on-error: true
         env:
           PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.build }}
         run: >-
-          node scripts/classify-e2e-drift.mjs
+          node guard/scripts/classify-e2e-drift.mjs
           --report test-results/playwright-report.json
           --samples test-results
           --json test-results/deploy-drift.json

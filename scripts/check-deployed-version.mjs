@@ -346,7 +346,13 @@ function writeOutputs({ identity, stable, drift }) {
   appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`)
 }
 
-function writeSummary({ baseUrl, identity, samples, decision }) {
+function describeState(state, decision) {
+  if (state === 'unreachable') return '- State: **unreachable** — no sample got an answer'
+  if (decision.drift) return '- State: **in transit** — the deployment moved while sampling'
+  return '- State: stable'
+}
+
+function writeSummary({ baseUrl, identity, samples, state, decision }) {
   if (!process.env.GITHUB_STEP_SUMMARY) return
   const rows = samples
     .slice(-10)
@@ -359,7 +365,7 @@ function writeSummary({ baseUrl, identity, samples, decision }) {
     `- Commit: ${identity?.commit?.substring(0, 7) ?? 'unknown'}`,
     `- Instance: ${identity?.instance ?? 'unknown'}`,
     `- Booted at: ${identity?.bootedAt ?? 'unknown'}`,
-    decision.drift ? '- State: **in transit** — the deployment moved while sampling' : '- State: stable',
+    describeState(state, decision),
     '',
     '| Sampled at | Identity |',
     '| --- | --- |',
@@ -411,7 +417,7 @@ async function main() {
   if (decision.reason) console.error(`${decision.reason}${decision.drift ? ' Reporting the run as in transit.' : ''}`)
 
   writeOutputs({ identity, stable: result.state === 'stable', drift: decision.drift })
-  writeSummary({ baseUrl, identity, samples: result.samples, decision })
+  writeSummary({ baseUrl, identity, samples: result.samples, state: result.state, decision })
 
   if (options.jsonPath) {
     writeFileSync(resolve(options.jsonPath), JSON.stringify({

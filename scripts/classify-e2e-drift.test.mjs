@@ -97,6 +97,37 @@ describe('collectResults', () => {
     expect(results).toHaveLength(1)
     expect(results[0]).toMatchObject({ title: 'inner', file: 'e2e/nested.spec.ts', status: 'failed' })
   })
+
+  function retried(statuses) {
+    return {
+      suites: [{
+        file: 'e2e/recommend-real.spec.ts',
+        specs: [{
+          title: 'retried case',
+          file: 'e2e/recommend-real.spec.ts',
+          tests: [{
+            projectName: 'chromium-live',
+            results: statuses.map((status, retry) => ({
+              status,
+              startTime: `2026-11-30T07:1${retry}:00.000Z`,
+              duration: 1_000,
+              retry,
+            })),
+          }],
+        }],
+      }],
+    }
+  }
+
+  it('drops a failed attempt that a later retry passed', () => {
+    // Playwright reports the final attempt as the outcome; an earlier failure
+    // that was recovered must not turn the shard red.
+    expect(collectResults(retried(['failed', 'passed']))).toHaveLength(0)
+  })
+
+  it('keeps every attempt when the final retry still fails', () => {
+    expect(collectResults(retried(['failed', 'failed']))).toHaveLength(2)
+  })
 })
 
 describe('classifyDrift', () => {

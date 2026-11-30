@@ -124,14 +124,24 @@ function splitColonKey(trimmed) {
   return [commit, rest.slice(0, secondColon), rest.slice(secondColon + 1)]
 }
 
-/** Flatten a Playwright JSON report into one entry per attempt. */
+/**
+ * Flatten a Playwright JSON report into the attempts that describe the outcome.
+ *
+ * Playwright reruns a failed case once in CI, and the test's outcome is its
+ * final attempt. Keeping an earlier failed attempt would report a case that
+ * passed on retry as a real failure, so attempts for a case whose last one
+ * passed are dropped. A case whose last attempt still failed keeps every
+ * attempt, so the timing split can still see when it broke.
+ */
 export function collectResults(report) {
-  const results = []
+  const attempts = new Map()
   const visit = suite => {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests ?? []) {
+        const key = `${spec.file ?? suite.file ?? ''}\u0000${spec.title}\u0000${test.projectName ?? ''}`
+        const entries = attempts.get(key) ?? []
         for (const result of test.results ?? []) {
-          results.push({
+          entries.push({
             title: spec.title,
             file: spec.file ?? suite.file ?? '',
             status: result.status,
@@ -140,12 +150,16 @@ export function collectResults(report) {
             retry: result.retry ?? 0,
           })
         }
+        attempts.set(key, entries)
       }
     }
     for (const child of suite.suites ?? []) visit(child)
   }
   for (const suite of report.suites ?? []) visit(suite)
-  return results
+  return [...attempts.values()].flatMap(entries => {
+    const last = entries.at(-1)
+    return last && FAILURE_STATUSES.has(last.status) ? entries : []
+  })
 }
 
 /** Read every deploy-samples-*.jsonl file in a directory. */
