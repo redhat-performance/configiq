@@ -7,6 +7,7 @@ import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
 import type { EngineSection } from '@/lib/api/engine';
 
 import { DeployArtifactDialog } from './DeployArtifactDialog';
+import styles from './DeployArtifactButton.module.css';
 
 export interface DeployArtifactButtonProps {
   /** The limits the displayed result evaluated, or null when it reported none. */
@@ -25,6 +26,17 @@ export interface DeployArtifactButtonProps {
   disabledReason: string | null;
   /** Menu-sized variant for a dense result header. */
   size?: 'sm' | 'default';
+  /**
+   * Render a square, bordered, icon-only control for a dense table header
+   * instead of a labelled link. The tooltip carries the label the link would
+   * have shown.
+   */
+  iconOnly?: boolean;
+  /**
+   * The result this action acts on, so an icon-only control's accessible name
+   * says which column it deploys rather than repeating "Deploy artifact".
+   */
+  accessibleName?: string;
 }
 
 /**
@@ -42,6 +54,8 @@ export function DeployArtifactButton({
   modelConfigData,
   disabledReason,
   size = 'default',
+  iconOnly = false,
+  accessibleName,
 }: DeployArtifactButtonProps) {
   const [isOpen, setIsOpen] = React.useState(false);
 
@@ -50,26 +64,44 @@ export function DeployArtifactButton({
       ? 'This result did not report the engine limits a deployment is rendered from.'
       : null);
 
+  const label = accessibleName == null ? 'Deploy artifact' : `Deploy artifact for ${accessibleName}`;
+
   const button = (
     <Button
-      variant="link"
-      size={size}
+      variant={iconOnly ? 'control' : 'link'}
+      size={iconOnly ? 'sm' : size}
+      className={iconOnly ? styles.iconButton : undefined}
       icon={<CubesIcon />}
       onClick={() => setIsOpen(true)}
       isDisabled={reason != null}
-      aria-label={reason == null ? undefined : `Deploy artifact unavailable. ${reason}`}
+      aria-label={reason != null
+        ? `Deploy artifact unavailable. ${reason}`
+        : iconOnly ? label : undefined}
     >
-      Deploy artifact
+      {iconOnly ? null : 'Deploy artifact'}
     </Button>
   );
 
+  // A labelled link states what it does, so a tooltip would only repeat it. The
+  // icon-only control has no visible text, so it always explains itself; when
+  // the action is unavailable the reason replaces the label. The span is the
+  // hover and focus target because a disabled button receives neither.
+  let control: React.ReactNode = button;
+  if (reason != null) {
+    control = (
+      <Tooltip content={reason}>
+        <span tabIndex={0} className={iconOnly ? styles.disabledTarget : undefined}>
+          {button}
+        </span>
+      </Tooltip>
+    );
+  } else if (iconOnly) {
+    control = <Tooltip content="Deploy artifact">{button}</Tooltip>;
+  }
+
   return (
     <>
-      {reason == null ? button : (
-        <Tooltip content={reason}>
-          <span tabIndex={0}>{button}</span>
-        </Tooltip>
-      )}
+      {control}
       <DeployArtifactDialog
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}

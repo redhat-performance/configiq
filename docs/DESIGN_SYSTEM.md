@@ -612,10 +612,58 @@ All text inputs should match:
 - **Accordion**: Grouped settings, optional details, progressive disclosure
 - **Tour**: First-time onboarding for pages with 3+ distinct UI areas
 - **Warning Strip**: Default assumptions, important context, actionable notices
+- **Icon-only action**: A dense row or table header where a repeated label would
+  crowd out the content. See *Icon-only actions* below.
+
+### Icon-only actions
+A control with no visible text still has to read as a button and name what it
+acts on. Use PatternFly's `control` variant (bordered, with hover and clicked
+states from the global tokens), and keep the box square:
+
+```css
+/* Two classes: PatternFly's base button stylesheet loads after a CSS module in
+   a production build and sets the same size and padding at one class. */
+.iconButton.iconButton {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 4px;
+}
+```
+
+```tsx
+<Tooltip content="Details">
+  <Button
+    variant="control"
+    size="sm"
+    className={styles.iconButton}
+    icon={<InfoCircleIcon />}
+    aria-label={`Details for ${result.name}`}
+  />
+</Tooltip>
+```
+
+- The tooltip repeats the label the text control would have shown; the
+  `aria-label` adds the target (`Details for <result>`), so two columns never
+  present two identically named buttons.
+- 30px square clears the WCAG pointer-target minimum. Icon-only controls suit a
+  pointer and a keyboard; a touch reader gets the accessible name but no
+  tooltip, so do not hide the only way to act behind one.
+- A disabled icon needs an explanation: wrap the button in a span with
+  `tabIndex={0}` inside the tooltip, because a disabled button receives neither
+  hover nor focus. PatternFly's disabled icon is lighter than the legibility
+  floor, so override it to `--gc-text-3` and keep a visible border.
+- Destructive icon actions use `--gc-danger` (see *Color Usage*); the outlined
+  control keeps the red to the glyph, with a red border and faint red fill on
+  hover, so it relates to a solid danger button without competing with it.
 
 ### Color Usage
 - **Blue (#0066cc)**: Primary actions, links, selected states, tour highlights
-- **Never red**: No red buttons or red primary actions (red is logo-only)
+- **Red is destructive only**: `--gc-danger` (#c9190b) is for removing or
+  clearing data — a solid `variant="danger"` button or an outlined destructive
+  icon action. Never a primary action, a navigation link, or a brand accent.
+  The brand red (#ee0000) stays logo-only.
 - **Status colors**: Only for status pills, constraint indicators, success/warning messages
 
 ## File Organization
