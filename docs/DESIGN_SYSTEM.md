@@ -120,6 +120,20 @@ Use a consistent 4px-based scale:
 
 ## Layout Patterns
 
+### Page width
+
+A page root fills the app shell. It owns padding, never a pixel `max-width`;
+the shell (viewport minus the navigation) is the only outer bound. Do not write
+`max-width: 1920px` or a page-specific column width on `.page` — a block already
+fills its container, so the number either does nothing or creates an arbitrary
+column.
+
+If a block needs a readable measure, put it on the content element (for example
+`max-width: 70ch` on prose), not on the page. If a genuine global ultra-wide cap
+becomes necessary, define it once in `app/globals.css` and reference it; never
+repeat the value per page. See
+[decisions/2026-11-30-page-width.md](decisions/2026-11-30-page-width.md).
+
 ### Card Structure
 ```tsx
 <div className={styles.card}>

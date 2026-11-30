@@ -9,7 +9,6 @@
   color: var(--gc-text);
   font-size: 15px;
   line-height: 1.5;
-  max-width: 1920px;
   padding: 32px 32px 64px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -47,7 +46,7 @@
 }
 
 /* Let the title and description use the full card width, not a fixed column. */
-.sectionHead > div {
+.sectionText {
   flex: 1;
   min-width: 0;
 }
@@ -75,7 +74,6 @@
   font-size: 13px;
   color: var(--gc-text-2);
   line-height: 1.5;
-  max-width: none;
 }
 
 /* ── Field layout ── */

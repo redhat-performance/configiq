@@ -1,7 +1,6 @@
 .page {
   background: #f5f5f5;
   min-height: 100%;
-  max-width: 1920px;
   padding: 24px 32px 64px;
 }
 
@@ -228,7 +227,7 @@
   margin-bottom: 18px;
 }
 
-.assumptionsHead > div { max-width: 760px; }
+.assumptionsText { max-width: 760px; }
 
 /* Accordion summary shown while the assumptions panel is collapsed. */
 .accordionToggle {

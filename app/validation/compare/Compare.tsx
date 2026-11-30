@@ -1172,7 +1172,7 @@ export default function BenchmarkComparisonPage() {
             </AccordionToggle>
             <AccordionContent>
               <div className={styles.assumptionsHead}>
-                <div>
+                <div className={styles.assumptionsText}>
                   <p>
                     Defaults follow the selected benchmark run. Turn on the override to change topology, precision, or
                     parallelism for every prediction; percentage differences are hidden when assumptions differ.
