@@ -139,7 +139,7 @@ vi.mock('@/lib/hooks/useCostings', async (importOriginal) => {
 vi.mock('@/lib/api/estimate-adapter', () => ({
   fetchEstimateAsInferenceResult: vi.fn(),
   buildPredictRequestBody: (input: Record<string, unknown>) => input,
-  isMoeConfig: () => false,
+  isMoeConfig: vi.fn(() => false),
   EstimateError: class EstimateError extends Error {},
 }));
 
@@ -186,7 +186,7 @@ vi.mock('@/components/ui/InfoStrip', () => ({
 }));
 
 import Performance from './Performance';
-import { fetchEstimateAsInferenceResult } from '@/lib/api/estimate-adapter';
+import { fetchEstimateAsInferenceResult, isMoeConfig } from '@/lib/api/estimate-adapter';
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config';
 import { useSettings } from '@/contexts/SettingsContext';
 
@@ -293,6 +293,7 @@ beforeEach(() => {
   })));
   vi.mocked(fetchEstimateAsInferenceResult).mockClear();
   vi.mocked(fetchEstimateAsInferenceResult).mockResolvedValue(estimateResult);
+  vi.mocked(isMoeConfig).mockReturnValue(false);
   vi.mocked(fetchModelConfig).mockReset();
   vi.mocked(fetchModelConfig).mockResolvedValue({
     success: true,
@@ -1127,5 +1128,68 @@ describe('performance page parameter defaults', () => {
     const servingToggle = container.querySelector('#acc-serving');
     expect(servingToggle?.textContent).toContain('Serving policy');
     expect(servingToggle?.textContent).toContain('context limit');
+  });
+});
+
+async function calculate() {
+  await act(async () => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent === 'Calculate')
+      ?.click();
+  });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  });
+  return vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0];
+}
+
+describe('performance page MoE quantisation', () => {
+  it('sends no MoE scheme while the panel is on the model default', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
+
+    const input = await calculate();
+
+    // The simulator resolves the scheme the model itself reports. A scheme the
+    // reader never pinned must not be presented to the API as their choice.
+    expect(input.moe_quant_mode).toBeUndefined();
+  });
+
+  it('sends the MoE scheme a shared link pins', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt(
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=w4a16_mxfp4',
+    );
+
+    const input = await calculate();
+
+    expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('keeps the meaning an older link gave an omitted MoE choice', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+
+    const input = await calculate();
+
+    // Links written before the panel offered Auto left the field out and
+    // described the scheme it started on then, so omission must not silently
+    // become the new default.
+    expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('states the MoE choice in a link, so a recipient does not reuse an old default', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find(button => button.textContent === 'Copy link')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const copied = new URL(String(writeText.mock.calls[0]?.[0] ?? ''));
+    expect(copied.searchParams.get('moePrecision')).toBe('auto');
   });
 });

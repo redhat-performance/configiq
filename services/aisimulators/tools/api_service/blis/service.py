@@ -529,7 +529,7 @@ def _model_warnings(resolved: _ResolvedRequest, *, model_config_provided: bool =
 def _weight_quantization(gemm: str | None, moe: str | None) -> tuple[str | None, str | None]:
     normalized_gemm = gemm.strip().lower() if gemm else None
     normalized_moe = moe.strip().lower() if moe else None
-    # The default UI MoE mode names the MXFP4 weight format; scenario engines
+    # The UI's W4A16 option names the MXFP4 weight format; scenario engines
     # accept the weight format, not the serving kernel implementation.
     if normalized_moe == "w4a16_mxfp4":
         normalized_moe = "mxfp4"

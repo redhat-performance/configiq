@@ -190,7 +190,7 @@ const ENTRIES = {
   },
   moeQuantization: {
     title: 'MoE quantization mode',
-    body: 'Quantization strategy for Mixture-of-Experts models. W4A16 MXFP4 = 4-bit weights, 16-bit activations (best quality, H100+). W4A8 = 4-bit weights, 8-bit activations (~2× faster on B200, lower quality). CUTLASS = H100-optimized kernel. TRT-LLM = B200 TensorRT-LLM variant.',
+    body: 'Quantization strategy for Mixture-of-Experts models. Auto uses the scheme the model reports. W4A16 MXFP4 = 4-bit weights, 16-bit activations (best quality, H100+). W4A8 = 4-bit weights, 8-bit activations (~2× faster on B200, lower quality). CUTLASS = H100-optimized kernel. TRT-LLM = B200 TensorRT-LLM variant.',
     tags: ['mixture of experts', 'quantization'],
   },
   moeExpertParallel: {

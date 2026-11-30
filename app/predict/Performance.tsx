@@ -51,10 +51,12 @@ import { HOURS_PER_MONTH, AMORT_MONTHS_5YR } from '@/lib/utils/format';
 import {
   DEFAULT_MOE_QUANT_MODE,
   MAX_REQUESTS_PER_LOAD_UNIT,
+  MOE_QUANT_AUTO,
+  MOE_QUANT_LEGACY_DEFAULT,
   buildPredictLink,
   parsePredictLink,
   predictLink,
-  type MoeQuantMode,
+  type MoeQuantChoice,
   type ParsedPredictLink,
   type PredictLinkValues,
 } from '@/lib/deep-links/predict';
@@ -104,6 +106,24 @@ function detectMoe(spec: ModelSpec | undefined, hfConfig: HFModelConfig | null):
 }
 
 type WeightPrecision = 'FP16' | 'FP8' | 'INT8' | 'INT4' | 'MXFP4' | 'NVFP4'
+
+/**
+ * The MoE quantisation choices the override panel offers, in panel order.
+ *
+ * The model's own scheme comes first because it is the starting choice: a
+ * pinned scheme is the reader's override, and the request only carries what
+ * they pinned. `summary` keeps the collapsed row short.
+ */
+const MOE_QUANT_OPTIONS = [
+  { value: MOE_QUANT_AUTO, label: 'Auto (model default)', summary: 'Auto' },
+  { value: 'w4a16_mxfp4', label: 'W4A16 MXFP4', summary: 'W4A16' },
+  { value: 'w4a8_mxfp4_mxfp8', label: 'W4A8 MXFP4+FP8', summary: 'W4A8' },
+  { value: 'w4a16_mxfp4_cutlass', label: 'W4A16 MXFP4 (CUTLASS)', summary: 'CUTLASS' },
+  { value: 'w4a8_mxfp4_mxfp8_trtllm', label: 'W4A8 MXFP4+FP8 (TRT-LLM)', summary: 'TRT-LLM' },
+] as const satisfies ReadonlyArray<{ value: MoeQuantChoice; label: string; summary: string }>;
+
+const isMoeQuantChoice = (value: string): value is MoeQuantChoice =>
+  MOE_QUANT_OPTIONS.some(option => option.value === value);
 
 /** Map an HF quantization config to the precision label used by the classifier. */
 function resolveActualWeightPrecision(hfConfig: HFModelConfig | null, fallback: WeightPrecision): WeightPrecision {
@@ -454,7 +474,7 @@ export default function Performance() {
   const [elapsed, setElapsed] = React.useState(0);
   const [testWeightPrecision, setTestWeightPrecision] = React.useState<'FP16' | 'FP8' | 'INT8' | 'INT4' | 'MXFP4' | 'NVFP4'>('FP16');
   const [testKVCachePrecision, setTestKVCachePrecision] = React.useState<'FP16' | 'FP8' | 'NVFP4'>('FP16');
-  const [testMoeQuantMode, setTestMoeQuantMode] = React.useState<MoeQuantMode>(DEFAULT_MOE_QUANT_MODE);
+  const [testMoeQuantMode, setTestMoeQuantMode] = React.useState<MoeQuantChoice>(DEFAULT_MOE_QUANT_MODE);
   const [testPpSize, setTestPpSize] = React.useState(1);
   const [testMoeEpSize, setTestMoeEpSize] = React.useState(1);
   const [testMoeEtpSize, setTestMoeEtpSize] = React.useState(1);
@@ -753,10 +773,11 @@ export default function Performance() {
         read: () => parseInt(moeEpSizeInput, 10) || undefined,
         write: (value) => handleMoeEpSizeChange(String(value)),
       },
-      // Only a MoE model sends this, and only when it is not the starting
-      // scheme, so a dense view's link stays silent about it.
+      // The request carries this only when it is a pinned scheme, but the link
+      // states the choice either way: an absent value describes the scheme the
+      // panel started on before Auto existed (`absent` below).
       moePrecision: {
-        read: () => (testMoeQuantMode === DEFAULT_MOE_QUANT_MODE ? undefined : testMoeQuantMode),
+        read: () => testMoeQuantMode,
         write: setTestMoeQuantMode,
       },
       // Pool parallelism belongs to a disaggregated view. Carrying it in an
@@ -799,7 +820,9 @@ export default function Performance() {
     ready: hydrated && gpuReady,
     defaults: PREDICT_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0 },
+    // One written before the panel offered Auto left `moePrecision` out and
+    // meant the scheme the panel started on then.
+    absent: { prefix: 0, moePrecision: MOE_QUANT_LEGACY_DEFAULT },
     provenance: {
       backend: inferenceBackend,
       backendVersion: backendVersion || undefined,
@@ -947,7 +970,9 @@ export default function Performance() {
                           testWeightPrecision === 'INT4' ? 'int4_wo' :
                           testWeightPrecision === 'MXFP4' ? 'mxfp4' :
                           testWeightPrecision === 'NVFP4' ? 'nvfp4' : null,
-          moe_quant_mode: isMoe ? testMoeQuantMode : undefined,
+          // The simulator resolves the model's own scheme when this is absent;
+          // only a pinned override is the reader's to send.
+          moe_quant_mode: isMoe && testMoeQuantMode !== MOE_QUANT_AUTO ? testMoeQuantMode : undefined,
           ...(isMoe && moeEpSizeInput !== '' && { moe_ep_size: testMoeEpSize }),
           ...(isMoe && moeEtpSizeInput !== '' && { moe_tp_size: testMoeEtpSize }),
           ...(servingMode === 'disagg' && {
@@ -989,7 +1014,7 @@ export default function Performance() {
             kv_cache_precision: testKVCachePrecision,
             gemm_quant_mode: estimateInput.gemm_quant_mode ?? null,
             kvcache_quant_mode: estimateInput.kvcache_quant_mode ?? null,
-            moe_quant_mode: isMoe ? testMoeQuantMode : null,
+            moe_quant_mode: isMoe && testMoeQuantMode !== MOE_QUANT_AUTO ? testMoeQuantMode : null,
             gpu_memory_utilization: estimateInput.gpu_memory_utilization ?? null,
             max_num_seqs: result.vllm_config.max_num_seqs,
             chunked_prefill_enabled: result.vllm_config.enable_chunked_prefill,
@@ -1374,9 +1399,7 @@ export default function Performance() {
         { k: 'GPU memory', v: effectiveGpuMemoryUtilization != null ? `${(effectiveGpuMemoryUtilization * 100).toFixed(1)}%` : 'auto' },
         ...(isMoeModel ? [{
           k: 'MoE',
-          v: testMoeQuantMode === 'w4a16_mxfp4' ? 'W4A16' :
-             testMoeQuantMode === 'w4a8_mxfp4_mxfp8' ? 'W4A8' :
-             testMoeQuantMode === 'w4a16_mxfp4_cutlass' ? 'CUTLASS' : 'TRT-LLM'
+          v: MOE_QUANT_OPTIONS.find(option => option.value === testMoeQuantMode)?.summary ?? testMoeQuantMode
         }] : [])
       ],
       fields: [
@@ -1412,20 +1435,14 @@ export default function Performance() {
           value: testMoeQuantMode,
           type: 'select' as const,
           term: 'moeQuantization',
-          options: [
-            { value: 'w4a16_mxfp4', label: 'W4A16 MXFP4' },
-            { value: 'w4a8_mxfp4_mxfp8', label: 'W4A8 MXFP4+FP8' },
-            { value: 'w4a16_mxfp4_cutlass', label: 'W4A16 MXFP4 (CUTLASS)' },
-            { value: 'w4a8_mxfp4_mxfp8_trtllm', label: 'W4A8 MXFP4+FP8 (TRT-LLM)' }
-          ],
+          options: MOE_QUANT_OPTIONS.map(({ value, label }) => ({ value, label })),
           onChange: (val: string) => {
-            if (val === 'w4a16_mxfp4' || val === 'w4a8_mxfp4_mxfp8' ||
-                val === 'w4a16_mxfp4_cutlass' || val === 'w4a8_mxfp4_mxfp8_trtllm') {
+            if (isMoeQuantChoice(val)) {
               setTestMoeQuantMode(val);
               markInputsDirty();
             }
           },
-          help: 'W4A16: best quality, H100+. W4A8: ~2× faster on B200. CUTLASS: H100-optimized. TRT-LLM: B200 TRT-LLM variant.'
+          help: 'Auto uses the scheme the model reports. W4A16: best quality, H100+. W4A8: ~2× faster on B200. CUTLASS: H100-optimized. TRT-LLM: B200 TRT-LLM variant.'
         }] satisfies AccordionField[]) : []),
         {
           label: 'GPU memory utilization',
