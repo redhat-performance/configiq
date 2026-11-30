@@ -19,6 +19,13 @@ describe the same code even when a host deploys asynchronously; a deployment
 that reports no build metadata fails the preflight with one clear message
 instead of thousands of assertion differences.
 
+`/api/version` reports `version`, `gitCommit`, `instance`, and `bootedAt`. The
+commit names the build; the instance and boot time name the process answering.
+All three matter on a host that follows `main`, because `podman auto-update`
+replaces a container without announcing it — sometimes with a new commit, and
+sometimes with the same commit rebuilt and restarted. Either one drops the SSE
+streams and catalog responses a case depends on.
+
 - Workload presets set ISL, OSL, and a shared prefix. Predict and KV cache send each concurrency preset as `batch_size` and `max_batch_size` respectively; KV cache sends `max_num_tokens = isl + osl`. These are test inputs for memory estimation, not a claim that the KV page implements the same workload semantics as Predict or Recommend.
 - A case runs against the simulator the deployed catalog marks as its default, and checks that both the request and the response name it. The release sanity suite additionally runs Predict and KV cache for each other simulator the catalog advertises, choosing the model and GPU system from that simulator's own catalogue rather than the tested-model matrix: it prefers a model the simulator prices and a GPU system the matrix already covers, then a widely published small model and the largest device, so the case does not depend on a sizing search. A response from another simulator fails; a simulator the deployment does not advertise cannot be selected, so there is nothing to check.
 - Recommend compares GPU count, memory, and the goal-specific result tile with the current API response. Throughput-demand requests carry an arrival rate instead of concurrency; capacity requests have no latency target. Pareto sweeps carry neither an arrival rate nor concurrency, and the tests compare the rendered candidate table or error with the response. Capacity and Pareto cases check that the control is unavailable and skip the API comparison when the deployed catalog does not advertise that capability. The release sanity suite fails instead of skipping, because a release that drops a capability is a regression.
@@ -70,20 +77,33 @@ To split a manual run across machines, run one shard number per machine:
 PLAYWRIGHT_BASE_URL=https://configiq.dev npm run test:e2e:scheduled:full -- --shard=1/12
 ```
 
-All three live workflows first resolve the deployed commit from
+All three live workflows first resolve the deployed identity from
 `/api/version` and check out that commit, so the specs match the code being
-tested. Each shard repeats the check before running and again after the tests,
-so a deployment that moves during a shard fails instead of mixing two builds.
-The final check runs even when a case fails, so a mid-run deployment change is
-named as the cause rather than leaving its assertion failures to explain it. A
-deployment that changes and reverts between the two checks is not detected. The
-preflight reports when the triggering ref and the deployed commit differ.
+tested. The preflight samples until three consecutive answers agree, waiting up
+to five minutes, so a run never starts against a container a rollout is about
+to replace. Each shard repeats that check and stops if the deployment moved
+before it began.
+
+While a shard runs, every case samples `/api/version` immediately before and
+after it. A case that started and finished on different identities ran across a
+replacement, so its result describes no single build; a run that passed while
+the deployment moved did not verify one build either. `scripts/classify-e2e-drift.mjs` joins those samples with the Playwright JSON report and
+reports the shard as **in transit** rather than as a failure. A failure that
+completed before the first replacement stays a real failure, so drift cannot
+hide one.
+
+The dev nightly and weekly workflows answer an in-transit run by dispatching a
+fresh attempt, reusing the original matrix rotation, and then cancelling the
+aborted run; only one retry is dispatched per run. The release sanity workflow
+keeps the hard failure: `configiq.io` only moves on release, so a release host
+that changes mid-run is an incident, not a scheduling accident. The preflight
+also reports when the triggering ref and the deployed commit differ.
 
 - The **dev nightly** workflow runs at 2:00 a.m. every day in `America/New_York` and can also be started manually. It targets `https://configiq.dev` (the `:dev` images) and splits the 470 sampled cases into six Playwright shards, with at most three shard jobs at a time; each job runs two browser workers.
 - The **dev weekly** workflow runs at 8:00 a.m. Saturday in `America/New_York` and can also be started manually. It targets `https://configiq.dev` and splits the full 2,900 scheduled cases into 12 Playwright shards, with at most three shard jobs at a time.
 - The **release sanity** workflow runs at 6:00 a.m. Saturday in `America/New_York` and can also be started manually. It targets `https://configiq.io` (the `:latest` images) and runs the 35 sanity cases in one job with a single browser worker so the production service sees only light, sequential load. Unlike the matrices, it requires each case to complete: an API error fails the run instead of being accepted as an unsupported pairing. The one exception is a model whose Hugging Face repository is gated for the deployment. That case still checks that the API's error reaches the UI, accepts only the known credential failure (any other error fails the run), and the report marks it `known-unavailable`.
 
-Each nightly shard has a three-hour timeout, each weekly shard six hours, and the release sanity job one hour; every job retries a failed test once in CI. A local scheduled run uses the same selection without sharding. The local Playwright process drives the deployed UI; it does not start a local ConfigIQ server or API.
+Each nightly shard has a three-hour timeout, each weekly shard six hours, and the release sanity job one hour; every job retries a failed test once in CI. An in-transit shard uploads `test-results/deploy-drift.json`, and the run's `verdict` job merges those shard reports before deciding whether to dispatch a retry. A local scheduled run uses the same selection without sharding. The local Playwright process drives the deployed UI; it does not start a local ConfigIQ server or API.
 
 ## When a case fails
 

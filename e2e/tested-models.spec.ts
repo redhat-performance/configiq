@@ -1,4 +1,4 @@
-import { test } from '@playwright/test'
+import { test } from './live-build'
 import appConfig from '../public/config.json'
 import { checkKvCache, checkPredict } from './live-ui'
 import { concurrencyCasesForModel, modelParallelism } from './test-matrix'

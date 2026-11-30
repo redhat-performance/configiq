@@ -2,6 +2,19 @@ name: Tested-model UI regression on dev (nightly sample)
 
 on:
   workflow_dispatch:
+    inputs:
+      # A run that found the deployment moved dispatches one fresh attempt and
+      # then cancels itself. The flag is what stops that from looping.
+      drift_retry:
+        description: 'Set by the drift guard when it re-dispatches after a deployment change'
+        required: false
+        default: '0'
+      # Re-dispatching keeps the original rotation so the retry re-tests the
+      # same extra control cases instead of silently sampling a different set.
+      rotation:
+        description: 'Matrix rotation (defaults to the run number)'
+        required: false
+        default: ''
   schedule:
     - cron: '0 2 * * *'
       timezone: 'America/New_York'
@@ -17,21 +30,36 @@ jobs:
     outputs:
       commit: ${{ steps.build.outputs.commit }}
       version: ${{ steps.build.outputs.version }}
+      identity: ${{ steps.build.outputs.identityJson }}
+      drift: ${{ steps.build.outputs.drift }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      # Wait out a rollout instead of pinning a container that is about to be
+      # replaced: three consecutive answers five seconds apart, for up to five
+      # minutes. An in-transit host leaves `drift` true for the verdict job.
       - name: Read deployed build
         id: build
+        continue-on-error: true
         env:
           PLAYWRIGHT_BASE_URL: https://configiq.dev
           EXPECTED_COMMIT: ${{ github.sha }}
-        run: node scripts/check-deployed-version.mjs
+        run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 300
+
+      # An unreachable host is an outage, not a rollout: fail rather than let
+      # the verdict job cancel it as in transit.
+      - name: Fail when the deployment could not be read
+        if: steps.build.outcome == 'failure' && steps.build.outputs.drift != 'true'
+        run: exit 1
 
   tested-models:
     name: Test dev UI and simulators (shard ${{ matrix.shard }}/6)
     needs: preflight
+    # A hard preflight failure keeps the run red; an in-transit one is answered
+    # by the verdict job with a single fresh attempt.
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.drift != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -41,7 +69,9 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     env:
       PLAYWRIGHT_BASE_URL: https://configiq.dev
-      PLAYWRIGHT_MATRIX_ROTATION: ${{ github.run_number }}
+      PLAYWRIGHT_MATRIX_ROTATION: ${{ inputs.rotation || github.run_number }}
+      PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+      PLAYWRIGHT_JSON_REPORT: test-results/playwright-report.json
 
     steps:
       - uses: actions/checkout@v4
@@ -56,26 +86,81 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # A replacement before the shard starts means the pinned build is gone.
+      # That is in transit, not a failure, so the step records the reason and
+      # the shard stops here instead of testing something else.
       - name: Verify the deployment still serves the preflight build
+        id: verify
+        continue-on-error: true
         env:
-          EXPECTED_COMMIT: ${{ needs.preflight.outputs.commit }}
+          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.identity }}
           REQUIRE_MATCH: '1'
-        run: node scripts/check-deployed-version.mjs
+        run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
+
+      - name: Record the preflight decision
+        if: always()
+        run: |
+          mkdir -p test-results
+          if [ "${{ steps.verify.outputs.drift }}" = "true" ]; then
+            printf '{"drift":true,"firstDriftAt":null,"realFailures":[],"driftedFailures":[]}\n' > test-results/deploy-drift.json
+          elif [ "${{ steps.verify.outcome }}" = "failure" ]; then
+            printf '{"drift":false,"realFailures":[{"title":"The deployment could not be verified","file":"preflight"}],"driftedFailures":[]}\n' > test-results/deploy-drift.json
+          fi
 
       - name: Install Chromium
+        if: steps.verify.outcome == 'success'
         run: npx playwright install --with-deps chromium
 
       - name: Test Predict, KV cache, and Recommend sizing
+        id: tests
+        if: steps.verify.outcome == 'success'
+        continue-on-error: true
         run: npm run test:e2e:scheduled:sample -- --shard=${{ matrix.shard }}/6
 
-      # Runs even when a case fails, so a deployment that moved during the shard
-      # is reported as the cause rather than the assertions it invalidated.
-      - name: Confirm the deployment still serves the tested build
-        if: always()
+      # Joins the per-case /api/version samples with the report. A case that ran
+      # across a replacement is reported as in transit; one that failed before
+      # the first replacement stays a real failure.
+      - name: Classify deployment drift
+        id: classify
+        if: always() && steps.verify.outcome == 'success'
+        continue-on-error: true
         env:
-          EXPECTED_COMMIT: ${{ needs.preflight.outputs.commit }}
-          REQUIRE_MATCH: '1'
-        run: node scripts/check-deployed-version.mjs
+          PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+        run: >-
+          node scripts/classify-e2e-drift.mjs
+          --report test-results/playwright-report.json
+          --samples test-results
+          --json test-results/deploy-drift.json
+
+      - name: Decide whether this shard failed for a real reason
+        if: always()
+        run: |
+          # A failure that completed before the deployment moved is still a
+          # failure, so this check comes first: drift never hides one.
+          real="${{ steps.classify.outputs.realFailures }}"
+          [ -z "$real" ] && real=0
+          if [ "$real" != "0" ]; then
+            echo "::error::$real case(s) failed before the deployment moved."
+            exit 1
+          fi
+          drift=false
+          [ "${{ steps.verify.outputs.drift }}" = "true" ] && drift=true
+          [ "${{ steps.classify.outputs.drift }}" = "true" ] && drift=true
+          if [ "$drift" = "true" ]; then
+            echo "::warning::The dev deployment was replaced during this shard; reporting the run as in transit rather than as a failure."
+            exit 0
+          fi
+          if [ "${{ steps.verify.outcome }}" = "failure" ]; then
+            echo "::error::The deployment could not be verified before this shard started."
+            exit 1
+          fi
+          if [ "${{ steps.classify.outcome }}" = "failure" ]; then
+            echo "::error::The Playwright report could not be classified."
+            exit 1
+          fi
+          if [ "${{ steps.tests.outcome }}" = "failure" ]; then
+            exit 1
+          fi
 
       - name: Upload UI test diagnostics
         if: always()
@@ -87,3 +172,65 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload the shard drift report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-drift-${{ github.run_id }}-${{ matrix.shard }}
+          path: test-results/deploy-drift.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  verdict:
+    name: Decide whether the dev deployment stayed put
+    needs: [preflight, tested-models]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: deploy-drift-${{ github.run_id }}-*
+          path: drift
+
+      - name: Merge the shard decisions
+        id: decide
+        continue-on-error: true
+        run: node scripts/classify-e2e-drift.mjs --merge drift --json drift/merged.json
+
+      # A dev host that follows main can be replaced in the middle of a run.
+      # Re-testing is the only honest outcome: the shards that did run verified
+      # a build that no longer exists. One fresh attempt, then stop. A real
+      # failure in any shard keeps the run red, so drift never hides one.
+      - name: Abort an in-transit run
+        if: >-
+          (steps.decide.outputs.drift == 'true' || needs.preflight.outputs.drift == 'true')
+          && (steps.decide.outputs.realFailures == '' || steps.decide.outputs.realFailures == '0')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RETRY: ${{ inputs.drift_retry || '0' }}
+          ROTATION: ${{ inputs.rotation || github.run_number }}
+          WORKFLOW: ui-tested-models-nightly.yml
+        run: |
+          {
+            echo "### Run aborted in transit"
+            echo
+            echo "The development deployment was replaced while the shards were running, so this run verified no single build."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RETRY" = "0" ]; then
+            echo "Dispatching one fresh attempt with rotation $ROTATION."
+            gh workflow run "$WORKFLOW" --ref main -f drift_retry=1 -f rotation="$ROTATION"
+          else
+            echo "This was already the retry attempt; leaving coverage to the next scheduled run."
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/cancel" || true

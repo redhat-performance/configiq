@@ -207,10 +207,13 @@ hosts follow `:latest`. The Triton quadlet is pinned to an immutable GHCR
 digest, and the same image digest is used by the K2 prefetch script.
 
 Every image exposes `GET /api/version` with the version and git commit it was
-built from. The live e2e workflows read it and check out that commit before
-running, so the tests describe the deployed build rather than a branch head.
-After deploying a release, trigger the **Release sanity (configiq.io)**
-workflow; the daily and weekly full matrices run against `.dev` by design.
+built from, plus the instance hostname and boot time of the process answering.
+The live e2e workflows read it, check out that commit before running, and treat
+a change of instance or boot time as a deployment in transit. A dev run that
+loses its deployment mid-flight is cancelled and re-dispatched once instead of
+failing; a release run that sees the same is a failure. After deploying a
+release, trigger the **Release sanity (configiq.io)** workflow; the daily and
+weekly full matrices run against `.dev` by design.
 
 To pull an image manually:
 
