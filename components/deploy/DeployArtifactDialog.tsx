@@ -124,6 +124,7 @@ export function DeployArtifactDialog({
     error: targetsError,
   } = useDeployTargets(isOpen);
   const [targetId, setTargetId] = React.useState('');
+  const [targetChosen, setTargetChosen] = React.useState(false);
   const [namespace, setNamespace] = React.useState(DEFAULT_NAMESPACE);
   const [namePrefix, setNamePrefix] = React.useState('');
   const [image, setImage] = React.useState('');
@@ -183,17 +184,20 @@ export function DeployArtifactDialog({
   }, [isOpen, resetArtifact]);
 
   // Each opening starts from the settings current at that moment: a target
-  // resolved or chosen in a previous opening must not carry over. Within one
-  // opening, a catalog that arrives later fills an empty choice and an explicit
-  // choice wins afterwards.
+  // resolved or chosen in a previous opening must not carry over. An automatic
+  // choice follows the catalog the dialog displays, including a fresh list that
+  // replaces a cached one while it is open; only an explicit choice this
+  // opening made is kept.
   React.useEffect(() => {
     if (!isOpen) {
       setTargetId('');
+      setTargetChosen(false);
       return;
     }
     if (targets == null) return;
-    setTargetId(current => current || resolveDeployTargetId(targets, deploymentTarget) || '');
-  }, [isOpen, targets, deploymentTarget]);
+    const automatic = resolveDeployTargetId(targets, deploymentTarget) || '';
+    setTargetId(current => (targetChosen && current !== '' ? current : automatic));
+  }, [isOpen, targets, deploymentTarget, targetChosen]);
 
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
 
@@ -312,6 +316,7 @@ export function DeployArtifactDialog({
                     value={targetId}
                     onChange={(_event, value) => {
                       setTargetId(value);
+                      setTargetChosen(true);
                       resetArtifact();
                     }}
                     aria-label="Deployment target"

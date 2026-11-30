@@ -299,6 +299,35 @@ describe('DeployArtifactButton', () => {
     expect(select()?.value).toBe('other');
   });
 
+  it('follows the saved setting while open, unless the user picked a target', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'other', name: 'Other target', isDefault: true }),
+    ]);
+    settings.deploymentTarget = 'llm-d';
+    await renderButton();
+    await openDialog();
+
+    const select = () => document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select()?.value).toBe('llm-d');
+
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+    expect(select()?.value).toBe('other');
+
+    // An explicit choice in this opening outranks a later setting change.
+    await act(async () => {
+      const element = select()!;
+      element.value = 'llm-d';
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+    expect(select()?.value).toBe('llm-d');
+  });
+
   it('names a saved target the service no longer offers', async () => {
     vi.mocked(fetchDeployTargets).mockResolvedValue([
       target({ id: 'llm-d', name: 'llm-d well-lit path' }),

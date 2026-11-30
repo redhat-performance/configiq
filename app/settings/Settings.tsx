@@ -49,6 +49,17 @@ export function Settings() {
     () => (deployTargets ?? []).filter(target => !target.available),
     [deployTargets],
   );
+  // Only promise a replacement when the catalog has one: an empty catalog, or
+  // one where every target is unavailable, cannot stand in for the saved one.
+  const replacementDeployTarget = React.useMemo(() => {
+    if (defaultDeployTargetName != null) {
+      return `The service default (${defaultDeployTargetName}) is used instead until you pick another target.`;
+    }
+    if (deployTargets?.some(target => target.available) === true) {
+      return 'An available target is used instead until you pick another target.';
+    }
+    return 'No replacement target is available here.';
+  }, [defaultDeployTargetName, deployTargets]);
   const support = simulatorSupport[simulator];
   // The selectable backends are the union the service reports, so a simulator
   // that supports a backend the default one does not can still be used.
@@ -481,18 +492,14 @@ export function Settings() {
                       {unavailableSavedTarget.unavailableReason
                         ? `: ${unavailableSavedTarget.unavailableReason}`
                         : '.'}{' '}
-                      {defaultDeployTargetName
-                        ? 'The service default is used instead until you pick another target.'
-                        : 'An available target is used instead until you pick another target.'}
+                      {replacementDeployTarget}
                     </div>
                   )}
                   {savedTargetMissing && (
                     <div className={styles.noteText}>
                       The saved deployment target <strong>{deploymentTarget}</strong> is not
                       offered by this service anymore.{' '}
-                      {defaultDeployTargetName
-                        ? 'The service default is used instead until you pick another target.'
-                        : 'An available target is used instead until you pick another target.'}
+                      {replacementDeployTarget}
                     </div>
                   )}
                   {deployTargetsError == null && unavailableDeployTargets.length > 0 && (

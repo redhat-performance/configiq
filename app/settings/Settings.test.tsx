@@ -185,7 +185,7 @@ describe('deployment target selector', () => {
     await openDeploymentSection()
 
     expect(host.textContent).toContain('Dynamo is unavailable here: no source tree')
-    expect(host.textContent).toContain('The service default is used instead')
+    expect(host.textContent).toContain('The service default (llm-d) is used instead')
   })
 
   it('warns when the service no longer offers the saved target', async () => {
@@ -200,7 +200,7 @@ describe('deployment target selector', () => {
 
     expect(host.textContent).toContain('retired-target')
     expect(host.textContent).toContain('is not offered by this service anymore')
-    expect(host.textContent).toContain('The service default is used instead')
+    expect(host.textContent).toContain('The service default (llm-d) is used instead')
   })
 
   it('shows a catalog error and invents no target', async () => {
@@ -245,6 +245,25 @@ describe('deployment target selector', () => {
     const options = [...(select?.options ?? [])]
     expect(options[0].textContent).toContain('First available target')
     expect(options[0].textContent).not.toContain('Service default')
+  })
+
+  it('does not claim a replacement when no target can replace the saved one', async () => {
+    settingsState({ deploymentEnabled: true, deploymentTarget: 'retired-target' })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [deployTarget({
+        id: 'dynamo',
+        name: 'Dynamo',
+        available: false,
+        unavailableReason: 'no source tree',
+      })],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    expect(host.textContent).toContain('No replacement target is available here.')
+    expect(host.textContent).not.toContain('An available target is used instead')
   })
 })
 
