@@ -39,6 +39,7 @@ vi.mock('@patternfly/react-charts/victory', async () => {
 
 import { FrontierPanel } from './FrontierPanel';
 import type { DebugRecord } from '@/lib/debug/types';
+import type { EngineSection } from '@/lib/api/engine';
 import type { Candidate, CandidateViews, FrontierState } from '@/lib/types/pareto';
 
 let root: ReturnType<typeof createRoot>;
@@ -102,12 +103,28 @@ function ready(
   };
 }
 
-async function render(state: FrontierState) {
+async function render(
+  state: FrontierState,
+  props: {
+    deploymentEnabled?: boolean;
+    onDeploy?: (candidate: Candidate) => void;
+  } = {},
+) {
   await act(async () => {
     root.render(
-      <FrontierPanel state={state} gpuLabel="H200" onRetry={() => undefined} />,
+      <FrontierPanel
+        state={state}
+        gpuLabel="H200"
+        onRetry={() => undefined}
+        {...props}
+      />,
     );
   });
+}
+
+function deployButtons(): HTMLButtonElement[] {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    .filter(candidate => candidate.textContent === 'Deploy');
 }
 
 function button(label: string): HTMLButtonElement | undefined {
@@ -228,5 +245,64 @@ describe('FrontierPanel candidate replay', () => {
 
     const unavailable = host.querySelector('[aria-label^="Save unavailable for Sizing recommendation"]');
     expect(unavailable?.getAttribute('aria-label')).toContain('projected from the sizing response');
+  });
+});
+
+const ENGINE: EngineSection = {
+  model: 'org/model',
+  backend: 'vllm',
+  backend_version: null,
+  mode: 'agg',
+  agg: null,
+  prefill: null,
+  decode: null,
+};
+
+describe('FrontierPanel per-row deploy', () => {
+  it('renders no deploy column when the experimental toggle is off', async () => {
+    await render(ready([candidate({ engine: ENGINE })], null));
+
+    expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).not.toContain('Deploy');
+    expect(deployButtons()).toHaveLength(0);
+  });
+
+  it('opens the dialog for the row that was clicked', async () => {
+    const onDeploy = vi.fn();
+    const row = candidate({ engine: ENGINE });
+
+    await render(ready([row], null), { deploymentEnabled: true, onDeploy });
+
+    const buttons = deployButtons();
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].disabled).toBe(false);
+    await act(async () => buttons[0].click());
+
+    expect(onDeploy).toHaveBeenCalledWith(row);
+  });
+
+  it('disables deploy for a row without engine limits and says why', async () => {
+    await render(ready([candidate()], null), { deploymentEnabled: true, onDeploy: vi.fn() });
+
+    const buttons = deployButtons();
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].disabled).toBe(true);
+    const labelled = host.querySelector('[aria-label^="Deploy unavailable"]');
+    expect(labelled?.getAttribute('aria-label')).toContain('did not report the engine limits');
+  });
+
+  it('disables deploy for a row that is not feasible', async () => {
+    await render(
+      ready([candidate({ status: 'timed_out', engine: ENGINE })], null),
+      { deploymentEnabled: true, onDeploy: vi.fn() },
+    );
+
+    // A failed attempt lives behind the disclosure, so reveal it first.
+    const disclosure = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('Show failed attempts'));
+    expect(disclosure).toBeDefined();
+    await act(async () => disclosure?.click());
+
+    const disabled = host.querySelector('[aria-label^="Deploy unavailable"]');
+    expect(disabled?.getAttribute('aria-label')).toContain('Only feasible candidates can be deployed');
   });
 });

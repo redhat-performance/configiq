@@ -46,6 +46,13 @@ interface FrontierPanelProps {
   elapsed?: number;
   /** Gateway timeout the sweep must finish inside, when known. */
   timeoutSeconds?: number | null;
+  /**
+   * Show the per-row deploy action. Comes only from the experimental
+   * deployment toggle in Settings; false means no column at all.
+   */
+  deploymentEnabled?: boolean;
+  /** Open the artifact dialog for a row. */
+  onDeploy?: (candidate: Candidate) => void;
 }
 
 type AxisMode = 'throughput_per_user' | 'ttft';
@@ -424,6 +431,48 @@ interface CandidateTableProps {
   caption: string;
   /** Replay record for the sweep, when the service returned one. */
   replay: DebugRecord | null;
+  /** Show the deploy column; comes only from the Settings toggle. */
+  deploymentEnabled?: boolean;
+  onDeploy?: (candidate: Candidate) => void;
+}
+
+function DeployControl({
+  candidate,
+  onDeploy,
+}: {
+  candidate: Candidate;
+  onDeploy?: (candidate: Candidate) => void;
+}) {
+  const reason = !isFeasible(candidate)
+    ? 'Only feasible candidates can be deployed.'
+    : candidate.engine == null
+      ? 'This candidate did not report the engine limits a deployment is rendered from.'
+      : onDeploy == null
+        ? 'Deployment is unavailable here.'
+        : null;
+
+  const button = (
+    <Button
+      variant="link"
+      size="sm"
+      isInline
+      isDisabled={reason != null}
+      aria-label={reason == null ? `Deploy ${candidateName(candidate)}` : `Deploy unavailable. ${reason}`}
+      onClick={event => {
+        event.stopPropagation();
+        onDeploy?.(candidate);
+      }}
+    >
+      Deploy
+    </Button>
+  );
+
+  if (reason == null) return button;
+  return (
+    <Tooltip content={reason}>
+      <span tabIndex={0}>{button}</span>
+    </Tooltip>
+  );
 }
 
 function CandidateTable({
@@ -433,6 +482,8 @@ function CandidateTable({
   onSelect,
   caption,
   replay,
+  deploymentEnabled = false,
+  onDeploy,
 }: CandidateTableProps) {
   const [copyState, setCopyState] = React.useState<{ id: string; name: string; ok: boolean } | null>(null);
 
@@ -492,6 +543,7 @@ function CandidateTable({
             <th scope="col" className={styles.numeric}>TTFT</th>
             <th scope="col" className={styles.numeric}>TPOT</th>
             <th scope="col">Topology</th>
+            {deploymentEnabled && <th scope="col">Deploy</th>}
             {hasReplay && <th scope="col">Save</th>}
           </tr>
         </thead>
@@ -542,6 +594,11 @@ function CandidateTable({
                 <td className={styles.numeric}>{fmt(ttftOf(candidate), 1)}</td>
                 <td className={styles.numeric}>{fmt(tpotOf(candidate), 2)}</td>
                 <td>{topologySummary(candidate)}</td>
+                {deploymentEnabled && (
+                  <td className={styles.replayCell}>
+                    <DeployControl candidate={candidate} onDeploy={onDeploy} />
+                  </td>
+                )}
                 {hasReplay && (
                   <td className={styles.replayCell}>
                     <ReplayControl
@@ -640,6 +697,8 @@ export function FrontierPanel({
   onRetry,
   elapsed = 0,
   timeoutSeconds = null,
+  deploymentEnabled = false,
+  onDeploy,
 }: FrontierPanelProps) {
   const [axisMode, setAxisMode] = React.useState<AxisMode>('throughput_per_user');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
@@ -722,6 +781,8 @@ export function FrontierPanel({
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
           replay={replay}
+          deploymentEnabled={deploymentEnabled}
+          onDeploy={onDeploy}
         />
       )}
     </div>
@@ -857,6 +918,8 @@ export function FrontierPanel({
                 onSelect={selectCandidate}
                 caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
                 replay={replay}
+                deploymentEnabled={deploymentEnabled}
+                onDeploy={onDeploy}
               />
 
               {failuresDisclosure}

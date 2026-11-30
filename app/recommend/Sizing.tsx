@@ -45,6 +45,8 @@ import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
+import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
 import { TourButton } from '@/components/help/TourButton';
 import { FABRIC_NONE } from '@/lib/deep-links/common';
@@ -474,6 +476,13 @@ export default function Sizing() {
   // option is promoted; every other view keeps the primary recommendation so
   // the search summary and provenance still describe what was submitted.
   const [selectedCapacityOptionId, setSelectedCapacityOptionId] = React.useState<string | null>(null);
+  // The Pareto row whose engine the artifact dialog is open for. One dialog
+  // serves every row, so a table of dozens of candidates does not mount dozens.
+  const [deployCandidate, setDeployCandidate] = React.useState<Candidate | null>(null);
+  // A sweep that leaves `ready` invalidates the row it was opened from.
+  React.useEffect(() => {
+    if (frontier.status !== 'ready') setDeployCandidate(null);
+  }, [frontier.status]);
   React.useEffect(() => {
     setSelectedCapacityOptionId(null);
   }, [primaryResult]);
@@ -2327,6 +2336,21 @@ export default function Sizing() {
           onRetry={handlePareto}
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
+          deploymentEnabled={deploymentEnabled}
+          onDeploy={setDeployCandidate}
+        />
+      )}
+
+      {deploymentEnabled && (
+        <DeployArtifactDialog
+          isOpen={deployCandidate != null}
+          onClose={() => setDeployCandidate(null)}
+          engine={deployCandidate?.engine ?? null}
+          system={params?.system ?? ''}
+          isl={params?.isl ?? 0}
+          osl={params?.osl ?? 0}
+          concurrency={params?.target_concurrency ?? null}
+          modelConfigData={params?.model_config ?? null}
         />
       )}
 

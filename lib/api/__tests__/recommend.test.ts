@@ -1473,7 +1473,7 @@ describe('callPareto', () => {
 
     expect(result.status).toBe('completed')
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://aisimulators.dev/recommend?include=debug',
+      'https://aisimulators.dev/recommend?include=engine,debug',
     )
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body.objective).toBe('pareto')

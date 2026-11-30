@@ -23,15 +23,16 @@ import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/excl
 
 import {
   downloadDeployArtifact,
-  fetchDeployTargets,
   renderDeployArtifact,
+  resolveDeployTargetId,
   saveDeployDownload,
   DeployError,
   type DeployArtifact,
   type DeployRequestInput,
-  type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import { engineRoles, type EngineSection } from '@/lib/api/engine';
+import { useSettings } from '@/contexts/SettingsContext';
+import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 
 import styles from './DeployArtifactDialog.module.css';
 
@@ -116,10 +117,14 @@ export function DeployArtifactDialog({
   concurrency,
   modelConfigData,
 }: DeployArtifactDialogProps) {
-  const [targets, setTargets] = React.useState<DeployTargetInfo[] | null>(null);
-  const [targetsLoading, setTargetsLoading] = React.useState(false);
-  const [targetsError, setTargetsError] = React.useState<string | null>(null);
+  const { deploymentTarget } = useSettings();
+  const {
+    targets,
+    isLoading: targetsLoading,
+    error: targetsError,
+  } = useDeployTargets(isOpen);
   const [targetId, setTargetId] = React.useState('');
+  const [targetChosen, setTargetChosen] = React.useState(false);
   const [namespace, setNamespace] = React.useState(DEFAULT_NAMESPACE);
   const [namePrefix, setNamePrefix] = React.useState('');
   const [image, setImage] = React.useState('');
@@ -131,11 +136,6 @@ export function DeployArtifactDialog({
   const [downloadError, setDownloadError] = React.useState<string | null>(null);
   const inFlight = React.useRef<AbortController | null>(null);
   const downloadRequest = React.useRef<AbortController | null>(null);
-  const targetsRequest = React.useRef<AbortController | null>(null);
-  // The catalog is fetched once per mount and kept for later opens. Reading it
-  // through a ref keeps the fetch effect keyed to `isOpen` alone; depending on
-  // the state it sets would abort its own request on the first re-render.
-  const targetsRef = React.useRef<DeployTargetInfo[] | null>(null);
 
   // Cancel unfinished work when the dialog unmounts; a late answer must not
   // overwrite a newer dialog state. Closing cancels separately, because the
@@ -176,40 +176,61 @@ export function DeployArtifactDialog({
 
   React.useEffect(() => {
     if (!isOpen) {
-      targetsRequest.current?.abort();
-      targetsRequest.current = null;
       // Closing abandons the work started from this dialog: an answer that
       // arrives afterwards must neither render checks nor save an archive for
       // a window the reader has dismissed.
       resetArtifact();
-      return;
     }
-    if (targetsRef.current != null) return;
-    const controller = new AbortController();
-    targetsRequest.current = controller;
-    setTargetsLoading(true);
-    setTargetsError(null);
-    fetchDeployTargets(controller.signal)
-      .then(list => {
-        if (controller.signal.aborted) return;
-        targetsRef.current = list;
-        setTargets(list);
-        const firstAvailable = list.find(target => target.available);
-        setTargetId(current => current || firstAvailable?.id || list[0]?.id || '');
-      })
-      .catch(err => {
-        if (controller.signal.aborted) return;
-        // Leave the catalog unloaded so reopening the dialog retries.
-        targetsRef.current = null;
-        setTargetsError(errorText(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setTargetsLoading(false);
-      });
-    return () => controller.abort();
   }, [isOpen, resetArtifact]);
 
+  // Each opening starts from the settings current at that moment: a target
+  // resolved or chosen in a previous opening must not carry over. An automatic
+  // choice follows the catalog the dialog displays, including a fresh list that
+  // replaces a cached one while it is open; only an explicit choice this
+  // opening made is kept.
+  React.useEffect(() => {
+    if (!isOpen) {
+      setTargetId('');
+      setTargetChosen(false);
+      return;
+    }
+    if (targets == null) return;
+    const automatic = resolveDeployTargetId(targets, deploymentTarget) || '';
+    setTargetId(current => (targetChosen && current !== '' ? current : automatic));
+  }, [isOpen, targets, deploymentTarget, targetChosen]);
+
+  // A render describes one target. When the effective target changes, the
+  // checks and archive on screen belong to the old one, and work still in
+  // flight must not resurrect it.
+  const previousTarget = React.useRef('');
+  React.useEffect(() => {
+    if (!isOpen) {
+      previousTarget.current = '';
+      return;
+    }
+    if (targetId === '') return;
+    if (previousTarget.current !== '' && previousTarget.current !== targetId) {
+      resetArtifact();
+    }
+    previousTarget.current = targetId;
+  }, [isOpen, targetId, resetArtifact]);
+
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
+
+  // A saved target that the service stopped offering, or lists as unavailable,
+  // is replaced by an available one so the artifact can still be rendered. Say
+  // which saved target was replaced instead of switching silently.
+  const savedTargetFallback = React.useMemo(() => {
+    if (deploymentTarget == null || targets == null || targetId === '' || targetId === deploymentTarget) {
+      return null;
+    }
+    const saved = targets.find(target => target.id === deploymentTarget);
+    if (saved == null) {
+      return `The saved deployment target ${deploymentTarget} is not offered by this service anymore.`;
+    }
+    if (saved.available) return null;
+    return `${saved.name} is unavailable here: ${saved.unavailableReason ?? 'the service did not report a reason'}. The selected target is used instead.`;
+  }, [deploymentTarget, targets, targetId]);
 
   const requestInput = (): DeployRequestInput | null => {
     if (engine == null || targetId === '') return null;
@@ -311,6 +332,7 @@ export function DeployArtifactDialog({
                     value={targetId}
                     onChange={(_event, value) => {
                       setTargetId(value);
+                      setTargetChosen(true);
                       resetArtifact();
                     }}
                     aria-label="Deployment target"
@@ -326,6 +348,9 @@ export function DeployArtifactDialog({
                   </FormSelect>
                   {selectedTarget != null && (
                     <p className={styles.help}>{selectedTarget.description}</p>
+                  )}
+                  {savedTargetFallback != null && (
+                    <p className={styles.help}>{savedTargetFallback}</p>
                   )}
                 </FormGroup>
 

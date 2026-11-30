@@ -15,6 +15,11 @@ vi.mock('@/lib/api/deploy', async importOriginal => {
   };
 });
 
+const settings = vi.hoisted(() => ({ deploymentTarget: null as string | null }));
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => settings,
+}));
+
 import {
   DeployError,
   downloadDeployArtifact,
@@ -25,6 +30,7 @@ import {
   type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import type { EngineSection } from '@/lib/api/engine';
+import { resetDeployTargetsCache } from '@/lib/hooks/useDeployTargets';
 import { DeployArtifactButton } from './DeployArtifactButton';
 
 let root: ReturnType<typeof createRoot>;
@@ -143,6 +149,8 @@ beforeEach(() => {
   vi.mocked(downloadDeployArtifact).mockReset();
   vi.mocked(saveDeployDownload).mockReset();
   vi.mocked(fetchDeployTargets).mockResolvedValue([target()]);
+  resetDeployTargetsCache();
+  settings.deploymentTarget = null;
 });
 
 afterEach(async () => {
@@ -255,6 +263,122 @@ describe('DeployArtifactButton', () => {
 
     expect(document.body.textContent).toContain('Some targets are unavailable here');
     expect(document.body.textContent).toContain('the pinned source tree is not installed');
+  });
+
+  it('selects the service default rather than the first target in service order', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'first-target', name: 'First target' }),
+      target({ id: 'llm-d', name: 'llm-d well-lit path', isDefault: true }),
+    ]);
+    await renderButton();
+    await openDialog();
+
+    const select = document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select?.value).toBe('llm-d');
+  });
+
+  it('re-resolves the target from the saved setting on each opening', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'other', name: 'Other target', isDefault: true }),
+    ]);
+    settings.deploymentTarget = 'llm-d';
+    await renderButton();
+    await openDialog();
+
+    const select = () => document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select()?.value).toBe('llm-d');
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    });
+    await act(async () => {});
+    settings.deploymentTarget = 'other';
+    await openDialog();
+
+    expect(select()?.value).toBe('other');
+  });
+
+  it('follows the saved setting while open, unless the user picked a target', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'other', name: 'Other target', isDefault: true }),
+    ]);
+    settings.deploymentTarget = 'llm-d';
+    await renderButton();
+    await openDialog();
+
+    const select = () => document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select()?.value).toBe('llm-d');
+
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+    expect(select()?.value).toBe('other');
+
+    // An explicit choice in this opening outranks a later setting change.
+    await act(async () => {
+      const element = select()!;
+      element.value = 'llm-d';
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+    expect(select()?.value).toBe('llm-d');
+  });
+
+  it('clears a rendered artifact when the effective target changes', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'other', name: 'Other target', isDefault: true }),
+    ]);
+    vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
+    settings.deploymentTarget = 'llm-d';
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+    expect(document.body.textContent).toContain('Render gate passed for llm-d');
+
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+
+    expect(document.body.textContent).not.toContain('Render gate passed');
+    expect(document.querySelector<HTMLSelectElement>('#deploy-target')?.value).toBe('other');
+  });
+
+  it('names a saved target the service no longer offers', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+    ]);
+    settings.deploymentTarget = 'retired-target';
+    await renderButton();
+    await openDialog();
+
+    expect(document.body.textContent).toContain(
+      'The saved deployment target retired-target is not offered by this service anymore.',
+    );
+    expect(document.querySelector<HTMLSelectElement>('#deploy-target')?.value).toBe('llm-d');
+  });
+
+  it('names an unavailable saved target when it deploys with a replacement', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({
+        id: 'dynamo',
+        name: 'Dynamo',
+        available: false,
+        unavailableReason: 'no source tree',
+      }),
+    ]);
+    settings.deploymentTarget = 'dynamo';
+    await renderButton();
+    await openDialog();
+
+    expect(document.body.textContent).toContain('Dynamo is unavailable here: no source tree');
+    expect(document.querySelector<HTMLSelectElement>('#deploy-target')?.value).toBe('llm-d');
   });
 
   it('aborts and clears a render when the dialog is pointed at a different result', async () => {

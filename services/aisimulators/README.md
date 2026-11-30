@@ -222,6 +222,11 @@ an unavailable run, or a record the ledger did not keep a config for — reports
 happened. BLIS states what its scenario holds and marks the rest `not-modeled`
 (for example block size, or a context window it resolved by policy).
 
+The section rides on the recommended config for every objective. A Pareto
+sweep also reports it per row in `candidates[].engine`, read from the prediction
+config that candidate was evaluated with, so each row can be deployed with its
+own limits. A candidate the ledger kept no config for reports `engine: null`.
+
 This section is the sole input to `POST /deploy`, so the deployment is rendered
 from the same numbers the prediction reported.
 

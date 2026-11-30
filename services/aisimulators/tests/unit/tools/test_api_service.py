@@ -5263,3 +5263,125 @@ class TestRecordEngineLimits:
         )
 
         assert config.engine is None
+
+
+class TestRecommendEngineIncludeEndpoints:
+    """`include=engine` reaches every objective, not only the capacity path."""
+
+    def _saved_config(self):
+        return app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        ).model_dump()
+
+    def _record(self, *, used_gpus: int, prediction_config):
+        """One ledger record with the attributes the Pareto row reads."""
+        return types.SimpleNamespace(
+            candidate_id=f"candidate-{used_gpus:06d}",
+            status="feasible",
+            reason_category=None,
+            used_gpus=used_gpus,
+            metrics={},
+            objectives=None,
+            provenance=types.SimpleNamespace(
+                topology={"deployment_mode": "agg"}, performance_data=[]
+            ),
+            prediction_config=prediction_config,
+        )
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_min_gpus_reports_the_candidate_limits(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result(
+            [MockCandidate(prediction_config=self._saved_config())]
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        engine = resp.json()["configs"][0]["engine"]
+        assert engine is not None
+        assert engine["model"] == VALID_RECOMMEND_BODY["model_path"]
+        assert engine["mode"] == "agg"
+        assert engine["agg"]["tensor_parallel_size"]["value"] == 2
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_min_gpus_omits_engine_without_the_flag(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["configs"][0]["engine"] is None
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_demand_winner_reports_the_limits_it_was_measured_with(self, mock_recommend):
+        mock_recommend.return_value = MockLedgerRecommendationResult(
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=self._saved_config(),
+                )
+            ],
+            counts=MockRecommendationCounts(evaluated=1),
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_DEMAND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        engine = resp.json()["configs"][0]["engine"]
+        assert engine is not None
+        assert engine["agg"]["max_num_seqs"]["value"] == 128
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_demand_winner_without_a_config_reports_no_engine(self, mock_recommend):
+        mock_recommend.return_value = MockLedgerRecommendationResult(
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=None,
+                )
+            ],
+            counts=MockRecommendationCounts(evaluated=1),
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_DEMAND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["configs"][0]["engine"] is None
+
+    @patch("tools.api_service.app._run_pareto_recommendation")
+    def test_pareto_candidates_each_report_their_own_limits(self, mock_run):
+        first = self._record(used_gpus=2, prediction_config=self._saved_config())
+        second = self._record(
+            used_gpus=4,
+            prediction_config=app_module._aisimulate_prediction_config(
+                app_module.EstimateRequest(**{**VALID_ESTIMATE_BODY, "tp_size": 4})
+            ).model_dump(),
+        )
+        mock_run.return_value = (
+            MockParetoResult(candidates=[first, second], selected_candidates=[first]),
+            (1, 16),
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_PARETO_BODY)
+
+        assert resp.status_code == 200, resp.text
+        engines = [candidate["engine"] for candidate in resp.json()["candidates"]]
+        assert engines[0] is not None and engines[1] is not None
+        assert engines[0]["agg"]["tensor_parallel_size"]["value"] == 2
+        assert engines[1]["agg"]["tensor_parallel_size"]["value"] == 4
+
+    @patch("tools.api_service.app._run_pareto_recommendation")
+    def test_pareto_omits_engine_without_the_flag(self, mock_run):
+        mock_run.return_value = (
+            MockParetoResult(candidates=[self._record(used_gpus=2, prediction_config=None)]),
+            (1, 16),
+        )
+
+        resp = client.post("/recommend", json=VALID_PARETO_BODY)
+
+        assert resp.status_code == 200
+        assert all(
+            candidate["engine"] is None for candidate in resp.json()["candidates"]
+        )

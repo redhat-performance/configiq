@@ -112,6 +112,7 @@ export function candidateForRecommendation(result: RecommendResult): Candidate {
     transfer_delay_modeled: false,
     provenance_sources: [SIZING_PROVENANCE],
     simulator: result.simulator,
+    engine: result.engine ?? null,
   }
 }
 

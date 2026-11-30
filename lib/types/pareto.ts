@@ -3,6 +3,7 @@
 // browser must not synthesize topology or performance data.
 
 import type { DebugRecord } from '../debug/types'
+import type { EngineSection } from '../api/engine'
 
 export type CandidateStatus =
   | 'feasible'
@@ -78,6 +79,11 @@ export interface Candidate {
   transfer_delay_modeled: boolean
   provenance_sources: string[]
   simulator: SimulatorId
+  /**
+   * Limits this candidate was evaluated with, when the service requested them.
+   * Absent or null means a deployment cannot be rendered from this row.
+   */
+  engine?: EngineSection | null
   /**
    * Set on the row that represents this run's sizing recommendation. The row is
    * either the sweep candidate with the same deployment or a row projected from

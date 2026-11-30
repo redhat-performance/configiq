@@ -967,7 +967,7 @@ export async function callPareto(
   }
   let response: Response
   try {
-    response = await fetch(`${baseUrl}/recommend?include=debug`, {
+    response = await fetch(`${baseUrl}/recommend?include=engine,debug`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ ...basePayload, objective: 'pareto' }),
