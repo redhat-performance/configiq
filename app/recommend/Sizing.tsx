@@ -1843,10 +1843,10 @@ export default function Sizing() {
           </div>
         ) : undefined}
       >
-        {primaryResult && (coverageLine != null || !primaryResult.memoryAvailable) && (
+        {primaryResult && result && (coverageLine != null || !result.memoryAvailable) && (
           <div style={{ fontSize: 13, color: '#3c3f42' }}>
             {coverageLine && <span>{coverageLine}</span>}
-            {!primaryResult.memoryAvailable && (
+            {!result.memoryAvailable && (
               <div style={{ marginTop: coverageLine ? 4 : 0 }}>
                 Memory estimates are unavailable for this result; the memory tile is hidden.
               </div>
