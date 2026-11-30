@@ -464,7 +464,7 @@ export function DeployArtifactDialog({
                 isInline
                 title="The artifact was refused"
                 className={styles.alert}
-                actionLinks={canRetryVersionMismatch && versionMismatch != null ? (
+                actionLinks={canRetryVersionMismatch ? (
                   <Button
                     variant="link"
                     isInline
@@ -473,7 +473,7 @@ export function DeployArtifactDialog({
                       void handleRender(true);
                     }}
                   >
-                    Render anyway with {engine.backend} {versionMismatch.evaluated}
+                    Render anyway using the evaluated limits
                   </Button>
                 ) : undefined}
               >

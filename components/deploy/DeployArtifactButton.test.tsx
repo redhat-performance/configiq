@@ -266,7 +266,7 @@ describe('DeployArtifactButton', () => {
     await act(async () => buttonNamed('Render artifact').click());
     expect(document.body.textContent).toContain('The artifact was refused');
 
-    await act(async () => buttonNamed('Render anyway with vllm 0.32.0').click());
+    await act(async () => buttonNamed('Render anyway using the evaluated limits').click());
 
     expect(renderDeployArtifact).toHaveBeenLastCalledWith(
       expect.objectContaining({ allowEngineVersionMismatch: true }),
@@ -288,7 +288,7 @@ describe('DeployArtifactButton', () => {
     await act(async () => buttonNamed('Render artifact').click());
 
     expect(document.body.textContent).toContain('The artifact was refused');
-    expect(document.body.textContent).not.toContain('Render anyway with');
+    expect(document.body.textContent).not.toContain('Render anyway');
   });
 
   it('disables the action while a calculation is running, naming the reason', async () => {
