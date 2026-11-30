@@ -73,7 +73,6 @@ function target(overrides: Partial<DeployTargetInfo> = {}): DeployTargetInfo {
     name: 'llm-d well-lit path',
     description: 'An llm-d v1.0.0 model server plus the pinned router release.',
     kind: 'llm-d',
-    simulator: 'aisim',
     modes: ['agg', 'disagg'],
     backends: ['vllm'],
     engineVersions: ['0.31.0'],

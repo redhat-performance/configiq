@@ -778,7 +778,8 @@ class CandidateResponse(BaseModel):
     provenance_sources: list[str] = Field(default_factory=list)
     simulator: str = "aisim"
     #: The limits this candidate was evaluated with. Present only when the
-    #: caller requested `include=engine`; BLIS candidates report none.
+    #: caller requested `include=engine` and the candidate ran far enough to
+    #: have a configuration.
     engine: EngineSection | None = None
 
 
@@ -5476,7 +5477,11 @@ def post_recommend(
                 # as it does for the AISim capacity branch.
                 captured = None if req.objective == "concurrency_capacity" else recorder
                 with capture_into(captured):
-                    outcome = _blis_recommend(req, include_memory="memory" in includes)
+                    outcome = _blis_recommend(
+                        req,
+                        include_memory="memory" in includes,
+                        include_engine="engine" in includes,
+                    )
             except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
                 _handle_blis_error(e)
             except Exception as e:
@@ -5960,7 +5965,12 @@ def _blis_estimate(req: EstimateRequest):
     ))
 
 
-def _blis_recommend(req: RecommendRequest, *, include_memory: bool = False):
+def _blis_recommend(
+    req: RecommendRequest,
+    *,
+    include_memory: bool = False,
+    include_engine: bool = False,
+):
     return run_blis_recommend(BlisRecommendInput(
         model_path=req.model_path,
         system=req.system,
@@ -5991,6 +6001,7 @@ def _blis_recommend(req: RecommendRequest, *, include_memory: bool = False):
         inclusive_tpot=req.inclusive_tpot,
         model_config_provided=req.model_config_data is not None,
         include_memory=include_memory,
+        include_engine=include_engine,
     ))
 
 def post_predict(

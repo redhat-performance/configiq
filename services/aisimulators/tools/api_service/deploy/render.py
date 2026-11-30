@@ -594,6 +594,17 @@ def render(
         engine, target, allow_version_mismatch=request.allow_engine_version_mismatch
     )
     warnings: list[str] = []
+    defaulted = sorted(
+        f"{role_name}.{name}"
+        for role_name, role in engine_lowering.roles_for_mode(engine).items()
+        for name in engine_lowering.REQUIRED_ROLE_FIELDS
+        if getattr(role, name).source == "backend-default"
+    )
+    if defaulted:
+        warnings.append(
+            "The evaluated run left " + ", ".join(defaulted) + " to the pinned "
+            "engine's default; the artifact states no evaluated value for them."
+        )
     is_kustomize = target.kind == "llm-d"
 
     with _model_context(request) as model_path:

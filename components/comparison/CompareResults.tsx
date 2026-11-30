@@ -52,7 +52,6 @@ import {
   writeComparison,
 } from '@/lib/comparison/storage';
 import {
-  MAX_COMPARISON_ENTRIES,
   emptyComparisonDocument,
   type ComparisonDocument,
   type ComparisonEntry,
@@ -349,11 +348,6 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   const toolbar = (
     <Toolbar id="comparison-toolbar" ouiaId="ComparisonToolbar">
       <ToolbarContent>
-        <ToolbarItem>
-          <span className={styles.capacity}>
-            {entries.length} of {MAX_COMPARISON_ENTRIES} results
-          </span>
-        </ToolbarItem>
         {baseline != null && (
           <ToolbarItem>
             <Button variant="link" onClick={() => setBaselineId(null)}>

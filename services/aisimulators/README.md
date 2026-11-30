@@ -214,21 +214,25 @@ that value.
 |---|---|
 | `evaluated` | The simulator resolved and used it. A deployment must render it. |
 | `requested` | The caller asked for it and it rides along to a role the simulator does not evaluate. |
-| `backend-default` | No side stated a value, so the backend's own default applies. |
+| `backend-default` | No side stated a value, so the backend's own default applies. `value` is null when the artifact should leave the setting to the pinned engine. |
 | `not-modeled` | The run states nothing. `value` is null; the field is not invented. |
 
-The values are read from the compiled replay spec, not reconstructed from the
-request: a limit the request leaves out (a block size, a scheduler ceiling) is
-reported as the simulator resolved it. A result that carries no compiled spec —
-an unavailable run, or a record the ledger did not keep a config for — reports
+The values are read from the run's own configuration, not reconstructed from
+the request: a limit the request leaves out (a block size, a scheduler ceiling)
+is reported as the simulator resolved it. A result that carries no compiled spec
+— an unavailable run, or a record the ledger did not keep a config for — reports
 `engine: null`, because a reconstructed default would describe a run that never
-happened. BLIS states what its scenario holds and marks the rest `not-modeled`
-(for example block size, or a context window it resolved by policy).
+happened. BLIS reads the scenario document it wrote: a limit that document
+states is `evaluated`, and one it leaves out is `backend-default` with no value.
 
-The section rides on the recommended config for every objective. A Pareto
-sweep also reports it per row in `candidates[].engine`, read from the prediction
-config that candidate was evaluated with, so each row can be deployed with its
-own limits. A candidate the ledger kept no config for reports `engine: null`.
+`POST /recommend` reports the section on the recommended config for every
+objective (minimum-GPU, throughput demand, and concurrency capacity), and a
+Pareto sweep reports it per row in `candidates[].engine` and on each config in
+`configs[]`, read from the scenario that candidate was evaluated with. A
+concurrency-capacity answer marks `max_num_seqs` as `requested`: the probe runs
+one request, while the answer sizes the deployment for the caller's target
+concurrency, so that limit was not evaluated. A candidate the ledger kept no
+config for reports `engine: null`.
 
 This section is the sole input to `POST /deploy`, so the deployment is rendered
 from the same numbers the prediction reported.
@@ -278,11 +282,19 @@ A failed check is a 500 naming the check, not a bundle that breaks on apply.
 
 ### Pins and refusals
 
+A target renders limits, not a simulator: the same `engine` section is
+renderable whichever simulator evaluated it, and `GET /deploy/targets` does not
+name one. A limit the run left to the pinned engine (`backend-default` with no
+value) is left to that engine: the artifact omits the flag when the generator
+can, and warns in the bundle that no evaluated value backs it. A setting whose
+deployment cannot be reproduced that way is refused.
+
 The `engine` section must be reproducible by the target. A target refuses with
 422 when:
 
-- a limit it must render is `not-modeled` (re-run the prediction, or choose a
-  target that models it);
+- a limit it must render is `not-modeled` or is a `backend-default` with no
+  value for a field the deployment cannot leave out (re-run the prediction, or
+  choose a target that models it);
 - the evaluated run states a limit the pinned generator does not render into the
   model server's argv (`enable_chunked_prefill`, `kv_cache_dtype`, or
   `quantization` when the source is `evaluated`), so deploying it would apply a

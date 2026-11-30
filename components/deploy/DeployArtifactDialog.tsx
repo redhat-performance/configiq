@@ -341,7 +341,7 @@ export function DeployArtifactDialog({
                       <FormSelectOption
                         key={target.id}
                         value={target.id}
-                        label={`${target.name} · ${target.simulator}${target.available ? '' : ' — unavailable'}`}
+                        label={`${target.name}${target.available ? '' : ' — unavailable'}`}
                         isDisabled={!target.available}
                       />
                     ))}

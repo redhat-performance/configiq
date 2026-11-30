@@ -127,6 +127,13 @@ class TestDeployTargets:
         defaults = [item_id for item_id, item in targets.items() if item["is_default"]]
         assert defaults == [catalog.DEFAULT_TARGET_ID]
 
+    def test_a_target_does_not_name_the_simulator_that_evaluated_it(self):
+        targets = client.get("/deploy/targets").json()["targets"]
+
+        # A target renders limits; which simulator evaluated them is a property
+        # of the request, not of the target.
+        assert all("simulator" not in item for item in targets)
+
     def test_a_missing_source_tree_reports_the_target_unavailable(self, monkeypatch, tmp_path):
         monkeypatch.setattr(catalog, "llm_d_vendor_dir", lambda: tmp_path / "absent")
 
@@ -188,6 +195,39 @@ class TestDeployValidation:
 
         assert response.status_code == 200, response.text
         assert DGD_AGG["engine"]["agg"]["kv_cache_dtype"]["source"] == "backend-default"
+
+    def test_a_backend_default_with_no_value_is_left_to_the_pinned_engine(self):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["gpu_memory_utilization"] = _field(None, "backend-default")
+        engine["agg"]["enable_prefix_caching"] = _field(None, "backend-default")
+
+        lowered = candidate_config(_section(engine), system="h200_sxm", concurrency=None)
+        # No value was evaluated, so the candidate states none: the pinned
+        # engine applies its documented default.
+        assert "agg_gpu_memory_utilization" not in lowered
+        # The generator renders prefix caching only as a negation, so omitting
+        # it would disable it instead of preserving the default.
+        assert lowered["agg_enable_prefix_caching"] is True
+
+        response = client.post("/deploy", json=_body("dynamo-dgd", engine))
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        documents = [doc for doc in yaml.safe_load_all(_files(payload)["k8s_deploy.yaml"]) if doc]
+        args = documents[0]["spec"]["services"]["VllmWorker"]["extraPodSpec"]["mainContainer"]["args"]
+        assert "--no-enable-prefix-caching" not in args
+        assert any("pinned engine's default" in item for item in payload["warnings"])
+
+    def test_a_backend_default_without_a_backend_default_is_still_refused(self):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["max_num_seqs"] = _field(None, "backend-default")
+
+        response = client.post("/deploy", json=_body("dynamo-dgd", engine))
+
+        # Admission is a limit the deployment must state, so a null default is
+        # an unstated limit, not something to leave out.
+        assert response.status_code == 422
+        assert "agg.max_num_seqs" in response.json()["detail"]
 
     @pytest.mark.parametrize(
         "field",

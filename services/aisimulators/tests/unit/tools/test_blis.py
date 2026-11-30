@@ -3203,3 +3203,186 @@ def test_recommend_pareto_reports_pool_memory_on_each_config(monkeypatch, catalo
         assert config["memory"] == pytest.approx(
             (17_656_971_264 + 58_869_153_792) / (1024 ** 3)
         )
+def _assert_field(field: dict, value, source: str = "evaluated") -> None:
+    assert field == {"value": value, "source": source}
+
+
+def test_recommend_without_the_engine_extra_omits_it(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 4}},
+    )
+    monkeypatch.setattr(
+        blis_service, "run_blis", lambda *_args, **_kwargs: _result(completed=4)
+    )
+
+    result = blis_service.recommend(blis_service.RecommendInput(
+        model_path="Qwen/Qwen3-32B",
+        system="h100_sxm",
+        backend="vllm",
+        backend_version=None,
+        isl=2048,
+        osl=128,
+        concurrency=1,
+        request_rate=None,
+        ttft=1000,
+        tpot=30,
+        request_latency=None,
+        prefix=0,
+        min_candidate_gpus=1,
+        max_candidate_gpus=4,
+        top_n=1,
+        search_budget_seconds=60,
+    ))
+
+    assert "engine" not in result.configs[0]
+
+
+def test_recommend_reports_the_engine_limits_it_evaluated(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 4}},
+    )
+    monkeypatch.setattr(
+        blis_service, "run_blis", lambda *_args, **_kwargs: _result(completed=4)
+    )
+
+    result = blis_service.recommend(blis_service.RecommendInput(
+        model_path="Qwen/Qwen3-32B",
+        system="h100_sxm",
+        backend="vllm",
+        backend_version=None,
+        isl=2048,
+        osl=128,
+        concurrency=1,
+        request_rate=None,
+        ttft=1000,
+        tpot=30,
+        request_latency=None,
+        prefix=0,
+        min_candidate_gpus=1,
+        max_candidate_gpus=4,
+        top_n=1,
+        search_budget_seconds=60,
+        include_engine=True,
+    ))
+
+    engine = result.configs[0]["engine"]
+    assert engine["mode"] == "agg"
+    assert engine["backend"] == "vllm"
+    assert engine["backend_version"] == "0.31.0"
+    agg = engine["agg"]
+    # Values the scenario states are evaluated. A setting the scenario leaves
+    # out is the pinned engine's default, with no value invented here.
+    _assert_field(agg["replicas"], 1)
+    _assert_field(agg["tensor_parallel_size"], 1)
+    _assert_field(agg["max_model_len"], 40960)
+    _assert_field(agg["max_num_seqs"], 1)
+    _assert_field(agg["max_num_batched_tokens"], 8192)
+    _assert_field(agg["block_size"], 16)
+    _assert_field(agg["gpu_memory_utilization"], None, "backend-default")
+    _assert_field(agg["enable_prefix_caching"], None, "backend-default")
+    _assert_field(agg["enable_chunked_prefill"], None, "not-modeled")
+
+
+def test_recommend_demand_reports_the_pd_engine_pools(monkeypatch, catalog):
+    _patch_demand_runtime(monkeypatch, catalog)
+    request = _demand_recommend_input()
+    result = blis_service.recommend(blis_service.RecommendInput(
+        **{**request.__dict__, "fabric": "ib-400g", "mode": "disagg", "include_engine": True}
+    ))
+
+    engine = result.configs[0]["engine"]
+    assert engine["mode"] == "disagg"
+    assert engine["backend_version"] == "0.31.0"
+    # The pool's admission cap is the run's request slice, not the concurrency
+    # the open-loop replay happened to observe.
+    _assert_field(engine["prefill"]["max_num_seqs"], 50)
+    _assert_field(engine["decode"]["max_num_seqs"], 50)
+    assert engine["prefill"]["replicas"]["value"] == result.configs[0]["prefill_config"]["num_workers"]
+    assert engine["decode"]["replicas"]["value"] == result.configs[0]["decode_config"]["num_workers"]
+    # Each pool names its own parallelism rather than the aggregate topology.
+    assert engine["prefill"]["tensor_parallel_size"]["value"] == result.configs[0]["prefill_config"]["tp"]
+    assert engine["decode"]["tensor_parallel_size"]["value"] == result.configs[0]["decode_config"]["tp"]
+
+
+def test_recommend_capacity_reports_the_target_concurrency_as_requested(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 4}},
+    )
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda *_args, **_kwargs: _result(kv_capacity=10_000),
+    )
+
+    result = blis_service.recommend(_capacity_input(include_engine=True))
+
+    engine = result.configs[0]["engine"]
+    assert engine["mode"] == "agg"
+    agg = engine["agg"]
+    # The probe ran one request; the answer sizes for the target. That cap is
+    # the caller's request, not something the probe evaluated.
+    _assert_field(agg["max_num_seqs"], 8, "requested")
+    _assert_field(agg["replicas"], result.capacity.replicas)
+    _assert_field(agg["tensor_parallel_size"], result.configs[0]["tp"])
+    # The capacity answer's context window is the scenario's served context.
+    _assert_field(agg["max_model_len"], 40960)
+
+
+def test_recommend_pareto_reports_the_engine_of_each_candidate(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 2}},
+    )
+    monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: [1, 8])
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda _runtime, run_request, *, timeout_seconds: _result(
+            completed=run_request.concurrency,
+            tok_s=100.0 * run_request.concurrency,
+            ttft=50.0,
+            itl=10.0,
+        ),
+    )
+
+    result = blis_service.recommend(_capacity_input(
+        capacity=False,
+        concurrency=None,
+        max_candidate_gpus=2,
+        pareto=True,
+        ttft=1000.0,
+        tpot=30.0,
+        strict_sla=True,
+        include_engine=True,
+    ))
+
+    assert len(result.candidates) == 4
+    assert all(candidate["engine"] is not None for candidate in result.candidates)
+    # `configs` is the top-N subset, in a different order from the ledger, so
+    # each config's section is matched by value rather than by position.
+    candidate_engines = [candidate["engine"] for candidate in result.candidates]
+    for config in result.configs:
+        engine = config["engine"]
+        assert engine in candidate_engines
+        # Each row reports the concurrency its own run held.
+        _assert_field(engine["agg"]["max_num_seqs"], config["concurrency"])
+        _assert_field(engine["agg"]["tensor_parallel_size"], config["tp"])

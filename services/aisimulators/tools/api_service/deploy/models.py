@@ -82,7 +82,6 @@ class DeployTargetInfo(BaseModel):
     name: str
     description: str
     kind: str
-    simulator: str
     modes: list[str]
     backends: list[str]
     engine_versions: list[str]

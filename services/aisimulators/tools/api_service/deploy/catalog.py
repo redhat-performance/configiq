@@ -138,7 +138,6 @@ class DeployTarget:
             "name": self.name,
             "description": self.description,
             "kind": self.kind,
-            "simulator": "aisim",
             "modes": list(self.modes),
             "backends": list(self.backends),
             "engine_versions": list(self.engine_versions),

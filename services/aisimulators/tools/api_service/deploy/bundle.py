@@ -135,7 +135,6 @@ the reported prediction depended on.
 
 | Input | Value |
 | --- | --- |
-| simulator | `aisim` |
 | model | `{engine.model}` |
 | served model name | `{request.served_model_name or engine.model}` |
 | backend | `{engine.backend}` |

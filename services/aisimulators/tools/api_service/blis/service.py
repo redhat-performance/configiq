@@ -35,6 +35,7 @@ from .runtime import BlisRuntime, blis_release, resolve_runtime
 from .scenario import (
     ScenarioPoolRequest,
     ScenarioRequest,
+    build_documents,
     write_scenario,
 )
 
@@ -223,6 +224,9 @@ class RecommendInput:
     model_config_provided: bool = False
     #: Read each candidate run's own pool memory into the returned configs.
     include_memory: bool = False
+    #: Report the engine limits each result was evaluated with, so the result
+    #: can be rendered as a deployment. Omitted from the payload when false.
+    include_engine: bool = False
 
 
 @dataclass(frozen=True)
@@ -1413,6 +1417,158 @@ def _window_bounds(
     return lower, upper, hardware_max
 
 
+#: Where each engine kind names, in the scenario's own engine block, a limit
+#: ConfigIQ reports back. ``None`` means the kind exposes no such setting.
+#: The second item in a pair says the engine states the inverse of the limit.
+_ENGINE_DOCUMENT_FIELDS: dict[str, dict[str, tuple[str, bool] | None]] = {
+    "vllm": {
+        "max_model_len": ("max_model_len", False),
+        "max_num_seqs": ("max_num_seqs", False),
+        "max_num_batched_tokens": ("max_num_batched_tokens", False),
+        "block_size": ("block_size", False),
+        "gpu_memory_utilization": ("gpu_memory_utilization", False),
+        "enable_prefix_caching": ("enable_prefix_caching", False),
+        "kv_cache_dtype": ("cache_dtype", False),
+        "quantization": ("quantization", False),
+    },
+    "sglang": {
+        "max_model_len": ("context_length", False),
+        "max_num_seqs": ("max_running_requests", False),
+        "max_num_batched_tokens": None,
+        "block_size": None,
+        "gpu_memory_utilization": ("mem_fraction_static", False),
+        "enable_prefix_caching": ("disable_radix_cache", True),
+        "kv_cache_dtype": ("kv_cache_dtype", False),
+        "quantization": ("quantization", False),
+    },
+}
+
+
+def _scenario_engine_field(
+    engine: dict[str, Any],
+    engine_kind: str,
+    name: str,
+) -> dict[str, Any]:
+    """One limit read from the scenario's own engine block.
+
+    A key the scenario states is ``evaluated``. A key it leaves out is
+    ``backend-default`` with no value: the pinned engine applies its documented
+    default, and a deployment expresses that by omitting the flag instead of
+    inventing the default here. A kind with no such setting is ``not-modeled``.
+    """
+    specification = _ENGINE_DOCUMENT_FIELDS.get(engine_kind, {}).get(name)
+    if specification is None:
+        return {"value": None, "source": "not-modeled"}
+    key, invert = specification
+    value = engine.get(key)
+    if value is None:
+        return {"value": None, "source": "backend-default"}
+    return {"value": (not value) if invert else value, "source": "evaluated"}
+
+
+def _engine_role_payload(
+    pool: dict[str, Any],
+    *,
+    engine_kind: str,
+    replicas: int,
+    max_num_seqs: tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    """The limits one evaluated pool held, as the shared engine-section shape."""
+    parallel = pool.get("parallel") if isinstance(pool.get("parallel"), dict) else {}
+    engine = pool.get("engine") if isinstance(pool.get("engine"), dict) else {}
+    tp = int(parallel.get("tp") or 1)
+    pp = int(parallel.get("pp") or 1)
+    dp = int(parallel.get("dp") or 1)
+    # BLIS validates a caller's MoE widths against the pool TP and then shards
+    # experts over the attention group, so an evaluated recommendation always
+    # has these widths.
+    expert_parallel = tp * dp if parallel.get("enable_expert_parallel") else 1
+
+    def field(name: str) -> dict[str, Any]:
+        if name == "max_num_seqs" and max_num_seqs is not None:
+            return {"value": max_num_seqs[0], "source": max_num_seqs[1]}
+        return _scenario_engine_field(engine, engine_kind, name)
+
+    return {
+        "replicas": {"value": replicas, "source": "evaluated"},
+        "tensor_parallel_size": {"value": tp, "source": "evaluated"},
+        "pipeline_parallel_size": {"value": pp, "source": "evaluated"},
+        "data_parallel_size": {"value": dp, "source": "evaluated"},
+        # BLIS scenarios have no context-parallel axis; the evaluated topology
+        # is TP x PP x DP.
+        "context_parallel_size": {"value": 1, "source": "evaluated"},
+        "decode_context_parallel_size": {"value": 1, "source": "evaluated"},
+        "moe_tensor_parallel_size": {"value": tp, "source": "evaluated"},
+        "moe_expert_parallel_size": {"value": expert_parallel, "source": "evaluated"},
+        "max_model_len": field("max_model_len"),
+        "max_num_seqs": field("max_num_seqs"),
+        "max_num_batched_tokens": field("max_num_batched_tokens"),
+        "block_size": field("block_size"),
+        "gpu_memory_utilization": field("gpu_memory_utilization"),
+        "enable_prefix_caching": field("enable_prefix_caching"),
+        "enable_chunked_prefill": {"value": None, "source": "not-modeled"},
+        "kv_cache_dtype": field("kv_cache_dtype"),
+        "quantization": field("quantization"),
+    }
+
+
+def _engine_section_payload(
+    request: RecommendInput,
+    resolved: _ResolvedRequest,
+    scenario: ScenarioRequest,
+    engine_version: str | None,
+    *,
+    replicas: int = 1,
+    prefill_replicas: int | None = None,
+    decode_replicas: int | None = None,
+    max_num_seqs: tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    """The engine limits one recommendation run evaluated.
+
+    The values come from the scenario document BLIS actually received, not from
+    a reconstruction of the request. For a capacity answer ``max_num_seqs`` is
+    supplied separately: the capacity probe runs one request, while the answer
+    sizes a deployment for the caller's target concurrency.
+    """
+    _, deployment = build_documents(scenario)
+    pools = deployment.get("pools")
+    by_role = {
+        str(pool.get("role")): pool
+        for pool in pools
+        if isinstance(pool, dict)
+    } if isinstance(pools, list) else {}
+    base: dict[str, Any] = {
+        "model": request.model_path,
+        "backend": resolved.engine_kind,
+        "backend_version": engine_version,
+    }
+    if scenario.prefill_pool is not None and scenario.decode_pool is not None:
+        return {
+            **base,
+            "mode": "disagg",
+            "prefill": _engine_role_payload(
+                by_role.get("prefill", {}),
+                engine_kind=resolved.engine_kind,
+                replicas=prefill_replicas or 1,
+            ),
+            "decode": _engine_role_payload(
+                by_role.get("decode", {}),
+                engine_kind=resolved.engine_kind,
+                replicas=decode_replicas or 1,
+            ),
+        }
+    return {
+        **base,
+        "mode": "agg",
+        "agg": _engine_role_payload(
+            by_role.get("colocated", {}),
+            engine_kind=resolved.engine_kind,
+            replicas=replicas,
+            max_num_seqs=max_num_seqs,
+        ),
+    }
+
+
 def _capacity_config(
     request: RecommendInput,
     resolved: _ResolvedRequest,
@@ -1422,9 +1578,10 @@ def _capacity_config(
     target_concurrency: int,
     engine_version: str | None,
     pools: tuple[PoolMemory, ...] = (),
+    engine: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     total_gpus = tp * replicas
-    config = {
+    config: dict[str, Any] = {
         "total_gpus_needed": total_gpus,
         "replicas_needed": replicas,
         # One replica's GPUs is the scalable unit; total_gpus_needed is the
@@ -1451,6 +1608,8 @@ def _capacity_config(
         ],
     }
     _apply_pool_memory(config, pools, mode="agg")
+    if engine is not None:
+        config["engine"] = engine
     return config
 
 
@@ -1697,6 +1856,26 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
         timed_out,
     )
     summary["strategy"] = "aggregate_tp_capacity"
+    engine_payload: dict[str, Any] | None = None
+    if request.include_engine:
+        # The capacity probe ran one request per shape. Rebuild that exact
+        # scenario for the winning shape, and state the caller's target
+        # concurrency as the deployment's admission cap: the capacity answer
+        # sizes for it, but the probe did not simulate it.
+        winner_candidate = _RecommendCandidate(
+            mode="agg", total_gpus=winner["tp"], tp=winner["tp"]
+        )
+        winner_scenario, _, _ = _candidate_scenario(
+            resolved, request, winner_candidate, concurrency=1, fabric=None
+        )
+        engine_payload = _engine_section_payload(
+            request,
+            resolved,
+            winner_scenario,
+            engine_version,
+            replicas=winner["replicas"],
+            max_num_seqs=(target, "requested"),
+        )
     # Capacity bounds total GPUs across replicas; `hardware_max_gpus` is the
     # node width one replica can use.
     return BlisRecommendation(
@@ -1708,6 +1887,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
             target_concurrency=target,
             engine_version=engine_version,
             pools=winner["pools"],
+            engine=engine_payload,
         )],
         search_summary=summary,
         provenance=_provenance(
@@ -2045,6 +2225,39 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     "throughput_per_user": tokens_per_second / concurrency,
                     "throughput_per_gpu": tokens_per_second / candidate.total_gpus,
                 }
+            engine_payload = (
+                _engine_section_payload(
+                    request,
+                    resolved,
+                    scenario,
+                    engine_version,
+                    replicas=1,
+                    prefill_replicas=(
+                        candidate.prefill_workers if candidate.mode != "agg" else None
+                    ),
+                    decode_replicas=(
+                        candidate.decode_workers if candidate.mode != "agg" else None
+                    ),
+                )
+                if request.include_engine and objectives is not None
+                else None
+            )
+            config = (
+                _pareto_config(
+                    request,
+                    resolved,
+                    candidate,
+                    concurrency=concurrency,
+                    metrics=metrics,
+                    engine_version=engine_version,
+                    fabric=fabric,
+                    pools=pools,
+                )
+                if objectives is not None
+                else None
+            )
+            if config is not None and engine_payload is not None:
+                config["engine"] = engine_payload
             ledger.append({
                 "candidate": {
                     "candidate_id": candidate_id,
@@ -2058,21 +2271,9 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     "transfer_delay_modeled": candidate.mode == "disagg",
                     "provenance_sources": ["blis"],
                     "simulator": "blis",
+                    "engine": engine_payload,
                 },
-                "config": (
-                    _pareto_config(
-                        request,
-                        resolved,
-                        candidate,
-                        concurrency=concurrency,
-                        metrics=metrics,
-                        engine_version=engine_version,
-                        fabric=fabric,
-                        pools=pools,
-                    )
-                    if objectives is not None
-                    else None
-                ),
+                "config": config,
             })
         if stop:
             break
@@ -2432,6 +2633,20 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 },
             })
         _apply_pool_memory(common_config, pools, mode=candidate.mode)
+        if request.include_engine:
+            common_config["engine"] = _engine_section_payload(
+                request,
+                resolved,
+                scenario,
+                engine_version,
+                replicas=1,
+                prefill_replicas=(
+                    candidate.prefill_workers if candidate.mode != "agg" else None
+                ),
+                decode_replicas=(
+                    candidate.decode_workers if candidate.mode != "agg" else None
+                ),
+            )
         if demand:
             demand_measured.append({
                 "candidate": candidate,

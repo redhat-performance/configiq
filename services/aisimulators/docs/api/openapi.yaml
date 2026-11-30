@@ -680,11 +680,16 @@ paths:
         (read-only: fails rather than installing into a cluster that cannot run
         the artifact), and `verify.sh`.
 
-        A target that cannot reproduce a limit the engine section marks
-        `not-modeled`, or whose pinned image runs a different engine release
-        than the evaluated one, is refused with 422 unless
-        `allow_engine_version_mismatch` is set; a mismatch that is allowed is
-        recorded in `PROVENANCE.md` and printed by `preflight.sh`.
+        A target renders limits, not a simulator: the same `engine` section is
+        accepted whichever simulator evaluated it, and `GET /deploy/targets`
+        does not name one. A limit the run left to the pinned engine
+        (`backend-default` with no value) is left to that engine: the artifact
+        omits the setting where the generator can, and the bundle warns that no
+        evaluated value backs it. A target that cannot reproduce a limit the
+        engine section marks `not-modeled`, or whose pinned image runs a
+        different engine release than the evaluated one, is refused with 422
+        unless `allow_engine_version_mismatch` is set; a mismatch that is
+        allowed is recorded in `PROVENANCE.md` and printed by `preflight.sh`.
       parameters:
         - name: format
           in: query
@@ -1762,7 +1767,8 @@ components:
           the simulator does not evaluate (for example chunked prefill on a
           decode pool).
         - `backend-default` — no side stated a value, so the backend's own
-          default applies.
+          default applies. `value` is null when the artifact should leave the
+          setting to the pinned engine.
         - `not-modeled` — the run states nothing here. `value` is null, and a
           deployment target that needs the field must refuse rather than
           invent one.
@@ -1829,10 +1835,19 @@ components:
         from, so nothing is re-derived between the prediction and the
         deployment.
 
-        The section reports only what the selected simulator stated. A
-        simulator that does not model a field (for example a BLIS run that
-        reports no block size) marks it `not-modeled` rather than filling in a
-        backend default the reported numbers did not depend on.
+        The section reports only what the selected simulator stated. BLIS reads
+        the scenario document it wrote: a limit the document states is
+        `evaluated`, and one it leaves out is `backend-default` with no value. A
+        run that does not model a field at all (for example a BLIS prediction
+        that reports no block size) marks it `not-modeled` rather than filling
+        in a backend default the reported numbers did not depend on.
+
+        `POST /recommend` reports the section on the recommended config for
+        every objective, and a Pareto sweep reports it per row in
+        `candidates[].engine` and on each entry in `configs[]`. A
+        concurrency-capacity answer marks `max_num_seqs` as `requested`: the
+        probe runs one request, while the answer sizes the deployment for the
+        caller's target concurrency.
       properties:
         model:
           type: string
@@ -2692,7 +2707,6 @@ components:
         - name
         - description
         - kind
-        - simulator
         - modes
         - backends
         - engine_versions
@@ -2713,9 +2727,6 @@ components:
           type: string
           description: Renderer family the target uses.
           enum: [llm-d, dynamo-dgd]
-        simulator:
-          type: string
-          description: Simulator whose evaluated limits this target renders.
         modes:
           type: array
           items:

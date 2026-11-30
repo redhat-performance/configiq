@@ -32,8 +32,9 @@ class EngineField(BaseModel):
       but the simulator's configuration does not hold it, so the metrics do not
       reflect it.
     - ``backend-default``: nothing stated it; the pinned backend version applies
-      its documented default, reported in ``value`` when it is a value rather
-      than "unset".
+      its documented default. ``value`` is the default when it is known, or
+      null when the artifact should leave the setting unset so the pinned
+      engine resolves it at startup.
     - ``not-modeled``: the simulator reports no value and no pinned default
       exists. An artifact that must render this field cannot be produced.
     """

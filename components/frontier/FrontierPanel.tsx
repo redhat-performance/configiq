@@ -24,6 +24,7 @@ import {
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import CheckIcon from '@patternfly/react-icons/dist/esm/icons/check-icon';
 import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';
+import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
 import { invocationBundle, invocationForCandidate } from '@/lib/debug/replay';
 import type { DebugInvocation, DebugRecord } from '@/lib/debug/types';
@@ -443,6 +444,7 @@ function DeployControl({
   candidate: Candidate;
   onDeploy?: (candidate: Candidate) => void;
 }) {
+  const name = candidateName(candidate);
   const reason = !isFeasible(candidate)
     ? 'Only feasible candidates can be deployed.'
     : candidate.engine == null
@@ -451,26 +453,32 @@ function DeployControl({
         ? 'Deployment is unavailable here.'
         : null;
 
-  const button = (
-    <Button
-      variant="link"
-      size="sm"
-      isInline
-      isDisabled={reason != null}
-      aria-label={reason == null ? `Deploy ${candidateName(candidate)}` : `Deploy unavailable. ${reason}`}
-      onClick={event => {
-        event.stopPropagation();
-        onDeploy?.(candidate);
-      }}
-    >
-      Deploy
-    </Button>
-  );
+  if (reason != null) {
+    return (
+      <Tooltip content={reason}>
+        <span
+          className={styles.replayUnavailable}
+          tabIndex={0}
+          aria-label={`Deploy unavailable for ${name}. ${reason}`}
+        >
+          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={<CubesIcon />} />
+        </span>
+      </Tooltip>
+    );
+  }
 
-  if (reason == null) return button;
   return (
-    <Tooltip content={reason}>
-      <span tabIndex={0}>{button}</span>
+    <Tooltip content="Render a deployment artifact from this candidate's evaluated limits.">
+      <Button
+        variant="plain"
+        size="sm"
+        aria-label={`Deploy ${name}`}
+        icon={<CubesIcon />}
+        onClick={event => {
+          event.stopPropagation();
+          onDeploy?.(candidate);
+        }}
+      />
     </Tooltip>
   );
 }

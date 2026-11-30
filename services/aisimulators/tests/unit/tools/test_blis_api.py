@@ -776,7 +776,7 @@ def test_blis_capacity_records_no_replay_even_when_debug_is_asked_for():
     # rerun, so there is nothing to replay and the recorder stays uninstalled.
     observed: dict[str, object] = {}
 
-    def fake(request, *, include_memory=False):
+    def fake(request, **_kwargs):
         observed["recorder"] = app_module.active_recorder()
         return _capacity_outcome()
 
@@ -851,11 +851,12 @@ def test_blis_recommend_uses_the_service_candidate_ceiling():
             **RECOMMEND_BODY,
             "simulator": "blis",
         })
-        app_module._blis_recommend(request)
+        app_module._blis_recommend(request, include_engine=False)
 
     sent = run_blis.call_args.args[0]
     assert sent.max_candidate_gpus == 8
     assert sent.min_candidate_gpus is None
+    assert sent.include_engine is False
 
 
 def test_blis_recommend_accepts_fabric_and_returns_chosen_pd_mode():
@@ -906,9 +907,30 @@ def test_blis_recommend_normalizes_fractional_concurrency_like_aisim():
             "target_concurrency": 8.5,
             "simulator": "blis",
         })
-        app_module._blis_recommend(request)
+        app_module._blis_recommend(request, include_engine=False)
 
     assert run_blis.call_args.args[0].concurrency == 8
+
+
+def test_blis_recommend_forwards_the_engine_include_flag():
+    outcome = SimpleNamespace(configs=[], search_summary={})
+    with patch("tools.api_service.app.run_blis_recommend", return_value=outcome) as run_blis:
+        client.post(
+            "/recommend?include=engine",
+            json={**RECOMMEND_BODY, "simulator": "blis"},
+        )
+
+    # The flag reaches the BLIS search, which attaches the evaluated limits if
+    # it produces a configuration.
+    assert run_blis.call_args.args[0].include_engine is True
+
+
+def test_blis_recommend_asks_for_no_engine_section_by_default():
+    outcome = SimpleNamespace(configs=[], search_summary={})
+    with patch("tools.api_service.app.run_blis_recommend", return_value=outcome) as run_blis:
+        client.post("/recommend", json={**RECOMMEND_BODY, "simulator": "blis"})
+
+    assert run_blis.call_args.args[0].include_engine is False
 
 
 def test_backends_endpoint_reports_the_engine_release_the_build_models(monkeypatch):

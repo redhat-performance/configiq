@@ -67,16 +67,56 @@ _SERVING_KEYS = {
 }
 
 
-def _stated(field: EngineField) -> bool:
-    return field.source != "not-modeled" and field.value is not None
+#: Limits a target can leave out so the pinned engine applies its documented
+#: default. Every other required limit must carry a value: the generator would
+#: otherwise substitute a default the evaluated run did not use.
+_OMITTABLE_FIELDS = frozenset({
+    "context_parallel_size",
+    "decode_context_parallel_size",
+    "max_model_len",
+    "block_size",
+    "gpu_memory_utilization",
+    "enable_prefix_caching",
+})
+
+#: Sentinel for a limit the artifact leaves to the pinned engine.
+_OMIT = object()
+
+
+def _omits_backend_default(field: EngineField) -> bool:
+    return field.source == "backend-default" and field.value is None
+
+
+def _stated(field: EngineField, name: str) -> bool:
+    if field.source == "not-modeled":
+        return False
+    if _omits_backend_default(field):
+        return name in _OMITTABLE_FIELDS
+    return field.value is not None
 
 
 def _missing(role_name: str, role: EngineRole) -> list[str]:
     return [
         f"{role_name}.{name}"
         for name in REQUIRED_ROLE_FIELDS
-        if not _stated(getattr(role, name))
+        if not _stated(getattr(role, name), name)
     ]
+
+
+def _lowered_serving_value(field_name: str, field: EngineField) -> Any:
+    """The candidate value a target renders, or ``_OMIT`` to keep the default.
+
+    A ``backend-default`` with no value is not a value this service may invent:
+    it means the pinned engine applies its documented default. Leaving the key
+    out lets the generator do that. Prefix caching is the exception because the
+    generator renders it only as a negation, so passing nothing would disable
+    it instead of preserving the engine's default.
+    """
+    if _omits_backend_default(field):
+        return True if field_name == "enable_prefix_caching" else _OMIT
+    if field.value is None:
+        return _OMIT
+    return field.value
 
 
 def roles_for_mode(engine: EngineSection) -> dict[str, EngineRole]:
@@ -118,7 +158,7 @@ def validate(engine: EngineSection, target: DeployTarget, *, allow_version_misma
             "the evaluated run does not state every limit this target renders: "
             + ", ".join(missing)
             + ". Re-run the prediction with a simulator that evaluates these limits "
-            "(AISim reports all of them) before deploying."
+            "before deploying."
         )
     unrenderable = [
         f"{role_name}.{name}={getattr(role, name).value!r}"
@@ -178,19 +218,25 @@ def candidate_config(
         prefix = "" if role_name == "agg" else f"{role_name}_"
         for field_name, key in _TOPOLOGY_KEYS.items():
             field = getattr(role, field_name)
-            if _stated(field):
+            if _stated(field, field_name) and field.value is not None:
                 config[f"{prefix}{key}"] = field.value
         for field_name, key in _SERVING_KEYS.items():
-            config[f"{role_name}_{key}"] = getattr(role, field_name).value
-        config[f"{role_name}_max_num_seqs"] = role.max_num_seqs.value
-        config[f"{role_name}_max_num_batched_tokens"] = role.max_num_batched_tokens.value
+            value = _lowered_serving_value(field_name, getattr(role, field_name))
+            if value is not _OMIT:
+                config[f"{role_name}_{key}"] = value
         config["replicas" if role_name == "agg" else f"{role_name}_replicas"] = role.replicas.value
         context_key = "context_length" if role_name == "agg" else f"{role_name}_context_length"
-        config[context_key] = role.max_model_len.value
-        config[f"{prefix}cp"] = role.context_parallel_size.value
-        config[f"{prefix}dcp"] = role.decode_context_parallel_size.value
+        context_length = _lowered_serving_value("max_model_len", role.max_model_len)
+        if context_length is not _OMIT:
+            config[context_key] = context_length
     if engine.mode == "disagg":
-        config["context_length"] = max(int(role.max_model_len.value) for role in roles.values())
+        served_contexts = [
+            role.max_model_len.value
+            for role in roles.values()
+            if role.max_model_len.value is not None
+        ]
+        if served_contexts:
+            config["context_length"] = max(int(value) for value in served_contexts)
     if concurrency is not None:
         config["concurrency"] = concurrency
     else:

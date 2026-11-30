@@ -124,7 +124,10 @@ async function render(
 
 function deployButtons(): HTMLButtonElement[] {
   return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
-    .filter(candidate => candidate.textContent === 'Deploy');
+    .filter(candidate =>
+      candidate.getAttribute('aria-label')?.startsWith('Deploy ') === true
+      || candidate.closest('[aria-label^="Deploy unavailable"]') != null,
+    );
 }
 
 function button(label: string): HTMLButtonElement | undefined {
@@ -275,6 +278,9 @@ describe('FrontierPanel per-row deploy', () => {
     const buttons = deployButtons();
     expect(buttons).toHaveLength(1);
     expect(buttons[0].disabled).toBe(false);
+    // The cell is an icon action, matching the Save column, not a text link.
+    expect(buttons[0].textContent).toBe('');
+    expect(buttons[0].querySelector('svg')).not.toBeNull();
     await act(async () => buttons[0].click());
 
     expect(onDeploy).toHaveBeenCalledWith(row);

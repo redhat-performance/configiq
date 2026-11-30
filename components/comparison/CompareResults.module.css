@@ -78,14 +78,6 @@
   outline-offset: 2px;
 }
 
-.capacity {
-  font: 500 11.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--t2);
-  white-space: nowrap;
-}
-
 .fileInput {
   position: absolute;
   width: 1px;

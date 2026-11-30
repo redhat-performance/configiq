@@ -25,8 +25,6 @@ export interface DeployTargetInfo {
   name: string
   description: string
   kind: string
-  /** Simulator whose evaluated limits this target renders. */
-  simulator: string
   modes: Array<'agg' | 'disagg'>
   backends: string[]
   /** Engine releases the target's pinned image runs. */
@@ -147,7 +145,6 @@ function parseTargets(payload: unknown): DeployTargetInfo[] {
       name: typeof raw.name === 'string' ? raw.name : (typeof raw.id === 'string' ? raw.id : 'Deployment target'),
       description: typeof raw.description === 'string' ? raw.description : '',
       kind: typeof raw.kind === 'string' ? raw.kind : '',
-      simulator: typeof raw.simulator === 'string' ? raw.simulator : '',
       modes,
       backends: strings(raw.backends),
       engineVersions: strings(raw.engine_versions),

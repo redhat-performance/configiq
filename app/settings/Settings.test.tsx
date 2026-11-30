@@ -113,7 +113,6 @@ function deployTarget(overrides: Partial<DeployTarget>): DeployTarget {
     name: 'Target',
     description: '',
     kind: 'kind',
-    simulator: 'sim',
     modes: ['agg'],
     backends: ['vllm'],
     engineVersions: [],
