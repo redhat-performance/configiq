@@ -221,6 +221,8 @@ class RecommendInput:
     database_mode: str = "HYBRID"
     inclusive_tpot: bool = False
     model_config_provided: bool = False
+    #: Read each candidate run's own pool memory into the returned configs.
+    include_memory: bool = False
 
 
 @dataclass(frozen=True)
@@ -703,6 +705,56 @@ def _metrics_summary(
             "performance estimate is available for this workload."
         )
     return summary
+
+
+def _pool_breakdown(pool: PoolMemory) -> dict[str, int]:
+    """Fold one pool's own terms into the four-bucket breakdown clients draw."""
+    return {
+        "weights_bytes": pool.weights_bytes,
+        "activations_bytes": pool.activations_bytes,
+        "runtime_overhead_bytes": pool.runtime_overhead_bytes,
+        "comm_overhead_bytes": pool.comm_overhead_bytes,
+        "kv_cache_bytes": pool.kv.bytes_per_rank,
+    }
+
+
+def _pool_memory_gb(pool: PoolMemory) -> float:
+    """The pool's per-rank peak, in GiB, as the breakdown adds it up."""
+    return (pool.fixed.total + pool.kv.bytes_per_rank) / (1024 ** 3)
+
+
+def _apply_pool_memory(
+    config: dict[str, Any],
+    pools: tuple[PoolMemory, ...],
+    *,
+    mode: str,
+) -> None:
+    """Attach the pool memory a candidate run reported to its returned config.
+
+    A run whose build reports no pool memory leaves every field absent; no
+    figure is derived from a fraction or another simulator's answer.
+    """
+    if not pools:
+        return
+    by_role = {pool.role: pool for pool in pools}
+    if mode == "agg":
+        pool = by_role.get("colocated") or next(iter(pools), None)
+        if pool is None:
+            return
+        config["memory_breakdown"] = _pool_breakdown(pool)
+        config["memory"] = _pool_memory_gb(pool)
+        return
+    peaks: list[float] = []
+    for role, key in (("prefill", "prefill_config"), ("decode", "decode_config")):
+        pool = by_role.get(role)
+        worker = config.get(key)
+        if pool is None or not isinstance(worker, dict):
+            continue
+        worker["memory_breakdown"] = _pool_breakdown(pool)
+        worker["memory_gb"] = _pool_memory_gb(pool)
+        peaks.append(worker["memory_gb"])
+    if peaks:
+        config["memory"] = max(peaks)
 
 
 def _deployment_pools(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1369,9 +1421,10 @@ def _capacity_config(
     replicas: int,
     target_concurrency: int,
     engine_version: str | None,
+    pools: tuple[PoolMemory, ...] = (),
 ) -> dict[str, Any]:
     total_gpus = tp * replicas
-    return {
+    config = {
         "total_gpus_needed": total_gpus,
         "replicas_needed": replicas,
         # One replica's GPUs is the scalable unit; total_gpus_needed is the
@@ -1397,6 +1450,8 @@ def _capacity_config(
             "BLIS capacity sizing reads the engine's KV pool and does not simulate the target concurrency."
         ],
     }
+    _apply_pool_memory(config, pools, mode="agg")
+    return config
 
 
 def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
@@ -1450,7 +1505,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
     total_budget_seconds = min(max(request.search_budget_seconds, 1), int(_MAX_RECOMMEND_BUDGET_SECONDS))
     started = time.monotonic()
     evaluated: list[_RecommendCandidate] = []
-    measured: list[tuple[_RecommendCandidate, int]] = []
+    measured: list[tuple[_RecommendCandidate, int, tuple[PoolMemory, ...]]] = []
     execution_failures: list[BlisExecutionError] = []
     timed_out = False
     engine_version: str | None = None
@@ -1480,6 +1535,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
                 decode_instances=decode_instances,
             )
             metrics = normalize_result(raw)
+            pools = pool_memory_from_result(raw) if request.include_memory else ()
         except BlisExecutionError as exc:
             evaluated.append(candidate)
             execution_failures.append(exc)
@@ -1493,7 +1549,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
                 "BLIS did not report engine.cluster.kv_capacity_tokens_per_replica"
             ))
             continue
-        measured.append((candidate, int(capacity_tokens)))
+        measured.append((candidate, int(capacity_tokens), pools))
 
     if not measured:
         if execution_failures and len(execution_failures) >= len(evaluated):
@@ -1521,7 +1577,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
     best_effort: list[dict[str, Any]] = []
     minimum_gpus: int | None = None
     feasible_shapes = 0
-    for candidate, capacity_tokens in measured:
+    for candidate, capacity_tokens, pools in measured:
         tp = candidate.total_gpus
         if tp <= 0 or tp > upper:
             continue
@@ -1549,6 +1605,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
             "replicas": 0,
             "capacity_tokens": 0,
             "capacity_sequences": 0,
+            "pools": pools,
         }
         if first_fitting <= max_replicas:
             fitting.append({
@@ -1650,6 +1707,7 @@ def _recommend_capacity(request: RecommendInput) -> BlisRecommendation:
             replicas=winner["replicas"],
             target_concurrency=target,
             engine_version=engine_version,
+            pools=winner["pools"],
         )],
         search_summary=summary,
         provenance=_provenance(
@@ -1733,6 +1791,7 @@ def _pareto_config(
     metrics: dict[str, float | None],
     engine_version: str | None,
     fabric: str | None,
+    pools: tuple[PoolMemory, ...] = (),
 ) -> dict[str, Any]:
     ttft = metrics.get("ttft_ms")
     tpot = metrics.get("tpot_ms")
@@ -1796,6 +1855,7 @@ def _pareto_config(
                 "backend_version": engine_version,
             },
         })
+    _apply_pool_memory(config, pools, mode=candidate.mode)
     return config
 
 
@@ -1909,6 +1969,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     candidate_id=candidate_id,
                 )
                 raw = normalize_result(result)
+                pools = pool_memory_from_result(result) if request.include_memory else ()
                 if engine_version is None:
                     engine_version = _reported_engine_version(result, resolved)
             except BlisTimeoutError:
@@ -2007,6 +2068,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                         metrics=metrics,
                         engine_version=engine_version,
                         fabric=fabric,
+                        pools=pools,
                     )
                     if objectives is not None
                     else None
@@ -2188,6 +2250,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 num_requests=demand_requests if demand else None,
             )
             metrics = normalize_result(result)
+            pools = pool_memory_from_result(result) if request.include_memory else ()
             if engine_version is None:
                 engine_version = _reported_engine_version(result, resolved)
         except BlisExecutionError as exc:
@@ -2368,6 +2431,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                     "backend_version": engine_version,
                 },
             })
+        _apply_pool_memory(common_config, pools, mode=candidate.mode)
         if demand:
             demand_measured.append({
                 "candidate": candidate,

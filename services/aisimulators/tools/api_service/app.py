@@ -5476,7 +5476,7 @@ def post_recommend(
                 # as it does for the AISim capacity branch.
                 captured = None if req.objective == "concurrency_capacity" else recorder
                 with capture_into(captured):
-                    outcome = _blis_recommend(req)
+                    outcome = _blis_recommend(req, include_memory="memory" in includes)
             except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
                 _handle_blis_error(e)
             except Exception as e:
@@ -5960,7 +5960,7 @@ def _blis_estimate(req: EstimateRequest):
     ))
 
 
-def _blis_recommend(req: RecommendRequest):
+def _blis_recommend(req: RecommendRequest, *, include_memory: bool = False):
     return run_blis_recommend(BlisRecommendInput(
         model_path=req.model_path,
         system=req.system,
@@ -5990,6 +5990,7 @@ def _blis_recommend(req: RecommendRequest):
         database_mode=req.database_mode,
         inclusive_tpot=req.inclusive_tpot,
         model_config_provided=req.model_config_data is not None,
+        include_memory=include_memory,
     ))
 
 def post_predict(

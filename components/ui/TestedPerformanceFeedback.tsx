@@ -174,7 +174,7 @@ export function TestedPerformanceFeedback({
         {headerRight}
       </div>
       <div style={{ color: '#3c3f42', fontSize: 14 }}>{message}</div>
-      {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && (
+      {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && prediction.status !== 'measured_no_envelope' && (
         <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: '#3c3f42', fontSize: 13 }}>
           {prediction.reasons.map(reason => <li key={reason}>{reason}</li>)}
         </ul>

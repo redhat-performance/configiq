@@ -161,4 +161,39 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
     expect(url.searchParams.get('system')).toBe('h200_sxm')
     expect(host.textContent).toContain('View tested coverage')
   })
+
+  it('states a measured pair without an envelope once, not as a repeated reason', async () => {
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{
+          ...prediction,
+          status: 'measured_no_envelope',
+          confidence: null,
+          reasons: [
+            'Measurements exist for this model and GPU system, but no classifier passes the validation gate, so no verdict is shown.',
+          ],
+        }}
+      />,
+    )
+
+    const occurrences = host.textContent?.match(/no classifier passes the validation gate/g) ?? []
+    expect(occurrences).toHaveLength(1)
+    // The status message is the whole explanation; the reason list would repeat it.
+    expect(host.querySelectorAll('li')).toHaveLength(0)
+  })
+
+  it('still shows reasons that add detail beyond the status message', async () => {
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{
+          ...prediction,
+          status: 'no_measurements',
+          confidence: null,
+          reasons: ['The measured pair names a different backend version than this request.'],
+        }}
+      />,
+    )
+
+    expect(host.textContent).toContain('The measured pair names a different backend version than this request.')
+  })
 })
