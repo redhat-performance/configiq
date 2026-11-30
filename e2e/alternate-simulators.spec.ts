@@ -20,43 +20,14 @@ import { baselineConcurrencyPreset, alternatePairing, modelParallelism, parityMo
 // simulators model.
 //
 // No case branches on a simulator: each reads the deployed catalogue, skips a
-// model that simulator does not price, asks the page only for topologies the
-// catalogue says the selected backend models, and pins an API's explicit answer
-// where the deployment reports one as a known gap.
+// model that simulator does not price, and asks the page only for topologies the
+// catalogue says the selected backend models.
 test.describe.configure({ mode: 'parallel' })
 
 // A lane exists to catch regressions, so an error is a failure rather than an
 // accepted unsupported pairing. A pairing a simulator cannot serve is skipped
 // below, before the page is driven.
 const requireSuccess: CaseOptions = { requireSuccess: true }
-
-/**
- * Models whose precision request the deployed API reports it cannot represent.
- *
- * A MoE model's request can carry a weight scheme for its experts while the
- * dense GEMM scheme follows the model, and an advertised simulator reports that
- * it cannot represent those as separate settings. The case still drives the
- * page and asserts that explicit answer is what the reader sees; any other
- * error still fails. The entry narrows, not hides, the gap: once the deployment
- * prices the shape, the case takes its success path and the entry should be
- * removed.
- */
-const unrepresentablePrecision = new Set([
-  'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8',
-  'deepseek-ai/DeepSeek-V4-Pro',
-  'openai/gpt-oss-120b',
-  'moonshotai/Kimi-K2.5',
-  'moonshotai/Kimi-K3',
-])
-
-/** The Predict case's requirements: a required result, or the pinned gap. */
-function predictOptions(model: string, simulator: string): CaseOptions {
-  if (!unrepresentablePrecision.has(model)) return { requireSuccess: true, simulator }
-  return {
-    simulator,
-    expectFailure: { code: 'AISIM_UNSUPPORTED', messageIncludes: 'separate GEMM and MoE quantization' },
-  }
-}
 
 /** Alternates that price this model, so the case has something to drive. */
 async function pricedAlternates(page: Page, model: string): Promise<LiveSimulatorCatalog[]> {
@@ -94,7 +65,7 @@ for (const model of appConfig.approvedModels) {
           systemId,
           baselineConcurrencyPreset,
           parallelism,
-          predictOptions(model, entry.id),
+          { ...requireSuccess, simulator: entry.id },
         ))
       })
     }
