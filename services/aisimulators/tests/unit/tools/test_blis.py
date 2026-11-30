@@ -2798,6 +2798,12 @@ def _memory_result(*, pools: list[dict] | None = None) -> dict:
     }
 
 
+def _with_pool_memory(result: dict, *, pools: list[dict] | None = None) -> dict:
+    """Attach each pool's memory to an existing Result document."""
+    result["reports"]["engine"].update(_memory_result(pools=pools)["reports"]["engine"])
+    return result
+
+
 def test_memory_report_reads_every_term_blis_states():
     report = pool_memory_from_result(_memory_result())
 
@@ -3034,3 +3040,166 @@ def test_memory_captures_the_command_that_produced_the_report(monkeypatch, catal
     assert len(invocation.files) == 1
     assert invocation.files[0].path.startswith("configiq-")
     assert invocation.files[0].path.endswith(".yaml")
+
+
+# ─── recommend memory ────────────────────────────────────────────────────────
+
+
+def _recommend_runtime(monkeypatch, catalog, *, gpus_per_node: int = 4) -> None:
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": gpus_per_node}},
+    )
+
+
+def _recommend_input(**overrides) -> blis_service.RecommendInput:
+    values = {
+        "model_path": "Qwen/Qwen3-32B",
+        "system": "h100_sxm",
+        "backend": "vllm",
+        "backend_version": None,
+        "isl": 2048,
+        "osl": 128,
+        "concurrency": 8,
+        "request_rate": None,
+        "ttft": 1000,
+        "tpot": 30,
+        "request_latency": None,
+        "prefix": 0,
+        "min_candidate_gpus": 1,
+        "max_candidate_gpus": 4,
+        "top_n": 5,
+        "search_budget_seconds": 60,
+    }
+    values.update(overrides)
+    return blis_service.RecommendInput(**values)
+
+
+def test_recommend_reports_pool_memory_for_an_aggregate_candidate(monkeypatch, catalog):
+    _recommend_runtime(monkeypatch, catalog)
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda *_args, **_kwargs: _with_pool_memory(_result()),
+    )
+
+    result = blis_service.recommend(_recommend_input(include_memory=True))
+
+    config = result.configs[0]
+    assert config["mode"] == "agg"
+    assert config["memory_breakdown"] == {
+        "weights_bytes": 16_059_990_016,
+        "activations_bytes": 738_197_504,
+        "runtime_overhead_bytes": 858_783_744,
+        "comm_overhead_bytes": 0,
+        "kv_cache_bytes": 58_869_153_792,
+    }
+    assert config["memory"] == pytest.approx(
+        (17_656_971_264 + 58_869_153_792) / (1024 ** 3)
+    )
+
+
+def test_recommend_omits_pool_memory_unless_include_memory_is_set(monkeypatch, catalog):
+    _recommend_runtime(monkeypatch, catalog)
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda *_args, **_kwargs: _with_pool_memory(_result()),
+    )
+
+    result = blis_service.recommend(_recommend_input())
+
+    config = result.configs[0]
+    assert "memory_breakdown" not in config
+    assert "memory" not in config
+
+
+def test_recommend_reports_each_worker_memory_for_a_disaggregated_candidate(monkeypatch, catalog):
+    _recommend_runtime(monkeypatch, catalog)
+
+    def mock_run(_runtime, run_request, *, timeout_seconds):
+        if run_request.prefill_instances:
+            return _with_pool_memory(
+                _result(),
+                pools=[
+                    _memory_block(role="prefill", kv_bytes_per_rank=10 * 1024 ** 3),
+                    _memory_block(role="decode", kv_bytes_per_rank=20 * 1024 ** 3),
+                ],
+            )
+        return _with_pool_memory(_result())
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+
+    result = blis_service.recommend(_recommend_input(
+        max_candidate_gpus=8,
+        top_n=20,
+        fabric="ib-400g",
+        mode="disagg",
+        include_memory=True,
+    ))
+
+    disagg = next(config for config in result.configs if config["mode"] == "disagg")
+    prefill = disagg["prefill_config"]
+    decode = disagg["decode_config"]
+    assert prefill["memory_breakdown"]["kv_cache_bytes"] == 10 * 1024 ** 3
+    assert decode["memory_breakdown"]["kv_cache_bytes"] == 20 * 1024 ** 3
+    assert prefill["memory_gb"] == pytest.approx(
+        (17_656_971_264 + 10 * 1024 ** 3) / (1024 ** 3)
+    )
+    assert decode["memory_gb"] == pytest.approx(
+        (17_656_971_264 + 20 * 1024 ** 3) / (1024 ** 3)
+    )
+    # The headline figure is the larger per-GPU peak of the two pools.
+    assert disagg["memory"] == decode["memory_gb"]
+
+
+def test_recommend_capacity_reports_the_memory_the_probe_ran(monkeypatch, catalog):
+    _recommend_runtime(monkeypatch, catalog)
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda *_args, **_kwargs: _with_pool_memory(_result(kv_capacity=10_000)),
+    )
+
+    result = blis_service.recommend(_capacity_input(include_memory=True))
+
+    config = result.configs[0]
+    assert config["mode"] == "agg"
+    assert config["memory_breakdown"]["kv_cache_bytes"] == 58_869_153_792
+    assert config["memory"] == pytest.approx(
+        (17_656_971_264 + 58_869_153_792) / (1024 ** 3)
+    )
+
+
+def test_recommend_pareto_reports_pool_memory_on_each_config(monkeypatch, catalog):
+    _recommend_runtime(monkeypatch, catalog, gpus_per_node=2)
+    monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: [1])
+
+    def mock_run(_runtime, _run_request, *, timeout_seconds):
+        return _with_pool_memory(
+            _result(completed=1, tok_s=100.0, ttft=50.0, itl=10.0)
+        )
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+
+    result = blis_service.recommend(_capacity_input(
+        capacity=False,
+        concurrency=None,
+        max_candidate_gpus=2,
+        pareto=True,
+        ttft=1000.0,
+        tpot=30.0,
+        strict_sla=True,
+        include_memory=True,
+    ))
+
+    assert result.configs
+    for config in result.configs:
+        assert config["memory_breakdown"]["kv_cache_bytes"] == 58_869_153_792
+        assert config["memory"] == pytest.approx(
+            (17_656_971_264 + 58_869_153_792) / (1024 ** 3)
+        )

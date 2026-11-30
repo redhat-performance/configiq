@@ -432,6 +432,17 @@ answer. A `memory_breakdown` describes one GPU, not the cluster: weights are
 already sharded across the deployment's parallelism and KV is one rank's pool,
 so a client must not divide them again.
 
+`POST /recommend?include=memory` reports the pool memory each returned
+candidate's own run produced, in the same `memory` and `memory_breakdown`
+fields. Every objective attaches it: an aggregate config carries its colocated
+pool's per-GPU peak and four-bucket breakdown, while a disaggregated config
+carries `memory_gb` and `memory_breakdown` on each worker and the config's
+headline `memory` is the larger worker peak. A capacity probe reports the pool
+of the shape it sized, and a Pareto row reports the pool of the run behind that
+row. A build that reports no pool memory leaves those fields absent for every
+candidate rather than substituting a figure, and without `include=memory` the
+fields stay unset.
+
 A `gpu_memory_utilization` / `memory_fraction_value` the request omits is left
 out of the generated scenario, so the engine's own default applies. The response
 reports `serving_config.gpu_memory_utilization` as null when the run did not

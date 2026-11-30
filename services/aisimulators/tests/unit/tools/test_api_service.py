@@ -633,6 +633,63 @@ class TestRecommend:
         assert sweep["window_max_gpus"] == 4
         assert sweep["strict_sla"] is True
 
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_recommendation_forwards_include_memory(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{
+                "mode": "agg",
+                "total_gpus_needed": 1,
+                "memory": 70.5,
+                "memory_breakdown": {
+                    "weights_bytes": 16_000,
+                    "activations_bytes": 700,
+                    "runtime_overhead_bytes": 800,
+                    "comm_overhead_bytes": 0,
+                    "kv_cache_bytes": 58_000,
+                },
+            }],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        resp = client.post(
+            "/recommend?include=memory",
+            json={**VALID_RECOMMEND_BODY, "simulator": "blis"},
+        )
+
+        assert resp.status_code == 200
+        assert mock_blis.call_args.kwargs["include_memory"] is True
+        config = resp.json()["configs"][0]
+        assert config["memory"] == 70.5
+        assert config["memory_breakdown"]["kv_cache_bytes"] == 58_000
+
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_recommendation_keeps_memory_off_by_default(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{"mode": "agg", "total_gpus_needed": 1}],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        resp = client.post(
+            "/recommend", json={**VALID_RECOMMEND_BODY, "simulator": "blis"}
+        )
+
+        assert resp.status_code == 200
+        assert mock_blis.call_args.kwargs["include_memory"] is False
+        assert resp.json()["configs"][0].get("memory") is None
+        assert resp.json()["configs"][0].get("memory_breakdown") is None
+
 
 # ─── throughput-demand tests ─────────────────────────────────────────────────
 
