@@ -11,7 +11,6 @@ import {
   Button,
 } from "@patternfly/react-core";
 import {
-  MigrationIcon,
   ChartBarIcon,
   SlidersHIcon,
   CalculatorIcon,
@@ -21,6 +20,7 @@ import {
 } from "@patternfly/react-icons";
 import Link from "next/link";
 import { useSettings } from "@/contexts/SettingsContext";
+import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import styles from "./page.module.css";
 
 const tools = [
@@ -39,13 +39,6 @@ const tools = [
     icon: <CalculatorIcon />,
   },
   {
-    title: "GPU explorer",
-    description:
-      "Compare GPUs across memory, throughput, and architecture generation.",
-    href: "/gpu-explorer",
-    icon: <ChartBarIcon />,
-  },
-  {
     title: "Predict performance",
     description:
       "Estimate TTFT, TPOT, and throughput for your model and parallelism configuration.",
@@ -57,24 +50,31 @@ const tools = [
     description:
       "Model cost savings between cloud, on-premise, and hybrid GPU deployment strategies.",
     href: "/hybrid-savings",
-    icon: <MigrationIcon />,
+    icon: <HybridSavingsIcon />,
+  },
+  {
+    title: "GPU explorer",
+    description:
+      "Compare GPUs across memory, throughput, and architecture generation.",
+    href: "/gpu-explorer",
+    icon: <ChartBarIcon />,
   },
 ];
 
 const costingsTools = [
-  {
-    title: "Routing economics",
-    description:
-      "Analyze request routing between model tiers to optimize cost vs quality tradeoffs.",
-    href: "/routing",
-    icon: <RouteIcon />,
-  },
   {
     title: "Cluster cost",
     description:
       "Compare cloud, on-premise, and hybrid infrastructure costs for GPU clusters.",
     href: "/cluster-cost",
     icon: <CubesIcon />,
+  },
+  {
+    title: "Routing economics",
+    description:
+      "Analyze request routing between model tiers to optimize cost vs quality tradeoffs.",
+    href: "/routing",
+    icon: <RouteIcon />,
   },
 ];
 

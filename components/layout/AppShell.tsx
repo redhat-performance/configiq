@@ -27,7 +27,6 @@ import {
   SlidersHIcon,
   CubesIcon,
   HistoryIcon,
-  DollarSignIcon,
   RouteIcon,
   CogIcon,
   DatabaseIcon,
@@ -37,6 +36,7 @@ import {
   ClipboardCheckIcon,
 } from "@patternfly/react-icons";
 import { getVersionString, getShortCommit } from "@/lib/version";
+import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import { useSettings } from "@/contexts/SettingsContext";
 import { useCatalog } from "@/lib/hooks/useCatalog";
 import { PageTourProvider } from "@/components/help/PageTourProvider";
@@ -229,7 +229,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div style={groupLabelStyle}>COSTINGS</div>
 
             <NavItemWithIcon
-              icon={DollarSignIcon}
+              icon={HybridSavingsIcon}
               label="Hybrid savings"
               href="/hybrid-savings"
               isActive={pathname === "/hybrid-savings"}
