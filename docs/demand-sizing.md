@@ -150,14 +150,15 @@ inferred.
 A request stays aggregate-only, with a warning that names the cause, when:
 
 - `mode` is `agg`;
-- the serving engine does not model separate prefill and decode roles; or
+- `mode` is unpinned and the serving engine does not model separate prefill and
+  decode roles; or
 - the request selects a simulator that prices P/D over a fabric but resolves no
   fabric (an explicit `fabric: null`), while `mode` is unpinned.
 
-Pinning `mode=disagg` and `fabric: null` together is rejected instead: the
-caller named a topology the simulator cannot run. The UI's demand fabric control
-never sends a mode, so its "None" choice is the warning case, not the rejected
-one.
+Pinning `mode=disagg` together with a topology the simulator cannot run is
+rejected instead: `fabric: null` where P/D needs a fabric, or an engine that does
+not model both roles. The UI's demand fabric control never sends a mode, so its
+"None" choice is the warning case, not the rejected one.
 
 An unknown fabric name is rejected even when the search would be aggregate-only,
 because naming one is a topology assumption. `sweep.modes_searched` reports what

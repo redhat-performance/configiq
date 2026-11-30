@@ -498,9 +498,11 @@ engine models both roles and `mode` is not `agg`. BLIS also prices the P/D KV
 transfer through a fabric, so its demand search stays aggregate-only when the
 request resolves no fabric. `mode=agg`, a missing fabric for BLIS, or an engine
 without both roles keeps the search aggregate-only with a warning that names the
-cause. The response says what ran in `sweep.modes_searched` rather than echoing
-the request, so a client should read that field instead of assuming the
-requested mode was searched.
+cause. The exception is an explicit `mode=disagg`: when the engine does not
+model both roles, the request returns 422 rather than falling back to an
+aggregate search the caller did not ask for. The response says what ran in
+`sweep.modes_searched` rather than echoing the request, so a client should read
+that field instead of assuming the requested mode was searched.
 
 Both simulators report what the search covered in `sweep.modes_searched`
 (contract values `agg`/`disagg`; null when the simulator reported no search
@@ -525,6 +527,9 @@ the final response drain and keeps the measured rate comparable to the offered
 rate. A candidate is compliant only when it sustains the target,
 `dropped_unservable == 0`, and `completed_requests >= num_requests`; when none
 comply, the response is 200 with `demand.met=false` and the best observed rate.
+That 200 applies only when at least one candidate produced a usable measurement:
+if every evaluated candidate dropped all its requests, no shortfall can be
+reported and the request returns 422 with the unservable explanation.
 The scheduler cap equals the run's request count, which is a run bound rather
 than a modeled production queue. Any latency target on a demand request is
 rejected with 422. Beyond the compliant checks above, demand search and result
