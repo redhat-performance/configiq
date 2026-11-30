@@ -236,11 +236,13 @@ function displayedTileValue(page: Page, name: RegExp) {
  * use. This is a capability check, not a version check: the workflow pins the
  * checked-out commit to the deployed build before any case runs.
  *
- * Model membership follows the catalogue's own completeness claim. A simulator
- * that reports a complete list cannot price a model it does not name, so a case
- * must not run one. A simulator that also resolves models outside its list says
- * nothing by omission, and only the deployment's tested-model list can be
- * asserted there. The presets are deployment inputs shared by every simulator.
+ * Model membership has two claims, and which one applies depends on where the
+ * case took the model from. A model from the deployment's tested list must
+ * still be on that list. A model the simulator's own catalogue named must be on
+ * that catalogue's list when the catalogue reports the list is complete; a
+ * catalogue that also resolves models outside its list says nothing by
+ * omission, so a model it does name needs no further check. The presets are
+ * deployment inputs shared by every simulator.
  */
 export async function verifyDeployedPreset(
   page: Page,
@@ -256,12 +258,17 @@ export async function verifyDeployedPreset(
     workloadPresets?: Array<{ key: string }>
     concurrencyPresets?: Array<{ key: string }>
   }
+  // The case took its model from one of two places, so each claim is checked
+  // against the list that model came from. A simulator that reports a complete
+  // catalogue cannot price a model it does not name. One that also resolves
+  // models outside its list says nothing by omission: the catalogue named a
+  // model, so only a tested model still needs the deployment to list it.
   if (catalog.modelsExhaustive) {
     expect(
       catalog.models,
       `The deployed ${catalog.id} catalog reports a complete model list, so it must list this model`,
     ).toContain(model)
-  } else {
+  } else if (appConfig.approvedModels.includes(model)) {
     expect(config.approvedModels, 'The deployed UI must list this approved model').toContain(model)
   }
   if (concurrency) expect(config.concurrencyPresets?.map(preset => preset.key)).toContain(concurrency.key)
