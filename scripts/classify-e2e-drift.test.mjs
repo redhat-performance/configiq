@@ -19,7 +19,7 @@ const identityA = { commit: commitA, instance: 'container-a', bootedAt: '2026-11
 const identityB = { commit: commitB, instance: 'container-b', bootedAt: '2026-11-30T08:00:00.000Z' }
 // The same build answered by a second host, and a restarted container of it.
 const identityAHost2 = { commit: commitA, instance: 'container-a2', bootedAt: '2026-11-29T22:00:00.000Z' }
-const identityARestarted = { commit: commitA, instance: 'container-a3', bootedAt: '2026-11-30T07:33:00.000Z' }
+const identityARestarted = { commit: commitA, instance: 'container-a3', bootedAt: '2026-11-30T07:32:30.000Z' }
 
 function sample(at, identity, phase = 'before', name = title) {
   return identity
@@ -225,6 +225,19 @@ describe('classifyDrift', () => {
     })
     expect(result).toMatchObject({ drift: false, exitCode: 0 })
     expect(result.observed).toHaveLength(2)
+  })
+
+  it('stays stable when a case lands on another host that was already up', () => {
+    // The load balancer may answer one case from each host. Only a process that
+    // started during the case is a restart.
+    const result = classifyDrift({
+      samples: [
+        sample('2026-11-30T07:10:00.000Z', identityA, 'before', 'case one'),
+        sample('2026-11-30T07:10:10.000Z', identityAHost2, 'after', 'case one'),
+      ],
+      expected: { commit: commitA, instance: '', bootedAt: '' },
+    })
+    expect(result).toMatchObject({ drift: false, exitCode: 0 })
   })
 
   it('marks a case that crossed a restart of the same build as in transit', () => {

@@ -12,14 +12,19 @@ export const dynamic = 'force-dynamic'
  * image update of the same tag, a host reboot, or a container restart all drop
  * in-flight streams without changing the commit.
  *
- * They are read lazily on the first request instead of at module scope, so a
+ * `bootedAt` is when the process started serving, not when it was first asked,
+ * so a host that has been up for days reports an old time even on its first
+ * request. That is what lets a case distinguish "the load balancer sent me to
+ * the other host" from "a new process replaced this one mid-case".
+ *
+ * It is read lazily on the first request instead of at module scope, so a
  * `next build` that imports this module while collecting routes never bakes a
  * build-time value into the answer.
  */
 let bootedAt: string | null = null
 
 function runtimeIdentity(): { instance: string; bootedAt: string } {
-  bootedAt ??= new Date().toISOString()
+  bootedAt ??= new Date(Date.now() - process.uptime() * 1000).toISOString()
   return { instance: hostname(), bootedAt }
 }
 

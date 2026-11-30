@@ -26,8 +26,9 @@ announcing it — sometimes with a new commit, and sometimes with the same commi
 rebuilt and restarted — and a replacement drops the SSE streams and catalog
 responses a case depends on. The public name can also resolve to more than one
 host of the same build, so the pinned value is the build: two processes serving
-the same commit are not a change, while a commit change or a case that spans
-two processes is.
+the same commit are not a change, and a case that simply lands on the other host
+is not either. A commit change, or a case whose after sample came from a process
+that started while it ran, is.
 
 - Workload presets set ISL, OSL, and a shared prefix. Predict and KV cache send each concurrency preset as `batch_size` and `max_batch_size` respectively; KV cache sends `max_num_tokens = isl + osl`. These are test inputs for memory estimation, not a claim that the KV page implements the same workload semantics as Predict or Recommend.
 - A case runs against the simulator the deployed catalog marks as its default, and checks that both the request and the response name it. The release sanity suite additionally runs Predict and KV cache for each other simulator the catalog advertises, choosing the model and GPU system from that simulator's own catalogue rather than the tested-model matrix: it prefers a model the simulator prices and a GPU system the matrix already covers, then a widely published small model and the largest device, so the case does not depend on a sizing search. A response from another simulator fails; a simulator the deployment does not advertise cannot be selected, so there is nothing to check.
@@ -88,8 +89,9 @@ rollout. Each shard repeats that check and stops if the build changed before it
 began.
 
 While a shard runs, every case samples `/api/version` immediately before and
-after it. A case that started and finished on different processes ran across a
-restart or rollout, so its result describes no single build; a run that passed
+after it. A case whose after sample came from a process that started while it
+ran crossed a restart, and a case that ran across a commit change crossed a
+rollout; either way its result describes no single build, and a run that passed
 while the build changed did not verify one build either.
 `scripts/classify-e2e-drift.mjs` joins those samples with the Playwright JSON
 report and reports the shard as **in transit** rather than as a failure. A

@@ -9,16 +9,18 @@
 //
 //   - a commit that changes during the run means a rollout, so the run
 //     describes no single build;
-//   - a case whose two samples came from different processes ran across a
-//     restart or rollout, even when the commit did not change;
+//   - a case whose after sample came from a process that started during the
+//     case ran across a restart, even when the commit did not change;
 //   - a failure that completed before the first change is still a real failure
 //     and stays red, even when the deployment moved afterwards;
 //   - a run that passed while the deployment moved is also in transit, because
 //     it did not verify one build either.
 //
 // Two processes answering for the same commit are not drift: the public name
-// can resolve to more than one host of the same build. The commit is the pin;
-// the process is what a case crosses.
+// can resolve to more than one host of the same build, and consecutive requests
+// may land on either host. The commit is the pin. A process is only evidence of
+// a restart when it started while the case was running, which is what separates
+// "the load balancer moved me" from "a replacement interrupted me".
 //
 // Exit codes: 0 stable, 1 a real failure, 75 in transit (EX_TEMPFAIL).
 // The workflow turns 75 into an aborted run and a fresh dispatch instead of a
@@ -210,6 +212,20 @@ export function pairSamples(samples) {
 }
 
 /**
+ * Whether the process that answered after a case started while it was running.
+ *
+ * A host behind the load balancer has been up for a while; only a replacement
+ * has a start time inside the case's window. The upper bound rejects a host
+ * whose clock runs ahead of the runner's.
+ */
+function startedDuring({ before, after }) {
+  const started = Date.parse(after.identity.bootedAt)
+  return Number.isFinite(started)
+    && started > Date.parse(before.at)
+    && started <= Date.parse(after.at)
+}
+
+/**
  * Classify a run.
  *
  * `samples` are the fixture's before/after records, `results` are the Playwright
@@ -235,7 +251,8 @@ export function classifyDrift({ results = [], samples = [], expected = null, gra
     before.identity && after.identity
     && before.identity.commit === baselineCommit
     && after.identity.commit === baselineCommit
-    && identityKey(before.identity) !== identityKey(after.identity))
+    && identityKey(before.identity) !== identityKey(after.identity)
+    && startedDuring({ before, after }))
 
   // An unanswered /api/version is only evidence of a move when the run could
   // otherwise read it. A host that never answers is an outage, not a rollout,

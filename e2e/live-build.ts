@@ -8,15 +8,16 @@ import { test as base, type APIRequestContext, type TestInfo } from '@playwright
  * Every case records the build and the process that answered `/api/version`
  * immediately before and after it runs. The classifier
  * (`scripts/classify-e2e-drift.mjs`) then decides whether a failure is the
- * suite's or the deployment's: a case that started and finished on two
- * different processes, or that ran under a commit other than the pinned build,
- * is reported as in transit instead of as a failed assertion.
+ * suite's or the deployment's: a case whose after sample came from a process
+ * that started while it ran, or that ran under a commit other than the pinned
+ * build, is reported as in transit instead of as a failed assertion.
  *
  * The preflight pins a build, not a process, because the public name can
- * resolve to more than one host serving the same commit. The fixture reads no
- * environment to decide what to assert; it only skips work when the pinned
- * build is gone, so an invalidated run stops burning time instead of driving
- * the rest of its matrix.
+ * resolve to more than one host serving the same commit, and consecutive
+ * requests may land on either. The fixture reads no environment to decide
+ * what to assert; it only skips work when the pinned build is gone, so an
+ * invalidated run stops burning time instead of driving the rest of its
+ * matrix.
  */
 
 export interface DeploymentIdentity {
@@ -138,11 +139,19 @@ export const test = base.extend<{ deployGuard: void }>({
     await use()
 
     const after = await record(testInfo, 'after', await sampleDeployment(request))
-    if (before.identity && after.identity && identityKey(before.identity) !== identityKey(after.identity)) {
-      testInfo.annotations.push({
-        type: DRIFT_ANNOTATION,
-        description: `${describeIdentity(before.identity)} -> ${describeIdentity(after.identity)}`,
-      })
+    if (before.identity && after.identity) {
+      const replaced = before.identity.commit !== after.identity.commit
+      // Another host behind the same name is not a restart; a process that
+      // started inside the case is.
+      const restarted = identityKey(before.identity) !== identityKey(after.identity)
+        && Date.parse(after.identity.bootedAt) > Date.parse(before.at)
+        && Date.parse(after.identity.bootedAt) <= Date.parse(after.at)
+      if (replaced || restarted) {
+        testInfo.annotations.push({
+          type: DRIFT_ANNOTATION,
+          description: `${describeIdentity(before.identity)} -> ${describeIdentity(after.identity)}`,
+        })
+      }
     }
   }, { auto: true }],
 })
