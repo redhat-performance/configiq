@@ -39,7 +39,12 @@ not read one simulator's predicate into the other.
 |---|---|---|
 | Offered traffic | Open-loop `--rate` for a 5-second slice, `N = min(max(4, round(rate × 5)), cap)` | Open-loop `constant_rate`, `N = max(1, round(rate × 5))` |
 | Can it shed? | Yes — requests can be unservable | No — the waiting queue is unbounded; overload only makes the run longer |
-| `met` requires | `achieved ≥ target`, `dropped == 0`, and `completed ≥ N` | `completed ≥ N` (integrity) **and** `completed / (duration − mean_e2e) ≥ target` |
+| `met` requires | `achieved × 1.001 ≥ target`, `dropped == 0`, and `completed ≥ N` | `completed ≥ N` (integrity) **and** `completed / (duration − mean_e2e) × 1.001 ≥ target` |
+
+The `1.001` factor is a 0.1% tolerance for floating-point noise in a rate that
+is exactly served. It is not a performance allowance: a target of 100 req/s
+accepts a measured 99.95 req/s, but not 99.8. AISim applies it as an absolute
+`target × 0.001` slack, which accepts the same rates to within rounding.
 
 AISim's completion check is an integrity guard, not a capacity test. AISim
 completes every request it generates even when the cluster is too small, so
@@ -94,7 +99,7 @@ These settings control the AISim ladder:
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `DEMAND_MAX_TRIALS` | 16 | Total demand trial budget |
+| `DEMAND_MAX_TRIALS` | 16 | Trial budget for each demand ladder band, not the whole ladder |
 | `DEMAND_PARALLELISM` | 4 | Concurrent candidate evaluations |
 | `DEMAND_CANDIDATE_TIMEOUT_S` | 15 | Per-candidate wall budget |
 | `DEMAND_REQUESTS_PER_LOAD_UNIT` | 5 | Requests per load unit for the constant-rate stop rule |
@@ -108,8 +113,14 @@ aggregate-only grid measures every candidate so the reported shortfall is
 honest.
 
 Selection prefers the fewest GPUs that sustain the rate, then the highest
-sustained rate, then the lowest end-to-end latency. When nothing complies, the
-same ordering chooses the best observed shortfall.
+sustained rate, then the lowest end-to-end latency. A compliant result is always
+preferred over a non-compliant one, however fast the latter measures.
+
+When nothing complies, the ordering changes: the highest sustained rate wins
+first, then the fewest GPUs, so the reported shortfall is the closest miss rather
+than the smallest cluster. For a 100 req/s target, an 8-GPU candidate sustaining
+80 req/s is reported ahead of a 2-GPU candidate sustaining 40 req/s, and both
+carry `met=false`.
 
 ## Which deployments are searched
 

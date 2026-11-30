@@ -911,7 +911,9 @@ export default function Sizing() {
         // control *is* its topology choice, so a demand link must not pin a
         // serving mode. Read the goal from the link itself: this write runs
         // once, before the goal it applies is visible to the render closure.
-        if (values.goal !== 'demand' && values.servingMode == null) {
+        // Demand is the link default, so an omitted goal is a demand link.
+        const linkGoal = values.goal ?? RECOMMEND_LINK_DEFAULTS.goal;
+        if (linkGoal !== 'demand' && values.servingMode == null) {
           setServingModeChoice(value === FABRIC_NONE ? 'agg' : 'disagg');
         }
       },

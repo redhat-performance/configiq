@@ -1963,10 +1963,11 @@ def test_recommend_demand_searches_pd_and_reports_the_resolved_fabric(monkeypatc
     assert winner["mode"] == "disagg"
     # The resolved topology is a reported assumption, not inferred by a client.
     assert winner["fabric"] == "ib-400g"
-    # A demand run's admission cap is the measured concurrency, not the raw
-    # request slice it generated.
-    assert winner["prefill_config"]["batch_size"] == 32
-    assert winner["decode_config"]["batch_size"] == 32
+    # The pool's scheduler limit is the admission cap the run evaluated, not
+    # the concurrency the replay happened to observe. Measured concurrency is
+    # reported in the demand outcome instead.
+    assert winner["prefill_config"]["batch_size"] == 50
+    assert winner["decode_config"]["batch_size"] == 50
     # The early stop leaves the group that met the rate; it never reaches the
     # larger 4-GPU candidates.
     assert max(run.num_requests for run in calls) == 50
@@ -1982,6 +1983,45 @@ def test_recommend_demand_stops_at_the_first_group_that_sustains_the_rate(monkey
     # 1 GPU cannot sustain the rate; the 2-GPU group can, so the 4-GPU group is
     # never run.
     assert result.search_summary["evaluated_gpus"] == [1, 2]
+    assert len(calls) == 3
+
+
+def test_recommend_demand_stops_after_a_failed_group_ending_candidate(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 4}},
+    )
+    calls = []
+
+    def mock_run(_runtime, run_request, *, timeout_seconds):
+        calls.append(run_request)
+        position = len(calls)
+        # 1 GPU misses, the 2-GPU aggregate meets, and the 2-GPU P/D candidate
+        # that ends the group fails. The larger group must still not run.
+        if position == 1:
+            return _demand_replay(run_request.num_requests, 4.0)
+        if position == 2:
+            return _demand_replay(run_request.num_requests, 12.0)
+        if position == 3:
+            raise BlisExecutionError("scenario failed")
+        return _demand_replay(run_request.num_requests, 12.0)
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+    request = _demand_recommend_input()
+
+    result = blis_service.recommend(blis_service.RecommendInput(
+        **{**request.__dict__, "fabric": "ib-400g", "mode": "disagg"}
+    ))
+
+    assert result.demand is not None
+    assert result.demand.met is True
+    assert result.search_summary["evaluated_gpus"] == [1, 2]
+    # The failing P/D candidate is measured as an evaluation, not skipped, but
+    # the 4-GPU group never starts.
     assert len(calls) == 3
 
 
@@ -2568,6 +2608,42 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
     assert set(result.views["pareto_front"]) == {"agg-tp1-c8", "agg-tp2-c8"}
     assert len(result.configs) == 4
     assert all(config["simulator"] == "blis" for config in result.configs)
+
+
+def test_recommend_pareto_names_the_fabric_in_pd_configs(monkeypatch, catalog):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 2}},
+    )
+    monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: [1])
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda _runtime, run_request, *, timeout_seconds: _result(
+            completed=1, tok_s=100, ttft=50.0, itl=10.0
+        ),
+    )
+
+    result = blis_service.recommend(_capacity_input(
+        capacity=False,
+        concurrency=None,
+        max_candidate_gpus=2,
+        pareto=True,
+        ttft=1000.0,
+        tpot=30.0,
+        strict_sla=True,
+        fabric="ib-400g",
+    ))
+
+    disagg = [config for config in result.configs if config["mode"] == "disagg"]
+    # A P/D config reports the topology assumption it was measured over, just
+    # as the demand and latency paths do.
+    assert disagg
+    assert all(config["fabric"] == "ib-400g" for config in disagg)
 
 
 def test_recommend_pareto_marks_sla_violations_infeasible(monkeypatch, catalog):

@@ -1732,6 +1732,7 @@ def _pareto_config(
     concurrency: int,
     metrics: dict[str, float | None],
     engine_version: str | None,
+    fabric: str | None,
 ) -> dict[str, Any]:
     ttft = metrics.get("ttft_ms")
     tpot = metrics.get("tpot_ms")
@@ -1775,6 +1776,9 @@ def _pareto_config(
         config.update({"tp": candidate.tp, "pp": 1, "dp": 1})
     else:
         config.update({
+            # The resolved fabric is a topology assumption, so the config names
+            # it as the demand and latency paths do.
+            "fabric": fabric,
             "prefill_config": {
                 "tp": candidate.prefill_tp,
                 "pp": 1,
@@ -2002,6 +2006,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                         concurrency=concurrency,
                         metrics=metrics,
                         engine_version=engine_version,
+                        fabric=fabric,
                     )
                     if objectives is not None
                     else None
@@ -2140,8 +2145,25 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
     unservable = 0
     no_metrics = 0
     unservable_scenario: ScenarioRequest | None = None
+    previous_gpu_count: int | None = None
 
-    for index, candidate in enumerate(candidates):
+    for candidate in candidates:
+        # A demand search keeps every candidate at the same GPU count together
+        # so its highest-rate/lowest-latency tie-break stays exact, then stops
+        # at the first group that satisfied the rate: later groups are larger,
+        # and selection prefers the fewest GPUs. Aggregate-only demand searches
+        # keep measuring every candidate.
+        #
+        # Decide at the group boundary rather than only after a successful
+        # candidate: a group whose final candidate failed or produced no
+        # measurement `continue`s before the next boundary, and the next,
+        # larger group must still not run once the smaller one already answered.
+        if previous_gpu_count is not None and candidate.total_gpus > previous_gpu_count:
+            if not demand and len(feasible) >= request.top_n:
+                break
+            if demand and include_disagg and any(entry["met"] for entry in demand_measured):
+                break
+        previous_gpu_count = candidate.total_gpus
         remaining = total_budget_seconds - (time.monotonic() - started)
         if remaining <= 0:
             timed_out = True
@@ -2330,9 +2352,11 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                     "pp": 1,
                     "dp": 1,
                     "num_workers": candidate.prefill_workers,
-                    # A demand run's admission cap is the measured concurrency,
-                    # not the raw request slice it generated.
-                    "batch_size": batch_size,
+                    # The pool's scheduler limit is the admission cap the run
+                    # evaluated (`max_num_seqs`), not the concurrency the replay
+                    # happened to observe. Measured concurrency stays in the
+                    # demand outcome and the top-level `bs`/`concurrency`.
+                    "batch_size": concurrency,
                     "backend_version": engine_version,
                 },
                 "decode_config": {
@@ -2340,7 +2364,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                     "pp": 1,
                     "dp": 1,
                     "num_workers": candidate.decode_workers,
-                    "batch_size": batch_size,
+                    "batch_size": concurrency,
                     "backend_version": engine_version,
                 },
             })
@@ -2357,22 +2381,6 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
             })
         else:
             feasible.append(common_config)
-
-        at_end_of_gpu_group = index + 1 == len(candidates) or candidates[index + 1].total_gpus > candidate.total_gpus
-        if at_end_of_gpu_group:
-            if not demand and len(feasible) >= request.top_n:
-                break
-            # A demand search keeps every candidate at the same GPU count
-            # together so its highest-rate/lowest-latency tie-break stays exact,
-            # then stops at the first group that satisfied the rate. Later
-            # groups are larger, and selection prefers the fewest GPUs.
-            # Aggregate-only demand searches keep measuring every candidate.
-            if (
-                demand
-                and include_disagg
-                and any(entry["met"] for entry in demand_measured)
-            ):
-                break
 
     # When the search evaluated candidates and none of them could serve the
     # generated requests, say why instead of returning the generic no-fit

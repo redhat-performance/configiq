@@ -366,6 +366,18 @@ async function selectDisaggregated() {
   });
 }
 
+/** Switch the sizing goal in the page's goal toggle group. */
+async function pressGoal(label: 'Latency SLO' | 'Throughput demand') {
+  const group = container.querySelector('[role="group"][aria-label="Sizing goal"]');
+  const button = Array.from(group?.querySelectorAll('button') ?? [])
+    .find(candidate => candidate.textContent === label);
+  expect(button).toBeDefined();
+  await act(async () => {
+    button?.click();
+    await Promise.resolve();
+  });
+}
+
 async function acceptSharedSimulator() {
   const button = Array.from(container.querySelectorAll('button'))
     .find(candidate => /Use BLIS for this view/.test(candidate.textContent ?? ''));
@@ -606,6 +618,24 @@ describe('recommend sizing shared views', () => {
     const sent = await calculate();
     expect(sent.mode).toBeUndefined();
     expect(sent.fabric).toBeUndefined();
+  });
+
+  it('does not pin a serving mode from a demand link that omits the goal', async () => {
+    // A generated demand link leaves `goal` out because demand is the link
+    // default. Its fabric names the demand topology; reading the missing goal
+    // as latency would also leave a hidden disaggregated pin that activates
+    // when the reader switches the goal.
+    await mountFabricView('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&fabric=ib-400g');
+
+    const demand = await calculate();
+    expect(demand.objective).toBe('throughput_demand');
+    expect(demand.fabric).toBe('ib-400g');
+    expect(demand.mode).toBeUndefined();
+
+    await pressGoal('Latency SLO');
+    expect(container.textContent).toContain(
+      'Serving mode: service default (aggregated or disaggregated).',
+    );
   });
 
   it('restores the pre-mode topology a legacy link describes', async () => {
