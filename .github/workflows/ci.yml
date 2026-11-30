@@ -75,6 +75,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The BLIS pin smoke gate builds the pinned commit with the toolchain the
+      # Containerfile names, so read the pin rather than repeating its version
+      # here. The gate re-checks it, and runtime.py's defaults are unit-tested
+      # against the same file, so the three cannot drift apart.
+      - name: Read the BLIS pin's Go toolchain
+        id: blis-pin
+        run: |
+          set -euo pipefail
+          go_version=$(sed -n 's/^ARG BLIS_GO_VERSION=//p' services/aisimulators/Containerfile)
+          test -n "$go_version"
+          echo "go-version=$go_version" >> "$GITHUB_OUTPUT"
+
+      - name: Install the BLIS pin's Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.blis-pin.outputs.go-version }}
+          # The pin has no go.sum at the repository root, so nothing to cache.
+          cache: false
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -101,6 +120,13 @@ jobs:
       - name: Test
         working-directory: services/aisimulators
         run: uv run pytest
+
+      # Build the pinned commit and read it the way the adapter does. This runs
+      # after the fast checks because it downloads and compiles BLIS, and before
+      # a pin bump can merge because it is in this always-run required job.
+      - name: Pin smoke (build and read the pinned BLIS)
+        working-directory: services/aisimulators
+        run: uv run python scripts/smoke_blis_pin.py
 
   aicostings:
     name: aicostings API — lint and test
