@@ -380,7 +380,7 @@ export function Settings() {
                 </span>
               </div>
               <div className={styles.sectionDesc}>
-                Adds cloud GPU and LLM pricing to results. Requires the costings service.
+                Experimental. Adds two prototype pages, Cluster cost and Routing economics. They are incomplete and may change.
               </div>
             </div>
             {costingsSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
