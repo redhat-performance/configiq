@@ -36,6 +36,12 @@ interface SaveToComparisonButtonProps {
    * configuration, so "Save result" says what it saves.
    */
   accessibleName?: string;
+  /**
+   * Render a square, bordered, icon-only control for a dense table column. It
+   * shows the same bookmark/check/error icons as the labelled control, so one
+   * action never has two visual identities.
+   */
+  iconOnly?: boolean;
 }
 
 /**
@@ -47,7 +53,12 @@ interface SaveToComparisonButtonProps {
  * announced in a hidden live region and its reason is available on the button
  * itself, rather than printed inline where it would reflow the toolbar.
  */
-export function SaveToComparisonButton({ buildEntry, disabledReason, accessibleName }: SaveToComparisonButtonProps) {
+export function SaveToComparisonButton({
+  buildEntry,
+  disabledReason,
+  accessibleName,
+  iconOnly = false,
+}: SaveToComparisonButtonProps) {
   const [state, setState] = React.useState<SaveState>({ kind: 'idle' });
 
   React.useEffect(() => {
@@ -80,15 +91,19 @@ export function SaveToComparisonButton({ buildEntry, disabledReason, accessibleN
     ? accessibleName == null
       ? `Save result unavailable. ${disabledReason}`
       : `Save result unavailable for ${accessibleName}. ${disabledReason}`
-    : accessibleName == null ? undefined : `Save result for ${accessibleName}`;
+    : accessibleName == null
+      ? iconOnly ? 'Save result' : undefined
+      : `Save result for ${accessibleName}`;
+
+  const icon = state.kind === 'saved'
+    ? <CheckIcon />
+    : state.kind === 'error' ? <ExclamationCircleIcon /> : <BookmarkIcon />;
 
   const button = (
     <Button
       variant="link"
       className={styles.button}
-      icon={state.kind === 'saved'
-        ? <CheckIcon />
-        : state.kind === 'error' ? <ExclamationCircleIcon /> : <BookmarkIcon />}
+      icon={icon}
       onClick={handleClick}
       isDisabled={disabledReason != null}
       title={state.kind === 'error' ? state.message : undefined}
@@ -97,6 +112,46 @@ export function SaveToComparisonButton({ buildEntry, disabledReason, accessibleN
       {label}
     </Button>
   );
+
+  if (iconOnly) {
+    // The dense column has no room for a visible label, so the tooltip carries
+    // the same text the header control shows. The accessible name stays the
+    // save action's name across states; the live region announces the result.
+    const tooltip = disabledReason
+      ?? (state.kind === 'saved'
+        ? 'Saved to comparison.'
+        : state.kind === 'error'
+          ? `Not saved. ${state.message}`
+          : accessibleName == null ? 'Save result' : `Save result for ${accessibleName}`);
+    const control = (
+      <Button
+        variant="control"
+        size="sm"
+        className={styles.iconButton}
+        icon={icon}
+        onClick={handleClick}
+        isDisabled={disabledReason != null}
+        title={state.kind === 'error' ? state.message : undefined}
+        aria-label={ariaLabel ?? 'Save result'}
+      />
+    );
+    return (
+      <span className={styles.iconRoot}>
+        {disabledReason == null ? (
+          <Tooltip content={tooltip}>{control}</Tooltip>
+        ) : (
+          <Tooltip content={disabledReason}>
+            <span tabIndex={0} className={styles.disabledIcon}>
+              {control}
+            </span>
+          </Tooltip>
+        )}
+        <span role="status" aria-live="polite" className={styles.status}>
+          {announcement}
+        </span>
+      </span>
+    );
+  }
 
   // A hidden copy of each label reserves the widest state inside one grid cell,
   // so swapping the label never changes the control's width or nudges the

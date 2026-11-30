@@ -8,8 +8,10 @@ import { writeComparison, loadComparison } from '@/lib/comparison/storage';
 import type { ComparisonCostSources } from '@/lib/comparison/backfill';
 import {
   COMPARISON_SCHEMA_VERSION,
+  type ComparisonCandidateEntry,
   type ComparisonDocument,
   type ComparisonEntry,
+  type ComparisonResultEntry,
 } from '@/lib/comparison/types';
 import { CompareResults } from './CompareResults';
 
@@ -39,8 +41,9 @@ function memoryStorage(): Storage {
   };
 }
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'a',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',
@@ -72,6 +75,39 @@ function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
       selfHostedMonthlyUsd: 4_000,
       selfHostedFiveYearUsd: 240_000,
     },
+    ...overrides,
+  };
+}
+
+function candidateEntry(overrides: Partial<ComparisonCandidateEntry> = {}): ComparisonCandidateEntry {
+  return {
+    kind: 'candidate',
+    id: 'c',
+    savedAt: '2026-11-21T00:00:00.000Z',
+    name: 'Llama · H200 · candidate-001',
+    link: '/recommend?model=llama&system=h200',
+    model: 'meta-llama/Llama-3.1-70B',
+    system: 'h200',
+    systemLabel: 'H200',
+    simulator: 'aisimulate',
+    engineVersion: '0.14.0',
+    backend: 'vllm',
+    backendVersion: '0.9.0',
+    candidateId: 'candidate-000001',
+    mode: 'agg',
+    workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    topology: { tp: 4, pp: 1, replicas: 1, prefill: null, decode: null },
+    figures: {
+      ...entry().figures,
+      gpus: 4,
+      weightMemoryGb: null,
+      kvCachePerRequestMb: null,
+      kvCacheUsedGb: null,
+      totalVramGb: null,
+      selfHostedMonthlyUsd: null,
+      selfHostedFiveYearUsd: null,
+    },
+    deployment: null,
     ...overrides,
   };
 }
@@ -175,6 +211,21 @@ describe('CompareResults', () => {
     ]);
     expect(columns[0].textContent).toContain('AISim');
     expect(columns[1].textContent).toContain('blis');
+  });
+
+  it('shows a sweep candidate beside a saved result with its own provenance', async () => {
+    writeComparison(doc([entry(), candidateEntry()]));
+    await render();
+
+    const columns = Array.from(host.querySelectorAll('thead th')).slice(1);
+    expect(columns[1].textContent).toContain('candidate-001');
+    expect(cellsFor('Source')).toEqual(['Performance prediction', 'Pareto sweep candidate']);
+    expect(cellsFor('Sizing goal')[1]).toBe('none — measured by the sweep');
+    expect(cellsFor('Workload')[1]).toContain('load chosen by the sweep');
+    expect(cellsFor('Serving mode')[1]).toBe('aggregated');
+    expect(cellsFor('GPUs')[1]).toBe('4');
+    // A candidate records no memory block, so those rows stay unavailable.
+    expect(cellsFor('Weight memory (GB)')[1]).toBe('—');
   });
 
   it('shows the simulator, backend, and engine in one deployment row', async () => {
@@ -285,7 +336,7 @@ describe('CompareResults', () => {
 
     const input = host.querySelector<HTMLInputElement>('input[type="file"]');
     if (!input) throw new Error('expected a file input');
-    const file = new File(['{"schemaVersion":2,"entries":[]}'], 'set.json', { type: 'application/json' });
+    const file = new File(['{"schemaVersion":3,"entries":[]}'], 'set.json', { type: 'application/json' });
     Object.defineProperty(input, 'files', { configurable: true, value: [file] });
     await act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -293,7 +344,7 @@ describe('CompareResults', () => {
       await Promise.resolve();
     });
 
-    expect(host.textContent).toContain('Unsupported comparison version 2');
+    expect(host.textContent).toContain('Unsupported comparison version 3');
     expect(host.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(1);
   });
 

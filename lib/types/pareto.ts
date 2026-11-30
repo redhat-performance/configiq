@@ -2,7 +2,6 @@
 // AISimulators REST API. Values are copied from the aisimulate SDK record; the
 // browser must not synthesize topology or performance data.
 
-import type { DebugRecord } from '../debug/types'
 import type { EngineSection } from '../api/engine'
 
 export type CandidateStatus =
@@ -124,18 +123,6 @@ export type FrontierState =
       candidates: Candidate[]
       views: CandidateViews | null
       sweep: FrontierSweep | null
-      /**
-       * Commands and input files the sweep recorded, including one invocation
-       * per evaluated candidate. Null when the service returned none.
-       */
-      replay: DebugRecord | null
-      /**
-       * Commands and input files the sizing recommendation's own response
-       * recorded, when the sweep ran beside one. Its search covers a range
-       * rather than one candidate, so it has no candidate-tagged invocation;
-       * the projected row saves this run instead.
-       */
-      sizingReplay: DebugRecord | null
     }
   | { status: 'unavailable'; reason: string }
   | { status: 'error'; message: string }

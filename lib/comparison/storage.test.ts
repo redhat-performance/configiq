@@ -18,13 +18,16 @@ import {
   MAX_COMPARISON_BYTES,
   MAX_COMPARISON_ENTRIES,
   emptyComparisonDocument,
+  type ComparisonCandidateEntry,
   type ComparisonDocument,
   type ComparisonEntry,
+  type ComparisonResultEntry,
 } from './types'
 import type { EngineSection } from '../api/engine'
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',
@@ -62,6 +65,30 @@ function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
       selfHostedMonthlyUsd: 4_000,
       selfHostedFiveYearUsd: 240_000,
     },
+    ...overrides,
+  }
+}
+
+function candidateEntry(overrides: Partial<ComparisonCandidateEntry> = {}): ComparisonCandidateEntry {
+  return {
+    kind: 'candidate',
+    id: 'candidate-entry',
+    savedAt: '2026-11-21T00:00:00.000Z',
+    name: 'Llama · H200 · candidate-001',
+    link: '/recommend?model=llama&system=h200',
+    model: 'meta-llama/Llama-3.1-70B',
+    system: 'h200',
+    systemLabel: 'H200',
+    simulator: 'aisimulate',
+    engineVersion: '0.14.0',
+    backend: 'vllm',
+    backendVersion: '0.9.0',
+    candidateId: 'candidate-000001',
+    mode: 'agg',
+    workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    topology: { tp: 4, pp: 1, replicas: 1, prefill: null, decode: null },
+    figures: entry().figures,
+    deployment: null,
     ...overrides,
   }
 }
@@ -145,14 +172,22 @@ describe('parseComparisonDocument', () => {
     })]))
 
     expect(parsed.ok).toBe(true)
-    if (parsed.ok) expect(parsed.document.entries[0].goal).toMatchObject({ kind: 'latency', targetTtftMs: 300 })
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('result')
+      if (first.kind === 'result') expect(first.goal).toMatchObject({ kind: 'latency', targetTtftMs: 300 })
+    }
   })
 
   it('keeps an entry written before sizing goals existed', () => {
     const parsed = parseComparisonDocument(document([entry()]))
 
     expect(parsed.ok).toBe(true)
-    if (parsed.ok) expect(parsed.document.entries[0].goal).toBeUndefined()
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('result')
+      if (first.kind === 'result') expect(first.goal).toBeUndefined()
+    }
   })
 
   it('accepts a snapshot that carries evaluated engine limits', () => {
@@ -196,13 +231,46 @@ describe('parseComparisonDocument', () => {
     if (!parsed.ok) expect(parsed.problem).toContain('deployment.engine')
   })
 
+  it('accepts a saved sweep candidate', () => {
+    const parsed = parseComparisonDocument(document([candidateEntry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('candidate')
+      if (first.kind === 'candidate') expect(first.candidateId).toBe('candidate-000001')
+    }
+  })
+
+  it('rejects a candidate that claims a resident concurrency', () => {
+    const broken = candidateEntry() as unknown as Record<string, unknown>
+    broken.workload = { isl: 2048, osl: 128, concurrency: 32, weightPrecision: 'FP16', kvPrecision: 'FP16' }
+
+    const parsed = parseComparisonDocument(document([broken as unknown as ComparisonEntry]))
+
+    expect(parsed.ok).toBe(false)
+  })
+
   it('names the version it cannot read instead of accepting a guess', () => {
-    const parsed = parseComparisonDocument({ schemaVersion: 2, entries: [] })
+    const parsed = parseComparisonDocument({ schemaVersion: 3, entries: [] })
 
     expect(parsed).toEqual({
       ok: false,
-      problem: 'Unsupported comparison version 2; this build reads version 1.',
+      problem: 'Unsupported comparison version 3; this build reads versions 1 and 2.',
     })
+  })
+
+  it('reads a version 1 document and upgrades its entries to the result kind', () => {
+    const legacy = entry() as unknown as Record<string, unknown>
+    delete legacy.kind
+
+    const parsed = parseComparisonDocument({ schemaVersion: 1, entries: [legacy] })
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.document.schemaVersion).toBe(COMPARISON_SCHEMA_VERSION)
+      expect(parsed.document.entries[0].kind).toBe('result')
+    }
   })
 
   it('rejects a value that is not a comparison set', () => {
@@ -336,6 +404,22 @@ describe('upsertComparisonEntry', () => {
 
     expect(loadComparison().document.entries).toHaveLength(2)
   })
+
+  it('moves an identical sweep candidate instead of duplicating it', () => {
+    upsertComparisonEntry(candidateEntry({ id: 'first' }))
+    upsertComparisonEntry(candidateEntry({ id: 'second' }))
+
+    const saved = loadComparison().document.entries
+    expect(saved).toHaveLength(1)
+    expect(saved[0].id).toBe('first')
+  })
+
+  it('keeps two candidates from one sweep as separate entries', () => {
+    upsertComparisonEntry(candidateEntry({ id: 'a' }))
+    upsertComparisonEntry(candidateEntry({ id: 'b', candidateId: 'candidate-000002' }))
+
+    expect(loadComparison().document.entries).toHaveLength(2)
+  })
 })
 
 describe('snapshotKey', () => {
@@ -346,6 +430,20 @@ describe('snapshotKey', () => {
     expect(snapshotKey(entry({ simulator: 'blis' }))).not.toBe(base)
     expect(snapshotKey(entry({ engineVersion: '0.15.0' }))).not.toBe(base)
     expect(snapshotKey(entry({ figures: { ...entry().figures, ttftMs: 1 } }))).not.toBe(base)
+  })
+
+  it('separates candidates measured through one link by their identifier', () => {
+    const base = snapshotKey(candidateEntry())
+
+    expect(snapshotKey(candidateEntry({ candidateId: 'candidate-000002' }))).not.toBe(base)
+  })
+
+  it('does not collide a candidate with a result carrying the same figures', () => {
+    expect(snapshotKey(candidateEntry())).not.toBe(snapshotKey(entry({
+      link: candidateEntry().link,
+      simulator: candidateEntry().simulator,
+      engineVersion: candidateEntry().engineVersion,
+    })))
   })
 
   it('ignores cost figures filled in after the save', () => {
@@ -399,7 +497,7 @@ describe('importComparison', () => {
   it('refuses an invalid document and leaves the saved set alone', () => {
     writeComparison(document([entry()]))
 
-    const result = importComparison(JSON.stringify({ schemaVersion: 2, entries: [] }))
+    const result = importComparison(JSON.stringify({ schemaVersion: 3, entries: [] }))
 
     expect(result.ok).toBe(false)
     expect(loadComparison().document.entries).toHaveLength(1)

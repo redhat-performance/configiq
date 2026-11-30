@@ -2,8 +2,8 @@ import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
-  ComparisonEntry,
   ComparisonFigures,
+  ComparisonResultEntry,
   ComparisonTopology,
   ComparisonWorkload,
 } from './types'
@@ -85,7 +85,7 @@ export function buildPredictEntry({
   deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
-}: PredictEntryInput): ComparisonEntry {
+}: PredictEntryInput): ComparisonResultEntry {
   const performance = result.performance ?? null
   const memory = result.memory_available ? result.memory_analysis : null
   const concurrency = workload.concurrency
@@ -111,6 +111,7 @@ export function buildPredictEntry({
   const modelName = model.split('/').filter(Boolean).pop() ?? model
 
   return {
+    kind: 'result',
     id,
     savedAt: now.toISOString(),
     name: `${modelName} · ${systemLabel}`,

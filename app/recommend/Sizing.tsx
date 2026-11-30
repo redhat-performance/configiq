@@ -41,7 +41,9 @@ import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeed
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
 import { resolveSearchFabric, submittedInputsMatch } from './inputs-match';
-import { resolveDeployTarget } from '@/lib/pareto/deploy-target';
+import { actionGateBlockedReason, resolveDeployTarget } from '@/lib/pareto/deploy-target';
+import { candidateSaveBlock, resolveSaveTarget } from '@/lib/pareto/save-target';
+import { isSizingProjection } from '@/lib/pareto/recommendation';
 import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/lib/model-status';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
@@ -49,6 +51,8 @@ import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
+import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
+import type { ComparisonEntry } from '@/lib/comparison/types';
 import { TourButton } from '@/components/help/TourButton';
 import { FABRIC_NONE } from '@/lib/deep-links/common';
 import { recommendLink, type RecommendLinkValues } from '@/lib/deep-links/pages';
@@ -1133,20 +1137,23 @@ export default function Sizing() {
   // caching does not shrink that, so it is not subtracted.
   const capacityContextTokens = maxSeqLen ?? isl + osl;
 
-  // A saved comparison is a result snapshot, so offer it only while the
-  // displayed result still matches the request that produced it. A sweep has
-  // no single result; what it saves is the sizing recommendation that ran
-  // beside the frontier, which is a complete result.
-  const comparisonDisabledReason =
-    isLoading
-      ? 'A calculation is running; save when it finishes.'
-      : result == null || params == null
-        ? runMode === 'pareto'
-          ? 'The sizing recommendation did not complete; there is no single result to save.'
-          : 'Run a calculation first; there is no result to save.'
-        : inputsDirty
-          ? 'The inputs changed after this result; recalculate so the saved snapshot matches them.'
-          : null;
+  const sweepCandidateRows = frontier.status === 'ready' ? frontier.candidates : [];
+  const gate = { isLoading, inputsDirty, params };
+  const saveBlockedReason = actionGateBlockedReason(gate, 'save');
+  const deployBlockedReason = actionGateBlockedReason(gate, 'deploy');
+
+  // Save and deploy describe the same configuration, so both follow the
+  // frontier table's selection. A projected row saves the sizing result; a row
+  // the sweep measured saves that candidate.
+  const save = resolveSaveTarget({
+    runMode,
+    isLoading,
+    inputsDirty,
+    params,
+    result,
+    candidates: sweepCandidateRows,
+    selectedCandidateId,
+  });
 
   // A deployment is rendered from evaluated limits. A sweep has no single
   // result, so the header follows the selected frontier row and names it; a
@@ -1157,46 +1164,103 @@ export default function Sizing() {
     inputsDirty,
     params,
     result,
-    candidates: frontier.status === 'ready' ? frontier.candidates : [],
+    candidates: sweepCandidateRows,
     selectedCandidateId,
   });
 
-  const buildComparisonEntry = () => {
-    if (result == null || params == null || isLoading || inputsDirty) return null;
-    const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const cloudRate = resolveCloudRate(costings.gpuCloudRates.get(params.system), preferredCloudProvider);
-    const hardwareCost = costings.gpuHardwareCosts.get(params.system)?.new_usd ?? null;
+  /**
+   * The link for the run being saved.
+   *
+   * The link normally reads simulator, backend, and topology from the current
+   * settings. Those can move after a run without touching the form, so every
+   * saved link names the values that produced the snapshot. A sweep resolves
+   * the deployment itself and reports no mode, so a saved sweep link drops the
+   * form's mode pin together with the fabric and pool lengths that only exist
+   * for a pinned disaggregated view; otherwise replaying it would show a
+   * topology the run never reported.
+   */
+  const savedRunLink = (
+    simulatorName: string | null | undefined,
+    backendName?: string | null,
+  ): string => {
     // The submitted backend is a string; a link only names a backend its
     // contract knows. An unrecognized one leaves the field out rather than
     // claiming the current setting produced this run.
-    const runBackend = recommendLink.fields.backend.safeParse(params.backend ?? inferenceBackend);
+    const runBackend = recommendLink.fields.backend.safeParse(
+      backendName ?? params?.backend ?? inferenceBackend,
+    );
+    const pinnedMode = params?.mode != null;
+    return shared.build({
+      simulator: simulatorName || undefined,
+      backend: runBackend.success ? runBackend.data : undefined,
+      backendVersion: params?.backend_version ?? undefined,
+      ...(pinnedMode
+        ? {}
+        : {
+            servingMode: undefined,
+            fabric: undefined,
+            prefillMaxSeqLen: undefined,
+            decodeMaxSeqLen: undefined,
+          }),
+    });
+  };
+
+  const pricingFor = (systemId: string) => ({
+    cloudRate: resolveCloudRate(costings.gpuCloudRates.get(systemId), preferredCloudProvider)?.rate ?? null,
+    hardwareCostUsd: costings.gpuHardwareCosts.get(systemId)?.new_usd ?? null,
+  });
+
+  const buildResultEntry = (): ComparisonEntry | null => {
+    if (result == null || params == null || isLoading || inputsDirty) return null;
+    const systemOption = selectableGpus.find(option => option.systemId === params.system);
+    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     return buildRecommendEntry({
-      // The link reads simulator and backend from current settings, which can
-      // move after a run without touching the form. Describe the run that
-      // produced the result, so replaying the saved link does not name a
-      // different simulator or engine than the snapshot.
-      link: shared.build({
-        simulator: result.simulator || undefined,
-        backend: runBackend.success ? runBackend.data : undefined,
-        backendVersion: params.backend_version ?? undefined,
-        // The form can pin a mode the submitted request did not name: a Pareto
-        // sweep omits it and lets the service resolve the deployment. Saving the
-        // form's pin would reopen the snapshot as a topology the run never
-        // reported, so the link carries what was submitted. An ordinary sizing
-        // run that named a mode keeps it.
-        servingMode: params.mode ?? undefined,
-      }),
+      link: savedRunLink(result.simulator),
       model: params.model_path,
       system: params.system,
       systemLabel: systemOption?.label ?? params.system,
       backend: params.backend ?? inferenceBackend,
       backendVersion: params.backend_version ?? null,
       goal: sizingGoalFrom(params),
-      cloudRatePerHour: cloudRate?.rate ?? null,
-      hardwareCostUsd: hardwareCost,
+      cloudRatePerHour: cloudRate,
+      hardwareCostUsd,
       result,
       deploymentModelConfigData: params.model_config ?? null,
     });
+  };
+
+  const buildCandidateSnapshot = (candidate: Candidate): ComparisonEntry | null => {
+    if (params == null || isLoading || inputsDirty) return null;
+    if (candidateSaveBlock(candidate) != null) return null;
+    const gpus = candidate.used_gpus;
+    if (gpus == null) return null;
+    const systemOption = selectableGpus.find(option => option.systemId === params.system);
+    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
+    const runBackend = candidate.engine?.backend ?? params.backend ?? inferenceBackend;
+    return buildCandidateEntry({
+      link: savedRunLink(candidate.simulator, runBackend),
+      model: params.model_path,
+      system: params.system,
+      systemLabel: systemOption?.label ?? params.system,
+      backend: runBackend,
+      backendVersion: params.backend_version ?? null,
+      workload: { isl: params.isl, osl: params.osl },
+      gpus,
+      cloudRatePerHour: cloudRate,
+      hardwareCostUsd,
+      candidate,
+      deploymentModelConfigData: params.model_config ?? null,
+    });
+  };
+
+  /** One builder per row, used by both the table control and the header. */
+  const buildEntryFor = (candidate: Candidate): ComparisonEntry | null =>
+    isSizingProjection(candidate) ? buildResultEntry() : buildCandidateSnapshot(candidate);
+
+  const buildSavedEntry = (): ComparisonEntry | null => {
+    if (save.kind === 'candidate' && save.candidate != null) return buildCandidateSnapshot(save.candidate);
+    if (save.kind === 'result') return buildResultEntry();
+    return null;
   };
 
   return (
@@ -1212,9 +1276,9 @@ export default function Sizing() {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
             <SaveToComparisonButton
-              buildEntry={buildComparisonEntry}
-              disabledReason={comparisonDisabledReason}
-              accessibleName={runMode === 'pareto' ? 'the sizing recommendation' : undefined}
+              buildEntry={buildSavedEntry}
+              disabledReason={save.disabledReason}
+              accessibleName={save.accessibleName ?? undefined}
             />
             {deploymentEnabled && (
               <DeployArtifactButton
@@ -2346,6 +2410,9 @@ export default function Sizing() {
           timeoutSeconds={gatewayTimeout}
           deploymentEnabled={deploymentEnabled}
           onDeploy={setDeployCandidate}
+          buildEntryFor={buildEntryFor}
+          deployBlockedReason={deployBlockedReason}
+          saveBlockedReason={saveBlockedReason}
           onSelectionChange={setSelectedCandidateId}
         />
       )}

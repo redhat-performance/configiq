@@ -1,7 +1,8 @@
 # ADR: Compare result snapshots as a local set
 
 **Date**: 2026-11-20
-**Status**: Accepted
+**Status**: Amended by
+[2026-11-30-unified-save-actions.md](2026-11-30-unified-save-actions.md)
 
 ## Context
 
@@ -23,8 +24,8 @@ configuration is better for this workload".
 ## Decision
 
 **The comparison set lives in the browser.** It is stored under the
-`localStorage` key `gc-comparison-set` as a versioned document (`schemaVersion:
-1`). Nothing is sent to a ConfigIQ service, so a comparison is private to the
+`localStorage` key `gc-comparison-set` as a versioned document (`schemaVersion`,
+now 2). Nothing is sent to a ConfigIQ service, so a comparison is private to the
 browser it was built in and disappears when site data is cleared. There is no
 account model, and this ADR deliberately does not add one.
 
@@ -112,3 +113,15 @@ can reopen the view behind its figures.
 - If a server-side or shared comparison is ever wanted, it needs an identity
   model and a storage service; this ADR does not provision either. The stored
   entry shape is the starting point for that migration.
+
+## Amendment (2026-11-30)
+
+The set holds a discriminated union of entry kinds rather than one shape.
+`schemaVersion: 2` adds a `candidate` entry for a configuration the Pareto sweep
+measured beside the existing `result` entry. A candidate stores only reported
+values: its workload keeps the submitted ISL/OSL and leaves the sweep-chosen
+concurrency null, memory figures stay unavailable, and precision comes from the
+evaluated engine roles. Version 1 documents remain readable and are upgraded in
+memory; a candidate's deduplication identity includes its sweep identifier,
+while result identity is unchanged. See
+[2026-11-30-unified-save-actions.md](2026-11-30-unified-save-actions.md).

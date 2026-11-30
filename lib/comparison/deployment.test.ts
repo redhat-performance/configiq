@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { EngineSection } from '../api/engine'
 import { comparisonDeployDisabledReason } from './deployment'
-import type { ComparisonEntry } from './types'
+import type { ComparisonEntry, ComparisonResultEntry } from './types'
 
 function engine(): EngineSection {
   const evaluated = (value: boolean | number | string) => ({ value, source: 'evaluated' as const })
@@ -35,8 +35,9 @@ function engine(): EngineSection {
   }
 }
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',

@@ -12,13 +12,15 @@ import {
   runtimeLabel,
   simulatorLabel,
   sizingGoalLabel,
+  sourceLabel,
   topologyLabel,
   workloadLabel,
 } from './metrics'
-import type { ComparisonEntry } from './types'
+import type { ComparisonCandidateEntry, ComparisonEntry, ComparisonResultEntry } from './types'
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',
@@ -93,6 +95,34 @@ describe('comparison labels', () => {
     expect(precisionLabel(entry())).toBe('FP8 weights · FP16 KV')
   })
 
+  it('names a sweep candidate and the load the sweep chose', () => {
+    const candidate: ComparisonCandidateEntry = {
+      ...entry(),
+      kind: 'candidate',
+      candidateId: 'candidate-000001',
+      mode: 'agg',
+      workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP8' },
+    }
+
+    expect(sourceLabel(candidate)).toBe('Pareto sweep candidate')
+    expect(workloadLabel(candidate)).toBe('ISL 2048 · OSL 128 · load chosen by the sweep')
+    expect(sizingGoalLabel(candidate)).toBe('none — measured by the sweep')
+    expect(precisionLabel(candidate)).toBe('FP16 weights · FP8 KV')
+  })
+
+  it('shows a mode this build does not translate verbatim', () => {
+    const candidate: ComparisonCandidateEntry = {
+      ...entry(),
+      kind: 'candidate',
+      candidateId: 'candidate-000001',
+      mode: 'elastic',
+      workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    }
+
+    expect(modeLabel(candidate)).toBe('elastic')
+    expect(modeLabel({ ...candidate, mode: null })).toBe('not reported')
+  })
+
   it('describes the sizing goal, or shows none for a predicted result', () => {
     const none = {
       targetRequestLatencyMs: null,
@@ -102,6 +132,7 @@ describe('comparison labels', () => {
       targetConcurrency: null,
     }
 
+    expect(sourceLabel(entry())).toBe('Performance prediction')
     expect(sizingGoalLabel(entry())).toBe('—')
     expect(sizingGoalLabel(entry({
       goal: { ...none, kind: 'latency', targetTtftMs: 300, targetTpotMs: 30 },

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { backfillComparisonCosts, mergeCostFigures, missingCost, type ComparisonCostSources } from './backfill'
-import { COMPARISON_SCHEMA_VERSION, type ComparisonEntry } from './types'
+import { COMPARISON_SCHEMA_VERSION, type ComparisonEntry, type ComparisonResultEntry } from './types'
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',

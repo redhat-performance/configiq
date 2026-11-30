@@ -328,7 +328,7 @@ describe('RecommendContext action modes', () => {
     expect(latest.frontier.candidates[0].recommended).toBe(true)
   })
 
-  it('keeps the sweep replay record with the frontier it describes', async () => {
+  it('keeps the sweep debug record with the payload it describes', async () => {
     const debug = {
       endpoint: '/recommend',
       simulator: 'aisimulate',
@@ -363,7 +363,10 @@ describe('RecommendContext action modes', () => {
     })
 
     if (latest.frontier.status !== 'ready') throw new Error('expected a ready frontier')
-    expect(latest.frontier.replay).toEqual(debug)
+    const responses = Array.isArray(latest.debugResponse) ? latest.debugResponse : []
+    expect(
+      responses.some(response => (response as { debug?: unknown }).debug === debug),
+    ).toBe(true)
   })
 
   it('sends one Pareto sweep request with no GPU-window bounds', async () => {

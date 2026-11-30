@@ -234,13 +234,13 @@ vi.mock('@/components/help/TourButton', () => ({ TourButton: () => null }));
 const saveControl = vi.hoisted(() => ({
   disabledReason: null as string | null,
   accessibleName: undefined as string | undefined,
-  buildEntry: null as null | (() => { link: string } | null),
+  buildEntry: null as null | (() => { kind: string; link: string } | null),
 }));
 vi.mock('@/components/comparison/SaveToComparisonButton', () => ({
   SaveToComparisonButton: (props: {
     disabledReason: string | null;
     accessibleName?: string;
-    buildEntry: () => { link: string } | null;
+    buildEntry: () => { kind: string; link: string } | null;
   }) => {
     saveControl.disabledReason = props.disabledReason;
     saveControl.accessibleName = props.accessibleName;
@@ -457,8 +457,19 @@ function readyFrontier(): FrontierState {
     candidates: [row],
     views: null,
     sweep: null,
-    replay: null,
-    sizingReplay: null,
+  };
+}
+
+/** The same sweep, with its selected row projected from the sizing result. */
+function projectionFrontier(): FrontierState {
+  const frontier = readyFrontier();
+  if (frontier.status !== 'ready') throw new Error('expected a ready frontier');
+  return {
+    ...frontier,
+    candidates: frontier.candidates.map(row => ({
+      ...row,
+      provenance_sources: ['sizing recommendation'],
+    })),
   };
 }
 
@@ -563,17 +574,35 @@ describe('recommend sizing shared views', () => {
     expect(saveControl.disabledReason).toContain('A calculation is running');
   })
 
-  it('saves the sizing recommendation that ran beside a Pareto sweep', async () => {
+  it('saves the row the frontier panel selects', async () => {
     await finishPareto();
 
     expect(saveControl.disabledReason).toBeNull();
-    expect(saveControl.accessibleName).toBe('the sizing recommendation');
+    expect(saveControl.accessibleName).toBe('candidate-001');
+    expect(saveControl.buildEntry?.()?.kind).toBe('candidate');
   })
 
-  it('explains when the sizing half of a sweep did not complete', async () => {
+  it('saves the sizing result when the selected row is its projection', async () => {
+    await finishPareto({ frontier: projectionFrontier() });
+
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.accessibleName).toBe('candidate-001');
+    expect(saveControl.buildEntry?.()?.kind).toBe('result');
+  })
+
+  it('still saves a measured row when the sizing half did not complete', async () => {
     await finishPareto({ result: null });
 
-    expect(saveControl.disabledReason).toContain('sizing recommendation did not complete');
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.buildEntry?.()?.kind).toBe('candidate');
+  })
+
+  it('asks for a selection before saving from an empty sweep', async () => {
+    await finishPareto({
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null },
+    });
+
+    expect(saveControl.disabledReason).toContain('Select a candidate in the table');
   })
 
   it('deploys the row the frontier panel selects', async () => {
@@ -590,7 +619,7 @@ describe('recommend sizing shared views', () => {
     settings.deploymentEnabled = true;
 
     await finishPareto({
-      frontier: { status: 'ready', candidates: [], views: null, sweep: null, replay: null, sizingReplay: null },
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null },
     });
 
     expect(deployControl.disabledReason).toContain('Select a candidate in the table');
@@ -612,8 +641,11 @@ describe('recommend sizing shared views', () => {
     const entry = saveControl.buildEntry?.();
     expect(entry).not.toBeNull();
     expect(entry?.link).not.toContain('servingMode=');
-    // The fabric the sweep did submit still describes the view.
-    expect(entry?.link).toContain('fabric=ib-400g');
+    // A fabric is part of a pinned topology, so the unpinned sweep link drops
+    // it with the mode rather than describing a transfer the run never named.
+    expect(entry?.link).not.toContain('fabric=');
+    expect(entry?.link).not.toContain('prefillMaxSeqLen=');
+    expect(entry?.link).not.toContain('decodeMaxSeqLen=');
   })
 
   it('keeps the mode an ordinary sizing run submitted in the saved link', async () => {

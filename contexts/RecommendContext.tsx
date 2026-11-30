@@ -334,15 +334,9 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
           candidates: response.candidates,
           views: response.views,
           sweep: response.sweep,
-          // Each evaluated candidate carries its own command, so the frontier
-          // rows can copy the one that produced their figures.
-          replay: response.debug,
-          // The sizing half runs beside the sweep; its record is joined when
-          // the result is collated, so the projected row can save that run.
-          sizingReplay: null,
         });
-        // Keep the replay record with the payload the panel reads, so it can
-        // show the commands that reproduce each half beside the responses.
+        // Keep the debug record with the payload the panel reads, so the Debug
+        // panel can show the commands behind the sweep.
         frontierDebug = {
           candidates: response.candidates,
           views: response.views,
@@ -399,15 +393,12 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
 
   // The sweep and the sizing recommendation arrive independently. Collating
   // them on read keeps the recommendation on the frontier whenever it lands,
-  // without a second state write racing the sweep. The sizing response's
-  // replay record rides along, so the projected row can save the run that
-  // produced it.
+  // without a second state write racing the sweep.
   const displayedFrontier = React.useMemo<FrontierState>(
     () => frontier.status === 'ready'
       ? {
           ...frontier,
           candidates: collateRecommendation(frontier.candidates, result),
-          sizingReplay: result?.debug ?? null,
         }
       : frontier,
     [frontier, result],

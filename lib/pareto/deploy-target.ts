@@ -83,6 +83,42 @@ function requestFields(params: DeployRequestFields) {
   }
 }
 
+export interface ActionGateInput {
+  isLoading: boolean
+  inputsDirty: boolean
+  params: unknown | null
+}
+
+/**
+ * Why neither a saved snapshot nor a deployment can be taken from the result on
+ * screen, or null when it can.
+ *
+ * Both actions read the same gate; only the wording differs, because "save
+ * when it finishes" and "render when it finishes" tell the reader different
+ * things about what the action does.
+ */
+export function actionGateBlockedReason(
+  input: ActionGateInput,
+  action: 'deploy' | 'save',
+): string | null {
+  if (input.isLoading) {
+    return action === 'save'
+      ? 'A calculation is running; save when it finishes.'
+      : 'A calculation is running; render when it finishes.'
+  }
+  if (input.params == null) {
+    return action === 'save'
+      ? 'Run a calculation first; there is no result to save.'
+      : 'Run a calculation first; there is no evaluated configuration to deploy.'
+  }
+  if (input.inputsDirty) {
+    return action === 'save'
+      ? 'The inputs changed after this result; recalculate so the saved snapshot matches them.'
+      : 'The inputs changed after this result; recalculate so the artifact matches them.'
+  }
+  return null
+}
+
 /**
  * Resolve the page-level deploy action.
  *
@@ -93,16 +129,12 @@ function requestFields(params: DeployRequestFields) {
  * case has an evaluated configuration that matches the displayed one.
  */
 export function resolveDeployTarget(input: DeployResolveInput): DeployResolution {
-  if (input.isLoading) {
-    return blocked('A calculation is running; render when it finishes.')
-  }
+  const gate = actionGateBlockedReason(input, 'deploy')
+  if (gate != null) return blocked(gate)
 
   const { params } = input
   if (params == null) {
     return blocked('Run a calculation first; there is no evaluated configuration to deploy.')
-  }
-  if (input.inputsDirty) {
-    return blocked('The inputs changed after this result; recalculate so the artifact matches them.')
   }
 
   if (input.runMode === 'pareto') {

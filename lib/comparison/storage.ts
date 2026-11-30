@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  COMPARISON_READABLE_VERSIONS,
   COMPARISON_SCHEMA_VERSION,
   COMPARISON_STORAGE_KEY,
   MAX_COMPARISON_BYTES,
@@ -70,7 +71,34 @@ const deploymentSchema = z.object({
   modelConfigData: z.record(z.string(), z.unknown()).nullable(),
 })
 
-const entrySchema = z.object({
+const topologySchema = z.object({
+  tp: positiveInt.nullable(),
+  pp: positiveInt.nullable(),
+  replicas: positiveInt.nullable(),
+  prefill: phaseSchema.nullable(),
+  decode: phaseSchema.nullable(),
+})
+
+const figuresSchema = z.object({
+  gpus: positiveNumber,
+  ttftMs: nullableNumber,
+  tpotMs: nullableNumber,
+  requestLatencyMs: nullableNumber,
+  tokensPerSecond: nullableNumber,
+  tokensPerSecondPerGpu: nullableNumber,
+  tokensPerSecondPerUser: nullableNumber,
+  weightMemoryGb: nullableNumber,
+  kvCachePerRequestMb: nullableNumber,
+  kvCacheUsedGb: nullableNumber,
+  totalVramGb: nullableNumber,
+  cloudMonthlyUsd: nullableNumber,
+  cloudFiveYearUsd: nullableNumber,
+  selfHostedMonthlyUsd: nullableNumber,
+  selfHostedFiveYearUsd: nullableNumber,
+})
+
+/** Fields every saved entry carries, whichever page produced it. */
+const sharedEntryFields = {
   id: z.string().min(1),
   savedAt: z.string().min(1),
   name: z.string().min(1),
@@ -82,6 +110,14 @@ const entrySchema = z.object({
   engineVersion: z.string().nullable(),
   backend: z.string().nullable(),
   backendVersion: z.string().nullable(),
+  topology: topologySchema,
+  figures: figuresSchema,
+  deployment: deploymentSchema.nullable().optional(),
+}
+
+const resultEntrySchema = z.object({
+  kind: z.literal('result'),
+  ...sharedEntryFields,
   goal: goalSchema.nullable().optional(),
   mode: z.enum(['agg', 'disagg']),
   workload: z.object({
@@ -91,32 +127,28 @@ const entrySchema = z.object({
     weightPrecision: z.string().min(1),
     kvPrecision: z.string().min(1),
   }),
-  topology: z.object({
-    tp: positiveInt.nullable(),
-    pp: positiveInt.nullable(),
-    replicas: positiveInt.nullable(),
-    prefill: phaseSchema.nullable(),
-    decode: phaseSchema.nullable(),
-  }),
-  figures: z.object({
-    gpus: positiveNumber,
-    ttftMs: nullableNumber,
-    tpotMs: nullableNumber,
-    requestLatencyMs: nullableNumber,
-    tokensPerSecond: nullableNumber,
-    tokensPerSecondPerGpu: nullableNumber,
-    tokensPerSecondPerUser: nullableNumber,
-    weightMemoryGb: nullableNumber,
-    kvCachePerRequestMb: nullableNumber,
-    kvCacheUsedGb: nullableNumber,
-    totalVramGb: nullableNumber,
-    cloudMonthlyUsd: nullableNumber,
-    cloudFiveYearUsd: nullableNumber,
-    selfHostedMonthlyUsd: nullableNumber,
-    selfHostedFiveYearUsd: nullableNumber,
-  }),
-  deployment: deploymentSchema.nullable().optional(),
 })
+
+/**
+ * A sweep row keeps the workload the sweep was submitted for. Its resident
+ * concurrency is not reported, so the schema requires the explicit null instead
+ * of accepting a borrowed target.
+ */
+const candidateEntrySchema = z.object({
+  kind: z.literal('candidate'),
+  ...sharedEntryFields,
+  candidateId: z.string().min(1),
+  mode: z.string().min(1).nullable(),
+  workload: z.object({
+    isl: positiveInt,
+    osl: positiveInt,
+    concurrency: z.null(),
+    weightPrecision: z.string().min(1),
+    kvPrecision: z.string().min(1),
+  }),
+})
+
+const entrySchema = z.discriminatedUnion('kind', [resultEntrySchema, candidateEntrySchema])
 
 const documentSchema = z.object({
   schemaVersion: z.literal(COMPARISON_SCHEMA_VERSION),
@@ -153,6 +185,26 @@ function issueMessage(error: z.ZodError): string {
 }
 
 /**
+ * Read a version 1 document into the current shape.
+ *
+ * Version 1 had one entry kind, so every entry becomes a result entry. The
+ * fields themselves are unchanged; only the discriminator and the document
+ * version are added. Validation still runs afterwards, so a malformed legacy
+ * entry is reported rather than trusted because it is old.
+ */
+function upgradeVersionOne(value: Record<string, unknown>): Record<string, unknown> {
+  const entries = Array.isArray(value.entries) ? value.entries : []
+  return {
+    schemaVersion: COMPARISON_SCHEMA_VERSION,
+    entries: entries.map(entry => {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry
+      const record = entry as Record<string, unknown>
+      return 'kind' in record ? record : { ...record, kind: 'result' }
+    }),
+  }
+}
+
+/**
  * Validate a document as a whole, including the bounds an entry may occupy.
  *
  * Import and storage both go through this, so a file cannot introduce an entry
@@ -165,16 +217,19 @@ export function parseComparisonDocument(value: unknown): ParseResult {
   }
 
   const version = (value as { schemaVersion?: unknown }).schemaVersion
-  if (version !== COMPARISON_SCHEMA_VERSION) {
+  if (typeof version !== 'number' || !COMPARISON_READABLE_VERSIONS.includes(version as 1 | 2)) {
     return {
       ok: false,
       problem: typeof version === 'number'
-        ? `Unsupported comparison version ${version}; this build reads version ${COMPARISON_SCHEMA_VERSION}.`
-        : `The comparison set does not declare schema version ${COMPARISON_SCHEMA_VERSION}.`,
+        ? `Unsupported comparison version ${version}; this build reads versions ${COMPARISON_READABLE_VERSIONS.join(' and ')}.`
+        : `The comparison set does not declare a comparison schema version.`,
     }
   }
 
-  const parsed = documentSchema.safeParse(value)
+  const upgraded = version === 1
+    ? upgradeVersionOne(value as Record<string, unknown>)
+    : value
+  const parsed = documentSchema.safeParse(upgraded)
   if (!parsed.success) {
     return { ok: false, problem: `The comparison set is not valid: ${issueMessage(parsed.error)}` }
   }
@@ -287,7 +342,12 @@ export function snapshotKey(entry: ComparisonEntry): string {
   delete measured.cloudFiveYearUsd
   delete measured.selfHostedMonthlyUsd
   delete measured.selfHostedFiveYearUsd
-  return JSON.stringify([entry.link, entry.simulator, entry.engineVersion, measured])
+  // A sweep can measure several configurations through one link and one
+  // simulator, so the candidate identifier is part of a candidate's identity.
+  // Result entries keep the identity they had before the second kind existed.
+  return entry.kind === 'candidate'
+    ? JSON.stringify(['candidate', entry.link, entry.simulator, entry.candidateId, measured])
+    : JSON.stringify(['result', entry.link, entry.simulator, entry.engineVersion, measured])
 }
 
 /** Add a snapshot, or refresh the existing one with the same identity. */

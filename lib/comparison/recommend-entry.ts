@@ -2,8 +2,8 @@ import type { RecommendResult } from '../api/recommend'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
-  ComparisonEntry,
   ComparisonFigures,
+  ComparisonResultEntry,
   ComparisonSizingGoal,
   ComparisonTopology,
 } from './types'
@@ -74,7 +74,7 @@ export function sizingGoalFrom(source: SizingGoalSource): ComparisonSizingGoal {
  * verbatim rather than guessed at; an absent mode means the run did not resolve
  * an explicit one, which the row calls `auto`.
  */
-function quantizationLabel(mode: string | null): string {
+export function quantizationLabel(mode: string | null): string {
   if (mode == null) return 'auto'
   const token = mode.toLowerCase().replace(/[\s_-]/g, '')
   if (token.includes('nvfp4')) return 'NVFP4'
@@ -166,7 +166,7 @@ export function buildRecommendEntry({
   deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
-}: RecommendEntryInput): ComparisonEntry {
+}: RecommendEntryInput): ComparisonResultEntry {
   const gpus = result.recommendation.gpusNeeded
   const concurrency = result.performance.concurrency
   const memory = result.memoryAvailable ? result.memory.breakdown : null
@@ -195,6 +195,7 @@ export function buildRecommendEntry({
   const modelName = model.split('/').filter(Boolean).pop() ?? model
 
   return {
+    kind: 'result',
     id,
     savedAt: now.toISOString(),
     name: `${modelName} · ${systemLabel}`,

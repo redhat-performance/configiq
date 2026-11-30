@@ -1,7 +1,8 @@
 # ADR: Page-level actions after a Pareto sweep
 
 **Date**: 2026-11-30
-**Status**: Accepted
+**Status**: Amended by
+[2026-11-30-unified-save-actions.md](2026-11-30-unified-save-actions.md)
 
 ## Context
 
@@ -71,3 +72,13 @@ already reports everything these actions read.
   existing snapshot.
 - A sweep row the sweep could not measure stays undeployable with the reason
   the sweep reported, rather than being rendered from guessed limits.
+
+## Amendment (2026-11-30)
+
+Save no longer keeps the sizing recommendation alone. It follows the same
+frontier selection as Deploy: the projected row saves the sizing result, and a
+row the sweep measured saves that candidate as a second comparison entry kind.
+The table's replay-copy control is gone; a real Save column replaces it and the
+Debug panel keeps replay. See
+[2026-11-30-unified-save-actions.md](2026-11-30-unified-save-actions.md) for the
+entry shape, the schema-v2 migration, and the saved-link topology rule.

@@ -10,8 +10,15 @@ import type { EngineSection } from '../api/engine'
  * better for a workload.
  */
 
-/** Bump only when a stored field changes meaning or is removed. */
-export const COMPARISON_SCHEMA_VERSION = 1 as const
+/**
+ * Version 2 added the candidate entry kind. Version 1 documents stay readable
+ * and are upgraded in memory; a build that predates the new kind reports the
+ * version it cannot read rather than misinterpreting one entry as another.
+ */
+export const COMPARISON_SCHEMA_VERSION = 2 as const
+
+/** The schema version this build can still read. */
+export const COMPARISON_READABLE_VERSIONS = [1, 2] as const
 
 /** Browser-local storage key. Nothing is sent to a ConfigIQ service. */
 export const COMPARISON_STORAGE_KEY = 'gc-comparison-set'
@@ -92,12 +99,12 @@ export interface ComparisonDeployment {
   modelConfigData: Record<string, unknown> | null
 }
 
-export interface ComparisonEntry {
+export interface ComparisonEntryBase {
   /** Stable local identifier. Not meaningful outside this browser. */
   id: string
   /** When this snapshot was saved or last refreshed. */
   savedAt: string
-  /** Display name, derived from the model and GPU system. */
+  /** Display name, derived from the model, GPU system, and row. */
   name: string
   /** Shared-view link of the page that produced the snapshot. */
   link: string
@@ -110,10 +117,6 @@ export interface ComparisonEntry {
   engineVersion: string | null
   backend: string | null
   backendVersion: string | null
-  /** Sizing target, when the snapshot came from a recommendation. */
-  goal?: ComparisonSizingGoal | null
-  mode: ComparisonMode
-  workload: ComparisonWorkload
   topology: ComparisonTopology
   figures: ComparisonFigures
   /**
@@ -124,6 +127,41 @@ export interface ComparisonEntry {
    */
   deployment?: ComparisonDeployment | null
 }
+
+/** A snapshot of a sizing recommendation or a standalone prediction. */
+export interface ComparisonResultEntry extends ComparisonEntryBase {
+  kind: 'result'
+  /** Sizing target, when the snapshot came from a recommendation. */
+  goal?: ComparisonSizingGoal | null
+  mode: ComparisonMode
+  workload: ComparisonWorkload
+}
+
+/**
+ * A workload a sweep candidate was measured at.
+ *
+ * The sweep chose its own load, which the response does not report, so the
+ * resident concurrency stays null rather than borrowing the sizing target.
+ */
+export interface ComparisonCandidateWorkload {
+  isl: number
+  osl: number
+  concurrency: null
+  weightPrecision: string
+  kvPrecision: string
+}
+
+/** A snapshot of one configuration measured by a Pareto sweep. */
+export interface ComparisonCandidateEntry extends ComparisonEntryBase {
+  kind: 'candidate'
+  /** The sweep identifier this row was measured as. */
+  candidateId: string
+  /** The deployment mode the sweep reported, verbatim; null when it reported none. */
+  mode: string | null
+  workload: ComparisonCandidateWorkload
+}
+
+export type ComparisonEntry = ComparisonResultEntry | ComparisonCandidateEntry
 
 /** The versioned document stored under `gc-comparison-set`. */
 export interface ComparisonDocument {

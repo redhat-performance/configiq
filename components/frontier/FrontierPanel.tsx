@@ -22,16 +22,15 @@ import {
   ChartVoronoiContainer,
 } from '@patternfly/react-charts/victory';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
-import CheckIcon from '@patternfly/react-icons/dist/esm/icons/check-icon';
-import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';
 import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
-import { invocationsBundle, rowReplay, type RowReplay } from '@/lib/debug/replay';
-import type { DebugInvocation, DebugRecord } from '@/lib/debug/types';
+import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
+import type { ComparisonEntry } from '@/lib/comparison/types';
 import { isFeasibleCandidate } from '@/lib/pareto/candidate';
 import { candidateDeployBlock } from '@/lib/pareto/deploy-target';
 import { displayedFrontier } from '@/lib/pareto/frontier';
 import { displayCandidateName } from '@/lib/pareto/format';
+import { candidateSaveBlock } from '@/lib/pareto/save-target';
 import { RECOMMENDED_CANDIDATE_ID, isSizingProjection, resolveSelection, sweepCandidates } from '@/lib/pareto/recommendation';
 import { describeFrontierDeployments, describeSweepCoverage } from '@/lib/pareto/sweep-caption';
 import { topologySummary, xpydLabel } from '@/lib/pareto/recipe';
@@ -56,6 +55,18 @@ interface FrontierPanelProps {
   deploymentEnabled?: boolean;
   /** Open the artifact dialog for a row. */
   onDeploy?: (candidate: Candidate) => void;
+  /**
+   * Build the comparison snapshot for a row. The save control lives here so a
+   * row's save and the page-level save go through the same builder.
+   */
+  buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
+  /**
+   * Why no action can be taken yet because the page is loading or the form
+   * moved after the sweep. The page supplies it so its header action and these
+   * row controls cannot disagree.
+   */
+  deployBlockedReason?: string | null;
+  saveBlockedReason?: string | null;
   /**
    * Report the row the panel selects, so page-level actions act on the same
    * configuration the table shows. Null while the sweep has no rows yet.
@@ -140,89 +151,6 @@ function candidateLabel(candidate: Candidate): string {
   const role = xpydLabel(candidate) ?? (candidate.mode === 'disagg' ? 'disagg' : 'agg');
   const label = `${role} · ${candidate.used_gpus ?? '?'} GPU`;
   return candidate.recommended ? `${label} · recommended` : label;
-}
-
-const COPY_FEEDBACK_MS = 2000;
-/** A failure stays on screen longer than a success tick. */
-const COPY_FAILURE_MS = 6000;
-
-interface ReplayControlProps {
-  candidate: Candidate;
-  replay: RowReplay | null;
-  copied: boolean;
-  failed: boolean;
-  onCopy: (candidate: Candidate, invocations: DebugInvocation[]) => void;
-}
-
-/**
- * Copy the command that reproduced one frontier row.
- *
- * The service records an invocation per evaluated candidate, tagged with the
- * candidate's identifier. A projected row has no such command, because the
- * sizing search covers a range rather than one candidate; the sizing
- * response's own record is offered instead, named for what it is. A row that
- * neither record can reproduce keeps the control disabled and says why, rather
- * than copying a different candidate's command.
- */
-function ReplayControl({ candidate, replay, copied, failed, onCopy }: ReplayControlProps) {
-  const name = displayCandidateName(candidate);
-  if (replay == null) {
-    const reason = candidate.candidate_id === RECOMMENDED_CANDIDATE_ID
-      ? 'This row is projected from the sizing response, and neither response reported a command for it.'
-      : 'The sweep did not report a command to save for this candidate.';
-    return (
-      <Tooltip content={reason}>
-        <span
-          className={styles.replayUnavailable}
-          tabIndex={0}
-          aria-label={`Save unavailable for ${name}. ${reason}`}
-        >
-          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={<CopyIcon />} />
-        </span>
-      </Tooltip>
-    );
-  }
-
-  // A matched row keeps the sweep's command but shows the sizing response's
-  // figures, so the control must not present that command as reproducing them.
-  // A projected row's bundle is the sizing run itself, so it is named that way.
-  const sweepOnly = replay.kind === 'candidate' && isSizingProjection(candidate);
-  const sizingRun = replay.kind === 'run';
-  const noun = sizingRun ? 'Sizing run command' : sweepOnly ? 'Sweep command' : 'Command';
-  const hint = copied
-    ? 'Copied'
-    : failed
-      ? 'Copy failed — select the button to try again'
-      : sizingRun
-        ? 'Copies the sizing run that produced this recommendation — its search and input files — so you can save it for later comparisons or export. The sweep did not measure this row itself.'
-        : sweepOnly
-          ? 'Copies the sweep command that evaluated this deployment, so you can save it for later comparisons or export. The figures shown come from the sizing response.'
-          : 'Copy this configuration\'s command and input files so you can save them for later comparisons or export.';
-  const label = copied
-    ? `${noun} copied for ${name}`
-    : failed
-      ? `${noun} copy failed for ${name}`
-      : sizingRun
-        ? `Copy sizing run command for ${name}`
-        : sweepOnly
-          ? `Copy sweep command for ${name}`
-          : `Copy command for ${name}`;
-
-  return (
-    <Tooltip content={hint}>
-      <Button
-        variant="plain"
-        size="sm"
-        isDanger={failed}
-        aria-label={label}
-        icon={copied ? <CheckIcon /> : failed ? <ExclamationTriangleIcon /> : <CopyIcon />}
-        onClick={event => {
-          event.stopPropagation();
-          onCopy(candidate, replay.invocations);
-        }}
-      />
-    </Tooltip>
-  );
 }
 
 function useContainerWidth(): [React.RefObject<HTMLDivElement | null>, number] {
@@ -432,31 +360,38 @@ interface CandidateTableProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   caption: string;
-  /** Replay record for the sweep, when the service returned one. */
-  replay: DebugRecord | null;
-  /** Replay record for the sizing recommendation that ran beside the sweep. */
-  sizingReplay: DebugRecord | null;
   /** Show the deploy column; comes only from the Settings toggle. */
   deploymentEnabled?: boolean;
   onDeploy?: (candidate: Candidate) => void;
+  /** Build a comparison snapshot for a row; the control decides when it saves. */
+  buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
+  /**
+   * Why no action can be taken yet because the page is loading or the form
+   * moved after the sweep. Combined with each row's own reason below.
+   */
+  deployBlockedReason?: string | null;
+  saveBlockedReason?: string | null;
 }
 
 function DeployControl({
   candidate,
   onDeploy,
+  blockedReason,
 }: {
   candidate: Candidate;
   onDeploy?: (candidate: Candidate) => void;
+  blockedReason?: string | null;
 }) {
   const name = displayCandidateName(candidate);
-  const reason = candidateDeployBlock(candidate)
+  const reason = blockedReason
+    ?? candidateDeployBlock(candidate)
     ?? (onDeploy == null ? 'Deployment is unavailable here.' : null);
 
   if (reason != null) {
     return (
       <Tooltip content={reason}>
         <span
-          className={styles.replayUnavailable}
+          className={styles.actionUnavailable}
           tabIndex={0}
           aria-label={`Deploy unavailable for ${name}. ${reason}`}
         >
@@ -482,51 +417,50 @@ function DeployControl({
   );
 }
 
+/**
+ * Save one frontier row to the browser-local comparison set.
+ *
+ * This is the same control as the header's save, in its dense variant: same
+ * bookmark, same saved/error icons, and the row's name in the accessible
+ * label. The row and the header share the page's gate, so they enable and
+ * disable together.
+ */
+function SaveControl({
+  candidate,
+  buildEntryFor,
+  blockedReason,
+}: {
+  candidate: Candidate;
+  buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
+  blockedReason?: string | null;
+}) {
+  const name = displayCandidateName(candidate);
+  const reason = blockedReason
+    ?? candidateSaveBlock(candidate)
+    ?? (buildEntryFor == null ? 'Saving is unavailable here.' : null);
+
+  return (
+    <SaveToComparisonButton
+      iconOnly
+      accessibleName={name}
+      disabledReason={reason}
+      buildEntry={() => buildEntryFor?.(candidate) ?? null}
+    />
+  );
+}
+
 function CandidateTable({
   candidates,
   frontierIds,
   selectedId,
   onSelect,
   caption,
-  replay,
-  sizingReplay,
   deploymentEnabled = false,
   onDeploy,
+  buildEntryFor,
+  deployBlockedReason,
+  saveBlockedReason,
 }: CandidateTableProps) {
-  const [copyState, setCopyState] = React.useState<{ id: string; name: string; ok: boolean } | null>(null);
-
-  React.useEffect(() => {
-    if (copyState == null) return;
-    const timer = window.setTimeout(
-      () => setCopyState(null),
-      copyState.ok ? COPY_FEEDBACK_MS : COPY_FAILURE_MS,
-    );
-    return () => window.clearTimeout(timer);
-  }, [copyState]);
-
-  // The column exists when either record can reproduce a row: the sweep's
-  // per-candidate commands, or the sizing run behind a projected row.
-  const hasReplay = React.useMemo(
-    () =>
-      (replay != null && replay.invocations.some(invocation => invocation.candidate_id != null))
-      || (sizingReplay != null && sizingReplay.invocations.some(invocation => invocation.candidate_id == null)),
-    [replay, sizingReplay],
-  );
-
-  const copyReplay = React.useCallback(
-    async (candidate: Candidate, invocations: DebugInvocation[]) => {
-      const name = displayCandidateName(candidate);
-      try {
-        if (!navigator.clipboard) throw new Error('Clipboard unavailable');
-        await navigator.clipboard.writeText(invocationsBundle(invocations));
-        setCopyState({ id: candidate.candidate_id, name, ok: true });
-      } catch {
-        setCopyState({ id: candidate.candidate_id, name, ok: false });
-      }
-    },
-    [],
-  );
-
   const sorted = React.useMemo(
     () =>
       [...candidates].sort((a, b) => {
@@ -555,26 +489,14 @@ function CandidateTable({
             <th scope="col" className={styles.numeric}>TTFT</th>
             <th scope="col" className={styles.numeric}>TPOT</th>
             <th scope="col">Topology</th>
+            {buildEntryFor != null && <th scope="col">Save</th>}
             {deploymentEnabled && <th scope="col">Deploy</th>}
-            {hasReplay && <th scope="col">Save</th>}
           </tr>
         </thead>
         <tbody>
           {sorted.map(candidate => {
             const selected = candidate.candidate_id === selectedId;
             const onFrontier = frontierIds.has(candidate.candidate_id);
-            const replayForRow = rowReplay(
-              replay,
-              sizingReplay,
-              candidate.candidate_id,
-              isSizingProjection(candidate),
-            );
-            const copied = copyState != null
-              && copyState.id === candidate.candidate_id
-              && copyState.ok;
-            const failed = copyState != null
-              && copyState.id === candidate.candidate_id
-              && !copyState.ok;
             return (
               <tr
                 key={candidate.candidate_id}
@@ -611,19 +533,21 @@ function CandidateTable({
                 <td className={styles.numeric}>{fmt(ttftOf(candidate), 1)}</td>
                 <td className={styles.numeric}>{fmt(tpotOf(candidate), 2)}</td>
                 <td>{topologySummary(candidate)}</td>
-                {deploymentEnabled && (
-                  <td className={styles.replayCell}>
-                    <DeployControl candidate={candidate} onDeploy={onDeploy} />
+                {buildEntryFor != null && (
+                  <td className={styles.actionCell}>
+                    <SaveControl
+                      candidate={candidate}
+                      buildEntryFor={buildEntryFor}
+                      blockedReason={saveBlockedReason}
+                    />
                   </td>
                 )}
-                {hasReplay && (
-                  <td className={styles.replayCell}>
-                    <ReplayControl
+                {deploymentEnabled && (
+                  <td className={styles.actionCell}>
+                    <DeployControl
                       candidate={candidate}
-                      replay={replayForRow}
-                      copied={copied}
-                      failed={failed}
-                      onCopy={copyReplay}
+                      onDeploy={onDeploy}
+                      blockedReason={deployBlockedReason}
                     />
                   </td>
                 )}
@@ -632,17 +556,6 @@ function CandidateTable({
           })}
         </tbody>
       </table>
-      <span
-        role="status"
-        aria-live="polite"
-        className={copyState?.ok === false ? styles.replayStatusError : styles.replayStatus}
-      >
-        {copyState == null
-          ? ''
-          : copyState.ok
-            ? `Command for ${copyState.name} copied with its input files.`
-            : `Could not copy the command for ${copyState.name}.`}
-      </span>
     </div>
   );
 }
@@ -716,6 +629,9 @@ export function FrontierPanel({
   timeoutSeconds = null,
   deploymentEnabled = false,
   onDeploy,
+  buildEntryFor,
+  deployBlockedReason = null,
+  saveBlockedReason = null,
   onSelectionChange,
 }: FrontierPanelProps) {
   const [axisMode, setAxisMode] = React.useState<AxisMode>('throughput_per_user');
@@ -734,8 +650,6 @@ export function FrontierPanel({
   );
   const views = state.status === 'ready' ? state.views : null;
   const sweep = state.status === 'ready' ? state.sweep : null;
-  const replay = state.status === 'ready' ? state.replay : null;
-  const sizingReplay = state.status === 'ready' ? state.sizingReplay : null;
   // `sweep` is null until the run reports one, and the helper describes the
   // workload rather than promising deployments it cannot confirm.
   const subtitle = describeFrontierDeployments(sweep);
@@ -805,10 +719,11 @@ export function FrontierPanel({
           selectedId={selectedId}
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
-          replay={replay}
-          sizingReplay={sizingReplay}
           deploymentEnabled={deploymentEnabled}
           onDeploy={onDeploy}
+          buildEntryFor={buildEntryFor}
+          deployBlockedReason={deployBlockedReason}
+          saveBlockedReason={saveBlockedReason}
         />
       )}
     </div>
@@ -943,10 +858,11 @@ export function FrontierPanel({
                 selectedId={selectedId}
                 onSelect={selectCandidate}
                 caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
-                replay={replay}
-                sizingReplay={sizingReplay}
                 deploymentEnabled={deploymentEnabled}
                 onDeploy={onDeploy}
+                buildEntryFor={buildEntryFor}
+                deployBlockedReason={deployBlockedReason}
+                saveBlockedReason={saveBlockedReason}
               />
 
               {failuresDisclosure}

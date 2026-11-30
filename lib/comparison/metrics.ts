@@ -35,7 +35,14 @@ export function topologyLabel(entry: ComparisonEntry): string {
 
 export function workloadLabel(entry: ComparisonEntry): string {
   const { isl, osl, concurrency } = entry.workload
-  return `ISL ${isl} · OSL ${osl} · ${concurrency} users`
+  const load = concurrency == null ? 'load chosen by the sweep' : `${concurrency} users`
+  return `ISL ${isl} · OSL ${osl} · ${load}`
+}
+
+/** Which page produced a saved snapshot. */
+export function sourceLabel(entry: ComparisonEntry): string {
+  if (entry.kind === 'candidate') return 'Pareto sweep candidate'
+  return entry.goal == null ? 'Performance prediction' : 'Sizing recommendation'
 }
 
 /** A target keeps fractional input visible; an integer keeps grouped digits. */
@@ -43,8 +50,9 @@ function goalNumber(value: number): string {
   return Number.isInteger(value) ? formatNumber(value, 0) : String(value)
 }
 
-/** The target a sizing run was asked to meet; predict entries have none. */
+/** The target a sizing run was asked to meet; other entry kinds have none. */
 export function sizingGoalLabel(entry: ComparisonEntry): string {
+  if (entry.kind === 'candidate') return 'none — measured by the sweep'
   const goal = entry.goal
   if (goal == null) return '—'
   if (goal.kind === 'throughput') {
@@ -102,7 +110,12 @@ export function runtimeLabel(entry: ComparisonEntry): string {
 }
 
 export function modeLabel(entry: ComparisonEntry): string {
-  return entry.mode === 'disagg' ? 'disaggregated' : 'aggregated'
+  if (entry.mode == null) return 'not reported'
+  if (entry.mode === 'disagg') return 'disaggregated'
+  if (entry.mode === 'agg') return 'aggregated'
+  // A sweep may report a mode this build does not translate; show it verbatim
+  // rather than calling it aggregated.
+  return entry.mode
 }
 
 export function simulatorLabel(entry: ComparisonEntry): string {
@@ -139,6 +152,7 @@ export function formatMetric(metric: ComparisonMetric, value: number | string | 
  * the export cannot disagree about units or labels.
  */
 export const COMPARISON_METRICS: readonly ComparisonMetric[] = [
+  { id: 'source', section: 'deployment', label: 'Source', kind: 'text', value: sourceLabel },
   { id: 'model', section: 'deployment', label: 'Model', kind: 'text', value: entry => entry.model },
   { id: 'gpu', section: 'deployment', label: 'GPU system', kind: 'text', value: entry => entry.systemLabel },
   { id: 'runtime', section: 'deployment', label: 'Simulator / backend / engine', kind: 'text', value: runtimeLabel },

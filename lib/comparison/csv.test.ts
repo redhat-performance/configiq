@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { comparisonCsv } from './csv'
-import { COMPARISON_SCHEMA_VERSION, type ComparisonEntry } from './types'
+import { COMPARISON_SCHEMA_VERSION, type ComparisonCandidateEntry, type ComparisonEntry, type ComparisonResultEntry } from './types'
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',
@@ -115,6 +116,28 @@ describe('comparisonCsv', () => {
     })).find(row => row[0] === 'Sizing goal')?.[1]).toBe('—')
   })
 
+  it('identifies a sweep candidate beside a result', () => {
+    const candidate: ComparisonCandidateEntry = {
+      ...entry(),
+      kind: 'candidate',
+      candidateId: 'candidate-000001',
+      mode: 'agg',
+      workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    }
+
+    const rows = parse(comparisonCsv({
+      schemaVersion: COMPARISON_SCHEMA_VERSION,
+      entries: [entry(), candidate],
+    }))
+
+    expect(rows.find(row => row[0] === 'Source')?.slice(1))
+      .toEqual(['Performance prediction', 'Pareto sweep candidate'])
+    expect(rows.find(row => row[0] === 'Candidate')?.slice(1))
+      .toEqual(['', 'candidate-000001'])
+    expect(rows.find(row => row[0] === 'Workload')?.[2])
+      .toBe('ISL 2048 · OSL 128 · load chosen by the sweep')
+  })
+
   it('quotes a name that contains a comma', () => {
     const csv = comparisonCsv({
       schemaVersion: COMPARISON_SCHEMA_VERSION,
@@ -139,7 +162,7 @@ describe('comparisonCsv', () => {
       entries: [entry({ link: '@SUM(1)' })],
     })
 
-    expect(csv.split('\n')[2]).toBe("Link,'@SUM(1)")
+    expect(csv.split('\n').find(row => row.startsWith('Link,'))).toBe("Link,'@SUM(1)")
   })
 
   it('writes a negative figure as a number, not as text', () => {

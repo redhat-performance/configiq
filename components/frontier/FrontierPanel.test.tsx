@@ -38,13 +38,12 @@ vi.mock('@patternfly/react-charts/victory', async () => {
 });
 
 import { FrontierPanel } from './FrontierPanel';
-import type { DebugRecord } from '@/lib/debug/types';
 import type { EngineSection } from '@/lib/api/engine';
+import type { ComparisonEntry } from '@/lib/comparison/types';
 import type { Candidate, CandidateViews, FrontierState } from '@/lib/types/pareto';
 
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
-const writeText = vi.fn(async (_text: string) => undefined);
 
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
   return {
@@ -63,81 +62,57 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
   };
 }
 
-function replay(): DebugRecord {
+function entryFor(row: Candidate): ComparisonEntry {
   return {
-    endpoint: '/recommend',
-    simulator: 'aisimulate',
-    execution: 'in_process',
-    created_at: 1_730_000_000,
-    versions: {},
-    selection: null,
-    notes: [],
-    invocations: [{
-      id: 'candidate-1',
-      label: 'Candidate c1',
-      command: 'aisimulate predict -c candidate-1.yaml --format json',
-      execution: 'in_process',
-      group: null,
-      candidate_id: 'candidate-000001',
-      notes: [],
-      files: [{ path: 'candidate-1.yaml', contents: 'engine: {}\n' }],
-    }],
-    script: null,
-  };
-}
-
-/** The record a sizing recommendation carries: a search, not one candidate. */
-function sizingReplay(): DebugRecord {
-  return {
-    endpoint: '/recommend',
-    simulator: 'aisimulate',
-    execution: 'in_process',
-    created_at: 1_730_000_000,
-    versions: {},
-    selection: '1 GPUs, agg, 16 evaluated',
-    notes: [],
-    invocations: [
-      {
-        id: 'gpu-window-1-16',
-        label: 'GPU window 1-16',
-        command: 'aisimulate recommend -c gpu-window-1-16.yaml --format json',
-        execution: 'in_process',
-        group: 'Search windows',
-        candidate_id: null,
-        notes: [],
-        files: [{ path: 'gpu-window-1-16.yaml', contents: 'target:\n  gpus: 16\n' }],
-      },
-      {
-        id: 'memory-estimate',
-        label: 'Memory estimate',
-        command: 'python memory-estimate.py',
-        execution: 'in_process',
-        group: null,
-        candidate_id: null,
-        notes: [],
-        files: [{ path: 'memory-estimate.py', contents: 'print(1)\n' }],
-      },
-    ],
-    script: null,
+    kind: 'candidate',
+    id: `entry-${row.candidate_id}`,
+    savedAt: '2026-11-21T00:00:00.000Z',
+    name: row.candidate_id,
+    link: '/recommend?model=org%2Fmodel',
+    model: 'org/model',
+    system: 'h200',
+    systemLabel: 'H200',
+    simulator: row.simulator,
+    engineVersion: null,
+    backend: 'vllm',
+    backendVersion: null,
+    candidateId: row.candidate_id,
+    mode: 'agg',
+    workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    topology: { tp: 1, pp: 1, replicas: 1, prefill: null, decode: null },
+    figures: {
+      gpus: 1,
+      ttftMs: 180,
+      tpotMs: 22,
+      requestLatencyMs: null,
+      tokensPerSecond: null,
+      tokensPerSecondPerGpu: 200,
+      tokensPerSecondPerUser: 22,
+      weightMemoryGb: null,
+      kvCachePerRequestMb: null,
+      kvCacheUsedGb: null,
+      totalVramGb: null,
+      cloudMonthlyUsd: null,
+      cloudFiveYearUsd: null,
+      selfHostedMonthlyUsd: null,
+      selfHostedFiveYearUsd: null,
+    },
+    deployment: null,
   };
 }
 
 function ready(
   candidates: Candidate[],
-  record: DebugRecord | null,
   views: CandidateViews = {
     pareto_front: ['candidate-000001'],
     top_n: ['candidate-000001'],
   },
-  sizingRecord: DebugRecord | null = null,
 ): FrontierState {
   return {
     status: 'ready',
     candidates,
     views,
     sweep: null,
-    replay: record,
-    sizingReplay: sizingRecord,
   };
 }
 
@@ -146,6 +121,9 @@ async function render(
   props: {
     deploymentEnabled?: boolean;
     onDeploy?: (candidate: Candidate) => void;
+    buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
+    deployBlockedReason?: string | null;
+    saveBlockedReason?: string | null;
     onSelectionChange?: (candidateId: string | null) => void;
   } = {},
 ) {
@@ -169,6 +147,14 @@ function deployButtons(): HTMLButtonElement[] {
     );
 }
 
+function saveButtons(): HTMLButtonElement[] {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    .filter(candidate =>
+      candidate.getAttribute('aria-label')?.startsWith('Save result') === true
+      || candidate.closest('[aria-label^="Save result unavailable"]') != null,
+    );
+}
+
 function button(label: string): HTMLButtonElement | undefined {
   return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
     .find(candidate => candidate.getAttribute('aria-label') === label);
@@ -188,11 +174,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
-  });
-  writeText.mockClear();
+  window.localStorage.clear();
 });
 
 afterEach(async () => {
@@ -207,7 +189,7 @@ describe('FrontierPanel chart hover labels', () => {
       candidate_id: 'candidate-000002',
       objectives: { throughput_per_user: 40, throughput_per_gpu: 150 },
     });
-    const state = ready([first, second], null, {
+    const state = ready([first, second], {
       pareto_front: ['candidate-000001', 'candidate-000002'],
       top_n: ['candidate-000001', 'candidate-000002'],
     });
@@ -225,102 +207,6 @@ describe('FrontierPanel chart hover labels', () => {
   });
 });
 
-describe('FrontierPanel candidate replay', () => {
-  it('copies the command and input files recorded for that candidate', async () => {
-    await render(ready([candidate()], replay()));
-
-    expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).toContain('Save');
-
-    const copy = button('Copy command for candidate-001');
-    expect(copy).toBeDefined();
-    await act(async () => copy!.click());
-
-    expect(writeText).toHaveBeenCalledTimes(1);
-    const bundle = writeText.mock.calls[0][0];
-    expect(bundle).toContain("cat > 'candidate-1.yaml'");
-    expect(bundle).toContain('aisimulate predict -c candidate-1.yaml --format json');
-    expect(button('Command copied for candidate-001')).toBeDefined();
-    expect(host.textContent).toContain('Command for candidate-001 copied with its input files.');
-  });
-
-  it('labels the sweep command when a matched row shows sizing figures', async () => {
-    await render(ready([
-      candidate({ provenance_sources: ['sizing recommendation'], recommended: true }),
-    ], replay()));
-
-    expect(button('Copy sweep command for candidate-001')).toBeDefined();
-    expect(button('Copy command for candidate-001')).toBeUndefined();
-  });
-
-  it('shows a failed copy instead of silently keeping the copy icon', async () => {
-    writeText.mockRejectedValueOnce(new Error('denied'));
-    await render(ready([candidate()], replay()));
-
-    const copy = button('Copy command for candidate-001');
-    await act(async () => copy!.click());
-
-    expect(button('Command copy failed for candidate-001')).toBeDefined();
-    expect(host.textContent).toContain('Could not copy the command for candidate-001.');
-    const status = host.querySelector('[role="status"]');
-    expect(status?.getAttribute('class')).toContain('replayStatusError');
-  });
-
-  it('explains a row the sweep recorded no command for instead of copying another', async () => {
-    await render(ready([candidate({ candidate_id: 'candidate-000002' })], replay()));
-
-    expect(button('Copy command for candidate-002')).toBeUndefined();
-    const unavailable = host.querySelector('[aria-label^="Save unavailable for candidate-002"]');
-    expect(unavailable).not.toBeNull();
-    expect(unavailable?.getAttribute('aria-label')).toContain('did not report a command to save');
-    expect(writeText).not.toHaveBeenCalled();
-  });
-
-  it('offers no save column when the response carried no record', async () => {
-    await render(ready([candidate()], null));
-
-    expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).not.toContain('Save');
-    expect(button('Copy command for candidate-001')).toBeUndefined();
-  });
-
-  it('offers the sizing run for a row projected from the sizing response', async () => {
-    await render(
-      ready(
-        [candidate({
-          candidate_id: 'sizing-recommendation',
-          recommended: true,
-          provenance_sources: ['sizing recommendation'],
-        })],
-        replay(),
-        undefined,
-        sizingReplay(),
-      ),
-    );
-
-    const copy = button('Copy sizing run command for Sizing recommendation');
-    expect(copy).toBeDefined();
-    expect(copy?.disabled).toBe(false);
-    await act(async () => copy!.click());
-
-    const bundle = writeText.mock.calls[writeText.mock.calls.length - 1][0];
-    expect(bundle).toContain("cat > 'gpu-window-1-16.yaml'");
-    expect(bundle).toContain("cat > 'memory-estimate.py'");
-    expect(bundle).toContain('aisimulate recommend -c gpu-window-1-16.yaml --format json');
-    expect(bundle).toContain('python memory-estimate.py');
-    expect(button('Sizing run command copied for Sizing recommendation')).toBeDefined();
-  });
-
-  it('keeps a projected row unavailable when neither response reported a command', async () => {
-    await render(ready([candidate({
-      candidate_id: 'sizing-recommendation',
-      recommended: true,
-      provenance_sources: ['sizing recommendation'],
-    })], replay()));
-
-    const unavailable = host.querySelector('[aria-label^="Save unavailable for Sizing recommendation"]');
-    expect(unavailable?.getAttribute('aria-label')).toContain('projected from the sizing response');
-  });
-});
-
 const ENGINE: EngineSection = {
   model: 'org/model',
   backend: 'vllm',
@@ -331,9 +217,76 @@ const ENGINE: EngineSection = {
   decode: null,
 };
 
+describe('FrontierPanel per-row save', () => {
+  it('renders no save column when the page offers no builder', async () => {
+    await render(ready([candidate()]));
+
+    expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).not.toContain('Save');
+    expect(saveButtons()).toHaveLength(0);
+  });
+
+  it('saves the row it names with the same bookmark control as the header', async () => {
+    const row = candidate();
+    const buildEntryFor = vi.fn((candidate: Candidate) => entryFor(candidate));
+
+    await render(ready([row]), { buildEntryFor });
+
+    expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).toContain('Save');
+    const [save] = saveButtons();
+    expect(save).toBeDefined();
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute('aria-label')).toBe('Save result for candidate-001');
+    expect(save.textContent).toBe('');
+    expect(save.querySelector('svg')).not.toBeNull();
+
+    await act(async () => save.click());
+
+    expect(buildEntryFor).toHaveBeenCalledWith(row);
+    expect(button('Save result for candidate-001')).toBeDefined();
+  });
+
+  it('says why the page cannot save any row yet', async () => {
+    const buildEntryFor = vi.fn((candidate: Candidate) => entryFor(candidate));
+
+    await render(ready([candidate()]), {
+      buildEntryFor,
+      saveBlockedReason: 'The inputs changed after this result; recalculate so the saved snapshot matches them.',
+    });
+
+    const [save] = saveButtons();
+    expect(save.disabled).toBe(true);
+    const labelled = host.querySelector('[aria-label^="Save result unavailable"]');
+    expect(labelled?.getAttribute('aria-label')).toContain('recalculate so the saved snapshot matches them');
+  });
+
+  it('refuses a row that reported no GPU count', async () => {
+    const buildEntryFor = vi.fn((candidate: Candidate) => entryFor(candidate));
+
+    await render(ready([candidate({ used_gpus: null })]), { buildEntryFor });
+
+    const labelled = host.querySelector('[aria-label^="Save result unavailable"]');
+    expect(labelled?.getAttribute('aria-label')).toContain('did not report the GPU count');
+  });
+
+  it('refuses an infeasible row', async () => {
+    const buildEntryFor = vi.fn((candidate: Candidate) => entryFor(candidate));
+
+    await render(ready([candidate({ status: 'timed_out' })]), { buildEntryFor });
+
+    // A failed attempt lives behind the disclosure, so reveal it first.
+    const disclosure = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('Show failed attempts'));
+    expect(disclosure).toBeDefined();
+    await act(async () => disclosure?.click());
+
+    const labelled = host.querySelector('[aria-label^="Save result unavailable"]');
+    expect(labelled?.getAttribute('aria-label')).toContain('Only feasible candidates can be saved');
+  });
+});
+
 describe('FrontierPanel per-row deploy', () => {
   it('renders no deploy column when the experimental toggle is off', async () => {
-    await render(ready([candidate({ engine: ENGINE })], null));
+    await render(ready([candidate({ engine: ENGINE })]));
 
     expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).not.toContain('Deploy');
     expect(deployButtons()).toHaveLength(0);
@@ -343,7 +296,7 @@ describe('FrontierPanel per-row deploy', () => {
     const onDeploy = vi.fn();
     const row = candidate({ engine: ENGINE });
 
-    await render(ready([row], null), { deploymentEnabled: true, onDeploy });
+    await render(ready([row]), { deploymentEnabled: true, onDeploy });
 
     const buttons = deployButtons();
     expect(buttons).toHaveLength(1);
@@ -357,7 +310,7 @@ describe('FrontierPanel per-row deploy', () => {
   });
 
   it('disables deploy for a row without engine limits and says why', async () => {
-    await render(ready([candidate()], null), { deploymentEnabled: true, onDeploy: vi.fn() });
+    await render(ready([candidate()]), { deploymentEnabled: true, onDeploy: vi.fn() });
 
     const buttons = deployButtons();
     expect(buttons).toHaveLength(1);
@@ -368,7 +321,7 @@ describe('FrontierPanel per-row deploy', () => {
 
   it('disables deploy for a row that is not feasible', async () => {
     await render(
-      ready([candidate({ status: 'timed_out', engine: ENGINE })], null),
+      ready([candidate({ status: 'timed_out', engine: ENGINE })]),
       { deploymentEnabled: true, onDeploy: vi.fn() },
     );
 
@@ -380,6 +333,20 @@ describe('FrontierPanel per-row deploy', () => {
 
     const disabled = host.querySelector('[aria-label^="Deploy unavailable"]');
     expect(disabled?.getAttribute('aria-label')).toContain('Only feasible candidates can be deployed');
+  });
+
+  it('uses the page gate ahead of the row reason', async () => {
+    await render(ready([candidate({ engine: ENGINE })]), {
+      deploymentEnabled: true,
+      onDeploy: vi.fn(),
+      deployBlockedReason: 'A calculation is running; render when it finishes.',
+    });
+
+    const buttons = deployButtons();
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].disabled).toBe(true);
+    const labelled = host.querySelector('[aria-label^="Deploy unavailable"]');
+    expect(labelled?.getAttribute('aria-label')).toContain('A calculation is running');
   });
 });
 
@@ -393,7 +360,7 @@ describe('FrontierPanel selection reporting', () => {
       provenance_sources: ['sizing recommendation'],
     });
 
-    await render(ready([recommended], replay()), { onSelectionChange });
+    await render(ready([recommended]), { onSelectionChange });
 
     expect(onSelectionChange).toHaveBeenLastCalledWith('sizing-recommendation');
   });
@@ -408,7 +375,7 @@ describe('FrontierPanel selection reporting', () => {
     });
     const other = candidate({ candidate_id: 'candidate-000002', engine: ENGINE });
 
-    await render(ready([recommended, other], replay()), { onSelectionChange });
+    await render(ready([recommended, other]), { onSelectionChange });
 
     const row = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
       .find(entry => entry.textContent?.startsWith('candidate-002'));
