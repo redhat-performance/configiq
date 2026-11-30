@@ -96,9 +96,13 @@ while the build changed did not verify one build either.
 `scripts/classify-e2e-drift.mjs` joins those samples with the Playwright JSON
 report and reports the shard as **in transit** rather than as a failure. A
 failure that completed before the first change stays a real failure, so drift
-cannot hide one. Release sanity has no per-case classifier: it checks the build
-before and after the suite, so a commit change or an unreachable host fails the
-run, while a same-commit restart alone neither aborts nor fails it.
+cannot hide one. When a shard cannot produce that classification — a deployed
+build that predates the samples, or a classifier that could not read the
+report — a failing shard also stays a real failure, since drift cannot be
+attributed without per-case evidence. Release sanity has no per-case
+classifier: it checks the build before and after the suite, so a commit change
+or an unreachable host fails the run, while a same-commit restart alone neither
+aborts nor fails it.
 
 The dev nightly and weekly workflows answer an in-transit run by dispatching a
 fresh attempt, reusing the original matrix rotation, and then cancelling the
