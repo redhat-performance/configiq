@@ -6,6 +6,7 @@ import {
   collectResults,
   identityKey,
   mergeDriftReports,
+  pairSamples,
   parseArgs,
   readExpectedIdentity,
 } from './classify-e2e-drift.mjs'
@@ -13,13 +14,17 @@ import {
 const commitA = 'a'.repeat(40)
 const commitB = 'b'.repeat(40)
 
+const title = 'Recommend sizing / model / gpu / live'
 const identityA = { commit: commitA, instance: 'container-a', bootedAt: '2026-11-30T07:00:00.000Z' }
 const identityB = { commit: commitB, instance: 'container-b', bootedAt: '2026-11-30T08:00:00.000Z' }
+// The same build answered by a second host, and a restarted container of it.
+const identityAHost2 = { commit: commitA, instance: 'container-a2', bootedAt: '2026-11-29T22:00:00.000Z' }
+const identityARestarted = { commit: commitA, instance: 'container-a3', bootedAt: '2026-11-30T07:33:00.000Z' }
 
-function sample(at, identity, phase = 'before') {
+function sample(at, identity, phase = 'before', name = title) {
   return identity
-    ? { at, phase, title: 'Recommend sizing / model / gpu / live', identity }
-    : { at, phase, title: 'Recommend sizing / model / gpu / live', identity: null, error: 'HTTP 502' }
+    ? { at, phase, title: name, identity }
+    : { at, phase, title: name, identity: null, error: 'HTTP 502' }
 }
 
 /** A Playwright JSON report with one attempt per entry. */
@@ -60,6 +65,11 @@ describe('parseArgs', () => {
 describe('readExpectedIdentity', () => {
   it('accepts the JSON identity the preflight publishes', () => {
     expect(readExpectedIdentity(JSON.stringify(identityA))).toEqual(identityA)
+  })
+
+  it('accepts an API body as well as a pin', () => {
+    const body = { version: 'v0.4.1', gitCommit: commitA, instance: 'container-a', bootedAt: 'boot' }
+    expect(readExpectedIdentity(JSON.stringify(body))).toEqual({ commit: commitA, instance: 'container-a', bootedAt: 'boot' })
   })
 
   it('accepts a key', () => {
@@ -166,6 +176,65 @@ describe('classifyDrift', () => {
       expected: { commit: commitA, instance: '', bootedAt: '' },
     })
     expect(result).toMatchObject({ drift: false, exitCode: 0 })
+  })
+
+  it('is stable when two hosts answer for the same build', () => {
+    // The public name resolves to more than one host. Each case stayed on one
+    // of them, so no case crossed a process and the build never changed.
+    const result = classifyDrift({
+      samples: [
+        sample('2026-11-30T07:10:00.000Z', identityA, 'before', 'case one'),
+        sample('2026-11-30T07:10:05.000Z', identityA, 'after', 'case one'),
+        sample('2026-11-30T07:10:10.000Z', identityAHost2, 'before', 'case two'),
+        sample('2026-11-30T07:10:15.000Z', identityAHost2, 'after', 'case two'),
+        sample('2026-11-30T07:10:20.000Z', identityA, 'before', 'case three'),
+        sample('2026-11-30T07:10:25.000Z', identityA, 'after', 'case three'),
+      ],
+      expected: { commit: commitA, instance: '', bootedAt: '' },
+    })
+    expect(result).toMatchObject({ drift: false, exitCode: 0 })
+    expect(result.observed).toHaveLength(2)
+  })
+
+  it('marks a case that crossed a restart of the same build as in transit', () => {
+    const result = classifyDrift({
+      samples: [
+        sample('2026-11-30T07:32:04.000Z', identityA, 'before', 'case one'),
+        sample('2026-11-30T07:32:36.000Z', identityARestarted, 'after', 'case one'),
+      ],
+      expected: { commit: commitA, instance: '', bootedAt: '' },
+    })
+    expect(result).toMatchObject({ drift: true, exitCode: EXIT_TEMPFAIL })
+    expect(result.crossedCases).toEqual(['case one'])
+  })
+
+  it('does not excuse a failure that finished before a same-build restart', () => {
+    const result = classifyDrift({
+      results: collectResults(report([{ title: 'case one', status: 'failed', startTime: '2026-11-30T07:32:00.000Z', duration: 7_000 }])),
+      samples: [
+        sample('2026-11-30T07:32:04.000Z', identityA, 'before', 'case one'),
+        sample('2026-11-30T07:32:36.000Z', identityARestarted, 'after', 'case one'),
+      ],
+      expected: { commit: commitA, instance: '', bootedAt: '' },
+    })
+    expect(result.drift).toBe(true)
+    expect(result.realFailures).toHaveLength(1)
+    expect(result.exitCode).toBe(1)
+  })
+})
+
+describe('pairSamples', () => {
+  it('pairs each before with the after of the same case, including a retry', () => {
+    const pairs = pairSamples([
+      sample('2026-11-30T07:10:00.000Z', identityA, 'before', 'case one'),
+      sample('2026-11-30T07:10:05.000Z', identityA, 'after', 'case one'),
+      sample('2026-11-30T07:10:10.000Z', identityA, 'before', 'case two'),
+      sample('2026-11-30T07:10:15.000Z', identityA, 'after', 'case two'),
+      sample('2026-11-30T07:10:20.000Z', identityA, 'before', 'case one'),
+      sample('2026-11-30T07:10:25.000Z', identityA, 'after', 'case one'),
+    ])
+    expect(pairs).toHaveLength(3)
+    expect(pairs.map(pair => pair.before.title)).toEqual(['case one', 'case two', 'case one'])
   })
 })
 

@@ -21,10 +21,13 @@ instead of thousands of assertion differences.
 
 `/api/version` reports `version`, `gitCommit`, `instance`, and `bootedAt`. The
 commit names the build; the instance and boot time name the process answering.
-All three matter on a host that follows `main`, because `podman auto-update`
-replaces a container without announcing it — sometimes with a new commit, and
-sometimes with the same commit rebuilt and restarted. Either one drops the SSE
-streams and catalog responses a case depends on.
+A host that follows `main` is replaced by `podman auto-update` without
+announcing it — sometimes with a new commit, and sometimes with the same commit
+rebuilt and restarted — and a replacement drops the SSE streams and catalog
+responses a case depends on. The public name can also resolve to more than one
+host of the same build, so the pinned value is the build: two processes serving
+the same commit are not a change, while a commit change or a case that spans
+two processes is.
 
 - Workload presets set ISL, OSL, and a shared prefix. Predict and KV cache send each concurrency preset as `batch_size` and `max_batch_size` respectively; KV cache sends `max_num_tokens = isl + osl`. These are test inputs for memory estimation, not a claim that the KV page implements the same workload semantics as Predict or Recommend.
 - A case runs against the simulator the deployed catalog marks as its default, and checks that both the request and the response name it. The release sanity suite additionally runs Predict and KV cache for each other simulator the catalog advertises, choosing the model and GPU system from that simulator's own catalogue rather than the tested-model matrix: it prefers a model the simulator prices and a GPU system the matrix already covers, then a widely published small model and the largest device, so the case does not depend on a sizing search. A response from another simulator fails; a simulator the deployment does not advertise cannot be selected, so there is nothing to check.
@@ -77,20 +80,21 @@ To split a manual run across machines, run one shard number per machine:
 PLAYWRIGHT_BASE_URL=https://configiq.dev npm run test:e2e:scheduled:full -- --shard=1/12
 ```
 
-All three live workflows first resolve the deployed identity from
+All three live workflows first resolve the deployed build from
 `/api/version` and check out that commit, so the specs match the code being
-tested. The preflight samples until three consecutive answers agree, waiting up
-to five minutes, so a run never starts against a container a rollout is about
-to replace. Each shard repeats that check and stops if the deployment moved
-before it began.
+tested. The preflight samples until three consecutive answers report the same
+commit, waiting up to five minutes, so a run never starts in the middle of a
+rollout. Each shard repeats that check and stops if the build changed before it
+began.
 
 While a shard runs, every case samples `/api/version` immediately before and
-after it. A case that started and finished on different identities ran across a
-replacement, so its result describes no single build; a run that passed while
-the deployment moved did not verify one build either. `scripts/classify-e2e-drift.mjs` joins those samples with the Playwright JSON report and
-reports the shard as **in transit** rather than as a failure. A failure that
-completed before the first replacement stays a real failure, so drift cannot
-hide one.
+after it. A case that started and finished on different processes ran across a
+restart or rollout, so its result describes no single build; a run that passed
+while the build changed did not verify one build either.
+`scripts/classify-e2e-drift.mjs` joins those samples with the Playwright JSON
+report and reports the shard as **in transit** rather than as a failure. A
+failure that completed before the first change stays a real failure, so drift
+cannot hide one.
 
 The dev nightly and weekly workflows answer an in-transit run by dispatching a
 fresh attempt, reusing the original matrix rotation, and then cancelling the

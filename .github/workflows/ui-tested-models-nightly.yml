@@ -30,7 +30,7 @@ jobs:
     outputs:
       commit: ${{ steps.build.outputs.commit }}
       version: ${{ steps.build.outputs.version }}
-      identity: ${{ steps.build.outputs.identityJson }}
+      build: ${{ steps.build.outputs.buildJson }}
       drift: ${{ steps.build.outputs.drift }}
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
     env:
       PLAYWRIGHT_BASE_URL: https://configiq.dev
       PLAYWRIGHT_MATRIX_ROTATION: ${{ inputs.rotation || github.run_number }}
-      PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+      PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.build }}
       PLAYWRIGHT_JSON_REPORT: test-results/playwright-report.json
 
     steps:
@@ -93,7 +93,7 @@ jobs:
         id: verify
         continue-on-error: true
         env:
-          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.build }}
           REQUIRE_MATCH: '1'
         run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
 
@@ -125,7 +125,7 @@ jobs:
         if: always() && steps.verify.outcome == 'success'
         continue-on-error: true
         env:
-          PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+          PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.build }}
         run: >-
           node scripts/classify-e2e-drift.mjs
           --report test-results/playwright-report.json

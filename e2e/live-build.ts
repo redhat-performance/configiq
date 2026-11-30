@@ -5,17 +5,18 @@ import { test as base, type APIRequestContext, type TestInfo } from '@playwright
 /**
  * Deployment sampling for the live suites.
  *
- * Every case records the identity of the process that answered `/api/version`
+ * Every case records the build and the process that answered `/api/version`
  * immediately before and after it runs. The classifier
  * (`scripts/classify-e2e-drift.mjs`) then decides whether a failure is the
  * suite's or the deployment's: a case that started and finished on two
- * different identities, or that ran after the pinned identity disappeared, is
- * reported as in transit instead of as a failed assertion.
+ * different processes, or that ran under a commit other than the pinned build,
+ * is reported as in transit instead of as a failed assertion.
  *
- * The fixture reads no environment to decide what to assert. It only skips
- * work when the preflight already handed it a different identity through
- * `PLAYWRIGHT_DEPLOYED_IDENTITY`, so a run that has already been invalidated
- * stops burning time instead of driving the rest of its matrix.
+ * The preflight pins a build, not a process, because the public name can
+ * resolve to more than one host serving the same commit. The fixture reads no
+ * environment to decide what to assert; it only skips work when the pinned
+ * build is gone, so an invalidated run stops burning time instead of driving
+ * the rest of its matrix.
  */
 
 export interface DeploymentIdentity {
@@ -69,12 +70,12 @@ export function expectedIdentity(raw = process.env[DEPLOYED_IDENTITY_ENV]): Depl
 }
 
 /**
- * Whether a sample is the process the preflight pinned.
+ * Whether a sample is the build the preflight pinned.
  *
- * A pin that carries no instance or boot time names a build rather than a
- * process, so it still matches any process running that commit. Older images
- * report only the commit, and a run pinned to one must not skip every case
- * merely because the replacement started reporting the extra fields.
+ * The dev preflight pins a build, not a process, so a pin that carries no
+ * instance or boot time still matches any host serving that commit. Older
+ * images report only the commit, and a run pinned to one must not skip every
+ * case merely because the replacement started reporting the extra fields.
  */
 export function matchesExpectation(identity: DeploymentIdentity | null, expected: DeploymentIdentity | null): boolean {
   if (!identity || !expected) return false
@@ -124,9 +125,9 @@ export const test = base.extend<{ deployGuard: void }>({
     }
 
     if (expected && before.identity && !matchesExpectation(before.identity, expected)) {
-      // The preflight pinned a different process. Continuing would test a
-      // deployment this run is not pinned to, so stop here and let the
-      // classifier report the run as in transit.
+      // The deployment is no longer the build the preflight pinned. Continuing
+      // would test a deployment this run is not pinned to, so stop here and let
+      // the classifier report the run as in transit.
       testInfo.annotations.push({
         type: DRIFT_ANNOTATION,
         description: `${describeIdentity(expected)} -> ${describeIdentity(before.identity)}`,

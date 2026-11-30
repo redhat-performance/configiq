@@ -7,24 +7,29 @@
 // a release host that lags main fails every case with assertions about fields
 // the deployed build does not send yet.
 //
-// A commit is not enough on a host that follows main. Between one sample and
-// the next, `podman auto-update` can start a new container — a different
-// commit, or the same commit rebuilt and restarted — and either one drops the
-// streams and catalog responses the live cases depend on. So the identity is
-// `commit|instance|bootedAt`, taken as a short stable window rather than a
-// single point:
+// A host that follows main is replaced by `podman auto-update` without
+// warning, and the replacement drops the streams and catalog responses the
+// live cases depend on. The public name can also resolve to more than one host
+// serving the same build, so the value a run pins is the **build**, not a
+// process: the commit and version. The process answering is reported too
+// (`instance`, `bootedAt`), and the live suite samples it per case to notice a
+// restart that interrupts a case; but a run is not invalid merely because two
+// hosts answered for the same commit.
+//
+// The sampler takes a short stable window of the build:
 //
 //   --stable 3 --interval 5 --timeout 300
 //
-// samples every five seconds until three consecutive answers agree, and gives
-// up after five minutes — long enough to wait out a rollout. A host that keeps
-// changing under the sampler exits 75 (EX_TEMPFAIL) so the workflow can treat
-// the run as in transit instead of blaming the code under test.
+// every five seconds until three consecutive answers report the same commit,
+// and gives up after five minutes — long enough to wait out a rollout. A host
+// that keeps changing build under the sampler exits 75 (EX_TEMPFAIL) so the
+// workflow can treat the run as in transit instead of blaming the code under
+// test.
 //
 // Outputs (for GITHUB_OUTPUT): commit, version, instance, bootedAt, identity,
-// stable, drift.
-// Exits 1 when the deployment does not report a usable identity, and 75 when a
-// required identity never held still or was replaced before the run started.
+// identityJson, buildJson, stable, drift.
+// Exits 1 when the deployment does not report a usable build, and 75 when a
+// required build never held still or was replaced before the run started.
 
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -50,7 +55,8 @@ Options:
 Environment:
   PLAYWRIGHT_BASE_URL    host to read (required)
   EXPECTED_COMMIT        commit the pinned run expects
-  EXPECTED_IDENTITY     commit|instance|bootedAt (takes precedence over EXPECTED_COMMIT)
+  EXPECTED_IDENTITY     a build or a process, as commit|instance|bootedAt or JSON
+                        (takes precedence over EXPECTED_COMMIT)
   REQUIRE_MATCH         '1' turns a replacement into EXIT_TEMPFAIL instead of a notice
 `
 
@@ -178,7 +184,10 @@ export function readExpectedIdentity(raw) {
   const trimmed = raw.trim()
   if (trimmed.startsWith('{')) {
     try {
-      return readIdentity(JSON.parse(trimmed))
+      const parsed = JSON.parse(trimmed)
+      // Accept both the API body (`gitCommit`) and the pin this script prints
+      // (`commit`), so an identity round-trips through GITHUB_OUTPUT.
+      return readIdentity({ ...parsed, gitCommit: parsed.gitCommit ?? parsed.commit })
     } catch {
       return null
     }
@@ -223,10 +232,12 @@ async function takeSample({ baseUrl, fetchImpl, readTimeoutMs }) {
 }
 
 /**
- * Sample until `count` consecutive answers agree or the deadline passes.
+ * Sample until `count` consecutive answers report the same commit.
  *
- * A failed read breaks the streak: a rollout that briefly refuses connections
- * is exactly the case this is here to notice.
+ * The streak is on the build, not the process: a name that resolves to more
+ * than one host of the same build is healthy, while a rollout temporarily
+ * serves two commits. A failed read breaks the streak, because a rollout that
+ * briefly refuses connections is exactly the case this is here to notice.
  */
 export async function collectSamples({
   baseUrl,
@@ -247,7 +258,7 @@ export async function collectSamples({
     samples.push(sample)
 
     if (sample.ok) {
-      streak = streak.length > 0 && identityKey(streak[streak.length - 1].identity) === identityKey(sample.identity)
+      streak = streak.length > 0 && streak[streak.length - 1].identity.commit === sample.identity.commit
         ? [...streak, sample]
         : [sample]
     } else {
@@ -273,8 +284,8 @@ export async function collectSamples({
 /**
  * Turn the sampler result into an exit code and a reason.
  *
- * `stable` means the host is serving one identity. When `expected` is set,
- * a different identity is a replaced deployment: the pinned run can no longer
+ * `stable` means the host is serving one build. When `expected` is set, a
+ * different build is a replaced deployment: the pinned run can no longer
  * describe what it is testing. With REQUIRE_MATCH that is EX_TEMPFAIL so the
  * workflow can abort in transit; without it, it is a notice, which is how the
  * preflight reports that the host lags the triggering ref.
@@ -287,7 +298,7 @@ export function decide({ result, expected, requireMatch }) {
 
   if (result.state === 'unstable') {
     const seen = [...new Set(result.samples.filter(s => s.ok).map(s => identityKey(s.identity)))]
-    const detail = seen.length > 1 ? `${seen.length} different identities` : 'no stable answer'
+    const detail = seen.length > 1 ? `${seen.length} different builds` : 'no stable answer'
     return {
       exitCode: EXIT_TEMPFAIL,
       drift: true,
@@ -311,8 +322,16 @@ export function decide({ result, expected, requireMatch }) {
   return { exitCode: 0, drift: false, reason: '' }
 }
 
+function buildPin(identity) {
+  if (!identity) return null
+  // The pin names the build only. A name that resolves to more than one host
+  // serves the same commit from each, and a run must accept any of them.
+  return { commit: identity.commit, version: identity.version, instance: '', bootedAt: '' }
+}
+
 function writeOutputs({ identity, stable, drift }) {
   if (!process.env.GITHUB_OUTPUT) return
+  const pin = buildPin(identity)
   const lines = [
     `commit=${identity?.commit ?? ''}`,
     `version=${identity?.version ?? 'unknown'}`,
@@ -320,6 +339,7 @@ function writeOutputs({ identity, stable, drift }) {
     `bootedAt=${identity?.bootedAt ?? ''}`,
     `identity=${identity ? identityKey(identity) : ''}`,
     `identityJson=${identity ? JSON.stringify(identity) : ''}`,
+    `buildJson=${pin ? JSON.stringify(pin) : ''}`,
     `stable=${stable ? 'true' : 'false'}`,
     `drift=${drift ? 'true' : 'false'}`,
   ]

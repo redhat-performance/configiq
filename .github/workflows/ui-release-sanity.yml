@@ -21,7 +21,7 @@ jobs:
     outputs:
       commit: ${{ steps.build.outputs.commit }}
       version: ${{ steps.build.outputs.version }}
-      identity: ${{ steps.build.outputs.identityJson }}
+      build: ${{ steps.build.outputs.buildJson }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 60
     env:
       PLAYWRIGHT_BASE_URL: https://configiq.io
-      PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+      PLAYWRIGHT_DEPLOYED_IDENTITY: ${{ needs.preflight.outputs.build }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +62,7 @@ jobs:
 
       - name: Verify the deployment still serves the preflight build
         env:
-          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.build }}
           REQUIRE_MATCH: '1'
         run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
 
@@ -80,7 +80,7 @@ jobs:
       - name: Confirm the deployment still serves the tested build
         if: always()
         env:
-          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.identity }}
+          EXPECTED_IDENTITY: ${{ needs.preflight.outputs.build }}
           REQUIRE_MATCH: '1'
         run: node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 120
 

@@ -7,12 +7,18 @@
 // e2e/live-build.ts). This script joins those samples with the Playwright JSON
 // report:
 //
-//   - a case that started and finished on different identities ran across a
-//     rollout, so its result describes no single build;
-//   - a failure that completed before the first replacement is still a real
-//     failure and stays red, even when the deployment moved afterwards;
+//   - a commit that changes during the run means a rollout, so the run
+//     describes no single build;
+//   - a case whose two samples came from different processes ran across a
+//     restart or rollout, even when the commit did not change;
+//   - a failure that completed before the first change is still a real failure
+//     and stays red, even when the deployment moved afterwards;
 //   - a run that passed while the deployment moved is also in transit, because
 //     it did not verify one build either.
+//
+// Two processes answering for the same commit are not drift: the public name
+// can resolve to more than one host of the same build. The commit is the pin;
+// the process is what a case crosses.
 //
 // Exit codes: 0 stable, 1 a real failure, 75 in transit (EX_TEMPFAIL).
 // The workflow turns 75 into an aborted run and a fresh dispatch instead of a
@@ -32,7 +38,7 @@ const USAGE = `Usage: node scripts/classify-e2e-drift.mjs [options]
 Options:
   --report <path>     Playwright JSON report
   --samples <dir>     directory holding deploy-samples-*.jsonl
-  --expected <id>     expected identity, as commit|instance|bootedAt or JSON
+  --expected <id>     expected build, as commit|instance|bootedAt or JSON
   --grace <s>         seconds a failure may predate the first replacement (default 5)
   --json <path>       write the classification to a JSON file
   --merge <dir>       merge deploy-drift.json files instead of reading a report
@@ -91,9 +97,11 @@ export function readExpectedIdentity(raw) {
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed)
-      if (typeof parsed.commit !== 'string') return null
+      // The pin names the field `commit`; an API body names it `gitCommit`.
+      const commit = parsed.commit ?? parsed.gitCommit
+      if (typeof commit !== 'string') return null
       return {
-        commit: parsed.commit,
+        commit,
         instance: typeof parsed.instance === 'string' ? parsed.instance : '',
         bootedAt: typeof parsed.bootedAt === 'string' ? parsed.bootedAt : '',
       }
@@ -163,38 +171,68 @@ export function readSamples(directory) {
   return samples.sort((left, right) => left.at.localeCompare(right.at))
 }
 
-/** Whether a sampled identity is the deployment the run is pinned to. */
-export function matchesExpectation(identity, expected) {
-  if (!identity || !expected) return false
-  if (identity.commit !== expected.commit) return false
-  if (expected.instance && identity.instance !== expected.instance) return false
-  if (expected.bootedAt && identity.bootedAt !== expected.bootedAt) return false
-  return true
+/**
+ * Pair each `before` sample with the `after` sample of the same case.
+ *
+ * A worker writes its samples in order, so the most recent unmatched `before`
+ * for a title is the one a following `after` belongs to. A retry simply starts
+ * a new pair.
+ */
+export function pairSamples(samples) {
+  const pairs = []
+  const pending = new Map()
+  for (const sample of samples) {
+    if (sample.phase === 'before') {
+      pending.set(sample.title, sample)
+    } else if (sample.phase === 'after') {
+      const before = pending.get(sample.title)
+      if (before) {
+        pairs.push({ before, after: sample })
+        pending.delete(sample.title)
+      }
+    }
+  }
+  return pairs
 }
 
 /**
  * Classify a run.
  *
  * `samples` are the fixture's before/after records, `results` are the Playwright
- * attempts. With no expected identity, the first sampled one is the baseline:
- * a local run has no preflight to hand it a pin.
+ * attempts. With no expected identity, the first sampled build is the baseline:
+ * a local run has no preflight to hand it a pin. The pinned value is the build,
+ * so two hosts of one commit are not a change, while a commit change or a case
+ * that spans two processes is.
  */
 export function classifyDrift({ results = [], samples = [], expected = null, graceMs = DEFAULT_GRACE_MS }) {
   const withIdentity = samples.filter(sample => sample.identity)
-  const baseline = expected ?? withIdentity[0]?.identity ?? null
+  const baselineCommit = expected?.commit
+    ?? withIdentity[0]?.identity.commit
+    ?? ''
+  const baseline = withIdentity.find(sample => sample.identity.commit === baselineCommit)?.identity
+    ?? expected
+    ?? null
 
-  const replaced = withIdentity.filter(sample => !matchesExpectation(sample.identity, baseline))
+  // The pinned value is the build. A different commit is a rollout; the same
+  // commit on another host is the same build and stays valid.
+  const replaced = withIdentity.filter(sample => sample.identity.commit !== baselineCommit)
   const unanswered = samples.filter(sample => !sample.identity)
+  const crossed = pairSamples(samples).filter(({ before, after }) =>
+    before.identity && after.identity
+    && before.identity.commit === baselineCommit
+    && after.identity.commit === baselineCommit
+    && identityKey(before.identity) !== identityKey(after.identity))
 
   // An unanswered /api/version is only evidence of a move when the run could
   // otherwise read it. A host that never answers is an outage, not a rollout,
   // and stays a failure.
-  const drift = replaced.length > 0 || (unanswered.length > 0 && withIdentity.length > 0)
-  const firstDriftAt = drift
-    ? [...replaced, ...(withIdentity.length > 0 ? unanswered : [])]
-        .map(sample => sample.at)
-        .sort()[0] ?? null
-    : null
+  const changed = [
+    ...replaced.map(sample => sample.at),
+    ...crossed.map(pair => pair.after.at),
+    ...(withIdentity.length > 0 ? unanswered.map(sample => sample.at) : []),
+  ].sort()
+  const drift = changed.length > 0
+  const firstDriftAt = changed[0] ?? null
   const firstDriftMs = firstDriftAt ? Date.parse(firstDriftAt) : null
 
   const failures = results.filter(result => FAILURE_STATUSES.has(result.status))
@@ -216,6 +254,7 @@ export function classifyDrift({ results = [], samples = [], expected = null, gra
     baseline,
     observed,
     firstDriftAt,
+    crossedCases: crossed.map(pair => pair.before.title),
     exitCode,
     samples: samples.length,
     failures: failures.length,
@@ -235,6 +274,7 @@ export function mergeDriftReports(reports) {
     shards: reports.length,
     shardsInTransit: reports.filter(report => report.drift === true).length,
     firstDriftAt: reports.map(report => report.firstDriftAt).filter(Boolean).sort()[0] ?? null,
+    crossedCases: reports.flatMap(report => report.crossedCases ?? []),
     realFailures: reports.flatMap(report => report.realFailures ?? []),
     driftedFailures: reports.flatMap(report => report.driftedFailures ?? []),
   }
@@ -246,12 +286,14 @@ function writeSummary(classification) {
   if (!process.env.GITHUB_STEP_SUMMARY) return
   const lines = ['### Deployment drift', '']
   if (!classification.drift) {
-    lines.push('- State: stable — every case ran against one deployment.')
+    lines.push('- State: stable — every case ran against one build.')
   } else {
-    lines.push(`- State: **in transit** — the deployment was replaced at ${classification.firstDriftAt}.`)
+    lines.push(`- State: **in transit** — the deployment changed at ${classification.firstDriftAt}.`)
     lines.push(`- Expected: ${describeIdentity(classification.baseline)}`)
     lines.push(`- Observed: ${classification.observed.map(key => describeIdentity(parseKey(key))).join(', ')}`)
-    lines.push(`- Cases that ran across the change: ${classification.driftedFailures.length}`)
+    if ((classification.crossedCases ?? []).length > 0) {
+      lines.push(`- Cases that crossed a process change: ${classification.crossedCases.join(', ')}`)
+    }
     if (classification.realFailures.length > 0) {
       lines.push(`- Failures that completed before the change: ${classification.realFailures.length}`)
     }
@@ -361,7 +403,7 @@ async function main() {
   if (options.jsonPath) writeFileSync(resolve(options.jsonPath), JSON.stringify(classification, null, 2))
 
   if (classification.drift) {
-    console.error(`The deployment was replaced at ${classification.firstDriftAt}: expected ${describeIdentity(classification.baseline)}, saw ${classification.observed.length} identities.`)
+    console.error(`The deployment changed at ${classification.firstDriftAt}: expected ${describeIdentity(classification.baseline)}, saw ${classification.observed.length} identities.`)
   }
   if (classification.realFailures.length > 0) {
     console.error(`${classification.realFailures.length} failure(s) completed before the deployment moved and are real.`)

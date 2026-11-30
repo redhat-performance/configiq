@@ -18,6 +18,8 @@ const commitB = 'b'.repeat(40)
 const identityA = { commit: commitA, version: 'v0.4.1', instance: 'container-a', bootedAt: '2026-11-30T07:00:00.000Z' }
 const identityB = { commit: commitB, version: 'v0.4.1', instance: 'container-b', bootedAt: '2026-11-30T08:00:00.000Z' }
 const restartedA = { ...identityA, instance: 'container-a2', bootedAt: '2026-11-30T09:00:00.000Z' }
+// The same build answered by the other host behind the public name.
+const otherHostA = { ...identityA, instance: 'host-b', bootedAt: '2026-11-29T21:00:00.000Z' }
 
 function bodyOf(identity) {
   return { version: identity.version, gitCommit: identity.commit, instance: identity.instance, bootedAt: identity.bootedAt }
@@ -109,6 +111,11 @@ describe('readExpectedIdentity', () => {
     expect(readExpectedIdentity(JSON.stringify(bodyOf(identityA)))).toEqual(identityA)
   })
 
+  it('reads the build pin it printed for the next job', () => {
+    const pin = { commit: commitA, version: 'v0.4.1', instance: '', bootedAt: '' }
+    expect(readExpectedIdentity(JSON.stringify(pin))).toEqual(pin)
+  })
+
   it('is absent when unset and invalid when malformed', () => {
     expect(readExpectedIdentity(undefined)).toBeNull()
     expect(readExpectedIdentity('main')).toBeNull()
@@ -148,6 +155,21 @@ describe('collectSamples', () => {
     expect(result.state).toBe('stable')
     expect(result.samples).toHaveLength(3)
     expect(result.streak).toBe(3)
+  })
+
+  it('settles when one build is answered by more than one host', async () => {
+    const clock = fakeClock()
+    const result = await collectSamples({
+      baseUrl: 'https://example.test',
+      count: 3,
+      intervalMs: 5_000,
+      timeoutMs: 120_000,
+      fetchImpl: scripted([identityA, otherHostA, identityA, otherHostA]),
+      now: clock.now,
+      sleep: clock.sleep,
+    })
+    expect(result.state).toBe('stable')
+    expect(result.identity.commit).toBe(commitA)
   })
 
   it('keeps waiting through a rollout and settles on the replacement', async () => {
