@@ -25,7 +25,6 @@
   color: var(--t);
   font-size: 15px;
   line-height: 1.5;
-  max-width: 1920px;
   padding: 24px 32px 64px;
   -webkit-font-smoothing: antialiased;
 }

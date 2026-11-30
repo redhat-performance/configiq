@@ -149,7 +149,7 @@ export function Settings() {
             aria-expanded={validatedOpen}
             aria-controls="validated-models-panel"
           >
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Validated models
                 <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
@@ -194,7 +194,7 @@ export function Settings() {
         {/* ── HF token ── */}
         <div className={styles.section}>
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Hugging Face token</div>
               <div className={styles.sectionDesc}>
                 Required for gated or private models. Stored in this browser only — never sent to our servers.
@@ -241,7 +241,7 @@ export function Settings() {
         {/* ── Simulator backend ── */}
         <div className={styles.section}>
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Simulator backend</div>
               <div className={styles.sectionDesc}>
                 Simulator used by Predict performance, Recommend sizing, KV cache and Hybrid savings.
@@ -275,7 +275,7 @@ export function Settings() {
         {/* ── Inference backend ── */}
         <div className={styles.section} id="inference-backend">
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Inference backend</div>
               <div className={styles.sectionDesc}>
                 Serving framework targeted when generating configuration recommendations.
@@ -372,7 +372,7 @@ export function Settings() {
             aria-expanded={costingsOpen}
             aria-controls="costings-settings-panel"
           >
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Costings features
                 <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
@@ -415,7 +415,7 @@ export function Settings() {
             aria-expanded={deploymentOpen}
             aria-controls="deployment-settings-panel"
           >
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Deployment artifacts
                 <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
