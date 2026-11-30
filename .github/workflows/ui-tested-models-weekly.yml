@@ -157,18 +157,19 @@ jobs:
           --samples test-results
           --json test-results/deploy-drift.json
 
-      # A checkout without the per-case fixture cannot tell a deploy-caused
-      # failure from a real one, so keep the failure in the report: drift must
-      # not excuse it, and the verdict job must not re-dispatch over it.
+      # A checkout without the per-case fixture, or a classifier that could not
+      # read the report, cannot attribute a failure to the deployment. Keep the
+      # failure in the report: drift must not excuse it, and the verdict job
+      # must not re-dispatch over it.
       - name: Record an unclassified failure
-        if: always() && steps.classify.outcome == 'skipped' && steps.tests.outcome == 'failure'
+        if: always() && steps.classify.outcome != 'success' && steps.tests.outcome == 'failure'
         run: |
           node -e '
             const fs = require("node:fs")
             const path = "test-results/deploy-drift.json"
             let report = { drift: false, firstDriftAt: null, realFailures: [], driftedFailures: [] }
             try { report = { ...report, ...JSON.parse(fs.readFileSync(path, "utf8")) } } catch {}
-            report.realFailures = [{ title: "The shard failed on a build without per-case drift sampling", file: "e2e" }]
+            report.realFailures = [{ title: "The shard failed without a usable drift classification", file: "e2e" }]
             fs.mkdirSync("test-results", { recursive: true })
             fs.writeFileSync(path, JSON.stringify(report) + "\n")
           '
@@ -199,10 +200,10 @@ jobs:
             echo "::error::$real case(s) failed before the deployment moved."
             exit 1
           fi
-          # Without per-case samples a failure cannot be attributed to the
-          # deployment, so a later change must not excuse it.
-          if [ "${{ steps.classify.outcome }}" = "skipped" ] && [ "${{ steps.tests.outcome }}" = "failure" ]; then
-            echo "::error::This shard failed on a build without per-case drift sampling."
+          # Without a usable classification a failure cannot be attributed to
+          # the deployment, so a later change must not excuse it.
+          if [ "${{ steps.classify.outcome }}" != "success" ] && [ "${{ steps.tests.outcome }}" = "failure" ]; then
+            echo "::error::This shard failed without a usable drift classification."
             exit 1
           fi
           drift=false
