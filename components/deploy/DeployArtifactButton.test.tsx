@@ -67,6 +67,10 @@ function engine(): EngineSection {
   };
 }
 
+function engineAtVersion(version: string): EngineSection {
+  return { ...engine(), backend_version: version };
+}
+
 function target(overrides: Partial<DeployTargetInfo> = {}): DeployTargetInfo {
   return {
     id: 'llm-d',
@@ -215,6 +219,59 @@ describe('DeployArtifactButton', () => {
 
     expect(document.body.textContent).toContain('The artifact was refused');
     expect(document.body.textContent).toContain('the evaluated limits cannot be reproduced');
+  });
+
+  it('does not offer a version override when the evaluated release matches the pin', async () => {
+    await renderButton();
+    await openDialog();
+
+    expect(document.body.textContent).not.toContain('runs a different engine release');
+    expect(document.querySelector('#deploy-allow-mismatch')).toBeNull();
+  });
+
+  it('explains a version mismatch and forwards the override the user accepts', async () => {
+    vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
+    await renderButton({ engine: engineAtVersion('0.32.0') });
+    await openDialog();
+
+    expect(document.body.textContent).toContain('runs a different engine release');
+    expect(document.body.textContent).toContain('vllm 0.32.0');
+    expect(document.body.textContent).toContain('vllm 0.31.0');
+
+    const checkbox = document.querySelector<HTMLInputElement>('#deploy-allow-mismatch');
+    expect(checkbox).not.toBeNull();
+    await act(async () => checkbox?.click());
+
+    await act(async () => buttonNamed('Render artifact').click());
+
+    expect(renderDeployArtifact).toHaveBeenCalledWith(
+      expect.objectContaining({ allowEngineVersionMismatch: true }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('renders anyway from a refusal when the catalog names a version mismatch', async () => {
+    vi.mocked(renderDeployArtifact)
+      .mockRejectedValueOnce(
+        new DeployError(
+          'DEPLOY_FAILED',
+          'the evaluated run used vllm 0.32.0, but target llm-d pins vllm 0.31.0',
+        ),
+      )
+      .mockResolvedValueOnce(artifact());
+    await renderButton({ engine: engineAtVersion('0.32.0') });
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+    expect(document.body.textContent).toContain('The artifact was refused');
+
+    await act(async () => buttonNamed('Render anyway with vllm 0.32.0').click());
+
+    expect(renderDeployArtifact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowEngineVersionMismatch: true }),
+      expect.any(AbortSignal),
+    );
+    expect(document.body.textContent).toContain('Render gate passed for llm-d');
   });
 
   it('disables the action while a calculation is running, naming the reason', async () => {

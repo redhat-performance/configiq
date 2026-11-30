@@ -183,9 +183,10 @@ def validate(engine: EngineSection, target: DeployTarget, *, allow_version_misma
             f"the evaluated run used {engine.backend} {engine.backend_version}, but target "
             f"{target.id!r} pins {engine.backend} {', '.join(target.engine_versions)}. "
             "Rendering evaluated limits against a different engine release can produce "
-            "flags that release does not accept. Predict on the pinned version, pass "
-            "`image` for a runtime you have verified, and set "
-            "`allow_engine_version_mismatch=true` to render anyway."
+            "flags that release does not accept. Predict on a release the target pins "
+            "when the simulator offers one, pass `image` for a runtime you have verified, "
+            "or set `allow_engine_version_mismatch=true` to render the evaluated limits "
+            "against the pinned image anyway."
         )
 
 

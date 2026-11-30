@@ -268,6 +268,7 @@ class TestDeployValidation:
         assert response.status_code == 422
         detail = response.json()["detail"]
         assert "pins vllm 0.31.0" in detail
+        assert "when the simulator offers one" in detail
         assert "allow_engine_version_mismatch=true" in detail
 
     def test_a_mismatched_image_is_a_warning_when_the_caller_accepts_it(self):

@@ -68,10 +68,10 @@ cluster.
 
 **Engine-release disagreement is explicit.** Each target's catalog entry pins
 the engine release its image runs. A mismatch with the evaluated release is
-refused unless the caller sets `allow_engine_version_mismatch` (and supplies the
-`image` it is overriding with). The departure is recorded in `PROVENANCE.md`,
-printed by `preflight.sh`, and returned as a warning, so it is visible in the
-artifact rather than resolved silently.
+refused unless the caller sets `allow_engine_version_mismatch` to render the
+evaluated limits against the pinned image. The departure is recorded in
+`PROVENANCE.md`, printed by `preflight.sh`, and returned as a warning, so it is
+visible in the artifact rather than resolved silently.
 
 **The UI gate is experimental and hides the action only.** Settings owns a
 `deploymentEnabled` toggle. When it is off, Predict, Recommend, and Saved

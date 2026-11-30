@@ -69,6 +69,13 @@ function formatField(value: boolean | number | string | null): string {
   return String(value);
 }
 
+interface EngineVersionMismatch {
+  /** The release the evaluated limits came from. */
+  evaluated: string;
+  /** The releases the selected target's pinned image runs. */
+  pinned: string[];
+}
+
 function EngineSummary({ engine }: { engine: EngineSection }) {
   const roles = engineRoles(engine);
   return (
@@ -172,14 +179,17 @@ export function DeployArtifactDialog({
   });
   React.useEffect(() => {
     resetArtifact();
+    setAllowMismatch(false);
   }, [evaluationId, resetArtifact]);
 
   React.useEffect(() => {
     if (!isOpen) {
       // Closing abandons the work started from this dialog: an answer that
       // arrives afterwards must neither render checks nor save an archive for
-      // a window the reader has dismissed.
+      // a window the reader has dismissed. The mismatch override is a
+      // deliberate departure for this opening, so it is asked for again.
       resetArtifact();
+      setAllowMismatch(false);
     }
   }, [isOpen, resetArtifact]);
 
@@ -211,11 +221,24 @@ export function DeployArtifactDialog({
     if (targetId === '') return;
     if (previousTarget.current !== '' && previousTarget.current !== targetId) {
       resetArtifact();
+      // Accepting a mismatch was a decision about the previous target's pin.
+      setAllowMismatch(false);
     }
     previousTarget.current = targetId;
   }, [isOpen, targetId, resetArtifact]);
 
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
+
+  // The catalog states which releases the target's pinned image runs. Comparing
+  // it with the evaluated release only explains a refusal the service would
+  // otherwise return as prose; the service still decides whether to render.
+  const versionMismatch = React.useMemo((): EngineVersionMismatch | null => {
+    const evaluated = engine?.backend_version;
+    if (evaluated == null || selectedTarget == null) return null;
+    const pinned = selectedTarget.engineVersions;
+    if (pinned.length === 0 || pinned.includes(evaluated)) return null;
+    return { evaluated, pinned };
+  }, [engine?.backend_version, selectedTarget]);
 
   // A saved target that the service stopped offering, or lists as unavailable,
   // is replaced by an available one so the artifact can still be rendered. Say
@@ -232,7 +255,7 @@ export function DeployArtifactDialog({
     return `${saved.name} is unavailable here: ${saved.unavailableReason ?? 'the service did not report a reason'}. The selected target is used instead.`;
   }, [deploymentTarget, targets, targetId]);
 
-  const requestInput = (): DeployRequestInput | null => {
+  const requestInput = (allowOverride: boolean = allowMismatch): DeployRequestInput | null => {
     if (engine == null || targetId === '') return null;
     return {
       target: targetId,
@@ -244,13 +267,13 @@ export function DeployArtifactDialog({
       namespace,
       namePrefix: namePrefix.trim() || null,
       image: image.trim() || null,
-      allowEngineVersionMismatch: allowMismatch,
+      allowEngineVersionMismatch: allowOverride,
       modelConfigData: modelConfigData ?? null,
     };
   };
 
-  const handleRender = async () => {
-    const input = requestInput();
+  const handleRender = async (allowOverride: boolean = allowMismatch) => {
+    const input = requestInput(allowOverride);
     if (input == null) return;
     inFlight.current?.abort();
     const controller = new AbortController();
@@ -316,6 +339,32 @@ export function DeployArtifactDialog({
         ) : (
           <>
             <EngineSummary engine={engine} />
+
+            {versionMismatch != null && (
+              <Alert
+                variant="warning"
+                isInline
+                title="The target's pinned image runs a different engine release"
+                className={styles.alert}
+              >
+                <p className={styles.help}>
+                  This result evaluated {engine.backend} {versionMismatch.evaluated}.{' '}
+                  {selectedTarget?.name ?? 'The selected target'} pins{' '}
+                  {engine.backend} {versionMismatch.pinned.join(', ')}. The bundle keeps the
+                  evaluated limits and records the difference in PROVENANCE.md.
+                </p>
+                <Checkbox
+                  id="deploy-allow-mismatch"
+                  label="Render the evaluated limits against the pinned image"
+                  description="The mismatch is recorded in PROVENANCE.md and checked by preflight.sh."
+                  isChecked={allowMismatch}
+                  onChange={(_event, checked) => {
+                    setAllowMismatch(checked);
+                    resetArtifact();
+                  }}
+                />
+              </Alert>
+            )}
 
             {targetsLoading && <Spinner aria-label="Loading deployment targets" />}
             {targetsError != null && (
@@ -400,22 +449,28 @@ export function DeployArtifactDialog({
                     }}
                   />
                 </FormGroup>
-
-                <Checkbox
-                  id="deploy-allow-mismatch"
-                  label="Render even if the pinned image runs a different engine release"
-                  description="The mismatch is recorded in PROVENANCE.md and checked by preflight.sh."
-                  isChecked={allowMismatch}
-                  onChange={(_event, checked) => {
-                    setAllowMismatch(checked);
-                    resetArtifact();
-                  }}
-                />
               </Form>
             )}
 
             {renderError != null && (
-              <Alert variant="danger" isInline title="The artifact was refused" className={styles.alert}>
+              <Alert
+                variant="danger"
+                isInline
+                title="The artifact was refused"
+                className={styles.alert}
+                actionLinks={versionMismatch != null ? (
+                  <Button
+                    variant="link"
+                    isInline
+                    onClick={() => {
+                      setAllowMismatch(true);
+                      void handleRender(true);
+                    }}
+                  >
+                    Render anyway with {engine.backend} {versionMismatch.evaluated}
+                  </Button>
+                ) : undefined}
+              >
                 {renderError}
               </Alert>
             )}
@@ -482,7 +537,9 @@ export function DeployArtifactDialog({
         )}
         <Button
           variant={artifact == null ? 'primary' : 'secondary'}
-          onClick={handleRender}
+          onClick={() => {
+            void handleRender();
+          }}
           isLoading={rendering}
           isDisabled={!canRender}
         >
