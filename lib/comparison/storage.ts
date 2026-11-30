@@ -193,10 +193,13 @@ function issueMessage(error: z.ZodError): string {
  * entry is reported rather than trusted because it is old.
  */
 function upgradeVersionOne(value: Record<string, unknown>): Record<string, unknown> {
-  const entries = Array.isArray(value.entries) ? value.entries : []
+  // A missing, null, or non-array container is not an empty comparison. Leave
+  // the document untouched so validation rejects it; upgrading it to `[]` would
+  // let an import replace the saved set with nothing.
+  if (!Array.isArray(value.entries)) return value
   return {
     schemaVersion: COMPARISON_SCHEMA_VERSION,
-    entries: entries.map(entry => {
+    entries: value.entries.map(entry => {
       if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry
       const record = entry as Record<string, unknown>
       return 'kind' in record ? record : { ...record, kind: 'result' }

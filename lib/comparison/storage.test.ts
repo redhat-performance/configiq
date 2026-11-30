@@ -273,6 +273,14 @@ describe('parseComparisonDocument', () => {
     }
   })
 
+  it('rejects a version 1 document whose entries container is not a list', () => {
+    // Treating a missing or non-array container as an empty list would let an
+    // import replace the saved set with nothing.
+    expect(parseComparisonDocument({ schemaVersion: 1, entries: {} }).ok).toBe(false)
+    expect(parseComparisonDocument({ schemaVersion: 1, entries: null }).ok).toBe(false)
+    expect(parseComparisonDocument({ schemaVersion: 1 }).ok).toBe(false)
+  })
+
   it('rejects a value that is not a comparison set', () => {
     expect(parseComparisonDocument([]).ok).toBe(false)
     expect(parseComparisonDocument(null).ok).toBe(false)
