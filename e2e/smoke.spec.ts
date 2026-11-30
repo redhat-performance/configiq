@@ -210,7 +210,7 @@ test('home opens the core tools from the main navigation', async ({ page }) => {
 
   const navigation = page.getByRole('navigation', { name: 'Main navigation' })
   for (const name of [
-    'Recommend sizing', 'KV cache calculator', 'Predict performance', 'Saved results',
+    'Recommend sizing', 'Predict performance', 'KV cache calculator', 'Saved results',
     'Simulator scorecard', 'Benchmark comparison', 'Hybrid savings', 'GPU explorer',
     'Settings', 'Cost sources', 'Documentation',
   ]) {
@@ -219,8 +219,8 @@ test('home opens the core tools from the main navigation', async ({ page }) => {
 
   await expect(page.locator('.pf-v6-c-card__title-text')).toHaveText([
     'Recommend sizing',
-    'KV cache calculator',
     'Predict performance',
+    'KV cache calculator',
     'Hybrid savings',
     'GPU explorer',
   ])

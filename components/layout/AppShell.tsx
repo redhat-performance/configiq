@@ -186,16 +186,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               isActive={pathname === "/recommend"}
             />
             <NavItemWithIcon
-              icon={CalculatorIcon}
-              label="KV cache calculator"
-              href="/kv-cache"
-              isActive={pathname === "/kv-cache"}
-            />
-            <NavItemWithIcon
               icon={BoltIcon}
               label="Predict performance"
               href="/predict"
               isActive={pathname === "/predict"}
+            />
+            <NavItemWithIcon
+              icon={CalculatorIcon}
+              label="KV cache calculator"
+              href="/kv-cache"
+              isActive={pathname === "/kv-cache"}
             />
             <NavItemWithIcon
               icon={ListIcon}
