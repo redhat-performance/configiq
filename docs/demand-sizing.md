@@ -39,12 +39,13 @@ not read one simulator's predicate into the other.
 |---|---|---|
 | Offered traffic | Open-loop `--rate` for a 5-second slice, `N = min(max(4, round(rate × 5)), cap)` | Open-loop `constant_rate`, `N = max(1, round(rate × 5))` |
 | Can it shed? | Yes — requests can be unservable | No — the waiting queue is unbounded; overload only makes the run longer |
-| `met` requires | `achieved × 1.001 ≥ target`, `dropped == 0`, and `completed ≥ N` | `completed ≥ N` (integrity) **and** `completed / (duration − mean_e2e) × 1.001 ≥ target` |
+| `met` requires | `achieved × 1.001 ≥ target`, `dropped == 0`, and `completed ≥ N` | `completed ≥ N` (integrity) **and** `sustained + max(target × 0.001, 1e-9) ≥ target` |
 
-The `1.001` factor is a 0.1% tolerance for floating-point noise in a rate that
-is exactly served. It is not a performance allowance: a target of 100 req/s
-accepts a measured 99.95 req/s, but not 99.8. AISim applies it as an absolute
-`target × 0.001` slack, which accepts the same rates to within rounding.
+The tolerance absorbs floating-point noise in a rate that is exactly served; it
+is not a performance allowance. BLIS compares `achieved × 1.001`; AISim adds
+`max(target × 0.001, 1e-9)` to its sustained rate. Both accept 99.95 req/s for a
+100 req/s target and reject 99.8. `sustained` is `completed / (duration −
+mean_e2e)`, defined in the next section.
 
 AISim's completion check is an integrity guard, not a capacity test. AISim
 completes every request it generates even when the cluster is too small, so
@@ -58,12 +59,25 @@ A replay is timed from its first arrival to its last completion, so
 `completed / duration` includes the final response drain and understates the
 rate. Both simulators instead subtract one mean end-to-end latency from the
 duration, which recovers the arrival window. `demand.window_seconds` reports
-that window and `demand.achieved_rps` is `completed / window_seconds`.
+that window and `demand.achieved_rps` is `completed / window_seconds`, rounded
+to three decimals.
 
-The correction is conservative near the target: a cluster that serves slower
-than the offered rate produces a sustained rate below the target, and only a
-cluster whose service rate matches the arrival rate reaches it. That is the
-safe direction for a quote.
+When `duration − mean_e2e` is not positive — a very short run, or a burst where
+one request completes while the rest are dropped — there is no arrival window to
+recover. Both simulators then report the measured duration as `window_seconds`
+and use the run's reported response rate for `achieved_rps`. The fallback only
+affects a short or drop-heavy replay; it changes the reported rate and the
+shortfall ranking, not the rest of the predicate.
+
+The correction assumes the final drain tail is about one mean latency. It is not
+a capacity proof: in a short overloaded replay the mean latency is dominated by
+queue growth, so subtracting it can shorten the window enough to report a rate at
+or above the target while the server's actual capacity is lower. The effect
+shrinks as the replay lengthens, because the drain tail becomes a smaller share
+of the duration. That is why the response reports `demand.window_seconds` and
+`demand.completed_requests` beside the rate: a near-target result from a short
+replay is not on its own evidence of capacity. Prefer the default replay length
+and a target comfortably inside the measured rate when the margin matters.
 
 ## Coverage, not capability
 
