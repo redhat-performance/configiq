@@ -77,7 +77,10 @@ binary exactly the artifact upstream tested and removes the Go toolchain from
 this build. For the pinned commit build, the image reports the upstream release
 the commit descends from (with the leading `v`) beside the pinned commit; the
 build fails if the binary's pseudo-version differs from the one the image
-states.
+states. Every pull request builds that pin and reads it with
+`scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
+aggregated and disaggregated predictions before the adapter can be paired with
+a build it cannot read; see `docs/RELEASE_PROCESS.md` for what it covers.
 
 BLIS v0.19 embeds its catalog and coefficient registry in the binary and
 refuses the external clones earlier releases read, so a run takes neither

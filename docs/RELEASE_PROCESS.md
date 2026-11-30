@@ -150,6 +150,22 @@ image cannot pair a binary with a different build's catalog:
 | `BLIS_GO_VERSION` | the `go` directive of that commit |
 | `BLIS_VERSION` | what `blis version` prints for it, without the leading `v` (a Go pseudo-version while no release tag contains the commit); the build proves the binary matches it |
 
+`services/aisimulators/scripts/smoke_blis_pin.py` runs in the
+`aisimulators API — lint and test` CI job on every pull request. It builds the
+pinned commit with the Go toolchain `BLIS_GO_VERSION` names and reads it the way
+the adapter does: `blis version --json` (pseudo-version, commit, each engine's
+modelled release and roles), `blis catalog list --json` (models, chips,
+fabrics, and chip board power), one catalog-backed prediction, and one
+disaggregated prediction that reports memory for both pools. Run it locally
+from `services/aisimulators` with `uv run python scripts/smoke_blis_pin.py`
+before opening a pin-bump pull request; `--binary` checks an already-built
+binary instead of compiling the pin again. The gate proves the pinned source
+still answers the adapter. It does not build or start the image and does not
+touch a deployment; steps 4 and 5 below cover those. It reads the source
+build's arguments, so the move back to a published release image (step 1)
+removes them: rework the gate to read that image in the same change, or retire
+it with a replacement that does.
+
 To move to a new BLIS build:
 
 1. For a release, resolve the release image's multi-arch index digest and put
