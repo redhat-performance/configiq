@@ -14,6 +14,13 @@ interface SimulatorCatalogEntry {
   available?: boolean
   systems?: CatalogSystem[]
   models?: Array<string | { id?: string }>
+  /**
+   * The deployment's own spelling of the completeness flag. The catalog folds
+   * each simulator's `/models` envelope into one entry, so either name can
+   * arrive depending on which layer answered.
+   */
+  modelsExhaustive?: boolean
+  model_catalog_complete?: boolean
   backends?: Array<{ id?: string }>
   objectives?: string[]
 }
@@ -33,6 +40,13 @@ export interface LiveSimulatorCatalog {
   available: boolean
   systems: CatalogSystem[]
   models: string[]
+  /**
+   * Whether `models` is the complete set this simulator can price.
+   *
+   * False when the simulator also resolves models outside the list, so absence
+   * from it is not an unsupported verdict and must not be asserted as one.
+   */
+  modelsExhaustive: boolean
   backends: string[]
   objectives: string[]
 }
@@ -71,6 +85,7 @@ export async function readSimulatorCatalogs(page: Page): Promise<LiveSimulatorCa
       typeof model === 'string'
         ? [model]
         : typeof model.id === 'string' && model.id.length > 0 ? [model.id] : []),
+    modelsExhaustive: entry.modelsExhaustive === true || entry.model_catalog_complete === true,
     backends: (entry.backends ?? []).flatMap(backend =>
       typeof backend.id === 'string' && backend.id.length > 0 ? [backend.id] : []),
     objectives: (entry.objectives ?? []).filter(objective => typeof objective === 'string'),
