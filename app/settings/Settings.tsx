@@ -6,7 +6,7 @@ import { EyeIcon, EyeSlashIcon, CheckCircleIcon } from '@patternfly/react-icons'
 import { simulatorSupportsBackend, useSettings, type InferenceBackend, type Simulator } from '@/contexts/SettingsContext';
 import { getAppConfig } from '@/lib/app-config';
 import { backendDisplayLabel } from '@/lib/backend-labels';
-import { resolveDeployTargetId, savedTargetUnavailable } from '@/lib/api/deploy';
+import { savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
@@ -27,11 +27,13 @@ export function Settings() {
     isLoading: deployTargetsLoading,
     error: deployTargetsError,
   } = useDeployTargets(deploymentEnabled);
-  const defaultDeployTargetName = React.useMemo(() => {
-    if (deployTargets == null) return null;
-    const id = resolveDeployTargetId(deployTargets, null);
-    return deployTargets.find(target => target.id === id)?.name ?? null;
-  }, [deployTargets]);
+  // The service owns the default. Only a target it marks as the default may be
+  // called one; catalog order is never presented as a service choice.
+  const defaultDeployTargetName = React.useMemo(
+    () => deployTargets?.find(target => target.isDefault && target.available)?.name ?? null,
+    [deployTargets],
+  );
+  const deployTargetCatalogEmpty = deployTargets != null && deployTargets.length === 0;
   const unavailableSavedTarget = React.useMemo(
     () => (deployTargets == null ? null : savedTargetUnavailable(deployTargets, deploymentTarget)),
     [deployTargets, deploymentTarget],
@@ -444,12 +446,14 @@ export function Settings() {
                       setTimeout(() => setDeploymentSaved(false), 2000);
                     }}
                     className={styles.selectInput}
-                    disabled={deployTargetsLoading || deployTargets == null}
+                    disabled={deployTargetsLoading || deployTargets == null || deployTargetCatalogEmpty}
                   >
                     <option value="">
                       {defaultDeployTargetName
                         ? `Service default (${defaultDeployTargetName})`
-                        : 'Service default'}
+                        : deployTargetCatalogEmpty
+                          ? 'No targets available'
+                          : 'First available target'}
                     </option>
                     {(deployTargets ?? []).map(target => (
                       <option key={target.id} value={target.id} disabled={!target.available}>
@@ -465,20 +469,30 @@ export function Settings() {
                       Deployment targets could not be read: {deployTargetsError}
                     </div>
                   )}
+                  {deployTargetsError == null && !deployTargetsLoading && deployTargetCatalogEmpty && (
+                    <div className={styles.noteText}>
+                      This service reports no deployment targets, so deployment artifacts
+                      cannot be rendered.
+                    </div>
+                  )}
                   {unavailableSavedTarget != null && (
                     <div className={styles.noteText}>
                       <strong>{unavailableSavedTarget.name}</strong> is unavailable here
                       {unavailableSavedTarget.unavailableReason
                         ? `: ${unavailableSavedTarget.unavailableReason}`
                         : '.'}{' '}
-                      The service default is used instead until you pick another target.
+                      {defaultDeployTargetName
+                        ? 'The service default is used instead until you pick another target.'
+                        : 'An available target is used instead until you pick another target.'}
                     </div>
                   )}
                   {savedTargetMissing && (
                     <div className={styles.noteText}>
                       The saved deployment target <strong>{deploymentTarget}</strong> is not
-                      offered by this service anymore. The service default is used instead until
-                      you pick another target.
+                      offered by this service anymore.{' '}
+                      {defaultDeployTargetName
+                        ? 'The service default is used instead until you pick another target.'
+                        : 'An available target is used instead until you pick another target.'}
                     </div>
                   )}
                   {deployTargetsError == null && unavailableDeployTargets.length > 0 && (

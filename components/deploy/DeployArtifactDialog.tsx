@@ -182,15 +182,35 @@ export function DeployArtifactDialog({
     }
   }, [isOpen, resetArtifact]);
 
-  // Choose the target once the catalog is known: the saved target when it is
-  // still available, otherwise the service default, otherwise the first
-  // available target. An explicit choice in this dialog wins afterwards.
+  // Each opening starts from the settings current at that moment: a target
+  // resolved or chosen in a previous opening must not carry over. Within one
+  // opening, a catalog that arrives later fills an empty choice and an explicit
+  // choice wins afterwards.
   React.useEffect(() => {
+    if (!isOpen) {
+      setTargetId('');
+      return;
+    }
     if (targets == null) return;
     setTargetId(current => current || resolveDeployTargetId(targets, deploymentTarget) || '');
-  }, [targets, deploymentTarget]);
+  }, [isOpen, targets, deploymentTarget]);
 
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
+
+  // A saved target that the service stopped offering, or lists as unavailable,
+  // is replaced by an available one so the artifact can still be rendered. Say
+  // which saved target was replaced instead of switching silently.
+  const savedTargetFallback = React.useMemo(() => {
+    if (deploymentTarget == null || targets == null || targetId === '' || targetId === deploymentTarget) {
+      return null;
+    }
+    const saved = targets.find(target => target.id === deploymentTarget);
+    if (saved == null) {
+      return `The saved deployment target ${deploymentTarget} is not offered by this service anymore.`;
+    }
+    if (saved.available) return null;
+    return `${saved.name} is unavailable here: ${saved.unavailableReason ?? 'the service did not report a reason'}. The selected target is used instead.`;
+  }, [deploymentTarget, targets, targetId]);
 
   const requestInput = (): DeployRequestInput | null => {
     if (engine == null || targetId === '') return null;
@@ -307,6 +327,9 @@ export function DeployArtifactDialog({
                   </FormSelect>
                   {selectedTarget != null && (
                     <p className={styles.help}>{selectedTarget.description}</p>
+                  )}
+                  {savedTargetFallback != null && (
+                    <p className={styles.help}>{savedTargetFallback}</p>
                   )}
                 </FormGroup>
 

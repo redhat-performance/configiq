@@ -218,6 +218,34 @@ describe('deployment target selector', () => {
     expect([...(select?.options ?? [])]).toHaveLength(1)
     expect(host.textContent).toContain('Deployment targets could not be read: The deployment service is unreachable.')
   })
+
+  it('disables the selector and explains an empty target catalog', async () => {
+    settingsState({ deploymentEnabled: true })
+    vi.mocked(useDeployTargets).mockReturnValue({ targets: [], isLoading: false, error: null })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    expect(select?.disabled).toBe(true)
+    expect([...(select?.options ?? [])][0].textContent).toContain('No targets available')
+    expect(host.textContent).toContain('This service reports no deployment targets')
+  })
+
+  it('does not call a first-available target the service default', async () => {
+    settingsState({ deploymentEnabled: true })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [deployTarget({ id: 'first-target', name: 'First target' })],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    const options = [...(select?.options ?? [])]
+    expect(options[0].textContent).toContain('First available target')
+    expect(options[0].textContent).not.toContain('Service default')
+  })
 })
 
 describe('validated model disclosure', () => {
