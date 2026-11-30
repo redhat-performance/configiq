@@ -234,11 +234,17 @@ vi.mock('@/components/help/TourButton', () => ({ TourButton: () => null }));
 const saveControl = vi.hoisted(() => ({
   disabledReason: null as string | null,
   accessibleName: undefined as string | undefined,
+  buildEntry: null as null | (() => { link: string } | null),
 }));
 vi.mock('@/components/comparison/SaveToComparisonButton', () => ({
-  SaveToComparisonButton: (props: { disabledReason: string | null; accessibleName?: string }) => {
+  SaveToComparisonButton: (props: {
+    disabledReason: string | null;
+    accessibleName?: string;
+    buildEntry: () => { link: string } | null;
+  }) => {
     saveControl.disabledReason = props.disabledReason;
     saveControl.accessibleName = props.accessibleName;
+    saveControl.buildEntry = props.buildEntry;
     return null;
   },
 }));
@@ -297,6 +303,7 @@ beforeEach(() => {
   recommendState.frontier = { status: 'idle' };
   saveControl.disabledReason = null;
   saveControl.accessibleName = undefined;
+  saveControl.buildEntry = null;
   deployControl.engine = null;
   deployControl.accessibleName = undefined;
   deployControl.disabledReason = null;
@@ -463,14 +470,18 @@ function readyFrontier(): FrontierState {
 async function finishPareto(options: {
   result?: RecommendResult | null;
   frontier?: FrontierState;
+  /** A shared view the page should still be showing, rather than the defaults. */
+  search?: string;
 } = {}) {
-  await mountAt('');
+  const search = options.search ?? '';
+  await mountAt(search);
   const sent = await pareto();
   recommendState.runMode = 'pareto';
   recommendState.params = sent as unknown as Record<string, unknown>;
   recommendState.result = options.result === undefined ? resultFixture() : options.result;
   recommendState.frontier = options.frontier ?? readyFrontier();
-  await mountAt('');
+  await mountAt(search);
+  return sent;
 }
 
 /**
@@ -583,6 +594,44 @@ describe('recommend sizing shared views', () => {
     });
 
     expect(deployControl.disabledReason).toContain('Select a candidate in the table');
+  })
+
+  it('saves a sweep link without a mode the sweep did not submit', async () => {
+    // The form is pinned to a prefill/decode view, but a sweep omits the mode
+    // and lets the service resolve the deployment. A saved link that exported
+    // the form's pin would reopen the snapshot as a topology the run never
+    // reported.
+    settings.simulator = 'blis';
+    const view =
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
+      '&servingMode=disagg&fabric=ib-400g';
+
+    const sent = await finishPareto({ search: view });
+
+    expect(sent.mode).toBeUndefined();
+    const entry = saveControl.buildEntry?.();
+    expect(entry).not.toBeNull();
+    expect(entry?.link).not.toContain('servingMode=');
+    // The fabric the sweep did submit still describes the view.
+    expect(entry?.link).toContain('fabric=ib-400g');
+  })
+
+  it('keeps the mode an ordinary sizing run submitted in the saved link', async () => {
+    settings.simulator = 'blis';
+    const view =
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
+      '&servingMode=disagg&fabric=ib-400g';
+
+    await mountAt(view);
+    const sent = await calculate();
+    expect(sent.mode).toBe('disagg');
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = resultFixture();
+    recommendState.frontier = { status: 'idle' };
+    await mountAt(view);
+
+    expect(saveControl.buildEntry?.()?.link).toContain('servingMode=disagg');
   })
 
   it('forwards the per-pool context limits a legacy link carries', async () => {

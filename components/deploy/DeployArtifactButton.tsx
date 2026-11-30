@@ -81,7 +81,10 @@ export function DeployArtifactButton({
       isDisabled={reason != null}
       aria-label={reason != null
         ? unavailable
-        : iconOnly ? label : undefined}
+        // An icon-only control has no visible text, and a named one is
+        // distinguished from the page's other deploy actions; both need the
+        // label. An unnamed labelled link already reads its visible text.
+        : iconOnly || accessibleName != null ? label : undefined}
     >
       {iconOnly ? null : 'Deploy artifact'}
     </Button>

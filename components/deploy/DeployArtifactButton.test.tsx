@@ -239,6 +239,21 @@ describe('DeployArtifactButton', () => {
       .toContain('The inputs changed after this result.');
   });
 
+  it('names a labelled control for the result it deploys', async () => {
+    // The page can show several configurations; an enabled header action has
+    // to say which one it acts on, even though it also shows visible text.
+    await renderButton({ accessibleName: 'Llama · H200' });
+
+    expect(buttonNamed('Deploy artifact').getAttribute('aria-label'))
+      .toBe('Deploy artifact for Llama · H200');
+  });
+
+  it('leaves an unnamed labelled control to its visible text', async () => {
+    await renderButton();
+
+    expect(buttonNamed('Deploy artifact').getAttribute('aria-label')).toBeNull();
+  });
+
   describe('icon-only mode', () => {
     it('renders a bordered control named for the result it deploys', async () => {
       await renderButton({ iconOnly: true, accessibleName: 'Llama · H200' });

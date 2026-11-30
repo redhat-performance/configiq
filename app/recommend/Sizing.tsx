@@ -1179,6 +1179,12 @@ export default function Sizing() {
         simulator: result.simulator || undefined,
         backend: runBackend.success ? runBackend.data : undefined,
         backendVersion: params.backend_version ?? undefined,
+        // The form can pin a mode the submitted request did not name: a Pareto
+        // sweep omits it and lets the service resolve the deployment. Saving the
+        // form's pin would reopen the snapshot as a topology the run never
+        // reported, so the link carries what was submitted. An ordinary sizing
+        // run that named a mode keeps it.
+        servingMode: params.mode ?? undefined,
       }),
       model: params.model_path,
       system: params.system,
