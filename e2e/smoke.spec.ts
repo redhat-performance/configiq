@@ -216,6 +216,14 @@ test('home opens the core tools from the main navigation', async ({ page }) => {
   ]) {
     await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible()
   }
+
+  await expect(page.locator('.pf-v6-c-card__title-text')).toHaveText([
+    'Recommend sizing',
+    'KV cache calculator',
+    'Predict performance',
+    'Hybrid savings',
+    'GPU explorer',
+  ])
 })
 
 const modelPages = [
