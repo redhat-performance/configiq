@@ -25,6 +25,7 @@ import {
   type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import type { EngineSection } from '@/lib/api/engine';
+import { resetDeployTargetsCache } from '@/lib/hooks/useDeployTargets';
 import { DeployArtifactButton } from './DeployArtifactButton';
 
 let root: ReturnType<typeof createRoot>;
@@ -143,6 +144,7 @@ beforeEach(() => {
   vi.mocked(downloadDeployArtifact).mockReset();
   vi.mocked(saveDeployDownload).mockReset();
   vi.mocked(fetchDeployTargets).mockResolvedValue([target()]);
+  resetDeployTargetsCache();
 });
 
 afterEach(async () => {
@@ -255,6 +257,18 @@ describe('DeployArtifactButton', () => {
 
     expect(document.body.textContent).toContain('Some targets are unavailable here');
     expect(document.body.textContent).toContain('the pinned source tree is not installed');
+  });
+
+  it('selects the service default rather than the first target in service order', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'first-target', name: 'First target' }),
+      target({ id: 'llm-d', name: 'llm-d well-lit path', isDefault: true }),
+    ]);
+    await renderButton();
+    await openDialog();
+
+    const select = document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select?.value).toBe('llm-d');
   });
 
   it('aborts and clears a render when the dialog is pointed at a different result', async () => {

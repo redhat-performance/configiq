@@ -9,6 +9,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: vi.fn(),
 }))
 vi.mock('@/lib/hooks/useCatalog', () => ({ useCatalog: vi.fn() }))
+vi.mock('@/lib/hooks/useDeployTargets', () => ({ useDeployTargets: vi.fn() }))
 vi.mock('@/lib/hooks/useTestedModels', () => ({ useTestedModels: vi.fn() }))
 vi.mock('@/lib/app-config', () => ({
   getAppConfig: () => ({ modelRequestUrl: '' }),
@@ -17,6 +18,7 @@ vi.mock('@/lib/app-config', () => ({
 import { Settings } from './Settings'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useCatalog } from '@/lib/hooks/useCatalog'
+import { useDeployTargets } from '@/lib/hooks/useDeployTargets'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
 
 let root: ReturnType<typeof createRoot>
@@ -34,6 +36,7 @@ beforeEach(() => {
     simulator: 'aisim',
     costingsEnabled: false,
     deploymentEnabled: false,
+    deploymentTarget: null,
     preferredCloudProvider: null,
     pricingSource: 'merged',
     setDefaultModel: vi.fn(),
@@ -44,6 +47,7 @@ beforeEach(() => {
     setBackendVersion: vi.fn(),
     setCostingsEnabled: vi.fn(),
     setDeploymentEnabled: vi.fn(),
+    setDeploymentTarget: vi.fn(),
     setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
     applyViewForSession: vi.fn(),
@@ -74,6 +78,11 @@ beforeEach(() => {
     isLoading: false,
     isAvailable: true,
   })
+  vi.mocked(useDeployTargets).mockReturnValue({
+    targets: null,
+    isLoading: false,
+    error: null,
+  })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -88,6 +97,128 @@ afterEach(async () => {
 async function render() {
   await act(async () => root.render(<Settings />))
 }
+
+function settingsState(overrides: Partial<ReturnType<typeof useSettings>>) {
+  vi.mocked(useSettings).mockReturnValue({
+    ...vi.mocked(useSettings)(),
+    ...overrides,
+  })
+}
+
+type DeployTarget = NonNullable<ReturnType<typeof useDeployTargets>['targets']>[number]
+
+function deployTarget(overrides: Partial<DeployTarget>): DeployTarget {
+  return {
+    id: 'target',
+    name: 'Target',
+    description: '',
+    kind: 'kind',
+    simulator: 'sim',
+    modes: ['agg'],
+    backends: ['vllm'],
+    engineVersions: [],
+    pins: {},
+    available: true,
+    unavailableReason: null,
+    artifactSchemaVersion: '1',
+    experimental: true,
+    ...overrides,
+  }
+}
+
+async function openDeploymentSection() {
+  const toggle = [...host.querySelectorAll('button')]
+    .find(button => button.textContent?.includes('Deployment artifacts'))!
+  expect(toggle).toBeTruthy()
+  await act(async () => {
+    toggle.click()
+    await Promise.resolve()
+  })
+}
+
+describe('deployment target selector', () => {
+  it('lists targets in service order and keeps an unavailable one visible with its reason', async () => {
+    settingsState({ deploymentEnabled: true })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [
+        deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
+        deployTarget({
+          id: 'dynamo',
+          name: 'Dynamo',
+          available: false,
+          unavailableReason: 'the pinned source tree is not installed',
+        }),
+      ],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    expect(select).not.toBeNull()
+    const options = [...(select?.options ?? [])]
+    expect(options[0].textContent).toContain('Service default (llm-d)')
+    expect(options[1].textContent).toContain('llm-d')
+    expect(options[1].disabled).toBe(false)
+    expect(options[2].textContent).toContain('Dynamo')
+    expect(options[2].disabled).toBe(true)
+    expect(host.textContent).toContain('Dynamo (the pinned source tree is not installed)')
+  })
+
+  it('warns when the saved target is no longer available', async () => {
+    settingsState({ deploymentEnabled: true, deploymentTarget: 'dynamo' })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [
+        deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
+        deployTarget({
+          id: 'dynamo',
+          name: 'Dynamo',
+          available: false,
+          unavailableReason: 'no source tree',
+        }),
+      ],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    expect(host.textContent).toContain('Dynamo is unavailable here: no source tree')
+    expect(host.textContent).toContain('The service default is used instead')
+  })
+
+  it('warns when the service no longer offers the saved target', async () => {
+    settingsState({ deploymentEnabled: true, deploymentTarget: 'retired-target' })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true })],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    expect(host.textContent).toContain('retired-target')
+    expect(host.textContent).toContain('is not offered by this service anymore')
+    expect(host.textContent).toContain('The service default is used instead')
+  })
+
+  it('shows a catalog error and invents no target', async () => {
+    settingsState({ deploymentEnabled: true })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: null,
+      isLoading: false,
+      error: 'The deployment service is unreachable.',
+    })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    expect(select?.disabled).toBe(true)
+    expect([...(select?.options ?? [])]).toHaveLength(1)
+    expect(host.textContent).toContain('Deployment targets could not be read: The deployment service is unreachable.')
+  })
+})
 
 describe('validated model disclosure', () => {
   it('is a keyboard-operable disclosure that starts closed', async () => {

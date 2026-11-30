@@ -37,6 +37,8 @@ export interface DeployTargetInfo {
   unavailableReason: string | null
   artifactSchemaVersion: string
   experimental: boolean
+  /** True when the service marks this as the default target. */
+  isDefault?: boolean
 }
 
 export interface DeployFile {
@@ -154,8 +156,40 @@ function parseTargets(payload: unknown): DeployTargetInfo[] {
       unavailableReason: typeof raw.unavailable_reason === 'string' ? raw.unavailable_reason : null,
       artifactSchemaVersion: typeof raw.artifact_schema_version === 'string' ? raw.artifact_schema_version : '',
       experimental: raw.experimental === true,
+      isDefault: raw.is_default === true,
     }
   }).filter(target => target.id.length > 0)
+}
+
+/**
+ * Resolve which target a view should select.
+ *
+ * Order: a saved target the catalog still offers, then the service default,
+ * then the first available target. The service owns the default, so this
+ * helper never names one; when no target advertises `is_default` (an older
+ * service build) it falls back to service order without inventing an id.
+ */
+export function resolveDeployTargetId(
+  targets: readonly DeployTargetInfo[],
+  savedId: string | null | undefined,
+): string | null {
+  const saved = savedId
+    ? targets.find(target => target.id === savedId && target.available)
+    : undefined
+  if (saved) return saved.id
+  const preferred = targets.find(target => target.isDefault && target.available)
+  if (preferred) return preferred.id
+  return targets.find(target => target.available)?.id ?? null
+}
+
+/** The saved target that the catalog still lists, but marks unavailable. */
+export function savedTargetUnavailable(
+  targets: readonly DeployTargetInfo[],
+  savedId: string | null | undefined,
+): DeployTargetInfo | null {
+  if (!savedId) return null
+  const target = targets.find(entry => entry.id === savedId)
+  return target != null && !target.available ? target : null
 }
 
 function parseChecks(value: unknown): DeployCheck[] {

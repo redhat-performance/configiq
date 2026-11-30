@@ -108,6 +108,21 @@ describe('candidateForRecommendation', () => {
     })
   })
 
+  it('carries the engine limits the sizing result reported', () => {
+    const engine = {
+      model: 'org/model',
+      backend: 'vllm',
+      backend_version: '0.14.0',
+      mode: 'agg' as const,
+      agg: null,
+      prefill: null,
+      decode: null,
+    }
+    const recommended = candidateForRecommendation(result({ engine }))
+
+    expect(recommended.engine).toEqual(engine)
+  })
+
   it('does not plot a point when the service reported no throughput', () => {
     const recommended = candidateForRecommendation(result({
       throughput: { tokensPerSecond: 900, tokensPerSecondPerGpu: 0, tokensPerSecondPerUser: 0 },

@@ -6,6 +6,7 @@ import type {
   CandidateViews,
   FrontierSweep,
 } from '../types/pareto'
+import { parseEngineSection } from '../api/engine'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
 
 const CANDIDATE_STATUSES: ReadonlySet<string> = new Set([
@@ -86,6 +87,9 @@ export function parseCandidate(value: unknown, bodySimulator: string): Candidate
     simulator: typeof value.simulator === 'string' && value.simulator.length > 0
       ? value.simulator
       : bodySimulator,
+    // Preserve the limits the service reported. A row without them stays
+    // without them; the deploy action is what becomes unavailable.
+    engine: parseEngineSection(value.engine),
   }
 }
 

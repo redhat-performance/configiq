@@ -56,6 +56,7 @@ const STORAGE_KEYS = {
   backendVersion: 'settings_backend_version_v2',
   costingsEnabled: 'settings_costings_enabled',
   deploymentEnabled: 'settings_deployment_enabled',
+  deploymentTarget: 'settings_deployment_target',
   preferredCloudProvider: 'settings_preferred_cloud_provider',
   pricingSource: 'settings_pricing_source',
 } as const;
@@ -119,6 +120,11 @@ interface SettingsState {
    * endpoints are always available; this toggle only gates the UI.
    */
   deploymentEnabled: boolean;
+  /**
+   * Deployment target saved by the reader, or null to use the service default.
+   * The service owns which target is default; this is only an override.
+   */
+  deploymentTarget: string | null;
   preferredCloudProvider: string | null;
   pricingSource: PricingSource;
   setDefaultModel: (v: string) => void;
@@ -134,6 +140,7 @@ interface SettingsState {
   applyViewForSession: (view: SessionViewOverride) => void;
   setCostingsEnabled: (v: boolean) => void;
   setDeploymentEnabled: (v: boolean) => void;
+  setDeploymentTarget: (v: string | null) => void;
   setPreferredCloudProvider: (v: string | null) => void;
   setPricingSource: (v: PricingSource) => void;
 }
@@ -148,6 +155,7 @@ const SettingsContext = React.createContext<SettingsState>({
   backendVersion: '',
   costingsEnabled: false,
   deploymentEnabled: false,
+  deploymentTarget: null,
   preferredCloudProvider: null,
   pricingSource: 'merged',
   setDefaultModel: () => {},
@@ -159,6 +167,7 @@ const SettingsContext = React.createContext<SettingsState>({
   applyViewForSession: () => {},
   setCostingsEnabled: () => {},
   setDeploymentEnabled: () => {},
+  setDeploymentTarget: () => {},
   setPreferredCloudProvider: () => {},
   setPricingSource: () => {},
 });
@@ -182,6 +191,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const inferenceBackend = sessionOverride?.backend ?? inferenceBackendState;
   const [costingsEnabled, setCostingsEnabledState] = React.useState(false);
   const [deploymentEnabled, setDeploymentEnabledState] = React.useState(false);
+  const [deploymentTarget, setDeploymentTargetState] = React.useState<string | null>(null);
   const [preferredCloudProvider, setPreferredCloudProviderState] = React.useState<string | null>(null);
   const [pricingSource, setPricingSourceState] = React.useState<PricingSource>(DEFAULT_PRICING_SOURCE);
 
@@ -245,6 +255,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
       const savedDeployment = localStorage.getItem(STORAGE_KEYS.deploymentEnabled);
       setDeploymentEnabledState(savedDeployment === 'true');
+
+      // An absent key means "service default"; do not persist a resolved id.
+      setDeploymentTargetState(localStorage.getItem(STORAGE_KEYS.deploymentTarget));
 
       setPreferredCloudProviderState(localStorage.getItem(STORAGE_KEYS.preferredCloudProvider));
 
@@ -325,6 +338,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(STORAGE_KEYS.deploymentEnabled, String(v));
   }, []);
 
+  const setDeploymentTarget = React.useCallback((v: string | null) => {
+    setDeploymentTargetState(v);
+    if (v) {
+      localStorage.setItem(STORAGE_KEYS.deploymentTarget, v);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.deploymentTarget);
+    }
+  }, []);
+
   const setPreferredCloudProvider = React.useCallback((v: string | null) => {
     setPreferredCloudProviderState(v);
     if (v) {
@@ -342,16 +364,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<SettingsState>(
     () => ({
       hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-      costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource,
+      costingsEnabled, deploymentEnabled, deploymentTarget, preferredCloudProvider, pricingSource,
       setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
       applyViewForSession,
-      setCostingsEnabled, setDeploymentEnabled, setPreferredCloudProvider, setPricingSource,
+      setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
     }),
     [hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-     costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource,
+     costingsEnabled, deploymentEnabled, deploymentTarget, preferredCloudProvider, pricingSource,
      setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
      applyViewForSession,
-     setCostingsEnabled, setDeploymentEnabled, setPreferredCloudProvider, setPricingSource],
+     setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],
   );
 
   return (

@@ -23,15 +23,16 @@ import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/excl
 
 import {
   downloadDeployArtifact,
-  fetchDeployTargets,
   renderDeployArtifact,
+  resolveDeployTargetId,
   saveDeployDownload,
   DeployError,
   type DeployArtifact,
   type DeployRequestInput,
-  type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import { engineRoles, type EngineSection } from '@/lib/api/engine';
+import { useSettings } from '@/contexts/SettingsContext';
+import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 
 import styles from './DeployArtifactDialog.module.css';
 
@@ -116,9 +117,12 @@ export function DeployArtifactDialog({
   concurrency,
   modelConfigData,
 }: DeployArtifactDialogProps) {
-  const [targets, setTargets] = React.useState<DeployTargetInfo[] | null>(null);
-  const [targetsLoading, setTargetsLoading] = React.useState(false);
-  const [targetsError, setTargetsError] = React.useState<string | null>(null);
+  const { deploymentTarget } = useSettings();
+  const {
+    targets,
+    isLoading: targetsLoading,
+    error: targetsError,
+  } = useDeployTargets(isOpen);
   const [targetId, setTargetId] = React.useState('');
   const [namespace, setNamespace] = React.useState(DEFAULT_NAMESPACE);
   const [namePrefix, setNamePrefix] = React.useState('');
@@ -131,11 +135,6 @@ export function DeployArtifactDialog({
   const [downloadError, setDownloadError] = React.useState<string | null>(null);
   const inFlight = React.useRef<AbortController | null>(null);
   const downloadRequest = React.useRef<AbortController | null>(null);
-  const targetsRequest = React.useRef<AbortController | null>(null);
-  // The catalog is fetched once per mount and kept for later opens. Reading it
-  // through a ref keeps the fetch effect keyed to `isOpen` alone; depending on
-  // the state it sets would abort its own request on the first re-render.
-  const targetsRef = React.useRef<DeployTargetInfo[] | null>(null);
 
   // Cancel unfinished work when the dialog unmounts; a late answer must not
   // overwrite a newer dialog state. Closing cancels separately, because the
@@ -176,38 +175,20 @@ export function DeployArtifactDialog({
 
   React.useEffect(() => {
     if (!isOpen) {
-      targetsRequest.current?.abort();
-      targetsRequest.current = null;
       // Closing abandons the work started from this dialog: an answer that
       // arrives afterwards must neither render checks nor save an archive for
       // a window the reader has dismissed.
       resetArtifact();
-      return;
     }
-    if (targetsRef.current != null) return;
-    const controller = new AbortController();
-    targetsRequest.current = controller;
-    setTargetsLoading(true);
-    setTargetsError(null);
-    fetchDeployTargets(controller.signal)
-      .then(list => {
-        if (controller.signal.aborted) return;
-        targetsRef.current = list;
-        setTargets(list);
-        const firstAvailable = list.find(target => target.available);
-        setTargetId(current => current || firstAvailable?.id || list[0]?.id || '');
-      })
-      .catch(err => {
-        if (controller.signal.aborted) return;
-        // Leave the catalog unloaded so reopening the dialog retries.
-        targetsRef.current = null;
-        setTargetsError(errorText(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setTargetsLoading(false);
-      });
-    return () => controller.abort();
   }, [isOpen, resetArtifact]);
+
+  // Choose the target once the catalog is known: the saved target when it is
+  // still available, otherwise the service default, otherwise the first
+  // available target. An explicit choice in this dialog wins afterwards.
+  React.useEffect(() => {
+    if (targets == null) return;
+    setTargetId(current => current || resolveDeployTargetId(targets, deploymentTarget) || '');
+  }, [targets, deploymentTarget]);
 
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
 

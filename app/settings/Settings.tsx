@@ -6,7 +6,9 @@ import { EyeIcon, EyeSlashIcon, CheckCircleIcon } from '@patternfly/react-icons'
 import { simulatorSupportsBackend, useSettings, type InferenceBackend, type Simulator } from '@/contexts/SettingsContext';
 import { getAppConfig } from '@/lib/app-config';
 import { backendDisplayLabel } from '@/lib/backend-labels';
+import { resolveDeployTargetId, savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
+import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import styles from './Settings.module.css';
 
@@ -17,8 +19,34 @@ export function Settings() {
     simulator, setSimulator,
     costingsEnabled, setCostingsEnabled,
     deploymentEnabled, setDeploymentEnabled,
+    deploymentTarget, setDeploymentTarget,
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
+  const {
+    targets: deployTargets,
+    isLoading: deployTargetsLoading,
+    error: deployTargetsError,
+  } = useDeployTargets(deploymentEnabled);
+  const defaultDeployTargetName = React.useMemo(() => {
+    if (deployTargets == null) return null;
+    const id = resolveDeployTargetId(deployTargets, null);
+    return deployTargets.find(target => target.id === id)?.name ?? null;
+  }, [deployTargets]);
+  const unavailableSavedTarget = React.useMemo(
+    () => (deployTargets == null ? null : savedTargetUnavailable(deployTargets, deploymentTarget)),
+    [deployTargets, deploymentTarget],
+  );
+  // A target the service stopped listing is different from one it lists as
+  // unavailable: neither should switch silently, so both are named.
+  const savedTargetMissing = React.useMemo(
+    () => deploymentTarget != null && deployTargets != null
+      && !deployTargets.some(target => target.id === deploymentTarget),
+    [deployTargets, deploymentTarget],
+  );
+  const unavailableDeployTargets = React.useMemo(
+    () => (deployTargets ?? []).filter(target => !target.available),
+    [deployTargets],
+  );
   const support = simulatorSupport[simulator];
   // The selectable backends are the union the service reports, so a simulator
   // that supports a backend the default one does not can still be used.
@@ -339,7 +367,7 @@ export function Settings() {
                 </span>
               </div>
               <div className={styles.sectionDesc}>
-                Experimental cluster-cost and routing-economics models. Hybrid savings, GPU explorer cost axes, and Cost sources are always available.
+                Adds cloud GPU and LLM pricing to results. Requires the costings service.
               </div>
             </div>
             {costingsSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
@@ -382,7 +410,7 @@ export function Settings() {
                 </span>
               </div>
               <div className={styles.sectionDesc}>
-                Experimental. Adds a deploy action to result pages that renders a pinned, render-checked Kubernetes bundle from the limits the simulation evaluated. The REST and MCP endpoints are available whether or not this is enabled.
+                Experimental. Adds a deploy action to results; the service renders a pinned, verified Kubernetes bundle from the evaluated limits.
               </div>
             </div>
             {deploymentSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
@@ -401,6 +429,68 @@ export function Settings() {
                   }}
                 />
               </div>
+              {deploymentEnabled && (
+                <div className={styles.backendField}>
+                  <label className={styles.fieldLabel} htmlFor="settings-deployment-target">
+                    Deployment target
+                  </label>
+                  <select
+                    id="settings-deployment-target"
+                    value={deploymentTarget ?? ''}
+                    onChange={e => {
+                      const value = e.target.value;
+                      setDeploymentTarget(value === '' ? null : value);
+                      setDeploymentSaved(true);
+                      setTimeout(() => setDeploymentSaved(false), 2000);
+                    }}
+                    className={styles.selectInput}
+                    disabled={deployTargetsLoading || deployTargets == null}
+                  >
+                    <option value="">
+                      {defaultDeployTargetName
+                        ? `Service default (${defaultDeployTargetName})`
+                        : 'Service default'}
+                    </option>
+                    {(deployTargets ?? []).map(target => (
+                      <option key={target.id} value={target.id} disabled={!target.available}>
+                        {target.name}{target.available ? '' : ' — unavailable'}
+                      </option>
+                    ))}
+                  </select>
+                  {deployTargetsLoading && (
+                    <div className={styles.helperText}>Loading deployment targets…</div>
+                  )}
+                  {deployTargetsError != null && (
+                    <div className={styles.noteText}>
+                      Deployment targets could not be read: {deployTargetsError}
+                    </div>
+                  )}
+                  {unavailableSavedTarget != null && (
+                    <div className={styles.noteText}>
+                      <strong>{unavailableSavedTarget.name}</strong> is unavailable here
+                      {unavailableSavedTarget.unavailableReason
+                        ? `: ${unavailableSavedTarget.unavailableReason}`
+                        : '.'}{' '}
+                      The service default is used instead until you pick another target.
+                    </div>
+                  )}
+                  {savedTargetMissing && (
+                    <div className={styles.noteText}>
+                      The saved deployment target <strong>{deploymentTarget}</strong> is not
+                      offered by this service anymore. The service default is used instead until
+                      you pick another target.
+                    </div>
+                  )}
+                  {deployTargetsError == null && unavailableDeployTargets.length > 0 && (
+                    <div className={styles.noteText}>
+                      Unavailable here:{' '}
+                      {unavailableDeployTargets
+                        .map(target => `${target.name} (${target.unavailableReason ?? 'not reported'})`)
+                        .join('; ')}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

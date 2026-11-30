@@ -777,6 +777,9 @@ class CandidateResponse(BaseModel):
     transfer_delay_modeled: bool = False
     provenance_sources: list[str] = Field(default_factory=list)
     simulator: str = "aisim"
+    #: The limits this candidate was evaluated with. Present only when the
+    #: caller requested `include=engine`; BLIS candidates report none.
+    engine: EngineSection | None = None
 
 
 class CandidateViews(BaseModel):
@@ -2180,7 +2183,13 @@ def _demand_config_from_record(
     return config
 
 
-def _candidate_record_to_response(record: Any, *, transfer_delay_modeled: bool) -> CandidateResponse:
+def _candidate_record_to_response(
+    record: Any,
+    *,
+    transfer_delay_modeled: bool,
+    include: set[str] | None = None,
+    model: str | None = None,
+) -> CandidateResponse:
     topology = dict(record.provenance.topology) if record.provenance and record.provenance.topology else {}
     mode = topology.get("deployment_mode", "agg")
     perf_data = []
@@ -2201,6 +2210,14 @@ def _candidate_record_to_response(record: Any, *, transfer_delay_modeled: bool) 
         objectives=dict(record.objectives) if record.objectives else None,
         transfer_delay_modeled=transfer_delay_modeled,
         provenance_sources=provenance_sources,
+        engine=(
+            _engine_section_from_config(
+                getattr(record, "prediction_config", None),
+                model=model or "",
+            )
+            if include and "engine" in include
+            else None
+        ),
     )
 
 
@@ -5591,7 +5608,7 @@ def post_recommend(
         # The winner is a ledger record, not a `selected_candidates` entry, so
         # it is converted through its flat `provenance.topology` rather than a
         # prediction config the SDK may not keep on the ledger.
-        configs = [_demand_config_from_record(winner, req)]
+        configs = [_demand_config_from_record(winner, req, include=includes)]
     elif req.objective == "concurrency_capacity":
         assert capacity_result is not None
         configs = [capacity_result[0]]
@@ -5608,7 +5625,7 @@ def post_recommend(
                 raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
         elif not candidates:
             raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
-        configs = [_aisimulate_candidate_config(candidate, req) for candidate in candidates]
+        configs = [_aisimulate_candidate_config(candidate, req, include=includes) for candidate in candidates]
         if req.objective == "pareto":
             assert window is not None
             sweep = _sweep_meta(result, req, window=window)
@@ -5690,6 +5707,8 @@ def post_recommend(
                 _candidate_record_to_response(
                     record,
                     transfer_delay_modeled=is_disagg and transfer_modeled and bool(record.metrics),
+                    include=includes,
+                    model=req.model_path,
                 )
             )
             # Each row can copy the command that reproduces that candidate.

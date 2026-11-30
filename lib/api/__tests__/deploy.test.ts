@@ -8,8 +8,11 @@ import {
   downloadDeployArtifact,
   fetchDeployTargets,
   renderDeployArtifact,
+  resolveDeployTargetId,
   saveDeployDownload,
+  savedTargetUnavailable,
   type DeployRequestInput,
+  type DeployTargetInfo,
 } from '../deploy'
 
 function engineSection(overrides: Partial<EngineSection> = {}): EngineSection {
@@ -193,9 +196,23 @@ describe('fetchDeployTargets', () => {
       unavailableReason: null,
       artifactSchemaVersion: '1',
       experimental: true,
+      isDefault: false,
     })
     expect(targets[1].available).toBe(false)
     expect(targets[1].unavailableReason).toBe('the pinned source tree is not installed')
+  })
+
+  it('reads the service default without requiring it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      targets: [
+        { id: 'a', name: 'A', available: true, is_default: true },
+        { id: 'b', name: 'B', available: true },
+      ],
+    })))
+
+    const targets = await fetchDeployTargets()
+
+    expect(targets.map(target => target.isDefault)).toEqual([true, false])
   })
 
   it('drops an entry without an id rather than rendering a blank option', async () => {
@@ -382,5 +399,83 @@ describe('saveDeployDownload', () => {
     expect(clicks).toEqual(['configiq-llm-d-agg.zip'])
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:artifact')
     click.mockRestore()
+  })
+})
+
+function target(overrides: Partial<DeployTargetInfo>): DeployTargetInfo {
+  return {
+    id: 'target',
+    name: 'Target',
+    description: '',
+    kind: 'kind',
+    simulator: 'sim',
+    modes: ['agg'],
+    backends: ['vllm'],
+    engineVersions: [],
+    pins: {},
+    available: true,
+    unavailableReason: null,
+    artifactSchemaVersion: '1',
+    experimental: true,
+    ...overrides,
+  }
+}
+
+describe('resolveDeployTargetId', () => {
+  it('keeps a saved target the catalog still offers', () => {
+    const targets = [target({ id: 'a' }), target({ id: 'b', isDefault: true })]
+
+    expect(resolveDeployTargetId(targets, 'a')).toBe('a')
+  })
+
+  it('falls back to the service default when the saved target is unavailable', () => {
+    const targets = [
+      target({ id: 'a', available: false, unavailableReason: 'no source tree' }),
+      target({ id: 'b', isDefault: true }),
+    ]
+
+    expect(resolveDeployTargetId(targets, 'a')).toBe('b')
+  })
+
+  it('uses the service default when nothing was saved', () => {
+    const targets = [target({ id: 'a' }), target({ id: 'b', isDefault: true })]
+
+    expect(resolveDeployTargetId(targets, null)).toBe('b')
+  })
+
+  it('uses service order when no default is advertised', () => {
+    const targets = [target({ id: 'a' }), target({ id: 'b' })]
+
+    expect(resolveDeployTargetId(targets, null)).toBe('a')
+  })
+
+  it('skips an unavailable default', () => {
+    const targets = [
+      target({ id: 'a', isDefault: true, available: false }),
+      target({ id: 'b' }),
+    ]
+
+    expect(resolveDeployTargetId(targets, null)).toBe('b')
+  })
+
+  it('invents nothing when no target is available', () => {
+    const targets = [target({ id: 'a', available: false, isDefault: true })]
+
+    expect(resolveDeployTargetId(targets, 'a')).toBeNull()
+    expect(resolveDeployTargetId([], 'a')).toBeNull()
+  })
+})
+
+describe('savedTargetUnavailable', () => {
+  it('reports the saved target only when it is no longer available', () => {
+    const targets = [
+      target({ id: 'a', available: false, unavailableReason: 'no source tree' }),
+      target({ id: 'b' }),
+    ]
+
+    expect(savedTargetUnavailable(targets, 'a')?.unavailableReason).toBe('no source tree')
+    expect(savedTargetUnavailable(targets, 'b')).toBeNull()
+    expect(savedTargetUnavailable(targets, 'gone')).toBeNull()
+    expect(savedTargetUnavailable(targets, null)).toBeNull()
   })
 })
