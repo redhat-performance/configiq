@@ -138,7 +138,9 @@ curl -X POST https://aisimulators.configiq.dev/deploy \
 
 `GET /deploy/targets` reports each target's release pins and whether this
 deployment can render it. An unavailable target states why rather than
-disappearing. A successful render returns the files, the render-gate checks
+disappearing, and `is_default` names the target a client with no saved choice
+uses when it is available; otherwise the client selects the first available
+target. A successful render returns the files, the render-gate checks
 that verified them, and any accepted departure (such as a deliberate engine
 release mismatch). Add `?format=zip` for the same bundle as an archive with the
 scripts' executable bit preserved.

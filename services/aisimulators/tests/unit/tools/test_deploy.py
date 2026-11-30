@@ -124,6 +124,8 @@ class TestDeployTargets:
         assert targets["llm-d"]["pins"]["llm-d"].startswith(catalog.LLM_D_VERSION)
         assert all(item["artifact_schema_version"] == "1" for item in targets.values())
         assert all(item["experimental"] is True for item in targets.values())
+        defaults = [item_id for item_id, item in targets.items() if item["is_default"]]
+        assert defaults == [catalog.DEFAULT_TARGET_ID]
 
     def test_a_missing_source_tree_reports_the_target_unavailable(self, monkeypatch, tmp_path):
         monkeypatch.setattr(catalog, "llm_d_vendor_dir", lambda: tmp_path / "absent")
