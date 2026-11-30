@@ -30,7 +30,7 @@ jobs:
         run: node scripts/check-deployed-version.mjs
 
   tested-models:
-    name: Test dev UI and AISimulators (full, shard ${{ matrix.shard }}/12)
+    name: Test dev UI and simulators (full, shard ${{ matrix.shard }}/12)
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 360
