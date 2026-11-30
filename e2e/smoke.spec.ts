@@ -331,6 +331,57 @@ test('Settings enforces and persists simulator and backend selections', async ({
   await expect(page.getByRole('button', { name: 'Backend version' })).toHaveText('smoke-sglang-1')
 })
 
+test('Predict forwards the simulator and backend chosen in Settings', async ({ page }) => {
+  const api = await stubApi(page, {
+    '/api/predict': {
+      status: 'success',
+      simulator: 'blis',
+      memory_breakdown: {
+        weights_bytes: 16 * 1_073_741_824,
+        kv_cache_bytes: 2 * 1_073_741_824,
+      },
+      ttft: 640,
+      tpot: 24,
+      tokens_per_second: 37.8,
+      serving_config: {
+        tensor_parallel_size: 1,
+        max_model_len: 864,
+        max_num_seqs: 32,
+        gpu_memory_utilization: 0.9,
+        enable_chunked_prefill: false,
+        enable_prefix_caching: false,
+        quantization: 'auto',
+      },
+    },
+  })
+  // The profile is seeded before the app loads, which is what a reader who
+  // selects an alternate in Settings carries into the tool. The fixture lists
+  // both simulators, so the page can resolve this one's own backend.
+  await page.addInitScript(() => {
+    localStorage.setItem('settings_simulator', 'blis')
+    localStorage.setItem('settings_inference_backend', 'sglang')
+  })
+  await page.goto('/predict')
+  await selectModel(page, 'predict-performance-model')
+  await selectSystem(page, 'predict-performance-gpu')
+
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/predict' && response.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Calculate', exact: true }).click()
+  await responsePromise
+
+  expect(api.posts['/api/predict']).toMatchObject({
+    model_path: 'smoke/model',
+    system: 'smoke-gpu',
+    simulator: 'blis',
+    backend: 'sglang',
+  })
+  // The badge reports the simulator that answered, not the profile default.
+  await expect(page.getByText('BLIS', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
+})
+
 test('Predict submits selected workload inputs and renders the mocked estimate', async ({ page }) => {
   const api = await stubApi(page, {
     '/api/predict': {

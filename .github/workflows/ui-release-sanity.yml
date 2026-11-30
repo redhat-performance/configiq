@@ -34,7 +34,7 @@ jobs:
         run: node scripts/check-deployed-version.mjs
 
   sanity:
-    name: Test release UI and AISimulators
+    name: Test release UI and simulators
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
