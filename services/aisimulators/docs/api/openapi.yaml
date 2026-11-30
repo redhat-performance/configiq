@@ -636,6 +636,10 @@ paths:
         or kustomize itself — are absent from this deployment, and
         `unavailable_reason` says which.
 
+        `is_default` marks the target a client uses when it has no saved
+        choice; clients must read that flag rather than infer a default from
+        catalog order.
+
         A target is experimental: the endpoint contract is stable, but the
         artifacts are versioned by `artifact_schema_version` and the pins move
         with the upstream release they mirror.
@@ -2696,6 +2700,7 @@ components:
         - available
         - artifact_schema_version
         - experimental
+        - is_default
       properties:
         id:
           type: string
@@ -2739,6 +2744,13 @@ components:
         experimental:
           type: boolean
           description: The artifact contract may change with the upstream release it pins.
+        is_default:
+          type: boolean
+          description: |
+            True for the target a client uses when it has no saved choice.
+            Clients read this flag instead of inferring a default from catalog
+            order. A default the deployment reports `available: false` is not
+            usable, so a client falls back to the first available target.
 
     DeployTargetsResponse:
       type: object

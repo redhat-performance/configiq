@@ -243,6 +243,11 @@ configuration, not a starting point for a new one.
 | `dynamo-dgd` | NVIDIA Dynamo | One `DynamoGraphDeployment` (aggregated: `VllmWorker`; disaggregated: `VllmPrefillWorker` + `VllmDecodeWorker`) |
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
 
+`llm-d` is the service default: its catalog entry carries `is_default: true`
+so a client with no saved choice does not have to infer one from catalog order.
+A default the deployment marks unavailable is not usable, and a client falls
+back to the first available target.
+
 An llm-d bundle is self-contained: it carries the subtrees of llm-d v1.0.0
 (`378b42d18dabe0b9c4ced4e6f3670d93b52db08e`) that the overlay references,
 under `llm-d/` at their repository-relative paths, so the overlay's

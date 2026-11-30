@@ -71,6 +71,11 @@ LLM_D_ROUTER_BASE_VALUES = "guides/recipes/router/base.values.yaml"
 
 ARTIFACT_SCHEMA_VERSION = "1"
 
+#: The target a client uses when it has no saved choice. The service owns this
+#: choice: clients read it from ``is_default`` rather than inferring one from
+#: catalog order, which only reflects how the targets are declared here.
+DEFAULT_TARGET_ID = "llm-d"
+
 
 def _service_root() -> Path:
     # deploy/catalog.py -> deploy -> api_service -> tools -> aisimulators
@@ -142,6 +147,7 @@ class DeployTarget:
             "unavailable_reason": reason,
             "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
             "experimental": True,
+            "is_default": self.id == DEFAULT_TARGET_ID,
         }
 
 

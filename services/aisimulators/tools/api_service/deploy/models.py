@@ -91,6 +91,14 @@ class DeployTargetInfo(BaseModel):
     unavailable_reason: str | None = None
     artifact_schema_version: str
     experimental: bool = True
+    is_default: bool = Field(
+        default=False,
+        description=(
+            "True for the target a client uses when it has no saved choice. "
+            "Clients must read this flag instead of inferring a default from "
+            "catalog order."
+        ),
+    )
 
 
 class DeployTargetsResponse(BaseModel):
