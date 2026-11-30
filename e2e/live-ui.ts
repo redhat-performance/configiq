@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import appConfig from '../public/config.json'
 import { formatBytes } from '../lib/utils/format'
 import type { WorkloadPreset } from '../lib/workload-presets'
@@ -225,6 +225,29 @@ function expectedFabric(options: CaseOptions, target: CaseTarget): string | null
 }
 
 /**
+ * Require the fabric control whenever the case or the catalogue names a fabric.
+ *
+ * Skipping selection when the control is missing would let a sweep report every
+ * advertised fabric as covered without choosing one, and would let a
+ * default-fabric case skip both the value and the notice it exists to check.
+ * Only a case that names no fabric and a catalogue that advertises none may run
+ * without the control.
+ */
+async function requireFabricControl(control: Locator, options: CaseOptions, target: CaseTarget) {
+  if (options.fabric) {
+    await expect(
+      control,
+      `The page must offer the fabric control for ${options.fabric}, which the catalogue advertises`,
+    ).toHaveCount(1)
+  } else if (target.networks.length > 0) {
+    await expect(
+      control,
+      'The page must offer a fabric control when the catalogue advertises fabrics',
+    ).toHaveCount(1)
+  }
+}
+
+/**
  * Assert the request describes the topology the case selected.
  *
  * `fabricOffered` reports whether the page rendered an inter-node fabric
@@ -402,8 +425,9 @@ export async function checkPredict(
   if (options.servingMode === 'disagg') {
     await page.getByRole('button', { name: 'Disaggregated', exact: true }).click()
     const fabric = page.locator('#predict-network-fabric')
+    await requireFabricControl(fabric, options, target)
+    if (options.fabric) await fabric.selectOption(options.fabric)
     fabricOffered = await fabric.count() > 0
-    if (fabricOffered && options.fabric) await fabric.selectOption(options.fabric)
   }
   if (parallelism > 1) {
     await page.getByRole('spinbutton', { name: 'Tensor parallel size (TP)' }).fill(String(parallelism))
@@ -692,8 +716,9 @@ export async function checkRecommend(
     }
     await servingMode.getByRole('button', { name: 'Disaggregated', exact: true }).click()
     const fabric = page.locator('#recommend-network-fabric')
+    await requireFabricControl(fabric, options, target)
+    if (options.fabric) await fabric.selectOption(options.fabric)
     fabricOffered = await fabric.count() > 0
-    if (fabricOffered && options.fabric) await fabric.selectOption(options.fabric)
   }
   const action = page.getByRole('button', { name: scenario.action === 'pareto' ? 'Pareto frontier' : 'Calculate', exact: true })
   if (scenario.action === 'pareto' && !objectives.includes('pareto')) {

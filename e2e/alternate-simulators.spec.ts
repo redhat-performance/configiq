@@ -33,12 +33,13 @@ const requireSuccess: CaseOptions = { requireSuccess: true }
 /**
  * Models whose precision request the deployed API reports it cannot represent.
  *
- * The precision panel starts a MoE model on its own scheme while the dense GEMM
- * scheme follows the model, and an advertised simulator reports that it cannot
- * represent those as separate settings. The case still drives the page and
- * asserts that explicit answer is what the reader sees; any other error still
- * fails. The entry narrows, not hides, the gap: once the deployment prices the
- * shape, the case takes its success path and the entry should be removed.
+ * A MoE model's request can carry a weight scheme for its experts while the
+ * dense GEMM scheme follows the model, and an advertised simulator reports that
+ * it cannot represent those as separate settings. The case still drives the
+ * page and asserts that explicit answer is what the reader sees; any other
+ * error still fails. The entry narrows, not hides, the gap: once the deployment
+ * prices the shape, the case takes its success path and the entry should be
+ * removed.
  */
 const unrepresentablePrecision = new Set([
   'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8',
@@ -80,7 +81,9 @@ function singleGpuModel(models: readonly string[]): string {
 // scheduled matrices already rotate workloads on the profile default.
 for (const model of appConfig.approvedModels) {
   test(`Predict performance / alternate simulators / ${model}`, async ({ page }, testInfo) => {
-    for (const entry of await pricedAlternates(page, model)) {
+    const entries = await pricedAlternates(page, model)
+    budgetForCases(entries.length)
+    for (const entry of entries) {
       const { systemId, parallelism } = alternatePairing(entry, model)
       await test.step(entry.label, async () => {
         await withAlternatePage(page, alternate => checkPredict(
@@ -98,7 +101,9 @@ for (const model of appConfig.approvedModels) {
   })
 
   test(`KV cache / alternate simulators / ${model}`, async ({ page }, testInfo) => {
-    for (const entry of await pricedAlternates(page, model)) {
+    const entries = await pricedAlternates(page, model)
+    budgetForCases(entries.length)
+    for (const entry of entries) {
       const { systemId, parallelism } = alternatePairing(entry, model)
       await test.step(entry.label, async () => {
         await withAlternatePage(page, alternate => checkKvCache(
@@ -116,7 +121,9 @@ for (const model of appConfig.approvedModels) {
   })
 
   test(`Recommend sizing / alternate simulators / ${model}`, async ({ page }, testInfo) => {
-    for (const entry of await pricedAlternates(page, model)) {
+    const entries = await pricedAlternates(page, model)
+    budgetForCases(entries.length)
+    for (const entry of entries) {
       const { systemId } = alternatePairing(entry, model)
       await test.step(entry.label, async () => {
         await withAlternatePage(page, alternate => checkRecommend(
@@ -141,22 +148,21 @@ async function disaggAlternates(page: Page): Promise<LiveSimulatorCatalog[]> {
 }
 
 /**
- * Give one case room for every topology it drives.
+ * Give a test a budget for every case it drives.
  *
- * A fabric sweep submits one request per advertised fabric, and a
- * disaggregated sizing request takes far longer than a single Predict one, so
- * the file's default budget covers only the first few fabrics.
+ * One test loops several simulators and topologies, and the shared runner only
+ * ever raises the timeout to one case's minimum, so the test must account for
+ * each case itself: two slow alternates can otherwise exceed a single case's
+ * budget.
  */
-function budgetFor(steps: number) {
-  test.setTimeout(180_000 * Math.max(1, steps))
-}
+const budgetForCases = (cases: number) => test.setTimeout(300_000 * Math.max(1, cases))
 
 // One Predict case per fabric the simulator advertises: the fabric is a
 // user-visible topology input, so every value the control offers must reach the
 // request unchanged and produce a result.
 test('Predict performance / alternate simulators / every advertised fabric', async ({ page }, testInfo) => {
   const entries = await disaggAlternates(page)
-  budgetFor(entries.reduce((total, entry) => total + entry.networks.length, 0))
+  budgetForCases(entries.reduce((total, entry) => total + entry.networks.length, 0))
   for (const entry of entries) {
     const model = singleGpuModel(entry.models)
     for (const fabric of entry.networks) {
@@ -180,7 +186,7 @@ test('Predict performance / alternate simulators / every advertised fabric', asy
 // pricing one deployment.
 test('Recommend sizing / alternate simulators / every advertised fabric', async ({ page }, testInfo) => {
   const entries = await disaggAlternates(page)
-  budgetFor(entries.reduce((total, entry) => total + entry.networks.length, 0))
+  budgetForCases(entries.reduce((total, entry) => total + entry.networks.length, 0))
   for (const entry of entries) {
     const model = singleGpuModel(entry.models)
     for (const fabric of entry.networks) {
@@ -200,6 +206,59 @@ test('Recommend sizing / alternate simulators / every advertised fabric', async 
 })
 
 /**
+ * A capable alternate that advertises no fabrics at all.
+ *
+ * A backend can model a prefill/decode split with no inter-node fabric to
+ * choose, and the catalogue then offers no fabric control. The case still
+ * drives the split and the runner asserts the request invents no fabric. The
+ * per-fabric sweeps above cover the alternates that do advertise fabrics.
+ */
+async function fabriclessDisaggAlternates(page: Page): Promise<LiveSimulatorCatalog[]> {
+  const fabricless = (await disaggAlternates(page)).filter(entry => entry.networks.length === 0)
+  if (fabricless.length === 0) test.skip(true, 'No advertised alternate models prefill/decode without a fabric')
+  return fabricless
+}
+
+test('Predict performance / alternate simulators / disaggregation without a fabric', async ({ page }, testInfo) => {
+  const entries = await fabriclessDisaggAlternates(page)
+  budgetForCases(entries.length)
+  for (const entry of entries) {
+    const model = singleGpuModel(entry.models)
+    await test.step(entry.label, async () => {
+      await withAlternatePage(page, alternate => checkPredict(
+        alternate,
+        testInfo,
+        model,
+        DEFAULT_WORKLOAD,
+        paritySystem(entry.systems),
+        baselineConcurrencyPreset,
+        modelParallelism[model] ?? 1,
+        { ...requireSuccess, simulator: entry.id, servingMode: 'disagg' },
+      ))
+    })
+  }
+})
+
+test('Recommend sizing / alternate simulators / disaggregation without a fabric', async ({ page }, testInfo) => {
+  const entries = await fabriclessDisaggAlternates(page)
+  budgetForCases(entries.length)
+  for (const entry of entries) {
+    const model = singleGpuModel(entry.models)
+    await test.step(entry.label, async () => {
+      await withAlternatePage(page, alternate => checkRecommend(
+        alternate,
+        testInfo,
+        model,
+        DEFAULT_WORKLOAD,
+        paritySystem(entry.systems),
+        { action: 'sizing', goal: 'latency', concurrency: baselineConcurrencyPreset },
+        { ...requireSuccess, simulator: entry.id, servingMode: 'disagg' },
+      ))
+    })
+  }
+})
+
+/**
  * A case that asks for a P/D topology without choosing a fabric.
  *
  * The page must submit the fabric the catalogue names as that simulator's
@@ -213,7 +272,9 @@ async function defaultFabricAlternates(page: Page): Promise<LiveSimulatorCatalog
 }
 
 test('Predict performance / alternate simulators / default fabric', async ({ page }, testInfo) => {
-  for (const entry of await defaultFabricAlternates(page)) {
+  const entries = await defaultFabricAlternates(page)
+  budgetForCases(entries.length)
+  for (const entry of entries) {
     const model = singleGpuModel(entry.models)
     await test.step(entry.label, async () => {
       await withAlternatePage(page, alternate => checkPredict(
