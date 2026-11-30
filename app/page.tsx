@@ -32,18 +32,18 @@ const tools = [
     icon: <SlidersHIcon />,
   },
   {
-    title: "KV cache calculator",
-    description:
-      "Calculate KV cache memory requirements for any model on supported GPU systems.",
-    href: "/kv-cache",
-    icon: <CalculatorIcon />,
-  },
-  {
     title: "Predict performance",
     description:
       "Estimate TTFT, TPOT, and throughput for your model and parallelism configuration.",
     href: "/predict",
     icon: <BoltIcon />,
+  },
+  {
+    title: "KV cache calculator",
+    description:
+      "Calculate KV cache memory requirements for any model on supported GPU systems.",
+    href: "/kv-cache",
+    icon: <CalculatorIcon />,
   },
   {
     title: "Hybrid savings",

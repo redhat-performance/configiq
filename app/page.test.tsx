@@ -45,8 +45,8 @@ describe('home page tools', () => {
 
     expect(cardTitles()).toEqual([
       'Recommend sizing',
-      'KV cache calculator',
       'Predict performance',
+      'KV cache calculator',
       'Hybrid savings',
       'GPU explorer',
     ]);
@@ -58,8 +58,8 @@ describe('home page tools', () => {
 
     expect(cardTitles()).toEqual([
       'Recommend sizing',
-      'KV cache calculator',
       'Predict performance',
+      'KV cache calculator',
       'Hybrid savings',
       'GPU explorer',
       'Cluster cost',
