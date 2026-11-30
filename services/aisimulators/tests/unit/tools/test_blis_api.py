@@ -776,7 +776,7 @@ def test_blis_capacity_records_no_replay_even_when_debug_is_asked_for():
     # rerun, so there is nothing to replay and the recorder stays uninstalled.
     observed: dict[str, object] = {}
 
-    def fake(request):
+    def fake(request, *, include_memory=False):
         observed["recorder"] = app_module.active_recorder()
         return _capacity_outcome()
 
