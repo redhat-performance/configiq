@@ -1,9 +1,10 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 export interface CatalogSystem {
   id: string
   name: string
   memory_bytes?: number
+  gpus_per_node?: number
 }
 
 interface SimulatorCatalogEntry {
@@ -21,7 +22,13 @@ interface SimulatorCatalogEntry {
    */
   modelsExhaustive?: boolean
   model_catalog_complete?: boolean
-  backends?: Array<{ id?: string }>
+  backends?: Array<{
+    id?: string
+    default_version?: string | null
+    version_support?: Record<string, { disaggregated?: boolean } | undefined>
+  }>
+  networks?: string[]
+  defaultNetwork?: string | null
   objectives?: string[]
 }
 
@@ -48,6 +55,18 @@ export interface LiveSimulatorCatalog {
    */
   modelsExhaustive: boolean
   backends: string[]
+  /**
+   * Backends whose default version can model a prefill/decode split.
+   *
+   * A backend that reports nothing is not excluded: the page treats an absent
+   * capability as supported, so the lane must not filter more aggressively
+   * than the page it drives.
+   */
+  disaggregatedBackends: string[]
+  /** Inter-node fabrics the simulator can model for a P/D topology. */
+  networks: string[]
+  /** The fabric the simulator names for a P/D request that does not choose one. */
+  defaultNetwork: string | null
   objectives: string[]
 }
 
@@ -88,6 +107,16 @@ export async function readSimulatorCatalogs(page: Page): Promise<LiveSimulatorCa
     modelsExhaustive: entry.modelsExhaustive === true || entry.model_catalog_complete === true,
     backends: (entry.backends ?? []).flatMap(backend =>
       typeof backend.id === 'string' && backend.id.length > 0 ? [backend.id] : []),
+    disaggregatedBackends: (entry.backends ?? []).flatMap(backend => {
+      if (typeof backend.id !== 'string' || backend.id.length === 0) return []
+      const version = typeof backend.default_version === 'string' ? backend.default_version : null
+      const support = version ? backend.version_support?.[version] : undefined
+      return support?.disaggregated === false ? [] : [backend.id]
+    }),
+    networks: (entry.networks ?? []).filter(network => typeof network === 'string'),
+    defaultNetwork: typeof entry.defaultNetwork === 'string' && entry.defaultNetwork.length > 0
+      ? entry.defaultNetwork
+      : null,
     objectives: (entry.objectives ?? []).filter(objective => typeof objective === 'string'),
   }))
 }
@@ -115,4 +144,24 @@ export async function readSimulatorCatalog(page: Page, simulator?: string): Prom
   expect(entry.available, `${entry.id} must be available in the deployed catalog`).toBe(true)
   expect(entry.systems.length, `${entry.id} must report GPU systems`).toBeGreaterThan(0)
   return entry
+}
+
+/**
+ * Read every simulator the deployment advertises that is not the profile
+ * default.
+ *
+ * A default-only deployment has nothing to compare against, so a case that
+ * exists to exercise the alternatives skips rather than passing vacuously. An
+ * advertised simulator whose capabilities could not be read fails: its pages
+ * are selectable but cannot answer, which is a deployment fault.
+ */
+export async function readAlternateCatalogs(page: Page): Promise<LiveSimulatorCatalog[]> {
+  const alternates = (await readSimulatorCatalogs(page)).filter(entry => !entry.default)
+  if (alternates.length === 0) {
+    test.skip(true, 'The deployment advertises only its default simulator')
+  }
+  for (const entry of alternates) {
+    expect(entry.available, `${entry.label} is advertised but its capabilities could not be read`).toBe(true)
+  }
+  return alternates
 }

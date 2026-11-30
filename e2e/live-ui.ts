@@ -101,6 +101,16 @@ export interface CaseOptions {
    * silent fallback to another simulator fails the case.
    */
   simulator?: string
+  /**
+   * The serving topology the case asks the page for.
+   *
+   * Omitted runs the page's default. `disagg` selects the prefill/decode split
+   * and, where the simulator offers an inter-node fabric, submits `fabric` or
+   * the fabric the catalog names as that simulator's default.
+   */
+  servingMode?: 'agg' | 'disagg'
+  /** Inter-node fabric a disaggregated case selects. */
+  fabric?: string
 }
 
 /**
@@ -128,6 +138,29 @@ function setCaseTimeout(testInfo: TestInfo) {
 }
 
 /**
+ * The backend a fresh profile resolves for one simulator: the configured
+ * default when that simulator offers it, otherwise the simulator's own first
+ * backend. A case that seeds the profile uses this so the case never submits a
+ * pairing the simulator does not offer.
+ */
+export function preferredBackend(catalog: LiveSimulatorCatalog): string {
+  return catalog.backends.includes(appConfig.defaultBackend)
+    ? appConfig.defaultBackend
+    : catalog.backends[0]
+}
+
+/**
+ * Whether the backend a case will select can model a prefill/decode split.
+ *
+ * This mirrors what the page resolves from the same catalogue, so a lane can
+ * choose not to ask for a topology the deployment would refuse.
+ */
+export function modelsDisaggregation(catalog: LiveSimulatorCatalog): boolean {
+  const backend = preferredBackend(catalog)
+  return Boolean(backend) && catalog.disaggregatedBackends.includes(backend)
+}
+
+/**
  * Resolve the simulator under test and seed the profile the page will read.
  *
  * The profile seeds only the simulator and backend choices. It never seeds a
@@ -139,9 +172,7 @@ async function prepareCase(page: Page, options: CaseOptions): Promise<CaseTarget
   // A first-time profile has no saved backend, so Settings resolves the
   // configured one. Seed that same choice, using the simulator's own catalogue
   // so the case never submits a pairing the simulator does not offer.
-  const backend = catalog.backends.includes(appConfig.defaultBackend)
-    ? appConfig.defaultBackend
-    : catalog.backends[0]
+  const backend = preferredBackend(catalog)
   if (!backend) {
     throw new Error(`The deployed catalog reports no inference backend for ${catalog.id}`)
   }
@@ -156,9 +187,70 @@ async function prepareCase(page: Page, options: CaseOptions): Promise<CaseTarget
   }
 }
 
-/** The artifact name for one case, so each simulator's files stay distinct. */
-function artifactName(target: CaseTarget, name: string): string {
-  return name.replace(/\.json$/, `-${target.id}.json`)
+/**
+ * The artifact name for one case: the simulator, then any topology the case
+ * pinned, so cases that share a simulator and model keep separate files.
+ */
+function artifactName(target: CaseTarget, options: CaseOptions, name: string): string {
+  const scenario = [target.id]
+  if (options.servingMode === 'disagg') scenario.push('disagg')
+  if (options.fabric) scenario.push(options.fabric)
+  return name.replace(/\.json$/, `-${scenario.join('-')}.json`)
+}
+
+/**
+ * Run one alternate's case on its own page.
+ *
+ * `prepareCase` seeds the simulator and backend with `page.addInitScript`, and
+ * an init script runs on every navigation of the page it was registered on.
+ * Reusing one page for several alternates leaves scripts from earlier ones
+ * installed, and Playwright does not define their execution order, so an
+ * earlier alternate can overwrite the current profile before the app loads.
+ * A fresh page per alternate keeps each seeded profile isolated.
+ */
+export async function withAlternatePage(page: Page, run: (alternate: Page) => Promise<void>) {
+  const alternate = await page.context().newPage()
+  try {
+    await run(alternate)
+  } finally {
+    await alternate.close()
+  }
+}
+
+/** The fabric a disaggregated request carries when the case names none. */
+function expectedFabric(options: CaseOptions, target: CaseTarget): string | null {
+  if (options.fabric) return options.fabric
+  if (target.defaultNetwork) return target.defaultNetwork
+  return target.networks[0] ?? null
+}
+
+/**
+ * Assert the request describes the topology the case selected.
+ *
+ * `fabricOffered` reports whether the page rendered an inter-node fabric
+ * control. A page that offers none is not asked for a fabric, so the request
+ * must not name one.
+ */
+function assertServingMode(
+  body: Record<string, unknown>,
+  options: CaseOptions,
+  target: CaseTarget,
+  fabricOffered: boolean,
+) {
+  if (options.servingMode !== 'disagg') return
+  expect(body, 'The request must ask for the prefill/decode topology the case selected')
+    .toMatchObject({ mode: 'disagg' })
+  if (!fabricOffered) {
+    expect(body, 'A page with no fabric control must not submit one').not.toHaveProperty('fabric')
+    return
+  }
+  const fabric = expectedFabric(options, target)
+  if (fabric) {
+    expect(body, 'The request must name the fabric the case selected')
+      .toMatchObject({ fabric })
+  } else {
+    expect(body, 'A catalog that names no fabric must not have one invented').not.toHaveProperty('fabric')
+  }
 }
 
 function assertKnownFailure(options: CaseOptions, code: string | undefined, message: string | undefined): void {
@@ -182,6 +274,8 @@ function predictErrorTitle(code?: string): string {
     case 'MODEL_NOT_FOUND': return 'Model not found'
     case 'SIMULATOR_MISMATCH': return 'Simulator mismatch'
     case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found'
+    case 'AISIM_UNSUPPORTED': return 'Request not supported'
+    case 'AISIM_BUSY': return 'Sizing service busy'
     case 'AISIM_TIMEOUT': return 'Request timed out'
     case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable'
     default: return 'Estimate failed'
@@ -299,8 +393,19 @@ export async function checkPredict(
   await selectSystem(page, 'predict-performance-gpu', system!.name)
   await page.getByRole('button', { name: workload.label, exact: true }).click()
   await page.getByRole('button', { name: concurrency.label, exact: true }).click()
-  if (parallelism > 1) {
+  // The assumptions card starts collapsed, and the serving-mode and parallelism
+  // controls live inside it. Open it once for whichever of them the case needs.
+  if (options.servingMode === 'disagg' || parallelism > 1) {
     await page.getByText('Want to change assumptions?', { exact: true }).click()
+  }
+  let fabricOffered = false
+  if (options.servingMode === 'disagg') {
+    await page.getByRole('button', { name: 'Disaggregated', exact: true }).click()
+    const fabric = page.locator('#predict-network-fabric')
+    fabricOffered = await fabric.count() > 0
+    if (fabricOffered && options.fabric) await fabric.selectOption(options.fabric)
+  }
+  if (parallelism > 1) {
     await page.getByRole('spinbutton', { name: 'Tensor parallel size (TP)' }).fill(String(parallelism))
     const expertParallel = page.getByRole('spinbutton', { name: 'MoE expert parallel (EP)' })
     if (await expertParallel.isVisible()) await expertParallel.fill(String(parallelism))
@@ -316,8 +421,8 @@ export async function checkPredict(
   const response = await responsePromise
   const body = response.request().postDataJSON() as Record<string, unknown>
   const result = await response.json() as PredictResponse
-  await saveJson(testInfo, artifactName(target, 'predict-request.json'), body)
-  await saveJson(testInfo, artifactName(target, 'predict-response.json'), result)
+  await saveJson(testInfo, artifactName(target, options, 'predict-request.json'), body)
+  await saveJson(testInfo, artifactName(target, options, 'predict-response.json'), result)
 
   expect(body).toMatchObject({
     model_path: model,
@@ -333,6 +438,16 @@ export async function checkPredict(
   else expect(body).not.toHaveProperty('backend_version')
   if (workload.prefix) expect(body).toMatchObject({ prefix: workload.prefix })
   else expect(body).not.toHaveProperty('prefix')
+  assertServingMode(body, options, target, fabricOffered)
+  if (options.servingMode === 'disagg' && fabricOffered && !options.fabric) {
+    const named = expectedFabric(options, target)
+    if (named) {
+      await expect(
+        page.getByText(`${named} is the simulator's default; change it if your cluster uses another fabric.`),
+        'The page must name the fabric it will submit when the case leaves the choice to the catalog',
+      ).toBeVisible()
+    }
+  }
 
   if (!response.ok() || result.status === 'failed') {
     const errorCode = result.error?.code ?? 'AISIM_NO_CONFIGURATION'
@@ -356,7 +471,13 @@ export async function checkPredict(
   const tpot = result.tpot ?? 0
   const weightTile = page.getByRole('button', { name: /^Weight memory / })
   const kvTile = page.getByRole('button', { name: /^KV cache \/ req / })
-  if (typeof result.memory !== 'number' && !result.memory_breakdown) {
+  if (options.servingMode === 'disagg') {
+    // A disaggregated run sizes two pools, so the page replaces the single-job
+    // weights and KV tiles with per-pool detail. There is no aggregate tile for
+    // the response to be compared against.
+    await expect(weightTile).toHaveCount(0)
+    await expect(kvTile).toHaveCount(0)
+  } else if (typeof result.memory !== 'number' && !result.memory_breakdown) {
     await expect(weightTile).toHaveCount(0)
     await expect(kvTile).toHaveCount(0)
     const memoryWarning = typeof result.memory_unavailable_reason === 'string'
@@ -421,8 +542,8 @@ export async function checkKvCache(
   const response = await responsePromise
   const body = response.request().postDataJSON() as Record<string, unknown>
   const result = await response.json() as KvCacheResponse
-  await saveJson(testInfo, artifactName(target, 'memory-request.json'), body)
-  await saveJson(testInfo, artifactName(target, 'memory-response.json'), result)
+  await saveJson(testInfo, artifactName(target, options, 'memory-request.json'), body)
+  await saveJson(testInfo, artifactName(target, options, 'memory-response.json'), result)
 
   expect(body).toMatchObject({
     model_path: model,
@@ -561,6 +682,19 @@ export async function checkRecommend(
   await goalButton.click()
   await page.getByRole('button', { name: workload.label, exact: true }).click()
   if (scenario.concurrency) await page.getByRole('button', { name: scenario.concurrency.label, exact: true }).click()
+  let fabricOffered = false
+  if (options.servingMode === 'disagg') {
+    // The customization card also opens when a workload preset is applied, so
+    // the control below is a toggle. Open it only when it is still closed.
+    const servingMode = page.getByRole('group', { name: 'Serving mode' })
+    if (await servingMode.count() === 0) {
+      await page.getByRole('button', { name: 'Adjust? (edit fields below)', exact: true }).click()
+    }
+    await servingMode.getByRole('button', { name: 'Disaggregated', exact: true }).click()
+    const fabric = page.locator('#recommend-network-fabric')
+    fabricOffered = await fabric.count() > 0
+    if (fabricOffered && options.fabric) await fabric.selectOption(options.fabric)
+  }
   const action = page.getByRole('button', { name: scenario.action === 'pareto' ? 'Pareto frontier' : 'Calculate', exact: true })
   if (scenario.action === 'pareto' && !objectives.includes('pareto')) {
     await expect(action).toBeDisabled()
@@ -585,7 +719,7 @@ export async function checkRecommend(
   await action.click()
   const response = await responsePromise
   const request = response.request().postDataJSON() as Record<string, unknown>
-  await saveJson(testInfo, artifactName(target, 'recommend-live-request.json'), request)
+  await saveJson(testInfo, artifactName(target, options, 'recommend-live-request.json'), request)
   expect(request).toMatchObject({
     model_path: model, system: systemId,
     backend: target.backend,
@@ -619,9 +753,10 @@ export async function checkRecommend(
   else expect(request).not.toHaveProperty('backend_version')
   if (workload.prefix) expect(request).toMatchObject({ prefix: workload.prefix })
   else expect(request).not.toHaveProperty('prefix')
+  assertServingMode(request, options, target, fabricOffered)
   if (scenario.action === 'pareto') {
     const result = await response.json() as unknown
-    await saveJson(testInfo, artifactName(target, 'recommend-live-response.json'), result)
+    await saveJson(testInfo, artifactName(target, options, 'recommend-live-response.json'), result)
     const frontier = page.getByRole('region', { name: 'Pareto frontier' })
     await expect(frontier).toBeVisible()
     if (!response.ok()) {
@@ -660,7 +795,7 @@ export async function checkRecommend(
     return
   }
   const result = await capturedRecommendation(page)
-  await saveJson(testInfo, artifactName(target, 'recommend-live-response.json'), result)
+  await saveJson(testInfo, artifactName(target, options, 'recommend-live-response.json'), result)
   if (!response.ok() || result.status !== 'completed') {
     if (options.requireSuccess) {
       const code = result.error?.code ?? `HTTP ${response.status()}`

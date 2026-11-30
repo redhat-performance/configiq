@@ -102,6 +102,30 @@ export function concurrencyCasesForModel(model: string, scenarioOffset: number):
   return workloads.flatMap(workload => systems.flatMap(systemId => matrixConcurrencyPresets.map(concurrency => ({ workload, systemId, concurrency }))))
 }
 
+/**
+ * The system and parallelism an alternate-simulator case prices a model on.
+ *
+ * The lane compares simulators, not GPUs, so it asks each alternate for the
+ * system with the most memory in one node: the pairing then depends on the
+ * model's weights rather than on another simulator's measurements. The
+ * tested-model matrix's parallelism is capped at that system's node width,
+ * because a wider request would fail on a topology the lane does not mean to
+ * check. A pairing that still cannot fit is the deployment's answer to report,
+ * not the lane's to guess.
+ */
+export function alternatePairing(
+  catalog: { systems: readonly CatalogSystem[] },
+  model: string,
+): { systemId: string; parallelism: number } {
+  const nodeCapacity = (system: CatalogSystem) =>
+    (system.memory_bytes ?? 0) * (system.gpus_per_node ?? 1)
+  const system = [...catalog.systems].sort((a, b) => nodeCapacity(b) - nodeCapacity(a))[0]
+  if (!system) throw new Error('The alternate simulator lists no GPU systems')
+  const required = modelParallelism[model] ?? 1
+  const nodeWidth = system.gpus_per_node ?? required
+  return { systemId: system.id, parallelism: Math.min(required, nodeWidth) }
+}
+
 // These are test inputs for models too large for TP=1, not sizing formulas.
 export const modelParallelism: Record<string, number> = {
   'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8': 8,
