@@ -1146,7 +1146,7 @@ async function calculate() {
 describe('performance page MoE quantisation', () => {
   it('sends no MoE scheme while the panel is on the model default', async () => {
     vi.mocked(isMoeConfig).mockReturnValue(true);
-    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
 
     const input = await calculate();
 
@@ -1164,5 +1164,32 @@ describe('performance page MoE quantisation', () => {
     const input = await calculate();
 
     expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('keeps the meaning an older link gave an omitted MoE choice', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+
+    const input = await calculate();
+
+    // Links written before the panel offered Auto left the field out and
+    // described the scheme it started on then, so omission must not silently
+    // become the new default.
+    expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('states the MoE choice in a link, so a recipient does not reuse an old default', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find(button => button.textContent === 'Copy link')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const copied = new URL(String(writeText.mock.calls[0]?.[0] ?? ''));
+    expect(copied.searchParams.get('moePrecision')).toBe('auto');
   });
 });

@@ -61,8 +61,21 @@ export const MOE_QUANT_AUTO = 'auto';
 /** What the panel holds: a pinned scheme, or the model's own. */
 export type MoeQuantChoice = MoeQuantMode | typeof MOE_QUANT_AUTO;
 
-/** The choice a model starts on; a link omits it rather than restating it. */
+/**
+ * What an absent `moePrecision` meant before the panel gained Auto.
+ *
+ * Every link built since states the choice explicitly, so only a link written
+ * earlier leaves the field out, and it described the scheme the panel started
+ * on then. Applying the current default to it would state a scheme the sender
+ * never chose.
+ */
+export const MOE_QUANT_LEGACY_DEFAULT: MoeQuantMode = 'w4a16_mxfp4';
+
+/** The choice a model starts on; an unlinked page falls back to it. */
 export const DEFAULT_MOE_QUANT_MODE: MoeQuantChoice = MOE_QUANT_AUTO;
+
+/** Every value `moePrecision` can carry, so a link states Auto explicitly. */
+const MOE_QUANT_LINK_VALUES = [...MOE_QUANT_MODES, MOE_QUANT_AUTO] as const;
 
 /**
  * The largest per-user request count the page accepts and a link carries.
@@ -103,9 +116,10 @@ const FIELDS = {
   gpuMemUtil: z.coerce.number().min(0.01).max(1),
   moeTp: positiveInt(1024),
   moeEp: positiveInt(1024),
-  // MoE weights quantisation: sent only for a MoE model, and only when the
-  // reader pinned a scheme. Absent means the simulator uses the model's own.
-  moePrecision: z.enum(MOE_QUANT_MODES),
+  // MoE weights quantisation. Every link states it, including the model's own
+  // scheme: a link written before the panel offered that choice omits it and
+  // still means the scheme the panel started on then.
+  moePrecision: z.enum(MOE_QUANT_LINK_VALUES),
   // Disaggregated runs configure each pool independently: a prefill pool and a
   // decode pool can differ in tensor/pipeline parallelism, workers, and batch.
   prefillTp: positiveInt(1024),

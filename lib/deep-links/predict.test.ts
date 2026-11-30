@@ -147,15 +147,19 @@ describe('predict deep links', () => {
     expect(parsed.values).toEqual(values);
   });
 
-  it('leaves the model-default MoE choice out of a link instead of naming it', () => {
-    // The panel starts on "Auto (model default)", which is not a scheme the
-    // request or the link accepts: omission is what carries it, so a link
-    // never says `moePrecision=auto`.
+  it('states the model-default MoE choice as a link value of its own', () => {
+    // Auto is not a scheme the request sends, but a link carries it: absence
+    // already means the scheme the panel started on before Auto existed, so
+    // Auto has to be named or a recipient would apply the old default.
     expect(DEFAULT_MOE_QUANT_MODE).toBe(MOE_QUANT_AUTO);
 
     const parsed = parsePredictLink('?model=Qwen%2FQwen3-235B-A22B&moePrecision=auto');
-    expect(parsed.values).toEqual({ model: 'Qwen/Qwen3-235B-A22B' });
-    expect(parsed.warnings).toEqual(['Ignored "moePrecision": the value was not valid.']);
+    expect(parsed.values).toEqual({ model: 'Qwen/Qwen3-235B-A22B', moePrecision: MOE_QUANT_AUTO });
+    expect(parsed.warnings).toEqual([]);
+
+    const bogus = parsePredictLink('?moePrecision=w9a9');
+    expect(bogus.values).toEqual({});
+    expect(bogus.warnings).toEqual(['Ignored "moePrecision": the value was not valid.']);
   });
 
   it('rejects a chunked-prefill choice it does not model', () => {

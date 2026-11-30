@@ -52,6 +52,7 @@ import {
   DEFAULT_MOE_QUANT_MODE,
   MAX_REQUESTS_PER_LOAD_UNIT,
   MOE_QUANT_AUTO,
+  MOE_QUANT_LEGACY_DEFAULT,
   buildPredictLink,
   parsePredictLink,
   predictLink,
@@ -772,10 +773,11 @@ export default function Performance() {
         read: () => parseInt(moeEpSizeInput, 10) || undefined,
         write: (value) => handleMoeEpSizeChange(String(value)),
       },
-      // Only a MoE model sends this, and only when the reader pinned a scheme,
-      // so a view left on the model's own quantisation stays silent about it.
+      // The request carries this only when it is a pinned scheme, but the link
+      // states the choice either way: an absent value describes the scheme the
+      // panel started on before Auto existed (`absent` below).
       moePrecision: {
-        read: () => (testMoeQuantMode === MOE_QUANT_AUTO ? undefined : testMoeQuantMode),
+        read: () => testMoeQuantMode,
         write: setTestMoeQuantMode,
       },
       // Pool parallelism belongs to a disaggregated view. Carrying it in an
@@ -818,7 +820,9 @@ export default function Performance() {
     ready: hydrated && gpuReady,
     defaults: PREDICT_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0 },
+    // One written before the panel offered Auto left `moePrecision` out and
+    // meant the scheme the panel started on then.
+    absent: { prefix: 0, moePrecision: MOE_QUANT_LEGACY_DEFAULT },
     provenance: {
       backend: inferenceBackend,
       backendVersion: backendVersion || undefined,
