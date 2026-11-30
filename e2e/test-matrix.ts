@@ -50,7 +50,7 @@ export const sampledSystemByModel: Record<string, CoveredSystem> = {
   'RedHatAI/gemma-4-26B-A4B-it': 'h100_sxm',
   'RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic': 'h100_sxm',
   'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8': 'h200_sxm',
-  'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block': 'gb200',
+  'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8': 'gb200',
   'deepseek-ai/DeepSeek-V4-Pro': 'b200_sxm',
   'openai/gpt-oss-120b': 'h100_sxm',
   'RedHatAI/GLM-5.2-FP8': 'gb200',
@@ -104,7 +104,7 @@ export function concurrencyCasesForModel(model: string, scenarioOffset: number):
 
 // These are test inputs for models too large for TP=1, not sizing formulas.
 export const modelParallelism: Record<string, number> = {
-  'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block': 8,
+  'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8': 8,
   'deepseek-ai/DeepSeek-V4-Pro': 16,
   'RedHatAI/GLM-5.2-FP8': 16,
   'moonshotai/Kimi-K2.5': 8,
