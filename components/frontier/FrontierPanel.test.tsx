@@ -86,6 +86,42 @@ function replay(): DebugRecord {
   };
 }
 
+/** The record a sizing recommendation carries: a search, not one candidate. */
+function sizingReplay(): DebugRecord {
+  return {
+    endpoint: '/recommend',
+    simulator: 'aisimulate',
+    execution: 'in_process',
+    created_at: 1_730_000_000,
+    versions: {},
+    selection: '1 GPUs, agg, 16 evaluated',
+    notes: [],
+    invocations: [
+      {
+        id: 'gpu-window-1-16',
+        label: 'GPU window 1-16',
+        command: 'aisimulate recommend -c gpu-window-1-16.yaml --format json',
+        execution: 'in_process',
+        group: 'Search windows',
+        candidate_id: null,
+        notes: [],
+        files: [{ path: 'gpu-window-1-16.yaml', contents: 'target:\n  gpus: 16\n' }],
+      },
+      {
+        id: 'memory-estimate',
+        label: 'Memory estimate',
+        command: 'python memory-estimate.py',
+        execution: 'in_process',
+        group: null,
+        candidate_id: null,
+        notes: [],
+        files: [{ path: 'memory-estimate.py', contents: 'print(1)\n' }],
+      },
+    ],
+    script: null,
+  };
+}
+
 function ready(
   candidates: Candidate[],
   record: DebugRecord | null,
@@ -93,6 +129,7 @@ function ready(
     pareto_front: ['candidate-000001'],
     top_n: ['candidate-000001'],
   },
+  sizingRecord: DebugRecord | null = null,
 ): FrontierState {
   return {
     status: 'ready',
@@ -100,6 +137,7 @@ function ready(
     views,
     sweep: null,
     replay: record,
+    sizingReplay: sizingRecord,
   };
 }
 
@@ -108,6 +146,7 @@ async function render(
   props: {
     deploymentEnabled?: boolean;
     onDeploy?: (candidate: Candidate) => void;
+    onSelectionChange?: (candidateId: string | null) => void;
   } = {},
 ) {
   await act(async () => {
@@ -243,8 +282,39 @@ describe('FrontierPanel candidate replay', () => {
     expect(button('Copy command for candidate-001')).toBeUndefined();
   });
 
-  it('does not offer a sweep command for a row projected from the sizing response', async () => {
-    await render(ready([candidate({ candidate_id: 'sizing-recommendation', recommended: true })], replay()));
+  it('offers the sizing run for a row projected from the sizing response', async () => {
+    await render(
+      ready(
+        [candidate({
+          candidate_id: 'sizing-recommendation',
+          recommended: true,
+          provenance_sources: ['sizing recommendation'],
+        })],
+        replay(),
+        undefined,
+        sizingReplay(),
+      ),
+    );
+
+    const copy = button('Copy sizing run command for Sizing recommendation');
+    expect(copy).toBeDefined();
+    expect(copy?.disabled).toBe(false);
+    await act(async () => copy!.click());
+
+    const bundle = writeText.mock.calls[writeText.mock.calls.length - 1][0];
+    expect(bundle).toContain("cat > 'gpu-window-1-16.yaml'");
+    expect(bundle).toContain("cat > 'memory-estimate.py'");
+    expect(bundle).toContain('aisimulate recommend -c gpu-window-1-16.yaml --format json');
+    expect(bundle).toContain('python memory-estimate.py');
+    expect(button('Sizing run command copied for Sizing recommendation')).toBeDefined();
+  });
+
+  it('keeps a projected row unavailable when neither response reported a command', async () => {
+    await render(ready([candidate({
+      candidate_id: 'sizing-recommendation',
+      recommended: true,
+      provenance_sources: ['sizing recommendation'],
+    })], replay()));
 
     const unavailable = host.querySelector('[aria-label^="Save unavailable for Sizing recommendation"]');
     expect(unavailable?.getAttribute('aria-label')).toContain('projected from the sizing response');
@@ -310,5 +380,41 @@ describe('FrontierPanel per-row deploy', () => {
 
     const disabled = host.querySelector('[aria-label^="Deploy unavailable"]');
     expect(disabled?.getAttribute('aria-label')).toContain('Only feasible candidates can be deployed');
+  });
+});
+
+describe('FrontierPanel selection reporting', () => {
+  it('reports the auto-selected recommendation so page actions can act on it', async () => {
+    const onSelectionChange = vi.fn();
+    const recommended = candidate({
+      candidate_id: 'sizing-recommendation',
+      recommended: true,
+      engine: ENGINE,
+      provenance_sources: ['sizing recommendation'],
+    });
+
+    await render(ready([recommended], replay()), { onSelectionChange });
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith('sizing-recommendation');
+  });
+
+  it('reports a row the user selects', async () => {
+    const onSelectionChange = vi.fn();
+    const recommended = candidate({
+      candidate_id: 'sizing-recommendation',
+      recommended: true,
+      engine: ENGINE,
+      provenance_sources: ['sizing recommendation'],
+    });
+    const other = candidate({ candidate_id: 'candidate-000002', engine: ENGINE });
+
+    await render(ready([recommended, other], replay()), { onSelectionChange });
+
+    const row = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('candidate-002'));
+    expect(row).toBeDefined();
+    await act(async () => row?.click());
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith('candidate-000002');
   });
 });
