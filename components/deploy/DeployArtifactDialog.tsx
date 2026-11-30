@@ -199,6 +199,22 @@ export function DeployArtifactDialog({
     setTargetId(current => (targetChosen && current !== '' ? current : automatic));
   }, [isOpen, targets, deploymentTarget, targetChosen]);
 
+  // A render describes one target. When the effective target changes, the
+  // checks and archive on screen belong to the old one, and work still in
+  // flight must not resurrect it.
+  const previousTarget = React.useRef('');
+  React.useEffect(() => {
+    if (!isOpen) {
+      previousTarget.current = '';
+      return;
+    }
+    if (targetId === '') return;
+    if (previousTarget.current !== '' && previousTarget.current !== targetId) {
+      resetArtifact();
+    }
+    previousTarget.current = targetId;
+  }, [isOpen, targetId, resetArtifact]);
+
   const selectedTarget = targets?.find(target => target.id === targetId) ?? null;
 
   // A saved target that the service stopped offering, or lists as unavailable,

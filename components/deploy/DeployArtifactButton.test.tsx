@@ -328,6 +328,27 @@ describe('DeployArtifactButton', () => {
     expect(select()?.value).toBe('llm-d');
   });
 
+  it('clears a rendered artifact when the effective target changes', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'other', name: 'Other target', isDefault: true }),
+    ]);
+    vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
+    settings.deploymentTarget = 'llm-d';
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+    expect(document.body.textContent).toContain('Render gate passed for llm-d');
+
+    settings.deploymentTarget = 'other';
+    await renderButton();
+    await act(async () => {});
+
+    expect(document.body.textContent).not.toContain('Render gate passed');
+    expect(document.querySelector<HTMLSelectElement>('#deploy-target')?.value).toBe('other');
+  });
+
   it('names a saved target the service no longer offers', async () => {
     vi.mocked(fetchDeployTargets).mockResolvedValue([
       target({ id: 'llm-d', name: 'llm-d well-lit path' }),
