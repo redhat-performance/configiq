@@ -748,17 +748,24 @@ def render(
         )
 
     if (
-        request.image is not None
-        and engine.backend_version is not None
+        engine.backend_version is not None
         and engine.backend_version not in target.engine_versions
         and request.allow_engine_version_mismatch
     ):
-        warnings.append(
-            f"The evaluated run used {engine.backend} {engine.backend_version}, and the "
-            f"requested image {request.image!r} replaces the target's pinned "
-            f"{', '.join(target.engine_versions)}. preflight.sh prints this mismatch; "
-            "the rendered flags are the evaluated ones."
-        )
+        if request.image is not None:
+            warnings.append(
+                f"The evaluated run used {engine.backend} {engine.backend_version}, and the "
+                f"requested image {request.image!r} replaces the target's pinned "
+                f"{', '.join(target.engine_versions)}. preflight.sh prints this mismatch; "
+                "the rendered flags are the evaluated ones."
+            )
+        else:
+            warnings.append(
+                f"The evaluated run used {engine.backend} {engine.backend_version}, and the "
+                f"target's pinned image runs {', '.join(target.engine_versions)}. "
+                "preflight.sh prints this mismatch; the rendered flags are the "
+                "evaluated ones."
+            )
 
     documentation = bundle.assemble(
         request, target, image=image, checks=checks, warnings=warnings

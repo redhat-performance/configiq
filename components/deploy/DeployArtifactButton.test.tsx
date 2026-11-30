@@ -255,7 +255,8 @@ describe('DeployArtifactButton', () => {
       .mockRejectedValueOnce(
         new DeployError(
           'DEPLOY_FAILED',
-          'the evaluated run used vllm 0.32.0, but target llm-d pins vllm 0.31.0',
+          'the evaluated run used vllm 0.32.0, but target llm-d pins vllm 0.31.0. ' +
+            'Set allow_engine_version_mismatch=true to render anyway.',
         ),
       )
       .mockResolvedValueOnce(artifact());
@@ -272,6 +273,22 @@ describe('DeployArtifactButton', () => {
       expect.any(AbortSignal),
     );
     expect(document.body.textContent).toContain('Render gate passed for llm-d');
+  });
+
+  it('does not offer the override retry for a refusal it cannot resolve', async () => {
+    vi.mocked(renderDeployArtifact).mockRejectedValue(
+      new DeployError(
+        'DEPLOY_FAILED',
+        'the evaluated run does not state every limit this target renders',
+      ),
+    );
+    await renderButton({ engine: engineAtVersion('0.32.0') });
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+
+    expect(document.body.textContent).toContain('The artifact was refused');
+    expect(document.body.textContent).not.toContain('Render anyway with');
   });
 
   it('disables the action while a calculation is running, naming the reason', async () => {

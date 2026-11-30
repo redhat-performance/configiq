@@ -287,6 +287,21 @@ class TestDeployValidation:
         assert any("replaces the target's pinned" in item for item in payload["warnings"])
         assert "0.31.0" in _files(payload)["PROVENANCE.md"]
 
+    def test_an_accepted_mismatch_without_an_image_is_still_a_warning(self):
+        response = client.post(
+            "/deploy",
+            json=_body(
+                "dynamo-dgd",
+                _engine("agg", "0.31.0"),
+                allow_engine_version_mismatch=True,
+            ),
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert any("target's pinned image runs 0.24.0" in item for item in payload["warnings"])
+        assert "0.31.0" in _files(payload)["PROVENANCE.md"]
+
 
 class TestDynamoDgdArtifact:
     def test_an_aggregated_artifact_renders_and_passes_every_check(self):

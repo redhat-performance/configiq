@@ -311,6 +311,12 @@ export function DeployArtifactDialog({
   };
 
   const canRender = engine != null && selectedTarget?.available === true && !rendering;
+  // Only the refusal that names the override can be resolved by retrying with
+  // it; a missing limit or a failed render check would fail again identically.
+  const canRetryVersionMismatch =
+    versionMismatch != null &&
+    renderError != null &&
+    renderError.includes('allow_engine_version_mismatch=true');
   const unavailableTargets = (targets ?? []).filter(target => !target.available);
 
   return (
@@ -458,7 +464,7 @@ export function DeployArtifactDialog({
                 isInline
                 title="The artifact was refused"
                 className={styles.alert}
-                actionLinks={versionMismatch != null ? (
+                actionLinks={canRetryVersionMismatch && versionMismatch != null ? (
                   <Button
                     variant="link"
                     isInline
