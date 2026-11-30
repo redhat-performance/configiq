@@ -4,6 +4,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecommendParams } from '@/contexts/RecommendContext';
+import type { RecommendResult } from '@/lib/api/recommend';
+import type { EngineSection } from '@/lib/api/engine';
+import type { Candidate, FrontierState } from '@/lib/types/pareto';
 
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current window search rather than the app router.
@@ -18,14 +21,17 @@ const startPareto = vi.hoisted(() => vi.fn());
 const recommendState = vi.hoisted(() => ({
   isLoading: false,
   runMode: null as null | 'sizing' | 'pareto',
+  params: null as Record<string, unknown> | null,
+  result: null as RecommendResult | null,
+  frontier: { status: 'idle' } as FrontierState,
 }));
 
 vi.mock('@/contexts/RecommendContext', () => ({
   useRecommend: () => ({
-    params: null,
+    params: recommendState.params,
     runMode: recommendState.runMode,
     isLoading: recommendState.isLoading,
-    result: null,
+    result: recommendState.result,
     error: null,
     errorCode: null,
     elapsed: 0,
@@ -33,7 +39,7 @@ vi.mock('@/contexts/RecommendContext', () => ({
     debugResponse: null,
     debugStatus: null,
     debugDuration: null,
-    frontier: { status: 'idle' },
+    frontier: recommendState.frontier,
     startSizing,
     startPareto,
     reset: vi.fn(),
@@ -42,6 +48,7 @@ vi.mock('@/contexts/RecommendContext', () => ({
 
 const settings = vi.hoisted(() => ({
   simulator: 'aisim',
+  deploymentEnabled: false,
   applyViewForSession: vi.fn((view: { simulator?: string }) => {
     // Model the production replacement: an override without a simulator falls
     // back to the saved profile.
@@ -59,6 +66,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     backendVersion: '0.9.0',
     simulator: settings.simulator,
     costingsEnabled: false,
+    deploymentEnabled: settings.deploymentEnabled,
     pricingSource: 'merged',
     preferredCloudProvider: null,
     setDefaultSystem: vi.fn(),
@@ -225,13 +233,49 @@ vi.mock('@/components/help/TourButton', () => ({ TourButton: () => null }));
 // and storage behaviour are tested with the component.
 const saveControl = vi.hoisted(() => ({
   disabledReason: null as string | null,
+  accessibleName: undefined as string | undefined,
 }));
 vi.mock('@/components/comparison/SaveToComparisonButton', () => ({
-  SaveToComparisonButton: (props: { disabledReason: string | null }) => {
+  SaveToComparisonButton: (props: { disabledReason: string | null; accessibleName?: string }) => {
     saveControl.disabledReason = props.disabledReason;
+    saveControl.accessibleName = props.accessibleName;
     return null;
   },
 }));
+
+// The header action is a page-level control; the dialog it opens has its own
+// tests. Capture the props the page resolves for it.
+const deployControl = vi.hoisted(() => ({
+  engine: null as EngineSection | null,
+  accessibleName: undefined as string | undefined,
+  disabledReason: null as string | null,
+}));
+vi.mock('@/components/deploy/DeployArtifactButton', () => ({
+  DeployArtifactButton: (props: {
+    engine: EngineSection | null;
+    accessibleName?: string;
+    disabledReason: string | null;
+  }) => {
+    deployControl.engine = props.engine;
+    deployControl.accessibleName = props.accessibleName;
+    deployControl.disabledReason = props.disabledReason;
+    return null;
+  },
+}));
+
+// The panel owns candidate selection; this suite checks that the page wires
+// that selection into its header actions.
+vi.mock('@/components/frontier/FrontierPanel', async () => {
+  const React = await import('react');
+  return {
+    FrontierPanel: ({ onSelectionChange }: { onSelectionChange?: (candidateId: string | null) => void }) => {
+      React.useEffect(() => {
+        onSelectionChange?.('candidate-000001');
+      }, [onSelectionChange]);
+      return null;
+    },
+  };
+});
 
 const { default: Sizing } = await import('./Sizing');
 
@@ -248,7 +292,15 @@ beforeEach(() => {
   }
   recommendState.isLoading = false;
   recommendState.runMode = null;
+  recommendState.params = null;
+  recommendState.result = null;
+  recommendState.frontier = { status: 'idle' };
   saveControl.disabledReason = null;
+  saveControl.accessibleName = undefined;
+  deployControl.engine = null;
+  deployControl.accessibleName = undefined;
+  deployControl.disabledReason = null;
+  settings.deploymentEnabled = false;
   aisimFabric.required = false;
   aisimFabric.networks = [];
   aisimFabric.defaultNetwork = null;
@@ -322,6 +374,103 @@ async function pareto(): Promise<RecommendParams> {
   expect(startPareto).toHaveBeenCalled();
   const calls = startPareto.mock.calls;
   return calls[calls.length - 1][0] as RecommendParams;
+}
+
+const ENGINE: EngineSection = {
+  model: 'Qwen/Qwen2.5-7B-Instruct',
+  backend: 'vllm',
+  backend_version: '0.9.0',
+  mode: 'agg',
+  agg: null,
+  prefill: null,
+  decode: null,
+};
+
+function resultFixture(): RecommendResult {
+  return {
+    requestId: 'rec-1',
+    status: 'completed',
+    simulator: 'aisim',
+    fabric: null,
+    mode: 'agg',
+    recommendation: {
+      gpusNeeded: 1,
+      gpusPerReplica: 1,
+      totalGpus: 1,
+      replicasNeeded: 1,
+      tensorParallelSize: 1,
+      pipelineParallelSize: 1,
+      dataParallelSize: 1,
+      contextParallelSize: 1,
+      moeTensorParallelSize: null,
+      moeExpertParallelSize: null,
+      batchSize: 32,
+    },
+    phases: { prefill: null, decode: null, encode: null },
+    performance: { ttftLatencyMs: 180, tpotMs: 22, requestLatencyMs: 3000, concurrency: 32 },
+    throughput: { tokensPerSecond: 900, tokensPerSecondPerGpu: 900, tokensPerSecondPerUser: 28 },
+    memory: {
+      value: 30,
+      unit: 'GB',
+      breakdown: { weightsGb: 15, kvCacheGb: 13, overheadGb: 2 },
+    },
+    memoryAvailable: true,
+    engineVersion: '0.9.0',
+    engine: ENGINE,
+    precision: { weights: 'bf16', kvCache: 'bf16' },
+    metadata: {
+      modelPath: 'Qwen/Qwen2.5-7B-Instruct',
+      system: 'h200_sxm',
+      inputTokens: 512,
+      outputTokens: 128,
+      targetTtftMs: 500,
+      durationMs: 12,
+    },
+    warnings: [],
+  };
+}
+
+function readyFrontier(): FrontierState {
+  const row: Candidate = {
+    candidate_id: 'candidate-000001',
+    status: 'feasible',
+    reason_category: null,
+    mode: 'agg',
+    topology: { deployment_mode: 'agg', tp: 1, pp: 1, attention_dp: 1, replicas: 1 },
+    used_gpus: 1,
+    metrics: { mean_ttft_ms: 180, mean_tpot_ms: 22 },
+    objectives: { throughput_per_user: 28, throughput_per_gpu: 900 },
+    transfer_delay_modeled: false,
+    provenance_sources: ['sdk'],
+    simulator: 'aisim',
+    engine: ENGINE,
+  };
+  return {
+    status: 'ready',
+    candidates: [row],
+    views: null,
+    sweep: null,
+    replay: null,
+    sizingReplay: null,
+  };
+}
+
+/**
+ * Leave the page in the state a finished sweep produces: the sizing
+ * recommendation's own result beside a ready frontier. The mock provider is
+ * not reactive, so the page is mounted again to read the new state.
+ */
+async function finishPareto(options: {
+  result?: RecommendResult | null;
+  frontier?: FrontierState;
+} = {}) {
+  await mountAt('');
+  const sent = await pareto();
+  recommendState.runMode = 'pareto';
+  recommendState.params = sent as unknown as Record<string, unknown>;
+  recommendState.result = options.result === undefined ? resultFixture() : options.result;
+  recommendState.frontier = options.frontier ?? readyFrontier();
+  await mountAt('');
 }
 
 /**
@@ -403,12 +552,37 @@ describe('recommend sizing shared views', () => {
     expect(saveControl.disabledReason).toContain('A calculation is running');
   })
 
-  it('does not save a Pareto sweep as a single result', async () => {
-    recommendState.runMode = 'pareto';
+  it('saves the sizing recommendation that ran beside a Pareto sweep', async () => {
+    await finishPareto();
 
-    await mountAt('');
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.accessibleName).toBe('the sizing recommendation');
+  })
 
-    expect(saveControl.disabledReason).toContain('Pareto sweep is not a single result');
+  it('explains when the sizing half of a sweep did not complete', async () => {
+    await finishPareto({ result: null });
+
+    expect(saveControl.disabledReason).toContain('sizing recommendation did not complete');
+  })
+
+  it('deploys the row the frontier panel selects', async () => {
+    settings.deploymentEnabled = true;
+
+    await finishPareto();
+
+    expect(deployControl.disabledReason).toBeNull();
+    expect(deployControl.engine).toEqual(ENGINE);
+    expect(deployControl.accessibleName).toBe('candidate-001');
+  })
+
+  it('asks for a selection while the frontier has no rows', async () => {
+    settings.deploymentEnabled = true;
+
+    await finishPareto({
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null, replay: null, sizingReplay: null },
+    });
+
+    expect(deployControl.disabledReason).toContain('Select a candidate in the table');
   })
 
   it('forwards the per-pool context limits a legacy link carries', async () => {

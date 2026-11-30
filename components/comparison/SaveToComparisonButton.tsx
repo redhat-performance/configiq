@@ -31,6 +31,11 @@ interface SaveToComparisonButtonProps {
   buildEntry: () => ComparisonEntry | null;
   /** Why saving is unavailable right now, or null when it is available. */
   disabledReason: string | null;
+  /**
+   * Names the result in the accessible label when the page shows more than one
+   * configuration, so "Save result" says what it saves.
+   */
+  accessibleName?: string;
 }
 
 /**
@@ -42,7 +47,7 @@ interface SaveToComparisonButtonProps {
  * announced in a hidden live region and its reason is available on the button
  * itself, rather than printed inline where it would reflow the toolbar.
  */
-export function SaveToComparisonButton({ buildEntry, disabledReason }: SaveToComparisonButtonProps) {
+export function SaveToComparisonButton({ buildEntry, disabledReason, accessibleName }: SaveToComparisonButtonProps) {
   const [state, setState] = React.useState<SaveState>({ kind: 'idle' });
 
   React.useEffect(() => {
@@ -71,6 +76,12 @@ export function SaveToComparisonButton({ buildEntry, disabledReason }: SaveToCom
     ? 'Saved to comparison.'
     : state.kind === 'error' ? `Not saved. ${state.message}` : '';
 
+  const ariaLabel = disabledReason != null
+    ? accessibleName == null
+      ? `Save result unavailable. ${disabledReason}`
+      : `Save result unavailable for ${accessibleName}. ${disabledReason}`
+    : accessibleName == null ? undefined : `Save result for ${accessibleName}`;
+
   const button = (
     <Button
       variant="link"
@@ -81,7 +92,7 @@ export function SaveToComparisonButton({ buildEntry, disabledReason }: SaveToCom
       onClick={handleClick}
       isDisabled={disabledReason != null}
       title={state.kind === 'error' ? state.message : undefined}
-      aria-label={disabledReason == null ? undefined : `Save result unavailable. ${disabledReason}`}
+      aria-label={ariaLabel}
     >
       {label}
     </Button>

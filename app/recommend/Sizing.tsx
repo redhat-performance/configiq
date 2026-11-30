@@ -41,6 +41,7 @@ import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeed
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
 import { resolveSearchFabric, submittedInputsMatch } from './inputs-match';
+import { resolveDeployTarget } from '@/lib/pareto/deploy-target';
 import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/lib/model-status';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
@@ -484,6 +485,9 @@ export default function Sizing() {
   // The Pareto row whose engine the artifact dialog is open for. One dialog
   // serves every row, so a table of dozens of candidates does not mount dozens.
   const [deployCandidate, setDeployCandidate] = React.useState<Candidate | null>(null);
+  // The row the frontier panel selects. The header actions act on it, so the
+  // page-level control always names the configuration the table shows.
+  const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null);
   // A sweep that leaves `ready` invalidates the row it was opened from.
   React.useEffect(() => {
     if (frontier.status !== 'ready') setDeployCandidate(null);
@@ -1130,35 +1134,35 @@ export default function Sizing() {
   const capacityContextTokens = maxSeqLen ?? isl + osl;
 
   // A saved comparison is a result snapshot, so offer it only while the
-  // displayed result still matches the request that produced it. A sweep's
-  // frontier is many results, so it is not saved as one.
+  // displayed result still matches the request that produced it. A sweep has
+  // no single result; what it saves is the sizing recommendation that ran
+  // beside the frontier, which is a complete result.
   const comparisonDisabledReason =
-    runMode === 'pareto'
-      ? 'A Pareto sweep is not a single result; run Calculate to save one.'
-      : isLoading
-        ? 'A calculation is running; save when it finishes.'
-        : result == null || params == null
-          ? 'Run a calculation first; there is no result to save.'
-          : inputsDirty
-            ? 'The inputs changed after this result; recalculate so the saved snapshot matches them.'
-            : null;
+    isLoading
+      ? 'A calculation is running; save when it finishes.'
+      : result == null || params == null
+        ? runMode === 'pareto'
+          ? 'The sizing recommendation did not complete; there is no single result to save.'
+          : 'Run a calculation first; there is no result to save.'
+        : inputsDirty
+          ? 'The inputs changed after this result; recalculate so the saved snapshot matches them.'
+          : null;
 
-  // A deployment is rendered from the evaluated limits, so it is offered only
-  // while the displayed result still matches the request that produced it. A
-  // sweep's frontier is many results, so it is not rendered as one artifact.
-  const deployDisabledReason =
-    runMode === 'pareto'
-      ? 'A Pareto sweep is not a single result; run Calculate to render one.'
-      : isLoading
-        ? 'A calculation is running; render when it finishes.'
-        : result == null || params == null
-          ? 'Run a calculation first; there is no evaluated configuration to deploy.'
-          : inputsDirty
-            ? 'The inputs changed after this result; recalculate so the artifact matches them.'
-            : null;
+  // A deployment is rendered from evaluated limits. A sweep has no single
+  // result, so the header follows the selected frontier row and names it; a
+  // plain sizing answer renders its own result.
+  const deploy = resolveDeployTarget({
+    runMode,
+    isLoading,
+    inputsDirty,
+    params,
+    result,
+    candidates: frontier.status === 'ready' ? frontier.candidates : [],
+    selectedCandidateId,
+  });
 
   const buildComparisonEntry = () => {
-    if (result == null || params == null || isLoading || inputsDirty || runMode === 'pareto') return null;
+    if (result == null || params == null || isLoading || inputsDirty) return null;
     const systemOption = selectableGpus.find(option => option.systemId === params.system);
     const cloudRate = resolveCloudRate(costings.gpuCloudRates.get(params.system), preferredCloudProvider);
     const hardwareCost = costings.gpuHardwareCosts.get(params.system)?.new_usd ?? null;
@@ -1204,16 +1208,18 @@ export default function Sizing() {
             <SaveToComparisonButton
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
+              accessibleName={runMode === 'pareto' ? 'the sizing recommendation' : undefined}
             />
             {deploymentEnabled && (
               <DeployArtifactButton
-                engine={result?.engine ?? null}
-                system={params?.system ?? ''}
-                isl={params?.isl ?? 0}
-                osl={params?.osl ?? 0}
-                concurrency={params?.target_concurrency ?? null}
-                modelConfigData={params?.model_config ?? null}
-                disabledReason={deployDisabledReason}
+                engine={deploy.target?.engine ?? null}
+                system={deploy.target?.system ?? ''}
+                isl={deploy.target?.isl ?? 0}
+                osl={deploy.target?.osl ?? 0}
+                concurrency={deploy.target?.concurrency ?? null}
+                modelConfigData={deploy.target?.modelConfigData ?? null}
+                disabledReason={deploy.disabledReason}
+                accessibleName={deploy.target?.accessibleName ?? undefined}
               />
             )}
             <CopyLinkButton getUrl={shared.build} />
@@ -2334,6 +2340,7 @@ export default function Sizing() {
           timeoutSeconds={gatewayTimeout}
           deploymentEnabled={deploymentEnabled}
           onDeploy={setDeployCandidate}
+          onSelectionChange={setSelectedCandidateId}
         />
       )}
 

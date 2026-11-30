@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { invocationBundle, invocationForCandidate } from './replay'
+import { invocationBundle, invocationForCandidate, invocationsBundle, rowReplay } from './replay'
 import type { DebugInvocation, DebugRecord } from './types'
 
 function invocation(overrides: Partial<DebugInvocation> = {}): DebugInvocation {
@@ -99,5 +99,65 @@ describe('invocationBundle', () => {
 
     expect(bundle).toContain("<<'CONFIGIQ_REPLAY_EOF_'")
     expect(bundle).toContain('\nCONFIGIQ_REPLAY_EOF_\n')
+  })
+})
+
+function searchInvocation(overrides: Partial<DebugInvocation> = {}): DebugInvocation {
+  return invocation({
+    id: 'gpu-window-1-16',
+    label: 'GPU window 1-16',
+    command: 'aisimulate recommend -c gpu-window-1-16.yaml --format json',
+    group: 'Search windows',
+    candidate_id: null,
+    notes: [],
+    files: [{ path: 'gpu-window-1-16.yaml', contents: 'target:\n  gpus: 16\n' }],
+    ...overrides,
+  })
+}
+
+describe('rowReplay', () => {
+  it("copies the sweep command tagged with the row's identifier", () => {
+    const replay = rowReplay(record([invocation()]), record([searchInvocation()]), 'candidate-000001', false)
+
+    expect(replay?.kind).toBe('candidate')
+    expect(replay?.invocations.map(entry => entry.id)).toEqual(['candidate-1'])
+  })
+
+  it('offers the sizing run for a row projected from the sizing response', () => {
+    const replay = rowReplay(
+      record([invocation()]),
+      record([searchInvocation(), invocation({ id: 'memory', candidate_id: null })]),
+      'sizing-recommendation',
+      true,
+    )
+
+    expect(replay?.kind).toBe('run')
+    expect(replay?.invocations.map(entry => entry.id)).toEqual(['gpu-window-1-16', 'memory'])
+  })
+
+  it('never differentiates a command for a sweep row that has none', () => {
+    expect(rowReplay(record([invocation()]), record([searchInvocation()]), 'candidate-000009', false)).toBeNull()
+  })
+
+  it('returns nothing when neither record states a command', () => {
+    expect(rowReplay(record([]), record([]), 'sizing-recommendation', true)).toBeNull()
+    expect(rowReplay(null, null, 'sizing-recommendation', true)).toBeNull()
+  })
+})
+
+describe('invocationsBundle', () => {
+  it('writes every step before running them in the record order', () => {
+    const bundle = invocationsBundle([
+      searchInvocation(),
+      invocation({ id: 'memory', label: 'Memory estimate', command: 'python memory-estimate.py', files: [] }),
+    ])
+
+    expect(bundle.indexOf("cat > 'gpu-window-1-16.yaml'")).toBeLessThan(bundle.indexOf('aisimulate recommend'))
+    expect(bundle.indexOf('aisimulate recommend')).toBeLessThan(bundle.indexOf('python memory-estimate.py'))
+    expect(bundle.trimEnd().endsWith('python memory-estimate.py')).toBe(true)
+  })
+
+  it('matches the single-invocation bundle', () => {
+    expect(invocationsBundle([invocation()])).toBe(invocationBundle(invocation()))
   })
 })

@@ -129,6 +129,13 @@ export type FrontierState =
        * per evaluated candidate. Null when the service returned none.
        */
       replay: DebugRecord | null
+      /**
+       * Commands and input files the sizing recommendation's own response
+       * recorded, when the sweep ran beside one. Its search covers a range
+       * rather than one candidate, so it has no candidate-tagged invocation;
+       * the projected row saves this run instead.
+       */
+      sizingReplay: DebugRecord | null
     }
   | { status: 'unavailable'; reason: string }
   | { status: 'error'; message: string }
