@@ -7,8 +7,15 @@ import { describe, expect, it } from 'vitest';
  * width. A readable measure belongs on the content element; see
  * docs/decisions/2026-11-30-page-width.md.
  */
-const PAGE_ROOT_RULE = /^[ \t]*\.page\s*\{([^}]*)\}/gm;
+const PAGE_ROOT_RULE = /^[ \t]*([^{}]+?)\{([^{}]*)\}/gm;
 const PIXEL_MAX_WIDTH = /max-width\s*:\s*[^;]*\d+(?:\.\d+)?px/i;
+
+function isPageRoot(selector: string): boolean {
+  // A selector list such as `.page, .alternatePage` still caps a page root.
+  return selector
+    .split(',')
+    .some(part => part.trim() === '.page');
+}
 
 function cssModules(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -18,9 +25,16 @@ function cssModules(dir: string): string[] {
   });
 }
 
+function pageRootBlocks(css: string): string[] {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...stripped.matchAll(PAGE_ROOT_RULE)]
+    .filter(match => !match[1].trim().startsWith('@'))
+    .filter(match => isPageRoot(match[1]))
+    .map(match => match[2]);
+}
+
 function pageRootRules(file: string): string[] {
-  const css = readFileSync(file, 'utf8');
-  return [...css.matchAll(PAGE_ROOT_RULE)].map(match => match[1]);
+  return pageRootBlocks(readFileSync(file, 'utf8'));
 }
 
 describe('page width', () => {
@@ -42,5 +56,10 @@ describe('page width', () => {
     // Guards against a parser or naming change silently disabling the check.
     expect(roots).toContain(join('app', 'settings', 'Settings.module.css'));
     expect(roots).toContain(join('app', 'predict', 'Performance.module.css'));
+  });
+
+  it('recognizes a page root in a selector list', () => {
+    expect(pageRootBlocks('.page, .alternatePage {\n  max-width: 900px;\n}')).toHaveLength(1);
+    expect(pageRootBlocks('.page :global(.form-control) {\n  max-width: 900px;\n}')).toHaveLength(0);
   });
 });
