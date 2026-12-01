@@ -119,6 +119,32 @@ def _lowered_serving_value(field_name: str, field: EngineField) -> Any:
     return field.value
 
 
+def flag_name(token: str) -> str | None:
+    """The setting a ``--flag`` or ``--flag=value`` token names, spelled as a field.
+
+    ``--no-x`` names the same setting as ``--x``, and engines accept ``_`` for
+    ``-``, so both spellings of one setting compare equal.
+    """
+    if not token.startswith("--"):
+        return None
+    name = token[2:].split("=", 1)[0].replace("-", "_")
+    return name.removeprefix("no_")
+
+
+def _passthrough_conflicts(role_name: str, role: EngineRole) -> list[str]:
+    """Passthrough flags that restate a limit this section already states."""
+    limits = {
+        name
+        for name in EngineRole.model_fields
+        if name not in ("extra_args", "env") and getattr(role, name).value is not None
+    }
+    return [
+        f"{role_name}: {token.split('=', 1)[0]} restates {name}"
+        for token in role.extra_args
+        if (name := flag_name(token)) in limits
+    ]
+
+
 def roles_for_mode(engine: EngineSection) -> dict[str, EngineRole]:
     if engine.mode == "agg":
         if engine.agg is None:
@@ -159,6 +185,17 @@ def validate(engine: EngineSection, target: DeployTarget, *, allow_version_misma
             + ", ".join(missing)
             + ". Re-run the prediction with a simulator that evaluates these limits "
             "before deploying."
+        )
+    conflicts = [
+        item
+        for role_name, role in roles_for_mode(engine).items()
+        for item in _passthrough_conflicts(role_name, role)
+    ]
+    if conflicts:
+        raise DeployUnsupportedRequest(
+            "extra_args may not restate a limit the engine section states: "
+            + "; ".join(conflicts)
+            + ". Set the limit in its field, or leave the field unstated and pass the flag."
         )
     unrenderable = [
         f"{role_name}.{name}={getattr(role, name).value!r}"

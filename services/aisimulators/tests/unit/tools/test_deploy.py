@@ -362,6 +362,37 @@ class TestDynamoDgdArtifact:
         assert services["VllmPrefillWorker"]["replicas"] == 1
         assert services["VllmDecodeWorker"]["replicas"] == 3
 
+    def test_passthrough_reaches_only_its_own_pool_and_is_gated(self):
+        engine = _engine("disagg", "0.24.0")
+        engine["decode"]["kv_cache_dtype"] = _field(None, "not-modeled")
+        engine["decode"]["extra_args"] = ["--kv-cache-dtype", "fp8", "--attention-config", '{"backend":"X"}']
+        engine["decode"]["env"] = {"VLLM_ENGINE_READY_TIMEOUT_S": "3600"}
+
+        response = client.post("/deploy", json=_body("dynamo-dgd", engine))
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        checks = {check["id"]: check for check in payload["checks"]}
+        assert checks["passthrough"]["status"] == "passed"
+        assert any("did not evaluate" in warning for warning in payload["warnings"])
+        documents = [doc for doc in yaml.safe_load_all(_files(payload)["k8s_deploy.yaml"]) if doc]
+        services = documents[0]["spec"]["services"]
+        decode = services["VllmDecodeWorker"]["extraPodSpec"]["mainContainer"]
+        prefill = services["VllmPrefillWorker"]["extraPodSpec"]["mainContainer"]
+        assert decode["args"][-4:] == engine["decode"]["extra_args"]
+        assert {"name": "VLLM_ENGINE_READY_TIMEOUT_S", "value": "3600"} in decode["env"]
+        assert "--attention-config" not in prefill["args"]
+
+    @pytest.mark.parametrize("token", ["--max-num-seqs=64", "--no-enable-prefix-caching", "--model"])
+    def test_passthrough_cannot_restate_a_stated_or_rendered_setting(self, token):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["extra_args"] = [token]
+
+        response = client.post("/deploy", json=_body("dynamo-dgd", engine))
+
+        assert response.status_code == 422, response.text
+        assert token.split("=", 1)[0] in response.json()["detail"]
+
     def test_the_zip_carries_the_same_files_with_runnable_scripts(self):
         response = client.post("/deploy?format=zip", json=DGD_AGG)
 
@@ -545,6 +576,17 @@ class TestLlmdArtifact:
         assert kinds["resources"]["status"] == "passed"
         assert "DisaggregatedSet" in kinds["resources"]["detail"]
 
+    def test_a_disaggregated_overlay_carries_each_pool_passthrough(self):
+        engine = _engine("disagg", "0.31.0")
+        engine["prefill"]["extra_args"] = ["--enforce-eager"]
+        engine["decode"]["env"] = {"VLLM_USE_RUST_FRONTEND": "1"}
+
+        response = client.post("/deploy", json=_body("llm-d", engine))
+
+        assert response.status_code == 200, response.text
+        checks = {check["id"]: check for check in response.json()["checks"]}
+        assert checks["passthrough"]["status"] == "passed"
+
     def test_the_bundle_carries_the_router_values_it_installs(self):
         payload = client.post("/deploy", json=_body("llm-d", _engine("disagg", "0.31.0"))).json()
         files = _files(payload)
@@ -706,6 +748,22 @@ class TestEngineLimitGate:
         assert any(
             "--no-enable-prefix-caching" in failure for failure in self._failures(role, args)
         )
+
+
+class TestPassthroughGate:
+    def _failures(self, args, env):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["extra_args"] = ["--a", "1", "--b"]
+        engine["agg"]["env"] = {"X": "1"}
+        failures, _ = render_module._assert_passthrough(
+            [("agg", 2, [{"name": "modelserver", "args": args, "env": env}])], _section(engine)
+        )
+        return failures
+
+    def test_the_arguments_must_appear_in_order_with_the_env(self):
+        assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "1"}]) == []
+        assert self._failures(["--model", "m", "--b", "--a", "1"], [{"name": "X", "value": "1"}])
+        assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "2"}])
 
 
 class TestKustomizeCommand:

@@ -1825,6 +1825,30 @@ components:
           $ref: '#/components/schemas/EngineField'
         quantization:
           $ref: '#/components/schemas/EngineField'
+        extra_args:
+          type: array
+          items:
+            type: string
+          default: []
+          description: |
+            Model-server arguments a validated recipe needs beyond the limits
+            above (an attention backend, a parser, a tokenizer mode). `POST
+            /deploy` appends them verbatim to the role's argv, and the render
+            gate checks that they appear there in order. The simulator did not
+            evaluate them, so a deployment that carries any returns a warning.
+            A flag naming a limit this role states, or one the target already
+            renders, is refused with 422: leave the limit's value null to pass
+            it here instead.
+        env:
+          type: object
+          additionalProperties:
+            type: string
+          default: {}
+          description: |
+            Environment variables `POST /deploy` sets verbatim on the role's
+            model-server container, after the target's own so they take
+            precedence. The render gate checks each one's deployed value, so a
+            variable the target fills from a secret cannot be replaced.
 
     EngineSection:
       type: object

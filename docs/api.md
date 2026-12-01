@@ -149,6 +149,15 @@ the render-gate checks that verified them, and any accepted departure (such as a
 deliberate engine release mismatch). Add `?format=zip` for the same bundle as an
 archive with the scripts' executable bit preserved.
 
+A validated recipe often needs settings no engine limit names: an attention
+backend, a tool-call parser, an environment variable. Each role's `extra_args`
+and `env` carry them, and the artifact appends them verbatim to that role's
+model server. The render gate checks they arrive as given, and the bundle warns
+that the simulator did not evaluate them. To keep one source for every setting,
+a flag that names a limit the role states, or one the target already renders, is
+refused; to pass such a limit as a flag, leave its field's value null. A
+variable in `env` takes precedence over one the target sets.
+
 The browser never assembles manifests and the UI toggle only hides the deploy
 action; the REST and MCP endpoints are always available.
 
