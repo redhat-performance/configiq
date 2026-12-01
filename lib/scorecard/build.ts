@@ -439,7 +439,13 @@ class ModelConfigStore {
   }
 }
 
-function cacheKey(
+/**
+ * What a cached prediction holds. It is part of the key, so answers cached
+ * under another definition (means, before medians) are asked for again.
+ */
+export const PREDICTION_DEFINITION = 'median-v1';
+
+export function cacheKey(
   simulatorId: string,
   simulatorVersion: string | null,
   simulatorRevision: string | null,
@@ -448,7 +454,7 @@ function cacheKey(
   // A revision can change while the release label stays the same, so the
   // revision is part of the identity too. Otherwise a rebuilt simulator would
   // be published with predictions from the build it replaced.
-  return hash([simulatorId, simulatorVersion ?? '', simulatorRevision ?? '', JSON.stringify(body)]);
+  return hash([simulatorId, simulatorVersion ?? '', simulatorRevision ?? '', JSON.stringify(body), PREDICTION_DEFINITION]);
 }
 
 function retriable(outcome: PredictOutcome): boolean {

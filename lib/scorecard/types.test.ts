@@ -5,6 +5,26 @@ import {
 } from './types';
 import { point, summary } from './__fixtures__/points';
 
+describe('predicted statistic', () => {
+  const parse = (predicted: unknown) => scorecardPointsSchema.safeParse({
+    schemaVersion: 1,
+    channel: 'dev',
+    generatedAt: '2026-11-20T10:20:00.000Z',
+    points: [point({ predicted: predicted as ReturnType<typeof point>['predicted'] })],
+  }).success;
+  const base = { ttftMs: 1, tpotMs: 1, requestLatencyMs: null, outputTokensPerSecond: null };
+
+  it('reads a snapshot published before the field existed', () => {
+    expect(parse(base)).toBe(true);
+  });
+
+  it('accepts the two statistics and refuses any other', () => {
+    expect(parse({ ...base, statistic: 'median' })).toBe(true);
+    expect(parse({ ...base, statistic: 'mean (no median reported)' })).toBe(true);
+    expect(parse({ ...base, statistic: 'p90' })).toBe(false);
+  });
+});
+
 describe('scorecardSummarySchema', () => {
   it('accepts a complete artifact', () => {
     expect(scorecardSummarySchema.safeParse(summary()).success).toBe(true);

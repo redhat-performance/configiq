@@ -105,6 +105,7 @@ function totalsFor(
     source?: 'all' | 'redhat';
     releaseMatch?: 'any' | 'matched';
     metric?: 'ttft' | 'tpot';
+    predictedStatistic?: ScorecardTotal['predictedStatistic'];
   } = {},
 ): ScorecardTotal[] {
   return (['mape', 'mdape', 'p90', 'bias'] as const).map(statistic => ({
@@ -116,6 +117,7 @@ function totalsFor(
     value: values[statistic],
     configurations: 3,
     points: 5,
+    ...(options.predictedStatistic ? { predictedStatistic: options.predictedStatistic } : {}),
   }));
 }
 
@@ -479,6 +481,21 @@ describe('Simulator scorecard page', () => {
     expect(container.textContent).toContain('22.0%');
     expect(container.textContent).toContain('P90');
     expect(container.textContent).toContain('Bias');
+  });
+
+  it('labels a simulator scored on its mean because it reports no median', async () => {
+    await mount(published({
+      totals: [
+        ...totalsFor('aisim', { mape: 0.15, mdape: 0.11, p90: 0.25, bias: -0.04 }, { metric: 'tpot', predictedStatistic: 'mean (no median reported)' }),
+        ...totalsFor('blis', { mape: 0.22, mdape: 0.19, p90: 0.31, bias: 0.03 }, { metric: 'tpot', predictedStatistic: 'median' }),
+      ],
+    }));
+
+    expect(container.textContent).toContain('Predicted: mean (no median reported)');
+    expect(container.textContent).toContain('Predicted: median');
+    // Labelled, not hidden: both tiles still carry their numbers.
+    expect(container.textContent).toContain('11.0%');
+    expect(container.textContent).toContain('19.0%');
   });
 
   it('shows what each simulator refused or was never asked', async () => {

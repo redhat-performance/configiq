@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetRow } from '@/lib/validation/benchmark-types';
-import { groupConfigurations } from './build';
+import { createHash } from 'node:crypto';
+import { cacheKey, groupConfigurations } from './build';
 
 /**
  * A measured row with one runtime configuration. `configurationKey` covers
@@ -77,5 +78,25 @@ describe('groupConfigurations', () => {
     ]);
 
     expect(groups.size).toBe(1);
+  });
+});
+
+describe('cacheKey', () => {
+  const key = (body: Record<string, unknown>) => cacheKey('blis', 'v0.19.1', 'abc', body);
+
+  it('is stable for one request and differs between requests', () => {
+    expect(key({ isl: 1 })).toBe(key({ isl: 1 }));
+    expect(key({ isl: 1 })).not.toBe(key({ isl: 2 }));
+  });
+
+  it('does not reuse an answer cached before predictions were medians', () => {
+    // The key the sweep used while it scored means: simulator, version,
+    // revision and body only.
+    const legacy = createHash('sha256')
+      .update(['blis', 'v0.19.1', 'abc', JSON.stringify({ isl: 1 })].join('\u0000'))
+      .digest('hex')
+      .slice(0, 24);
+
+    expect(key({ isl: 1 })).not.toBe(legacy);
   });
 });

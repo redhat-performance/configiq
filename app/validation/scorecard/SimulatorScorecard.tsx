@@ -685,10 +685,16 @@ export default function SimulatorScorecard() {
                       mean. P90 shows what a bad configuration reaches.
                     </p>
                     <p>
+                      Measured TTFT and TPOT are medians over each run&rsquo;s requests, so a
+                      prediction is the simulator&rsquo;s median where it reports one. A simulator
+                      that reports none is scored on its mean and marked &ldquo;mean (no median
+                      reported)&rdquo;.
+                    </p>
+                    <p>
                       This is agreement with a measurement under these inputs, not an absolute
                       accuracy claim: your own parallelism and quantisation will move the
                       prediction, and engine settings the request does not carry, such as
-                      precision and speculative decoding, are not part of the comparison either.
+                      speculative decoding, are not part of the comparison either.
                     </p>
                     <p>Coverage counts every attempt once, in four buckets:</p>
                     <CoverageBuckets />
@@ -748,6 +754,11 @@ export default function SimulatorScorecard() {
                           {' · '}
                           {formatCount(totals.points)} measured levels
                         </p>
+                        {totals.predictedStatistic && (
+                          <p className={styles.tileFoot}>
+                            Predicted: {totals.predictedStatistic}
+                          </p>
+                        )}
                       </>
                     ) : (
                       <p className={styles.tileEmpty}>{emptyReason(coverage)}</p>
