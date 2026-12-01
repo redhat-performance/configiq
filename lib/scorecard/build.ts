@@ -16,6 +16,8 @@ import {
   measuredPoolTopology,
   perPoolBatch,
   predictionFabric,
+  recordedSettings,
+  type RecordedSettings,
   type ServingMode,
 } from '../validation/benchmark-predictions';
 import { backendVersionsComparable, normalizeBackendVersion, UNREPORTED_VERSION } from '../validation/benchmark-versions';
@@ -311,10 +313,12 @@ export function groupConfigurations(rows: readonly DatasetRow[]): Map<string, Co
  * Build the request body for one measured level.
  *
  * Mirrors the Benchmark comparison page's plan: PP=1 and DP=1 because the
- * dataset does not record them, MoE widths left to the service, and a fabric
- * only when the backend requires one.
+ * dataset does not record them, the precision and expert-parallel width the
+ * run did record (`recordedSettings`), and a fabric only when the backend
+ * requires one.
  */
-function requestBody(
+/** Exported for the request test; the sweep is the only other caller. */
+export function requestBody(
   plan: Eligible,
   run: {
     model: string;
@@ -326,6 +330,7 @@ function requestBody(
     concurrency: number;
     topology: ReturnType<typeof measuredPoolTopology>;
     backend: string;
+    settings: RecordedSettings;
   },
   modelConfig: Record<string, unknown> | null,
 ): Record<string, unknown> {
@@ -339,6 +344,7 @@ function requestBody(
     tp_size: run.tp,
     pp_size: 1,
     attention_dp_size: 1,
+    ...run.settings,
     backend: run.backend,
     backend_version: plan.version ?? undefined,
     simulator: plan.simulator,
@@ -835,6 +841,7 @@ export async function buildScorecard(options: BuildOptions): Promise<BuildResult
               concurrency: level.concurrency,
               topology,
               backend,
+              settings: recordedSettings(group.values, servingMode),
             }, null),
           },
         });
@@ -915,7 +922,10 @@ export async function buildScorecard(options: BuildOptions): Promise<BuildResult
       ppSize: 1,
       dpSize: 1,
       moeWidths: 'simulator-resolved',
-      fromMeasuredRow: ['model', 'accelerator', 'isl', 'osl', 'tp', 'concurrency', 'backend release'],
+      fromMeasuredRow: [
+        'model', 'accelerator', 'isl', 'osl', 'tp', 'concurrency', 'backend release',
+        'weight precision', 'expert-parallel width',
+      ],
     },
     incomplete,
     cells: buildCells(allPoints),

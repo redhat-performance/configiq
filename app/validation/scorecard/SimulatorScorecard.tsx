@@ -667,7 +667,9 @@ export default function SimulatorScorecard() {
                       concurrency, and engine release. The measured row does not record
                       pipeline or data parallel size, so these predictions use{' '}
                       {summary.assumptions.ppSize} and {summary.assumptions.dpSize}{' '}
-                      respectively, while expert-parallel widths come from the simulator.
+                      respectively. Weight precision and the expert-parallel width
+                      are the ones the run recorded, where it recorded them; otherwise the
+                      simulator&rsquo;s own.
                     </p>
                     <p>
                       The model, GPU, and workload choices narrow these numbers as well as

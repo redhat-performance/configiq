@@ -41,9 +41,12 @@ import type { InferenceConfigResult } from '@/lib/gpu-math/inference-config/type
 import { backendDisplayLabel } from '@/lib/backend-labels'
 import {
   comparisonRequestsPerLoadUnit,
+  gemmQuantMode,
+  kvcacheQuantMode,
   measuredPoolTopology,
   perPoolBatch,
   predictionFabric,
+  quantLabel,
   type ServingMode,
 } from '@/lib/validation/benchmark-predictions'
 import {
@@ -215,38 +218,6 @@ async function mapWithLimit<T, R>(
   })
   await Promise.all(workers)
   return results
-}
-
-function quantLabel(value: string | null | undefined): string {
-  if (!value) return ''
-  const token = value.toLocaleLowerCase().replace(/[\s_-]/g, '')
-  if (token.includes('nvfp4')) return 'NVFP4'
-  if (token.includes('mxfp4')) return 'MXFP4'
-  if (token.includes('fp8')) return 'FP8'
-  if (token.includes('int8')) return 'INT8'
-  if (token.includes('int4')) return 'INT4'
-  if (token.includes('fp4')) return 'NVFP4'
-  if (token.includes('fp16') || token.includes('bf16')) return 'FP16'
-  return ''
-}
-
-function gemmQuantMode(label: string): string | undefined {
-  switch (label) {
-    case 'FP8': return 'fp8'
-    case 'INT8': return 'int8_wo'
-    case 'INT4': return 'int4_wo'
-    case 'MXFP4': return 'mxfp4'
-    case 'NVFP4': return 'nvfp4'
-    default: return undefined
-  }
-}
-
-function kvcacheQuantMode(label: string): string | undefined {
-  switch (label) {
-    case 'FP8': return 'fp8'
-    case 'NVFP4': return 'nvfp4'
-    default: return undefined
-  }
 }
 
 function measuredServingMode(configuration: ConfigurationOption | undefined): ServingMode {

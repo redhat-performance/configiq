@@ -151,6 +151,20 @@ memory kernel, so the endpoint and a `/predict` run describe the same pool:
   and the options it does not model (`fmha_quant_mode`, `comm_quant_mode`,
   `tolerance_fraction`) return 422 rather than being mapped onto another setting.
 
+`POST /predict` returns each statistic twice: `ttft`, `tpot` and `request_latency`
+are means, and `ttft_p50`, `tpot_p50` and `request_latency_p50` are the medians
+over requests. A benchmark report states medians, so a comparison with one uses
+these. A simulator that states no median returns null for them. BLIS reads its
+Result's `ttft_p50_ms`, `tpot_p50_ms` and `e2e_p50_ms`; AISim's summary names the
+same statistics `median_ttft_ms`, `median_itl_ms` and `median_e2e_latency_ms`.
+
+`kvcache_quant_mode` does not reach a vLLM pool of the pinned BLIS build: the
+adapter writes the engine key `cache_dtype`, and that build refuses it
+(`kv_cache_dtype` is the name it takes), so the run fails at start-up. Callers
+that need a KV precision on BLIS leave it out until the adapter writes the new
+key. `gemm_quant_mode` values other than `bf16`, `fp16`, `half`, `fp8`, `int8`,
+`int4`, `mxfp4` and `nvfp4` are a 422.
+
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
 record answers with an empty `pools` list, and `warnings` carries anything the

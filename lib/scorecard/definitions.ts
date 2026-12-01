@@ -20,7 +20,8 @@ import type { ScorecardSource } from './types';
  * Both are formed from the simulator's medians of end-to-end latency and TTFT,
  * which every simulator that reports medians reports, so no simulator is read
  * in a way another is not. A difference of medians is not the median of the
- * differences; on BLIS, which reports both, the two agree to 0.2%.
+ * differences; where a simulator reports the median TPOT itself, the two agree
+ * to 0.2%.
  */
 export interface PredictedMedians {
   ttftMs: number;
