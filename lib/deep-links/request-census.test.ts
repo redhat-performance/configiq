@@ -233,6 +233,9 @@ const compareCensus: RequestCensus = {
     backendVersion: { from: ['backendVersion'] },
     configuration: { from: ['configurationKey'] },
     mode: { notShareable: 'selects the resolve or data request; it is not part of the view' },
+    workloadField: {
+      notShareable: 'identifies which selector changed so resolution can preserve that choice; it is transient interaction context',
+    },
   },
   viewOnly: {
     simulator:
@@ -287,6 +290,7 @@ describe('every request key is accounted for by a link field', () => {
         { accelerator: 'h100_sxm', model: 'Qwen/Qwen3-32B', isl: '4096', osl: '512', tp: '8' },
         'vllm',
         '0.31.0',
+        'isl',
       ).entries(),
     );
     const data = Object.fromEntries(
