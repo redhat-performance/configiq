@@ -10,6 +10,7 @@ when a limit the target must render cannot be stated.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..engine_models import EngineField, EngineRole, EngineSection
@@ -132,13 +133,22 @@ def flag_name(token: str) -> str | None:
 
 
 def _passthrough_conflicts(role_name: str, role: EngineRole) -> list[str]:
-    """Passthrough flags that restate a limit this section already states."""
+    """Passthrough flags that restate a limit this section already states.
+
+    A short alias such as ``-tp`` is refused outright: which setting it names
+    belongs to the engine's parser, so it cannot be compared with the limits.
+    """
     limits = {
         name
         for name in EngineRole.model_fields
         if name not in ("extra_args", "env") and getattr(role, name).value is not None
     }
-    return [
+    short = [
+        f"{role_name}: {token} is a short alias; spell it as its --long flag"
+        for token in role.extra_args
+        if re.fullmatch(r"-[A-Za-z][\w-]*(=.*)?", token)
+    ]
+    return short + [
         f"{role_name}: {token.split('=', 1)[0]} restates {name}"
         for token in role.extra_args
         if (name := flag_name(token)) in limits

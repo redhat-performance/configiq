@@ -383,7 +383,7 @@ class TestDynamoDgdArtifact:
         assert {"name": "VLLM_ENGINE_READY_TIMEOUT_S", "value": "3600"} in decode["env"]
         assert "--attention-config" not in prefill["args"]
 
-    @pytest.mark.parametrize("token", ["--max-num-seqs=64", "--no-enable-prefix-caching", "--model"])
+    @pytest.mark.parametrize("token", ["--max-num-seqs=64", "--no-enable-prefix-caching", "--model", "-tp"])
     def test_passthrough_cannot_restate_a_stated_or_rendered_setting(self, token):
         engine = _engine("agg", "0.24.0")
         engine["agg"]["extra_args"] = [token]
@@ -764,6 +764,16 @@ class TestPassthroughGate:
         assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "1"}]) == []
         assert self._failures(["--model", "m", "--b", "--a", "1"], [{"name": "X", "value": "1"}])
         assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "2"}])
+
+    def test_a_variable_filled_from_a_secret_is_neither_replaced_nor_passed(self):
+        secret = {"name": "X", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["env"] = {"X": "1"}
+        roles = [("agg", 2, [{"name": "modelserver", "args": [], "env": [secret, {"name": "X", "value": "1"}]}])]
+
+        with pytest.raises(DeployUnsupportedRequest, match="agg: X"):
+            render_module._refuse_secret_overrides(roles, _section(engine))
+        assert self._failures(["--a", "1", "--b"], [secret, {"name": "X", "value": "1"}])
 
 
 class TestKustomizeCommand:

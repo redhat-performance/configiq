@@ -1836,8 +1836,8 @@ components:
             /deploy` appends them verbatim to the role's argv, and the render
             gate checks that they appear there in order. The simulator did not
             evaluate them, so a deployment that carries any returns a warning.
-            A flag naming a limit this role states, or one the target already
-            renders, is refused with 422: leave the limit's value null to pass
+            A flag naming a limit this role states, one the target already
+            renders, or a short alias such as `-tp` is refused with 422: leave the limit's value null to pass
             it here instead.
         env:
           type: object
@@ -1847,8 +1847,9 @@ components:
           description: |
             Environment variables `POST /deploy` sets verbatim on the role's
             model-server container, after the target's own so they take
-            precedence. The render gate checks each one's deployed value, so a
-            variable the target fills from a secret cannot be replaced.
+            precedence. A variable the target fills from a secret or other
+            reference cannot be replaced and is refused with 422. The render
+            gate checks each one's deployed value.
 
     EngineSection:
       type: object
@@ -2819,7 +2820,7 @@ components:
       properties:
         id:
           type: string
-          enum: [kustomize-build, resources, engine-limits, images, placeholders, install-references]
+          enum: [kustomize-build, resources, engine-limits, passthrough, images, placeholders, install-references]
         status:
           type: string
           enum: [passed, skipped, failed]

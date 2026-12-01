@@ -306,6 +306,34 @@ def _apply_passthrough(generated: dict[str, str], engine: EngineSection) -> dict
     }
 
 
+def _refuse_secret_overrides(
+    roles: list[tuple[str, int | None, list[dict[str, Any]]]],
+    engine: EngineSection,
+) -> None:
+    """Refuse an ``env`` entry that would replace a variable the target fills from a reference.
+
+    A JSON-patch overlay does not carry the base container's env, so this reads
+    the assembled manifest.
+    """
+    refused = []
+    for role_name, role in engine_lowering.roles_for_mode(engine).items():
+        actual = _match_role(roles, role_name) if role.env else None
+        container = _model_server(actual[2]) if actual is not None else None
+        if container is None:
+            continue
+        referenced = {
+            str(item.get("name"))
+            for item in container.get("env") or []
+            if isinstance(item, dict) and "valueFrom" in item
+        }
+        refused += [f"{role_name}: {name}" for name in role.env if name in referenced]
+    if refused:
+        raise engine_lowering.DeployUnsupportedRequest(
+            "env may not replace a variable the target fills from a secret or other reference: "
+            + ", ".join(refused)
+        )
+
+
 def _assert_passthrough(
     roles: list[tuple[str, int | None, list[dict[str, Any]]]],
     engine: EngineSection,
@@ -329,16 +357,12 @@ def _assert_passthrough(
             for start in range(len(args) - width + 1)
         ):
             failures.append(f"{role_name}: extra_args do not appear in order in the argv")
-        effective = {
-            str(item.get("name")): item
-            for item in container.get("env") or []
-            if isinstance(item, dict)
-        }
+        env = [item for item in container.get("env") or [] if isinstance(item, dict)]
         for name, value in expected.env.items():
             assertions += 1
-            item = effective.get(name) or {}
-            if item.get("value") != value or "valueFrom" in item:
-                failures.append(f"{role_name}: env {name} is {item!r}, expected {value!r}")
+            entries = [item for item in env if item.get("name") == name]
+            if not entries or entries[-1].get("value") != value or any("valueFrom" in item for item in entries):
+                failures.append(f"{role_name}: env {name} is {entries!r}, expected {value!r}")
     return failures, assertions
 
 
@@ -806,6 +830,7 @@ def render(
         raise DeployRenderError("the render gate produced no Kubernetes resources")
 
     roles = _roles(docs)
+    _refuse_secret_overrides(roles, engine)
     kinds = sorted({str(doc.get("kind")) for doc in docs})
     required = (
         ["DisaggregatedSet"]
