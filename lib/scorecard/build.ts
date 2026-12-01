@@ -443,7 +443,7 @@ class ModelConfigStore {
  * What a cached prediction holds. It is part of the key, so answers cached
  * under another definition (means, before medians) are asked for again.
  */
-export const PREDICTION_DEFINITION = 'median-v1';
+export const PREDICTION_DEFINITION = 'median-tpot-by-source-v1';
 
 export function cacheKey(
   simulatorId: string,
@@ -496,6 +496,8 @@ async function runPrediction(
   const call = (body: Record<string, unknown>) => predictPoint(options.gatewayUrl, body, {
     timeoutSeconds: options.timeoutSeconds,
     expectedSimulator: unit.plan.simulator,
+    source: unit.source,
+    osl: unit.osl,
   });
 
   let outcome = await call(unit.body);

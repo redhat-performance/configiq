@@ -1,4 +1,10 @@
-import { PREDICTED_MEAN_FALLBACK, PREDICTED_MEDIAN, type ScorecardPrediction } from './types';
+import { predictedTpotMs } from './definitions';
+import {
+  PREDICTED_MEAN_FALLBACK,
+  PREDICTED_MEDIAN,
+  type ScorecardPrediction,
+  type ScorecardSource,
+} from './types';
 
 /**
  * One direct call to the AISimulators `/predict` endpoint.
@@ -75,14 +81,22 @@ export function isModelConfigRejection(detail: string | null): boolean {
  *
  * The measured TTFT and TPOT are medians over the run's requests
  * (`aggregateBenchmarkRows`), so a simulator that reports medians is scored on
- * them. `ttft` and `tpot` are means and stay as they are for the Predict page.
+ * them, with TPOT in the definition of the source compared with
+ * (`predictedTpotMs`). `ttft` and `tpot` are means and stay as they are for the
+ * Predict page.
  * A simulator that reports no median is scored on its mean and labelled, not
  * left out: its error then mixes the simulator's gap with the gap between a
  * mean and a median, and the label says so.
  */
-function readPrediction(record: Record<string, unknown>): ScorecardPrediction | null {
+function readPrediction(
+  record: Record<string, unknown>,
+  shape: PredictShape,
+): ScorecardPrediction | null {
   const ttftP50 = finiteNumber(record.ttft_p50);
-  const tpotP50 = finiteNumber(record.tpot_p50);
+  const latencyP50 = finiteNumber(record.request_latency_p50);
+  const tpotP50 = ttftP50 !== null && latencyP50 !== null
+    ? predictedTpotMs(shape.source, { ttftMs: ttftP50, requestLatencyMs: latencyP50 }, shape.osl)
+    : null;
   const median = ttftP50 !== null && tpotP50 !== null;
   const ttftMs = median ? ttftP50 : finiteNumber(record.ttft);
   const tpotMs = median ? tpotP50 : finiteNumber(record.tpot);
@@ -96,7 +110,13 @@ function readPrediction(record: Record<string, unknown>): ScorecardPrediction | 
   };
 }
 
-export interface PredictOptions {
+/** What the measured TPOT is defined over: the source's definition and the run's output length. */
+export interface PredictShape {
+  source: ScorecardSource;
+  osl: number;
+}
+
+export interface PredictOptions extends PredictShape {
   timeoutSeconds: number;
   expectedSimulator: string;
 }
@@ -188,7 +208,7 @@ export async function predictPoint(
   }
 
   const record = data as Record<string, unknown>;
-  const prediction = readPrediction(record);
+  const prediction = readPrediction(record, options);
   if (prediction === null) {
     return {
       status: 'inconclusive',
