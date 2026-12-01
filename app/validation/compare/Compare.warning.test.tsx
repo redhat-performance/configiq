@@ -57,12 +57,14 @@ let root: Root
 let holdAccelerator: string | null
 let resolveHeldFetch: ((response: Response) => void) | null
 let inferencexUnavailable: boolean
+let failAccelerator: string | null
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   holdAccelerator = null
   resolveHeldFetch = null
   inferencexUnavailable = true
+  failAccelerator = null
   window.history.replaceState({}, '', '/validation/compare?v=1&configurationKey=removed')
   host = document.createElement('div')
   document.body.append(host)
@@ -71,6 +73,9 @@ beforeEach(() => {
     const params = new URL(input, window.location.origin).searchParams
     if (holdAccelerator && params.get('accelerator') === holdAccelerator) {
       return new Promise<Response>(resolve => { resolveHeldFetch = resolve })
+    }
+    if (failAccelerator && params.get('accelerator') === failAccelerator) {
+      throw new Error('Could not refresh measured options.')
     }
     const model = params.get('model') ?? ''
     const accelerator = params.get('accelerator') ?? ''
@@ -186,6 +191,34 @@ describe('Compare resolution and prediction assumptions', () => {
     await act(async () => { h200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
     await vi.waitFor(() => expect(host.textContent).not.toContain('InferenceX measurements unavailable'))
+  })
+
+  it('does not allow comparing with the previous resolution after a GPU refresh fails', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    const compareButton = () => Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Compare') as HTMLButtonElement | undefined
+    await vi.waitFor(() => expect(compareButton()?.disabled).toBe(false))
+
+    failAccelerator = 'B200'
+    const gpuToggle = Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'H200')
+    expect(gpuToggle).toBeDefined()
+    await act(async () => { gpuToggle?.click() })
+    const b200Option = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('B200'))
+    expect(b200Option).toBeDefined()
+    await act(async () => { b200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('Could not refresh measured options.')
+      expect(compareButton()?.disabled).toBe(true)
+    })
   })
 
   it('shows the selected run’s recorded parallel sizes as prediction assumptions', async () => {

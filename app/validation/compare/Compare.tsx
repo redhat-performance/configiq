@@ -456,6 +456,7 @@ export default function BenchmarkComparisonPage() {
   const [results, setResults] = React.useState<ComparisonResults>(EMPTY_RESULTS)
   const [benchmarkState, setBenchmarkState] = React.useState<BenchmarkState>('idle')
   const [isResolving, setIsResolving] = React.useState(true)
+  const [hasCurrentResolution, setHasCurrentResolution] = React.useState(false)
   const [isComparing, setIsComparing] = React.useState(false)
   const [notice, setNotice] = React.useState<Notice | null>(null)
   const [linkedConfigurationMissing, setLinkedConfigurationMissing] = React.useState(false)
@@ -493,6 +494,7 @@ export default function BenchmarkComparisonPage() {
     const currentRequest = requestId.current + 1
     requestId.current = currentRequest
     setIsResolving(true)
+    setHasCurrentResolution(false)
     try {
       const params = buildResolveParams(next, inferenceBackend, backendVersion, preferredWorkloadField)
       const response = await fetch(`/api/validation/benchmark?${params.toString()}`, { cache: 'no-store' })
@@ -540,6 +542,7 @@ export default function BenchmarkComparisonPage() {
       } else {
         setNotice(null)
       }
+      setHasCurrentResolution(true)
       return data
     } catch (error) {
       if (currentRequest === requestId.current) {
@@ -764,7 +767,7 @@ export default function BenchmarkComparisonPage() {
   }
 
   async function runComparison() {
-    if (!resolvedFilters || unavailable || !selectedConfiguration) {
+    if (!hasCurrentResolution || !resolvedFilters || unavailable || !selectedConfiguration) {
       setNotice({
         variant: 'warning',
         title: 'Choose a complete benchmark run',
@@ -1007,7 +1010,8 @@ export default function BenchmarkComparisonPage() {
   const measuredVersionDiffers = Boolean(measuredVersionLabel)
     && backendVersionIdentity(measuredVersionLabel).label !== backendVersionIdentity(backendVersion).label
   const canCompare = Boolean(
-    resolvedFilters
+    hasCurrentResolution
+    && resolvedFilters
     && SELECTION_KEYS.every(key => resolvedFilters[key])
     && measuredVersionLabel
     && selectedConfiguration
