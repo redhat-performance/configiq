@@ -16,6 +16,7 @@ from tools.api_service.blis.catalog import (
     CatalogModel,
     ModelResolution,
     parse_catalog,
+    parse_model,
     read_catalog,
 )
 from tools.api_service.blis.engines import BlisEngine
@@ -1603,6 +1604,49 @@ def test_normalize_result_maps_metrics_requests_and_window():
     assert metrics["completed_requests"] == 8
     assert metrics["dropped_unservable"] == 1
     assert metrics["vllm_estimated_duration_s"] == 3.2
+
+
+def test_weight_quantization_reads_aisim_spellings_as_blis_names():
+    assert blis_service._weight_quantization("int4_wo", None) == ("int4", None)
+    assert blis_service._weight_quantization("int8_wo", None) == ("int8", None)
+    assert blis_service._weight_quantization("nvfp4", None) == ("nvfp4", None)
+
+
+def test_weight_quantization_omits_the_checkpoints_own_format():
+    # A checkpoint stored in INT4 is priced in INT4 when nothing is stated, so a
+    # request for INT4 asks for nothing different and must not be refused or applied twice.
+    assert blis_service._weight_quantization("int4_wo", None, "int4") == (None, None)
+    assert blis_service._weight_quantization("fp8", None, "fp8") == (None, None)
+    assert blis_service._weight_quantization("fp8", "fp8", "fp8") == (None, None)
+
+
+def test_weight_quantization_keeps_a_format_that_differs_from_the_checkpoints():
+    assert blis_service._weight_quantization("nvfp4", None, "int4") == ("nvfp4", None)
+    assert blis_service._weight_quantization("fp8", None, "bf16") == ("fp8", None)
+    assert blis_service._weight_quantization("nvfp4", None, None) == ("nvfp4", None)
+
+
+def test_weight_quantization_still_refuses_what_blis_has_no_name_for():
+    with pytest.raises(BlisUnsupportedRequest):
+        blis_service._weight_quantization("int4_wo", "mxfp4", "int4")
+
+
+def test_a_resolved_model_carries_its_checkpoints_weight_format():
+    kimi = replace(_catalog_model("kimi-k2.5", "moonshotai/Kimi-K2.5"), weight_dtype="int4")
+    catalog = BlisCatalog(models={"kimi-k2.5": kimi}, chips={}, fabrics=())
+
+    resolved = catalog.resolve_model("moonshotai/Kimi-K2.5")
+
+    assert resolved.weight_dtype == "int4"
+    # What a request for INT4 then states: nothing, because the checkpoint is INT4.
+    assert blis_service._weight_quantization("int4_wo", None, resolved.weight_dtype) == (None, None)
+
+
+def test_parse_model_reads_the_checkpoints_weight_format():
+    model = parse_model({"name": "kimi-k2.5", "weight_dtype": "int4"})
+
+    assert model is not None and model.weight_dtype == "int4"
+    assert parse_model({"name": "m"}).weight_dtype is None
 
 
 def test_normalize_result_exposes_the_medians_beside_the_means():

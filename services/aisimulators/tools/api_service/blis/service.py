@@ -532,9 +532,27 @@ def _model_warnings(resolved: _ResolvedRequest, *, model_config_provided: bool =
     return warnings
 
 
-def _weight_quantization(gemm: str | None, moe: str | None) -> tuple[str | None, str | None]:
+#: AISim's spellings of weight formats BLIS names differently. The API takes one
+#: vocabulary for every simulator, so these are read as the BLIS names.
+_WEIGHT_FORMAT_ALIASES = {"int8_wo": "int8", "int4_wo": "int4"}
+
+
+def _weight_quantization(
+    gemm: str | None,
+    moe: str | None,
+    native: str | None = None,
+) -> tuple[str | None, str | None]:
+    """The weight quantization a scenario states, or None where the request states none.
+
+    ``native`` is the format the model's checkpoint is stored in. A request for
+    that format is not an override: the engine already prices the checkpoint in
+    it when the setting is left out, so it is left out, rather than asking the
+    engine to quantize a model that is already in that format.
+    """
     normalized_gemm = gemm.strip().lower() if gemm else None
     normalized_moe = moe.strip().lower() if moe else None
+    normalized_gemm = _WEIGHT_FORMAT_ALIASES.get(normalized_gemm, normalized_gemm)
+    normalized_moe = _WEIGHT_FORMAT_ALIASES.get(normalized_moe, normalized_moe)
     # The UI's W4A16 option names the MXFP4 weight format; scenario engines
     # accept the weight format, not the serving kernel implementation.
     if normalized_moe == "w4a16_mxfp4":
@@ -545,6 +563,10 @@ def _weight_quantization(gemm: str | None, moe: str | None) -> tuple[str | None,
         )
     if normalized_moe and normalized_gemm != normalized_moe:
         raise BlisUnsupportedRequest("BLIS cannot represent separate GEMM and MoE quantization settings")
+    if native and normalized_gemm == native:
+        normalized_gemm = None
+    if native and normalized_moe == native:
+        normalized_moe = None
     return normalized_gemm, normalized_moe
 
 
@@ -570,7 +592,9 @@ def _scenario_request(
     prefix_caching: bool | None = None,
     enable_chunked_prefill: bool | None = None,
 ) -> ScenarioRequest:
-    gemm_quant_mode, moe_quant_mode = _weight_quantization(gemm_quant_mode, moe_quant_mode)
+    gemm_quant_mode, moe_quant_mode = _weight_quantization(
+        gemm_quant_mode, moe_quant_mode, resolved.model.weight_dtype,
+    )
     _require_roles(resolved, ("colocated",), topology="aggregated")
     return ScenarioRequest(
         engine_kind=resolved.engine_kind,
@@ -935,7 +959,9 @@ def _estimate_disagg(request: EstimateInput, resolved: _ResolvedRequest) -> Blis
         raise BlisUnsupportedRequest("BLIS disaggregated predictions currently require attention_dp_size=1")
     if request.prefix > 0 and request.prefix_caching is False:
         raise BlisUnsupportedRequest("a shared prefix requires prefix caching to be enabled in BLIS")
-    gemm_quant_mode, moe_quant_mode = _weight_quantization(request.gemm_quant_mode, request.moe_quant_mode)
+    gemm_quant_mode, moe_quant_mode = _weight_quantization(
+        request.gemm_quant_mode, request.moe_quant_mode, resolved.model.weight_dtype,
+    )
 
     def make_pool(role: str) -> ScenarioPoolRequest:
         is_prefill = role == "prefill"

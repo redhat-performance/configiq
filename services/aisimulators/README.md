@@ -162,8 +162,14 @@ same statistics `median_ttft_ms`, `median_itl_ms` and `median_e2e_latency_ms`.
 adapter writes the engine key `cache_dtype`, and that build refuses it
 (`kv_cache_dtype` is the name it takes), so the run fails at start-up. Callers
 that need a KV precision on BLIS leave it out until the adapter writes the new
-key. `gemm_quant_mode` values other than `bf16`, `fp16`, `half`, `fp8`, `int8`,
-`int4`, `mxfp4` and `nvfp4` are a 422.
+key.
+
+`gemm_quant_mode` takes `bf16`, `fp16`, `half`, `fp8`, `int8`, `int4`, `mxfp4` and
+`nvfp4`, and reads AISim's `int8_wo` and `int4_wo` as `int8` and `int4`; any other
+value is a 422. A value equal to the model's own checkpoint format (the catalog's
+`weight_dtype`, for example `int4` for `kimi-k2.5`) is not an override and is left
+out of the scenario, because the engine already prices the checkpoint in that
+format; only a different format is applied.
 
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool

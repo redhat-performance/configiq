@@ -29,7 +29,8 @@ configuration:
 | Expert tensor width | Resolved by the simulator |
 
 A setting a simulator cannot honour comes back as a 422 and the point is
-`unsupported`, with the simulator's reason. Nothing is dropped.
+`unsupported`, with the simulator's reason. Nothing is dropped. A precision equal
+to the model checkpoint's own format is not an override and is not applied twice.
 
 What the measured row records and the scorecard still does **not** send:
 
