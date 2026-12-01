@@ -491,11 +491,21 @@ describe('Simulator scorecard page', () => {
       ],
     }));
 
-    expect(container.textContent).toContain('Predicted: mean (no median reported)');
-    expect(container.textContent).toContain('Predicted: median');
+    // Each label and number belongs to its own simulator's tile: a swap would pass a
+    // check on the whole page.
+    const tile = (label: string) => {
+      const found = [...container.querySelectorAll('article')]
+        .find(article => article.querySelector('h3')?.textContent === label);
+      if (!found) throw new Error(`tile not rendered: ${label}`);
+      return found.textContent ?? '';
+    };
+    expect(tile('AISim')).toContain('Predicted: mean (no median reported)');
+    expect(tile('AISim')).toContain('11.0%');
+    expect(tile('BLIS')).toContain('Predicted: median');
+    expect(tile('BLIS')).not.toContain('no median reported');
+    expect(tile('BLIS')).toContain('19.0%');
     // Labelled, not hidden: both tiles still carry their numbers.
-    expect(container.textContent).toContain('11.0%');
-    expect(container.textContent).toContain('19.0%');
+    expect(tile('AISim')).not.toContain('19.0%');
   });
 
   it('shows what each simulator refused or was never asked', async () => {

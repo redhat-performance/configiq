@@ -178,6 +178,29 @@ describe('buildTotals predicted statistic', () => {
     expect(statisticOf([point({ simulator: 'blis', predicted: predicted() })])).toEqual(new Set(['mean (no median reported)']));
   });
 
+  it('does not let a point the scoring path drops decide the label', () => {
+    // The mean-fallback point measures 0.01 ms TPOT, below the floor, so it is
+    // not in the TPOT numbers and must not turn their label into "mixed". Its
+    // TTFT is scored, so the TTFT total really is mixed.
+    const points = [
+      point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),
+      point({
+        identity: 'b',
+        simulator: 'blis',
+        measured: { ttftMs: 100, tpotMs: 0.01, outputTokensPerSecond: 100 },
+        predicted: predicted('mean (no median reported)'),
+      }),
+    ];
+    const label = (metric: 'ttft' | 'tpot') => new Set(
+      buildTotals(points)
+        .filter(total => total.simulator === 'blis' && total.source === 'all' && total.metric === metric)
+        .map(total => total.predictedStatistic),
+    );
+
+    expect(label('tpot')).toEqual(new Set(['median']));
+    expect(label('ttft')).toEqual(new Set(['mixed']));
+  });
+
   it('says mixed when a total spans both', () => {
     const points = [
       point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),

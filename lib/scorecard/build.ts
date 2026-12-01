@@ -447,7 +447,9 @@ class ModelConfigStore {
 
 /**
  * What a cached prediction holds. It is part of the key, so answers cached
- * under another definition (means, before medians) are asked for again.
+ * under another definition (means, before medians) are asked for again. So is
+ * the measured source: the prediction's TPOT is formed in that source's
+ * definition, and two sources can send the same request body.
  */
 export const PREDICTION_DEFINITION = 'median-tpot-by-source-v1';
 
@@ -456,11 +458,12 @@ export function cacheKey(
   simulatorVersion: string | null,
   simulatorRevision: string | null,
   body: Record<string, unknown>,
+  source: ScorecardSource,
 ): string {
   // A revision can change while the release label stays the same, so the
   // revision is part of the identity too. Otherwise a rebuilt simulator would
   // be published with predictions from the build it replaced.
-  return hash([simulatorId, simulatorVersion ?? '', simulatorRevision ?? '', JSON.stringify(body), PREDICTION_DEFINITION]);
+  return hash([simulatorId, simulatorVersion ?? '', simulatorRevision ?? '', JSON.stringify(body), PREDICTION_DEFINITION, source]);
 }
 
 function retriable(outcome: PredictOutcome): boolean {
@@ -479,7 +482,7 @@ async function runPrediction(
   cache: PredictionCache,
   modelConfigs: ModelConfigStore,
 ): Promise<{ outcome: PredictOutcome; cached: boolean }> {
-  const key = cacheKey(unit.plan.simulator, unit.simulatorVersion, unit.simulatorRevision, unit.body);
+  const key = cacheKey(unit.plan.simulator, unit.simulatorVersion, unit.simulatorRevision, unit.body, unit.source);
   const hit = cache.entries[key];
   if (hit && hit.status !== 'inconclusive') {
     return {

@@ -6083,6 +6083,14 @@ def post_predict(
     if req.inclusive_tpot:
         tpot = _inclusive_tpot(_metric(prediction.summary, "ttft_ms", "mean_ttft_ms"), tpot, req.osl)
 
+    request_latency_p50 = _metric(prediction.summary, "e2e_p50_ms", "median_e2e_latency_ms")
+    tpot_p50 = _metric(prediction.summary, "tpot_p50_ms", "median_tpot_ms", "median_itl_ms")
+    if req.inclusive_tpot:
+        # The inclusive TPOT of one request, (TTFT + TPOT x (osl - 1)) / osl, is its latency over
+        # osl, so its median is the median latency over osl (exact for a fixed output length).
+        # Without a median latency there is no inclusive median, and the raw one is not it.
+        tpot_p50 = request_latency_p50 / req.osl if request_latency_p50 is not None and req.osl > 0 else None
+
     warnings = list(getattr(prediction, "warnings", []) or [])
     if fell_back_from and req.backend_version:
         warnings.insert(
@@ -6099,9 +6107,9 @@ def post_predict(
         # `median_ttft_ms`, `median_itl_ms`, `median_e2e_latency_ms`). A simulator
         # that states none leaves them null; the caller then knows only the mean.
         ttft_p50=_metric(prediction.summary, "ttft_p50_ms", "median_ttft_ms"),
-        tpot_p50=_metric(prediction.summary, "tpot_p50_ms", "median_tpot_ms", "median_itl_ms"),
+        tpot_p50=tpot_p50,
         request_latency=_metric(prediction.summary, "e2e_latency_ms", "mean_e2e_latency_ms"),
-        request_latency_p50=_metric(prediction.summary, "e2e_p50_ms", "median_e2e_latency_ms"),
+        request_latency_p50=request_latency_p50,
         tokens_per_second=_metric(prediction.summary, "output_throughput_tok_s", "tokens_per_second"),
         tokens_per_second_per_gpu=_per_gpu_throughput(
             prediction.summary,

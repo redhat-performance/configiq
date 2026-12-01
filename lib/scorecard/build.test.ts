@@ -83,11 +83,19 @@ describe('groupConfigurations', () => {
 });
 
 describe('cacheKey', () => {
-  const key = (body: Record<string, unknown>) => cacheKey('blis', 'v0.19.1', 'abc', body);
+  const key = (body: Record<string, unknown>, source: 'redhat' | 'inferencex' = 'redhat') =>
+    cacheKey('blis', 'v0.19.1', 'abc', body, source);
 
   it('is stable for one request and differs between requests', () => {
     expect(key({ isl: 1 })).toBe(key({ isl: 1 }));
     expect(key({ isl: 1 })).not.toBe(key({ isl: 2 }));
+  });
+
+  it('separates identical requests from different sources, and keeps a same-source hit', () => {
+    // TPOT is formed in the source's definition, so an answer cached for one
+    // source must not be handed to the other.
+    expect(key({ isl: 1 }, 'redhat')).toBe(key({ isl: 1 }, 'redhat'));
+    expect(key({ isl: 1 }, 'redhat')).not.toBe(key({ isl: 1 }, 'inferencex'));
   });
 
   it('does not reuse an answer cached before predictions were medians', () => {

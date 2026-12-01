@@ -227,6 +227,28 @@ def test_blis_predict_returns_the_median_beside_the_mean():
     assert (body["ttft_p50"], body["tpot_p50"], body["request_latency_p50"]) == (62.0, 19.0, 2500.0)
 
 
+def test_blis_predict_keeps_the_median_tpot_in_the_definition_of_the_mean():
+    # inclusive_tpot puts the mean TPOT in GuideLLM's definition, first token included;
+    # the median is then the median latency over the output length, not the raw median.
+    body = {**ESTIMATE_BODY, "simulator": "blis", "inclusive_tpot": True}
+    with patch("tools.api_service.app._blis_estimate", return_value=_prediction()):
+        inclusive = client.post("/predict", json=body).json()
+        raw = client.post("/predict", json={**body, "inclusive_tpot": False}).json()
+
+    assert inclusive["tpot_p50"] == pytest.approx(2500.0 / ESTIMATE_BODY["osl"])
+    assert inclusive["tpot"] == pytest.approx((80.0 + 20.0 * (ESTIMATE_BODY["osl"] - 1)) / ESTIMATE_BODY["osl"])
+    assert raw["tpot_p50"] == 19.0
+
+
+def test_blis_predict_has_no_inclusive_median_without_a_median_latency():
+    prediction = _prediction()
+    prediction.summary.pop("e2e_p50_ms")
+    with patch("tools.api_service.app._blis_estimate", return_value=prediction):
+        body = client.post("/predict", json={**ESTIMATE_BODY, "simulator": "blis", "inclusive_tpot": True}).json()
+
+    assert body["tpot_p50"] is None
+
+
 def test_blis_predict_leaves_the_median_null_when_the_run_stated_none():
     prediction = _prediction()
     prediction.summary.pop("ttft_p50_ms")

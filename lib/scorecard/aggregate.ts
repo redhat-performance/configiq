@@ -1,4 +1,4 @@
-import { aggregateObservations, headToHead, type Observation } from './metrics';
+import { aggregateObservations, headToHead, signedRelativeError, type Observation } from './metrics';
 import type { DatasetRow } from '@/lib/validation/benchmark-types';
 import {
   SCORECARD_METRICS,
@@ -249,9 +249,14 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
             observations: [],
             statistics: new Set<string>(),
           };
-          // A prediction with no recorded statistic comes from a snapshot that
-          // scored means, so it counts as the mean it was.
-          bucket.statistics.add(point.predicted.statistic ?? PREDICTED_MEAN_FALLBACK);
+          // Only a point the scoring path accepts says what the total is made of:
+          // one whose measurement is below the floor is dropped from the
+          // numbers, so its statistic must not label them. A prediction with no
+          // recorded statistic comes from a snapshot that scored means, so it
+          // counts as the mean it was.
+          if (signedRelativeError(predictedMs, measuredMs, metric) !== null) {
+            bucket.statistics.add(point.predicted.statistic ?? PREDICTED_MEAN_FALLBACK);
+          }
           bucket.observations.push({
             configurationKey: seriesKey(point),
             metric,
