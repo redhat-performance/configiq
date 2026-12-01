@@ -2125,6 +2125,26 @@ components:
         tpot:
           type: number
           description: Predicted TPOT (ms).
+        ttft_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TTFT over requests (ms), beside the mean in `ttft`.
+            A benchmark reports the median of its requests, so a comparison
+            with one uses this field. Null when the simulator states no median.
+        tpot_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TPOT over requests (ms), beside the mean in `tpot`.
+            Null when the simulator states no median.
+        request_latency_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted end-to-end request latency over requests (ms),
+            beside the mean in `request_latency`. Null when the simulator
+            states no median.
         request_latency:
           type: number
           nullable: true

@@ -695,6 +695,9 @@ def _metrics_summary(
     summary = {
         "ttft_ms": number("ttft_mean_ms"),
         "tpot_ms": number("itl_mean_ms"),
+        "ttft_p50_ms": number("ttft_p50_ms"),
+        "tpot_p50_ms": number("tpot_p50_ms"),
+        "e2e_p50_ms": number("e2e_p50_ms"),
         "e2e_latency_ms": number("e2e_mean_ms"),
         "output_throughput_tok_s": number("tokens_per_sec"),
         "num_total_gpus": float(total_gpus),

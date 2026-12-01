@@ -1032,6 +1032,11 @@ class EstimateResponse(BaseModel):
     """Single-point performance estimate for a given parallelism configuration."""
     ttft: float
     tpot: float
+    #: The median over requests beside the means above, for a comparison with a
+    #: benchmark's reported median. Null when the simulator reports none.
+    ttft_p50: float | None = None
+    tpot_p50: float | None = None
+    request_latency_p50: float | None = None
     request_latency: float | None = None
     tokens_per_second: float | None = None
     tokens_per_second_per_gpu: float | None = None
@@ -6089,7 +6094,14 @@ def post_predict(
     resp = EstimateResponse(
         ttft=_metric(prediction.summary, "ttft_ms", "mean_ttft_ms") or 0.0,
         tpot=tpot,
+        # The medians beside the means. BLIS names them `*_p50_ms`; AISim's summary
+        # spells the same statistic `median_*` (aisim/aiperf_metrics.py builds
+        # `median_ttft_ms`, `median_itl_ms`, `median_e2e_latency_ms`). A simulator
+        # that states none leaves them null; the caller then knows only the mean.
+        ttft_p50=_metric(prediction.summary, "ttft_p50_ms", "median_ttft_ms"),
+        tpot_p50=_metric(prediction.summary, "tpot_p50_ms", "median_tpot_ms", "median_itl_ms"),
         request_latency=_metric(prediction.summary, "e2e_latency_ms", "mean_e2e_latency_ms"),
+        request_latency_p50=_metric(prediction.summary, "e2e_p50_ms", "median_e2e_latency_ms"),
         tokens_per_second=_metric(prediction.summary, "output_throughput_tok_s", "tokens_per_second"),
         tokens_per_second_per_gpu=_per_gpu_throughput(
             prediction.summary,

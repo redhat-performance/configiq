@@ -1605,6 +1605,36 @@ def test_normalize_result_maps_metrics_requests_and_window():
     assert metrics["vllm_estimated_duration_s"] == 3.2
 
 
+def test_normalize_result_exposes_the_medians_beside_the_means():
+    result = {
+        "schema_version": 4,
+        "metrics": {
+            "ttft_mean_ms": _metric(90.0),
+            "ttft_p50_ms": _metric(70.0),
+            "itl_mean_ms": _metric(21.0),
+            "tpot_p50_ms": _metric(19.0),
+            "e2e_p50_ms": _metric(2600.0),
+        },
+    }
+
+    metrics = normalize_result(result)
+
+    # The means keep their keys and values; the medians are added, not swapped in.
+    assert metrics["ttft_mean_ms"] == 90.0
+    assert metrics["itl_mean_ms"] == 21.0
+    assert metrics["ttft_p50_ms"] == 70.0
+    assert metrics["tpot_p50_ms"] == 19.0
+    assert metrics["e2e_p50_ms"] == 2600.0
+
+
+def test_normalize_result_reports_no_median_the_run_did_not_state():
+    metrics = normalize_result({"schema_version": 4, "metrics": {"ttft_mean_ms": _metric(80.0)}})
+
+    assert metrics["ttft_p50_ms"] is None
+    assert metrics["tpot_p50_ms"] is None
+    assert metrics["e2e_p50_ms"] is None
+
+
 def test_normalize_result_reads_whole_run_rates_when_a_metric_is_absent():
     result = {
         "schema_version": 4,
