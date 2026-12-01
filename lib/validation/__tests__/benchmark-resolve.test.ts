@@ -39,6 +39,17 @@ describe('benchmark accelerator matching', () => {
 })
 
 describe('resolveBenchmarkFilters', () => {
+  it('treats a catalog GPU label as the same measured accelerator without reporting a repair', () => {
+    const resolution = resolveBenchmarkFilters(
+      [row({ model: 'openai/gpt-oss-120b' })],
+      { ...filters, model: 'openai/gpt-oss-120b', accelerator: 'NVIDIA H200' },
+    )
+
+    expect(resolution.unavailable).toBeNull()
+    expect(resolution.filters.accelerator).toBe('H200')
+    expect(resolution.adjustments).toEqual([])
+  })
+
   it('canonicalizes a Settings release pin to the measured label', () => {
     const resolution = resolveBenchmarkFilters([row()], { ...filters, backendVersion: '0.24.0' })
 

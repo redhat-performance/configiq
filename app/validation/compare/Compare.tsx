@@ -71,7 +71,7 @@ import ComparisonPreview, {
 import { SELECTION_KEYS, buildDataParams, buildResolveParams, mergeSelection, type Selection, type SelectionKey } from './benchmark-request'
 import styles from './validation-compare.module.css'
 
-type Notice = { variant: 'info' | 'warning' | 'success' | 'danger'; title: string; message: string }
+type Notice = { variant: 'info' | 'warning' | 'danger'; title: string; message: string }
 type InferenceXSource = { url: string; retrievedAt: string; rowCount: number }
 type InferenceXRun = { url: string; date: string | null }
 type BenchmarkState = 'idle' | 'loaded' | 'empty' | 'unavailable'
@@ -156,6 +156,69 @@ function optionLabel(key: BenchmarkFilterKey, value: string): string {
   if (key === 'tp') return `TP ${value}`
   if (key === 'backend') return backendDisplayLabel(value)
   return value
+}
+
+interface BenchmarkFilterSelectProps {
+  id: string
+  label: string
+  filterKey: 'isl' | 'osl' | 'tp'
+  value: string
+  options: string[]
+  isDisabled: boolean
+  onChange: (value: string) => void
+}
+
+function BenchmarkFilterSelect({
+  id,
+  label,
+  filterKey,
+  value,
+  options,
+  isDisabled,
+  onChange,
+}: BenchmarkFilterSelectProps) {
+  const [isOpen, setIsOpen] = React.useState(false)
+
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id}>{label}</label>
+      <div>
+        <Select
+          isOpen={isOpen && !isDisabled}
+          selected={value}
+          onSelect={(_event, nextValue) => {
+            if (typeof nextValue !== 'string') return
+            onChange(nextValue)
+            setIsOpen(false)
+          }}
+          onOpenChange={next => { if (!isDisabled) setIsOpen(next) }}
+          toggle={ref => (
+            <MenuToggle
+              ref={ref}
+              id={id}
+              aria-label={label}
+              isFullWidth
+              isExpanded={isOpen && !isDisabled}
+              isDisabled={isDisabled}
+              onClick={() => { if (!isDisabled) setIsOpen(open => !open) }}
+            >
+              {value ? optionLabel(filterKey, value) : `Select ${label.toLocaleLowerCase()}…`}
+            </MenuToggle>
+          )}
+          popperProps={{ width: 'trigger', maxWidth: 'trigger' }}
+        >
+          <SelectList>
+            {value && <SelectOption key="clear-selection" value="">Clear selection</SelectOption>}
+            {options.map(option => (
+              <SelectOption key={option} value={option} isSelected={option === value}>
+                {optionLabel(filterKey, option)}
+              </SelectOption>
+            ))}
+          </SelectList>
+        </Select>
+      </div>
+    </div>
+  )
 }
 
 /**
@@ -396,12 +459,13 @@ export default function BenchmarkComparisonPage() {
   const [isComparing, setIsComparing] = React.useState(false)
   const [notice, setNotice] = React.useState<Notice | null>(null)
   const [linkedConfigurationMissing, setLinkedConfigurationMissing] = React.useState(false)
+  const [comparisonStale, setComparisonStale] = React.useState(false)
   const [overrideAssumptions, setOverrideAssumptions] = React.useState(false)
   const [assumptionInputs, setAssumptionInputs] = React.useState<PredictionAssumptions | null>(null)
   const [assumptionsOpen, setAssumptionsOpen] = React.useState(false)
   const requestId = React.useRef(0)
-  // Incremented whenever the visible result set is invalidated, so a slower
-  // comparison cannot overwrite results for a newer selection.
+  // Incremented whenever inputs change, so a slower comparison cannot overwrite
+  // results for a newer selection.
   const compareRequestId = React.useRef(0)
   const settingsSnapshot = React.useRef(`${inferenceBackend}|${backendVersion}`)
 
@@ -415,20 +479,22 @@ export default function BenchmarkComparisonPage() {
     [resolvedFilters, gpuOptions],
   )
 
-  const clearResults = React.useCallback(() => {
+  const markComparisonStale = React.useCallback(() => {
     compareRequestId.current += 1
-    setResults(EMPTY_RESULTS)
-    setBenchmarkState('idle')
+    setBenchmarkState(previous => previous === 'loaded' ? previous : 'idle')
+    setComparisonStale(true)
     setIsComparing(false)
   }, [])
 
-  const resolve = React.useCallback(async (next: Selection): Promise<ResolutionResponse | null> => {
+  const resolve = React.useCallback(async (
+    next: Selection,
+    preferredWorkloadField?: 'isl' | 'osl' | 'tp',
+  ): Promise<ResolutionResponse | null> => {
     const currentRequest = requestId.current + 1
     requestId.current = currentRequest
     setIsResolving(true)
-    setLinkedConfigurationMissing(false)
     try {
-      const params = buildResolveParams(next, inferenceBackend, backendVersion)
+      const params = buildResolveParams(next, inferenceBackend, backendVersion, preferredWorkloadField)
       const response = await fetch(`/api/validation/benchmark?${params.toString()}`, { cache: 'no-store' })
       const data = await response.json() as ResolutionResponse
       if (currentRequest !== requestId.current) return null
@@ -454,7 +520,9 @@ export default function BenchmarkComparisonPage() {
       const nextConfiguration = selectConfiguration(configurations, requestedKey, previous)
       configurationRef.current = nextConfiguration
       setConfigurationKey(nextConfiguration?.key ?? '')
-      setLinkedConfigurationMissing(Boolean(requestedKey && nextConfiguration?.key !== requestedKey))
+      if (requestedKey) {
+        setLinkedConfigurationMissing(nextConfiguration?.key !== requestedKey)
+      }
 
       if (data.unavailable) {
         setNotice({
@@ -462,23 +530,8 @@ export default function BenchmarkComparisonPage() {
           title: 'No benchmark data for this selection',
           message: data.unavailable.message,
         })
-      } else if (data.benchmarkError) {
-        setNotice({
-          variant: 'warning',
-          title: 'Red Hat benchmark data unavailable',
-          message: `InferenceX measurements remain available. ${data.benchmarkError}`,
-        })
-      } else if (data.inferencexError) {
-        setNotice({
-          variant: 'warning',
-          title: 'InferenceX measurements unavailable',
-          message: `Red Hat benchmark data remains available. ${data.inferencexError}`,
-        })
-      } else if ((data.adjustments?.length ?? 0) > 0 || data.versionFallback) {
-        const reasons = [
-          ...(data.adjustments ?? []).map(adjustment => adjustment.reason),
-          ...(data.versionFallback ? [data.versionFallback.message] : []),
-        ]
+      } else if ((data.adjustments?.length ?? 0) > 0) {
+        const reasons = (data.adjustments ?? []).map(adjustment => adjustment.reason)
         setNotice({
           variant: 'info',
           title: 'Selection adjusted to measured values',
@@ -513,18 +566,15 @@ export default function BenchmarkComparisonPage() {
   }, [catalogLoading, hydrated, resolve, seeded])
 
   // Seed model and GPU from the cross-tool defaults when the benchmark covers
-  // them, otherwise from the first measured option. This is first load only;
-  // later changes are repaired by the resolver, never silently replaced here.
+  // them, otherwise from the first measured option. Workload fields stay blank
+  // so the user can start with any measured ISL, OSL, or TP value.
   React.useEffect(() => {
     if (!rootOptions || seeded) return
     const root = rootOptions
     const model = root.model.includes(defaultModel) ? defaultModel : root.model[0] ?? ''
     const defaultGpuLabel = gpuOptions.find(gpu => gpu.systemId === defaultSystem)?.label ?? defaultSystem
     const accelerator = matchAccelerator(root.accelerator, defaultGpuLabel)
-    const isl = root.isl.includes('8192') ? '8192' : root.isl[0] ?? ''
-    const osl = root.osl.includes('1024') ? '1024' : root.osl[0] ?? ''
-    const tp = root.tp.includes('1') ? '1' : root.tp[0] ?? ''
-    const next = { model, accelerator, isl, osl, tp }
+    const next = { model, accelerator, isl: '', osl: '', tp: '' }
     setSeeded(true)
     settingsSnapshot.current = `${inferenceBackend}|${backendVersion}`
     if (!model) return
@@ -577,8 +627,8 @@ export default function BenchmarkComparisonPage() {
       requestedConfigurationKey.current = stagedConfigurationKey.current
       stagedConfigurationKey.current = null
       setSelection(next)
-      clearResults()
-      setNotice(null)
+      markComparisonStale()
+      setLinkedConfigurationMissing(false)
       void resolve(next)
     },
   })
@@ -594,17 +644,20 @@ export default function BenchmarkComparisonPage() {
     }
     if (settingsSnapshot.current === snapshot) return
     settingsSnapshot.current = snapshot
-    clearResults()
+    markComparisonStale()
     void resolve(selection)
-  }, [backendVersion, clearResults, inferenceBackend, resolve, seeded, selection])
+  }, [backendVersion, inferenceBackend, markComparisonStale, resolve, seeded, selection])
 
   function handleSelectionChange(key: SelectionKey, value: string) {
     if (isComparing) return
-    const next = { ...selection, [key]: value }
+    if (selection[key] === value) return
+    const next = key === 'accelerator' || key === 'model'
+      ? { ...selection, [key]: value, isl: '', osl: '', tp: '' }
+      : { ...selection, [key]: value }
     setSelection(next)
-    clearResults()
-    setNotice(null)
-    void resolve(next)
+    markComparisonStale()
+    setConfigurationOpen(false)
+    void resolve(next, key === 'isl' || key === 'osl' || key === 'tp' ? key : undefined)
   }
 
   const modelItems = React.useMemo<ComboBoxItem[]>(() => options.model.map(model => ({
@@ -635,8 +688,7 @@ export default function BenchmarkComparisonPage() {
     return gpu ? [gpu.systemId] : []
   }), [gpuOptions, options.accelerator])
 
-  const gpuValue = findCatalogGpu(resolvedFilters?.accelerator ?? '', gpuOptions)?.systemId
-    ?? resolvedFilters?.accelerator
+  const gpuValue = findCatalogGpu(selection.accelerator, gpuOptions)?.systemId
     ?? selection.accelerator
 
   const modelName = resolvedFilters?.model ?? ''
@@ -691,7 +743,7 @@ export default function BenchmarkComparisonPage() {
   function setAssumption<K extends keyof PredictionAssumptions>(key: K, value: PredictionAssumptions[K]) {
     if (isComparing) return
     setAssumptionInputs(current => ({ ...(current ?? defaults), [key]: value }))
-    clearResults()
+    markComparisonStale()
   }
 
   const measuredMode = measuredServingMode(selectedConfiguration)
@@ -725,10 +777,7 @@ export default function BenchmarkComparisonPage() {
     compareRequestId.current = runId
     const stale = () => runId !== compareRequestId.current
     setIsComparing(true)
-    setBenchmarkState('idle')
-    setResults(EMPTY_RESULTS)
-    setNotice({ variant: 'info', title: 'Loading comparison', message: 'Fetching the selected benchmark rows.' })
-    let measuredLoaded = false
+    let loadedResults: ComparisonResults | null = null
 
     try {
       const params = buildDataParams(resolvedFilters, selectedConfiguration.key)
@@ -758,6 +807,7 @@ export default function BenchmarkComparisonPage() {
           series: [],
           skipped: [],
         })
+        setComparisonStale(false)
         setNotice({
           variant: 'warning',
           title: 'No matching benchmark rows',
@@ -767,8 +817,7 @@ export default function BenchmarkComparisonPage() {
       }
 
       setBenchmarkState('loaded')
-      measuredLoaded = true
-      setResults({
+      loadedResults = {
         benchmark: benchmarkPoints,
         inferencex: inferencexPoints,
         benchmarkVersion: data.benchmarkVersion ?? null,
@@ -776,7 +825,7 @@ export default function BenchmarkComparisonPage() {
         runs: data.inferencexRuns ?? [],
         series: [],
         skipped: [],
-      })
+      }
 
       const plans = simulatorPlans({
         simulators,
@@ -790,7 +839,8 @@ export default function BenchmarkComparisonPage() {
       const skipped = plans.flatMap(plan => plan.skipReason ? [`${plan.label}: ${plan.skipReason}`] : [])
       const runnable = plans.filter(plan => plan.skipReason === null)
       if (runnable.length === 0) {
-        setResults(previous => ({ ...previous, skipped }))
+        setResults({ ...loadedResults, skipped })
+        setComparisonStale(false)
         setNotice({
           variant: 'warning',
           title: 'Measurements loaded; no simulator can predict this run',
@@ -909,20 +959,31 @@ export default function BenchmarkComparisonPage() {
       }
 
       if (stale()) return
-      setResults(previous => ({ ...previous, series, skipped }))
+      setResults({ ...loadedResults, series, skipped })
+      setComparisonStale(false)
       const failed = attemptsFailedCount(series, levels.length, runnable.length, skipped)
-      setNotice({
-        variant: failed > 0 || skipped.length > 0 ? 'warning' : 'success',
-        title: skipped.length > 0 ? 'Comparison complete with skipped predictions' : 'Comparison complete',
-        message: [
-          `${data.matchedRows?.toLocaleString('en-US') ?? 0} measured rows across ${measuredLevels.length} concurrency levels.`,
-          series.length > 0 ? `${series.length} simulator series plotted.` : '',
-          skipped.length > 0 ? skipped.join(' ') : '',
-        ].filter(Boolean).join(' '),
-      })
+      if (failed > 0 || skipped.length > 0) {
+        setNotice({
+          variant: 'warning',
+          title: skipped.length > 0 ? 'Comparison complete with skipped predictions' : 'Comparison complete',
+          message: [
+            `${data.matchedRows?.toLocaleString('en-US') ?? 0} measured rows across ${measuredLevels.length} concurrency levels.`,
+            series.length > 0 ? `${series.length} simulator series plotted.` : '',
+            skipped.length > 0 ? skipped.join(' ') : '',
+          ].filter(Boolean).join(' '),
+        })
+      } else {
+        setNotice(null)
+      }
     } catch (error) {
       if (stale()) return
-      if (!measuredLoaded) setBenchmarkState('unavailable')
+      if (loadedResults) {
+        setResults(loadedResults)
+        setBenchmarkState('loaded')
+        setComparisonStale(false)
+      } else {
+        setBenchmarkState(previous => previous === 'loaded' ? previous : 'unavailable')
+      }
       setNotice({
         variant: 'danger',
         title: 'Comparison failed',
@@ -998,7 +1059,17 @@ export default function BenchmarkComparisonPage() {
           <span className={styles.loadingCopy}><Spinner size="sm" /> Loading measured benchmark rows.</span>
         </Alert>
       )}
-      {notice && !isResolving && (
+      {resolution?.benchmarkError && (
+        <Alert variant="warning" isInline title="Red Hat benchmark data unavailable" className={styles.notice}>
+          <p>InferenceX measurements remain available. {resolution.benchmarkError}</p>
+        </Alert>
+      )}
+      {resolution?.inferencexError && (
+        <Alert variant="warning" isInline title="InferenceX measurements unavailable" className={styles.notice}>
+          <p>Red Hat benchmark data remains available. {resolution.inferencexError}</p>
+        </Alert>
+      )}
+      {notice && (
         <Alert variant={notice.variant} isInline title={notice.title} className={styles.notice}>
           <p>{notice.message}</p>
           {unavailable && (unavailable.field === 'backend' || unavailable.field === 'backendVersion') && (
@@ -1009,7 +1080,7 @@ export default function BenchmarkComparisonPage() {
           )}
         </Alert>
       )}
-      {linkedConfigurationMissing && !isResolving && (
+      {linkedConfigurationMissing && (
         <Alert variant="warning" isInline title="Linked configuration is no longer available" className={styles.notice}>
           <p>The measured dataset has changed since this link was created. Review the selected runtime configuration before comparing runs.</p>
         </Alert>
@@ -1019,7 +1090,12 @@ export default function BenchmarkComparisonPage() {
         <div className={styles.cardHead}>
           <div>
             <h2 id="benchmark-inputs-title">Benchmark inputs</h2>
-            <p>Start with the model and GPU system. The remaining options come from the measurements that match them.</p>
+            <p>Start with any input, output, or tensor parallel value. The other workload lists narrow to matching measured runs.</p>
+          </div>
+          <div className={styles.resolveStatus} role="status" aria-live="polite">
+            {(isResolving || isComparing) && (source || inferencexSource) && (
+              <><Spinner size="sm" /><span>{isComparing ? 'Comparing' : 'Updating options'}</span></>
+            )}
           </div>
         </div>
 
@@ -1029,7 +1105,7 @@ export default function BenchmarkComparisonPage() {
             <ComboBox
               id="benchmark-model"
               label="Model"
-              value={resolvedFilters?.model ?? selection.model}
+              value={selection.model}
               onChange={value => handleSelectionChange('model', value)}
               items={modelItems}
               isDisabled={isComparing}
@@ -1051,39 +1127,33 @@ export default function BenchmarkComparisonPage() {
 
           <div className={styles.secondaryGrid}>
             {(['isl', 'osl', 'tp'] as const).map(key => (
-              <div className={styles.field} key={key}>
-                <label htmlFor={`benchmark-${key}`}>
-                  {key === 'isl' ? 'Input tokens' : key === 'osl' ? 'Output tokens' : 'Tensor parallel size'}
-                </label>
-                <div id={`benchmark-${key}`}>
-                  <FormSelect
-                    value={resolvedFilters?.[key] ?? selection[key]}
-                    onChange={(_event, value) => handleSelectionChange(key, String(value))}
-                    aria-label={key === 'isl' ? 'Input tokens' : key === 'osl' ? 'Output tokens' : 'Tensor parallel size'}
-                    isDisabled={isResolving || isComparing || options[key].length === 0}
-                  >
-                    {options[key].map(value => (
-                      <FormSelectOption key={value} value={value} label={optionLabel(key, value)} />
-                    ))}
-                  </FormSelect>
-                </div>
-              </div>
+              <BenchmarkFilterSelect
+                key={key}
+                id={`benchmark-${key}`}
+                label={key === 'isl' ? 'Input tokens' : key === 'osl' ? 'Output tokens' : 'Tensor parallel size'}
+                filterKey={key}
+                value={selection[key]}
+                options={options[key]}
+                isDisabled={isComparing || options[key].length === 0}
+                onChange={value => handleSelectionChange(key, value)}
+              />
             ))}
             <div className={`${styles.field} ${styles.configurationField}`}>
               <label htmlFor="benchmark-configuration">Measured runtime configuration</label>
               <div id="benchmark-configuration">
                 <Select
-                  isOpen={configurationOpen && !isResolving && !isComparing && configurations.length > 0}
+                  isOpen={configurationOpen && !isComparing && configurations.length > 0}
                   selected={configurationKey}
                   onSelect={(_event, value) => {
                     if (typeof value !== 'string') return
                     configurationRef.current = configurations.find(option => option.key === value) ?? null
                     setConfigurationKey(value)
+                    setLinkedConfigurationMissing(false)
                     setConfigurationOpen(false)
-                    clearResults()
+                    markComparisonStale()
                   }}
                   onOpenChange={next => {
-                    if (!isResolving && !isComparing) setConfigurationOpen(next)
+                    if (!isComparing) setConfigurationOpen(next)
                   }}
                   toggle={ref => (
                     <MenuToggle
@@ -1091,7 +1161,7 @@ export default function BenchmarkComparisonPage() {
                       aria-label="Measured runtime configuration"
                       isFullWidth
                       isExpanded={configurationOpen}
-                      isDisabled={isResolving || isComparing || configurations.length === 0}
+                      isDisabled={isComparing || configurations.length === 0}
                       onClick={() => setConfigurationOpen(open => !open)}
                       className={styles.configurationToggle}
                     >
@@ -1186,7 +1256,7 @@ export default function BenchmarkComparisonPage() {
                   onChange={(_event, checked) => {
                     setOverrideAssumptions(checked)
                     setAssumptionInputs(checked ? { ...defaults } : null)
-                    clearResults()
+                    markComparisonStale()
                   }}
                 />
               </div>
@@ -1352,6 +1422,11 @@ export default function BenchmarkComparisonPage() {
             ))}
           </div>
         </div>
+        <p className={styles.staleResultsNote} role="status" aria-live="polite">
+          {comparisonStale && measuredCount > 0
+            ? 'Previous results · select Compare'
+            : '\u00a0'}
+        </p>
 
         {results.skipped.length > 0 && (
           <Alert variant="warning" isInline title="Skipped predictions" className={styles.notice}>

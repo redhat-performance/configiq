@@ -50,6 +50,8 @@ export interface BenchmarkResolution {
   versionFallback: { value: string; message: string } | null
 }
 
+export type PreferredWorkloadField = 'isl' | 'osl' | 'tp'
+
 /** Filter keys the resolver may repair; the others are never rewritten. */
 const REPAIRABLE_KEYS = ['accelerator', 'isl', 'osl', 'tp'] as const
 
@@ -163,7 +165,11 @@ function repairReason(field: BenchmarkFilterKey, from: string, to: string, subje
  * Accelerator and numeric workload dimensions are repaired to the nearest
  * measured value so changing one input never clears the rest.
  */
-export function resolveBenchmarkFilters(rows: DatasetRow[], requested: BenchmarkFilters): BenchmarkResolution {
+export function resolveBenchmarkFilters(
+  rows: DatasetRow[],
+  requested: BenchmarkFilters,
+  preferredWorkloadField?: PreferredWorkloadField,
+): BenchmarkResolution {
   const filters: BenchmarkFilters = { ...requested }
   const adjustments: BenchmarkAdjustment[] = []
   let versionFallback: BenchmarkResolution['versionFallback'] = null
@@ -202,19 +208,22 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
   const repairPool = rowsForPin.length > 0 ? rowsForPin : rowsForModel
 
   if (filters.accelerator) {
-    const repaired = nearestAccelerator(repairPool, filters.accelerator)
-    if (repaired && repaired !== filters.accelerator) {
+    const requestedAccelerator = filters.accelerator
+    const repaired = nearestAccelerator(repairPool, requestedAccelerator)
+    if (repaired && repaired !== requestedAccelerator) {
       const pin = filters.backendVersion
         ? `${filters.backend ? `${filters.backend} ` : ''}${filters.backendVersion}`
         : filters.backend
-      adjustments.push({
-        field: 'accelerator',
-        from: filters.accelerator,
-        to: repaired,
-        reason: pin
-          ? `${filters.model} has no ${pin} benchmark rows on ${filters.accelerator}; using ${repaired}, which does.`
-          : repairReason('accelerator', filters.accelerator, repaired, filters.model),
-      })
+      if (!acceleratorNamesMatch(repaired, requestedAccelerator)) {
+        adjustments.push({
+          field: 'accelerator',
+          from: requestedAccelerator,
+          to: repaired,
+          reason: pin
+            ? `${filters.model} has no ${pin} benchmark rows on ${requestedAccelerator}; using ${repaired}, which does.`
+            : repairReason('accelerator', requestedAccelerator, repaired, filters.model),
+        })
+      }
       filters.accelerator = repaired
     }
   }
@@ -285,7 +294,16 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
   // value cannot hide the rows that would have repaired this one.
   let pool = rowsForBackend
   if (filters.backendVersion) pool = filterRows(pool, { backendVersion: filters.backendVersion })
-  for (const key of REPAIRABLE_KEYS) {
+  // Keep the workload field the user changed when the requested combination is
+  // not measured. The other workload dimensions can then repair to a valid row.
+  const repairOrder: readonly BenchmarkFilterKey[] = preferredWorkloadField === 'isl'
+    ? ['accelerator', 'isl', 'osl', 'tp']
+    : preferredWorkloadField === 'osl'
+      ? ['accelerator', 'osl', 'isl', 'tp']
+      : preferredWorkloadField === 'tp'
+        ? ['accelerator', 'tp', 'isl', 'osl']
+        : REPAIRABLE_KEYS
+  for (const key of repairOrder) {
     if (key === 'accelerator' || !filters[key]) continue
     const repaired = nearestMeasuredValue(benchmarkFilterValues(pool, key), filters[key])
     if (!repaired) continue
@@ -309,7 +327,7 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
  *
  * Models always list the whole dataset so the model is never narrowed away by
  * a stale GPU. Accelerators list every system measured for the chosen model.
- * The remaining keys list what the resolved selection leaves available.
+ * ISL, OSL, and TP options narrow against the other selected workload fields.
  */
 export function benchmarkOptions(
   rows: DatasetRow[],

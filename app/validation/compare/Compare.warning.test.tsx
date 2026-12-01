@@ -48,34 +48,47 @@ const [configuration] = getConfigurationOptions([{
 }])
 
 const options = {
-  accelerator: ['H200'], model: ['org/model'], backend: ['vllm'], backendVersion: ['0.31.0'],
+  accelerator: ['H200', 'B200'], model: ['org/model'], backend: ['vllm'], backendVersion: ['0.31.0'],
   isl: ['8192'], osl: ['1024'], tp: ['1'],
 }
 
 let host: HTMLDivElement
 let root: Root
+let holdAccelerator: string | null
+let resolveHeldFetch: ((response: Response) => void) | null
+let inferencexUnavailable: boolean
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  holdAccelerator = null
+  resolveHeldFetch = null
+  inferencexUnavailable = true
   window.history.replaceState({}, '', '/validation/compare?v=1&configurationKey=removed')
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-    const model = new URL(input, window.location.origin).searchParams.get('model') ?? ''
+    const params = new URL(input, window.location.origin).searchParams
+    if (holdAccelerator && params.get('accelerator') === holdAccelerator) {
+      return new Promise<Response>(resolve => { resolveHeldFetch = resolve })
+    }
+    const model = params.get('model') ?? ''
+    const accelerator = params.get('accelerator') ?? ''
+    const isl = params.get('isl') ?? ''
+    const osl = params.get('osl') ?? ''
+    const tp = params.get('tp') ?? ''
     const payload = {
       status: 'ok',
       source: {
         id: 'redhat', url: 'https://huggingface.co/datasets/example', revision: '1',
         lastModified: null, loadedAt: '2026-11-01T00:00:00Z', rowCount: 1,
       },
-      inferencexError: model ? 'Private dataset unavailable.' : null,
+      inferencexError: model && inferencexUnavailable ? 'Private dataset unavailable.' : null,
       filters: {
-        accelerator: model ? 'H200' : '', model, backend: 'vllm', backendVersion: '0.31.0',
-        isl: model ? '8192' : '', osl: model ? '1024' : '', tp: model ? '1' : '',
+        accelerator, model, backend: 'vllm', backendVersion: '0.31.0', isl, osl, tp,
       },
       options,
-      configurations: model ? [configuration] : [],
+      configurations: model && isl && osl && tp ? [configuration] : [],
     }
     return new Response(JSON.stringify(payload), { status: 200 })
   }))
@@ -99,7 +112,88 @@ describe('Compare resolution and prediction assumptions', () => {
     })
   })
 
+  it('starts with the workload selectors blank', async () => {
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('Select input tokens')
+      expect(host.querySelector('button[aria-label="Output tokens"]')?.textContent).toContain('Select output tokens')
+      expect(host.querySelector('button[aria-label="Tensor parallel size"]')?.textContent).toContain('Select tensor parallel size')
+    })
+  })
+
+  it('keeps the InferenceX source warning visible while a new selection resolves', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('InferenceX measurements unavailable')
+    })
+
+    holdAccelerator = 'B200'
+    const gpuToggle = Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'H200')
+    expect(gpuToggle).toBeDefined()
+
+    await act(async () => { gpuToggle?.click() })
+    const b200Option = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('B200'))
+    expect(b200Option).toBeDefined()
+    await act(async () => { b200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => expect(resolveHeldFetch).not.toBeNull())
+    expect(host.textContent).toContain('InferenceX measurements unavailable')
+    expect(host.textContent).toContain('Updating options')
+    expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('Select input tokens')
+    expect(host.querySelector('button[aria-label="Output tokens"]')?.textContent).toContain('Select output tokens')
+    expect(host.querySelector('button[aria-label="Tensor parallel size"]')?.textContent).toContain('Select tensor parallel size')
+
+    await act(async () => {
+      resolveHeldFetch?.(new Response(JSON.stringify({
+        status: 'ok',
+        source: {
+          id: 'redhat', url: 'https://huggingface.co/datasets/example', revision: '1',
+          lastModified: null, loadedAt: '2026-11-01T00:00:00Z', rowCount: 1,
+        },
+        inferencexError: 'Private dataset unavailable.',
+        filters: {
+          accelerator: 'B200', model: 'org/model', backend: 'vllm', backendVersion: '0.31.0',
+          isl: '', osl: '', tp: '',
+        },
+        options,
+        configurations: [],
+      }), { status: 200 }))
+    })
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('InferenceX measurements unavailable')
+      expect(host.textContent).not.toContain('Updating options')
+    })
+
+    inferencexUnavailable = false
+    holdAccelerator = null
+    const selectedGpuToggle = Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'B200')
+    expect(selectedGpuToggle).toBeDefined()
+    await act(async () => { selectedGpuToggle?.click() })
+    const h200Option = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('H200'))
+    expect(h200Option).toBeDefined()
+    await act(async () => { h200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => expect(host.textContent).not.toContain('InferenceX measurements unavailable'))
+  })
+
   it('shows the selected run’s recorded parallel sizes as prediction assumptions', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
     await act(async () => root.render(<BenchmarkComparisonPage />))
 
     await vi.waitFor(() => {
