@@ -1620,6 +1620,25 @@ def test_weight_quantization_omits_the_checkpoints_own_format():
     assert blis_service._weight_quantization("fp8", "fp8", "fp8") == (None, None)
 
 
+def test_weight_quantization_omits_a_native_format_stated_for_the_moe_too():
+    # INT4 and INT8 are not formats a MoE kernel quantization is accepted in, but a checkpoint
+    # that is already INT4 or INT8 needs no kernel to run it: both statements are left out.
+    assert blis_service._weight_quantization("int4_wo", "int4_wo", "int4") == (None, None)
+    assert blis_service._weight_quantization("int8_wo", "int8_wo", "int8") == (None, None)
+
+
+def test_weight_quantization_still_refuses_a_moe_format_that_is_not_native():
+    with pytest.raises(BlisUnsupportedRequest, match="MoE kernel quantization"):
+        blis_service._weight_quantization("int4_wo", "int4_wo", "fp8")
+    with pytest.raises(BlisUnsupportedRequest, match="MoE kernel quantization"):
+        blis_service._weight_quantization("int4_wo", "int4_wo", None)
+
+
+def test_weight_quantization_still_refuses_separate_gemm_and_moe_formats_when_one_is_native():
+    with pytest.raises(BlisUnsupportedRequest, match="separate GEMM and MoE"):
+        blis_service._weight_quantization("fp8", "int4_wo", "int4")
+
+
 def test_weight_quantization_keeps_a_format_that_differs_from_the_checkpoints():
     assert blis_service._weight_quantization("nvfp4", None, "int4") == ("nvfp4", None)
     assert blis_service._weight_quantization("fp8", None, "bf16") == ("fp8", None)

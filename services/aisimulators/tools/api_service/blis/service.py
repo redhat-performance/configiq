@@ -557,7 +557,12 @@ def _weight_quantization(
     # accept the weight format, not the serving kernel implementation.
     if normalized_moe == "w4a16_mxfp4":
         normalized_moe = "mxfp4"
-    elif normalized_moe and normalized_moe not in {"fp16", "bf16", "half", "mxfp4", "nvfp4", "fp8"}:
+    elif (
+        normalized_moe
+        # The checkpoint's own format is no override, so it needs no kernel to run it.
+        and not (native and normalized_moe == native)
+        and normalized_moe not in {"fp16", "bf16", "half", "mxfp4", "nvfp4", "fp8"}
+    ):
         raise BlisUnsupportedRequest(
             f"BLIS cannot represent the requested MoE kernel quantization {moe!r}"
         )
