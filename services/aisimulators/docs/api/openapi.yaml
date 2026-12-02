@@ -2115,6 +2115,27 @@ components:
           exclusiveMinimum: 0
           description: Optional simulated requests per concurrency slot. When omitted, the simulation stops after one total request.
           default: null
+        workload_protocol:
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [name]
+          description: |
+            BLIS only. The measuring client's protocol: a BLIS workload preset and the open fields the run states for
+            it, in place of `requests_per_load_unit`. The preset owns its fixed rules (how users start, how the run
+            ends, how lengths are drawn); a field the preset does not take, a missing run length, a request that also
+            sets `requests_per_load_unit`, a disaggregated request, or another simulator answers 422 naming the field.
+            `guidellm-concurrent` takes `ramp_up_seconds`, `warmup_seconds` or `warmup_requests`, and one of
+            `duration_seconds` or `num_requests`. `vllm-bench-serve` and `inferencex-serving` take `num_requests`.
+          properties:
+            name:
+              type: string
+              enum: [guidellm-concurrent, vllm-bench-serve, inferencex-serving]
+            ramp_up_seconds: {type: number, nullable: true, minimum: 0}
+            duration_seconds: {type: number, nullable: true, exclusiveMinimum: 0}
+            warmup_seconds: {type: number, nullable: true, minimum: 0}
+            warmup_requests: {type: integer, nullable: true, minimum: 0}
+            num_requests: {type: integer, nullable: true, exclusiveMinimum: 0}
         database_mode:
           type: string
           description: Performance database mode.
@@ -2192,6 +2213,14 @@ components:
           $ref: '#/components/schemas/WorkerConfig'
         provenance:
           $ref: '#/components/schemas/SimulatorProvenance'
+        workload_protocol:
+          type: object
+          nullable: true
+          description: |
+            What the run followed when the request named a `workload_protocol`, as BLIS's Result states it: the
+            preset and its source, the ramp-up and duration it ran with, the measured window and its request count,
+            the requests generated, completed and cancelled in flight, and the client rules the preset leaves
+            unmodelled. Null otherwise.
         memory_unavailable_reason:
           type: string
           nullable: true
