@@ -330,8 +330,12 @@ class TestDynamoDgdArtifact:
             "engine-limits",
             "images",
             "placeholders",
+            "router-config",
         ]
         assert all(check["status"] != "failed" for check in payload["checks"])
+        # This section names no router and the target installs none of its own,
+        # so the check reports that nothing can be compared rather than passing.
+        assert payload["checks"][-1]["status"] == "skipped"
 
         files = _files(payload)
         assert set(files) >= {
