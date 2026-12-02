@@ -10,9 +10,11 @@ import { TestedModelPair } from './TestedModelPair'
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current search rather than the app router.
 const navigation = vi.hoisted(() => ({ search: '' }))
+const router = vi.hoisted(() => ({ back: vi.fn() }))
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(navigation.search),
+  useRouter: () => ({ back: router.back }),
 }))
 
 vi.mock('next/link', () => ({
@@ -179,6 +181,7 @@ let host: HTMLDivElement
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   navigation.search = ''
+  router.back.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -236,6 +239,22 @@ function lineStyles(): Array<{ opacity: string; strokeWidth: string }> {
 }
 
 describe('TestedModelPair throughput chart', () => {
+  it('goes back to the page the reader came from instead of assuming predict', async () => {
+    await mount()
+
+    // Naming /predict here sent a reader who arrived from another tool to a
+    // page they never visited; history already records the right one.
+    expect(host.textContent).not.toContain('Back to performance prediction')
+    expect(host.querySelector('a[href="/predict"]')).toBeNull()
+
+    const goBack = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === 'Go back')
+    expect(goBack).toBeDefined()
+
+    await act(async () => goBack?.click())
+    expect(router.back).toHaveBeenCalledTimes(1)
+  })
+
   it('draws one line per tensor-parallel width for the default workload', async () => {
     await mount()
 
