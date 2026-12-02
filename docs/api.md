@@ -51,6 +51,18 @@ objectives have their own requirements, described in the OpenAPI spec. See
 [Throughput demand sizing](demand-sizing.md) for what `demand.met`, the
 arrival-window rate, and the search coverage fields mean.
 
+When a `min_gpus` request states `target_concurrency`, the answer must sustain
+that many in-flight requests within the latency SLA. The response then carries
+`concurrency_target: {requested, achieved, met}`; `achieved` is the mean
+in-flight count the winning replay measured, never the requested number echoed
+back, and `met` is `null` when the simulator reported no measurement. If no
+evaluated configuration sustains the target, the API returns 422 naming the
+requested concurrency and the best count any candidate reached, instead of
+returning an undersized cluster. `achieved` counts a small ramp/drain shortfall
+as a pass because a closed-loop run that fills every slot still averages slightly
+below the cap. The service README documents the request slice and environment
+knobs.
+
 `POST /predict` requires a model, a GPU system, and explicit parallelism. It
 does not search: it evaluates the configuration you give it. It also accepts
 `prefix`, the leading tokens of `isl` shared by every request, and

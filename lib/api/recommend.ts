@@ -63,6 +63,19 @@ export interface RecommendDemandOutcome {
 }
 
 /**
+ * Whether a closed-loop answer filled the concurrency it was asked to size.
+ * `achieved` is the mean in-flight count the winning replay measured, so a
+ * configuration that queued most of the target is visible instead of being
+ * reported as the requested number. `met` is null when the simulator reported
+ * no measurement, which is "could not verify", not a shortfall.
+ */
+export interface RecommendConcurrencyTarget {
+  requested: number
+  achieved: number | null
+  met: boolean | null
+}
+
+/**
  * Memory-residency outcome of a concurrency-capacity run. `fits` is decided by
  * the KV-cache estimate for the selected aggregated shape, never by the
  * informational performance simulation; when the target does not fit the API
@@ -159,6 +172,11 @@ export interface RecommendResult {
   demand?: RecommendDemandOutcome
   /** Residency outcome of a concurrency-capacity run (capacity objective only). */
   capacity?: RecommendCapacityOutcome
+  /**
+   * Whether the winning closed-loop configuration filled the requested
+   * concurrency, when the API measured it.
+   */
+  concurrencyTarget?: RecommendConcurrencyTarget
   /** Ranked alternatives for a capacity run; `configs[0]` is also rank 1. */
   capacityOptions?: RecommendCapacityOption[]
   /** Run-control facts for the sweep that produced the candidates. */
@@ -569,6 +587,16 @@ function parseRecommendPayload(
           : simulator,
       }
     : undefined
+  const concurrencyTargetRaw = rawData.concurrency_target && typeof rawData.concurrency_target === 'object'
+    ? rawData.concurrency_target as Record<string, unknown>
+    : null
+  const concurrencyTarget: RecommendConcurrencyTarget | undefined = concurrencyTargetRaw
+    ? {
+        requested: typeof concurrencyTargetRaw.requested === 'number' ? concurrencyTargetRaw.requested : 0,
+        achieved: typeof concurrencyTargetRaw.achieved === 'number' ? concurrencyTargetRaw.achieved : null,
+        met: typeof concurrencyTargetRaw.met === 'boolean' ? concurrencyTargetRaw.met : null,
+      }
+    : undefined
   const capacityRaw = rawData.capacity && typeof rawData.capacity === 'object'
     ? rawData.capacity as Record<string, unknown>
     : null
@@ -772,6 +800,16 @@ function parseRecommendPayload(
       'AISimulators did not return a configuration that satisfies the requested latency targets.',
     )
   }
+  // The service rejects a closed-loop request whose winning replay could not
+  // fill the target. If a response still says so, refuse to present it as a
+  // sizing answer instead of labelling an undersized cluster as the target.
+  if (concurrencyTarget?.met === false) {
+    return makeError(
+      requestId,
+      'AISIM_NO_CONFIGURATION',
+      `AISimulators returned ${concurrencyTarget.achieved ?? 'no'} concurrent users for a target of ${concurrencyTarget.requested}; no configuration sustained the requested concurrency.`,
+    )
+  }
 
   return {
     requestId,
@@ -779,6 +817,7 @@ function parseRecommendPayload(
     simulator,
     searchSummary,
     demand,
+    concurrencyTarget,
     capacity,
     capacityOptions: includeCapacityOptions
       ? parseCapacityOptions(rawData, request, requestId, startTime)

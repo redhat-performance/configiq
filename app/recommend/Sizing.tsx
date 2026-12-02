@@ -1951,13 +1951,13 @@ export default function Sizing() {
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
-                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${result.performance.concurrency} concurrent users`
+                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${result.performance.concurrency} concurrent users${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                       : `${parallelLabel(result.recommendation)} · ${
                           resultIsDemand
                             ? `${result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'} observed concurrent`
                             : resultIsCapacity
                               ? `${result.capacity?.capacitySequences ?? result.performance.concurrency} sequences fit · ${result.capacity?.targetConcurrency ?? result.performance.concurrency} requested`
-                              : `${result.performance.concurrency} concurrent users`
+                              : `${result.performance.concurrency} concurrent users${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                         }`}
                   </span>
                 </>
@@ -1985,7 +1985,10 @@ export default function Sizing() {
                           .map(p => p.workers * p.gpusPerWorker)
                           .join(' + '))} = {result.recommendation.gpusPerReplica}
                       </span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · measured <span className={styles.em}>{result.performance.concurrency}</span></>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -2002,7 +2005,10 @@ export default function Sizing() {
                       {result.recommendation.moeTensorParallelSize != null && result.recommendation.moeTensorParallelSize > 1 &&
                         <>expert tensor parallel (ETP) = <span className={styles.em}>{result.recommendation.moeTensorParallelSize}</span><br /></>}
                       gpus/worker = <span className={styles.em}>{result.recommendation.gpusPerReplica}</span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · measured <span className={styles.em}>{result.performance.concurrency}</span></>
+                      )}
                     </div>
                   </>
                 )

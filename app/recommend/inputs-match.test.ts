@@ -88,14 +88,23 @@ describe('submittedInputsMatch', () => {
     expect(submittedInputsMatch(baseParams, { ...baseInputs, tpot: 40 })).toBe(false)
   })
 
-  it('defaults omitted TTFT/TPOT and concurrency the same way the request does', () => {
+  it('defaults an omitted TPOT the same way the request does', () => {
     const params: SubmittedRecommendParams = {
       ...baseParams,
       ttft: 500,
       tpot: undefined,
-      target_concurrency: undefined,
     }
     expect(submittedInputsMatch(params, baseInputs)).toBe(true)
+  })
+
+  it('does not read an omitted concurrency as the value the form shows', () => {
+    // A min_gpus request cannot reach the API without a load target, so a
+    // submission that omitted one is not the 32 the form might be showing.
+    const params: SubmittedRecommendParams = {
+      ...baseParams,
+      target_concurrency: undefined,
+    }
+    expect(submittedInputsMatch(params, baseInputs)).toBe(false)
   })
 
   it('normalizes omitted prefix and sequence caps to their form defaults', () => {
