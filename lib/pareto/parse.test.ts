@@ -24,9 +24,12 @@ const ENGINE = {
     enable_chunked_prefill: { value: null, source: 'not-modeled' },
     kv_cache_dtype: { value: null, source: 'not-modeled' },
     quantization: { value: null, source: 'not-modeled' },
+    extra_args: [],
+    env: {},
   },
   prefill: null,
   decode: null,
+  router: null,
 };
 
 function candidateBody(overrides: Record<string, unknown> = {}) {

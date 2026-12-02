@@ -9,7 +9,6 @@ dependencies = [
     "fastapi",
     "uvicorn[standard]",
     "pydantic",
-    "orjson",
     "pandas",
     "pyarrow",
     # Shared ConfigIQ utilities (GPU systems catalog, observability, MCP wiring).

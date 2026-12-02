@@ -25,6 +25,8 @@ function role(overrides: Partial<EngineRole> = {}): EngineRole {
     enable_chunked_prefill: field(null, 'not-modeled'),
     kv_cache_dtype: field(null, 'not-modeled'),
     quantization: field(null, 'not-modeled'),
+    extra_args: [],
+    env: {},
     ...overrides,
   }
 }
@@ -38,6 +40,7 @@ function section(overrides: Record<string, unknown> = {}): Record<string, unknow
     agg: role(),
     prefill: null,
     decode: null,
+    router: null,
     ...overrides,
   }
 }
@@ -97,6 +100,43 @@ describe('parseEngineSection', () => {
   it('reports an absent backend version as null, not a guessed one', () => {
     expect(parseEngineSection(section({ backend_version: null }))?.backend_version).toBeNull()
     expect(parseEngineSection(section({ backend_version: '' }))?.backend_version).toBeNull()
+  })
+
+  it('carries a limit the browser does not name yet', () => {
+    // The service may add a limit before this file learns about it. It has to
+    // reach the renderer, or a deployment would silently omit a state the
+    // prediction depended on.
+    const parsed = parseEngineSection(section({
+      agg: { ...role(), speculative_tokens: field(5) },
+    }))
+
+    expect(parsed?.agg?.speculative_tokens).toEqual({ value: 5, source: 'evaluated' })
+  })
+
+  it('keeps the router configuration the run evaluated', () => {
+    const parsed = parseEngineSection(section({
+      router: {
+        policy: 'llm-d-optimized-baseline',
+        path: 'guides/optimized-baseline.yaml',
+        sha256: 'a'.repeat(64),
+        version: 'v1.0.0-blis.6',
+      },
+    }))
+
+    expect(parsed?.router).toEqual({
+      policy: 'llm-d-optimized-baseline',
+      path: 'guides/optimized-baseline.yaml',
+      sha256: 'a'.repeat(64),
+      version: 'v1.0.0-blis.6',
+    })
+  })
+
+  it('reports no router when the section names none', () => {
+    expect(parseEngineSection(section())?.router).toBeNull()
+    expect(parseEngineSection(section({ router: { policy: 'x' } }))?.router).toBeNull()
+    expect(parseEngineSection(section({
+      router: { policy: 'p', path: 'f.yaml', sha256: 'd', version: '' },
+    }))?.router?.version).toBeNull()
   })
 })
 

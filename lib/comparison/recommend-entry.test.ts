@@ -30,9 +30,12 @@ function processedEngine(): EngineSection {
       enable_chunked_prefill: evaluated(true),
       kv_cache_dtype: evaluated('fp8_e5m2'),
       quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
     },
     prefill: null,
     decode: null,
+    router: null,
   }
 }
 

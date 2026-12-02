@@ -12,6 +12,7 @@ CI job and the image both provide them.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import io
 import json
 import zipfile
@@ -101,6 +102,20 @@ def _section(engine: dict[str, Any]) -> EngineSection:
 
 def _files(payload: dict[str, Any]) -> dict[str, str]:
     return {item["path"]: item["contents"] for item in payload["files"]}
+
+
+def _only_model_server(text: str) -> dict[str, Any]:
+    """The single model-server container in a rendered or patched manifest."""
+    containers: list[dict[str, Any]] = []
+    for document in yaml.safe_load_all(text):
+        if not isinstance(document, dict):
+            continue
+        spec = document.get("spec") or {}
+        template = spec.get("template") or {}
+        pod = template.get("spec") or {}
+        containers.extend(pod.get("containers") or [])
+    assert len(containers) == 1, [container.get("name") for container in containers]
+    return containers[0]
 
 
 def _kustomize_ready() -> bool:
@@ -315,8 +330,12 @@ class TestDynamoDgdArtifact:
             "engine-limits",
             "images",
             "placeholders",
+            "router-config",
         ]
         assert all(check["status"] != "failed" for check in payload["checks"])
+        # This section names no router and the target installs none of its own,
+        # so the check reports that nothing can be compared rather than passing.
+        assert payload["checks"][-1]["status"] == "skipped"
 
         files = _files(payload)
         assert set(files) >= {
@@ -361,6 +380,66 @@ class TestDynamoDgdArtifact:
         assert decode[decode.index("--max-num-seqs") + 1] == "128"
         assert services["VllmPrefillWorker"]["replicas"] == 1
         assert services["VllmDecodeWorker"]["replicas"] == 3
+
+    def test_provenance_records_passthrough_names_and_not_their_values(self):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["extra_args"] = [
+            "--attention-config",
+            '{"token":"sk-artifact-should-not-record-this"}',
+        ]
+        engine["agg"]["env"] = {"HF_TOKEN": "hf-artifact-should-not-record-this"}
+
+        payload = client.post("/deploy", json=_body("dynamo-dgd", engine)).json()
+
+        provenance = _files(payload)["PROVENANCE.md"]
+        assert "sk-artifact-should-not-record-this" not in provenance
+        assert "hf-artifact-should-not-record-this" not in provenance
+        assert "## Not evaluated" in provenance
+        assert "`--attention-config`" in provenance
+        assert "`HF_TOKEN`" in provenance
+        # The evaluated block is the one the prediction depended on, so the
+        # passthrough keys must not be presented as part of it.
+        assert '"extra_args"' not in provenance
+        assert '"env"' not in provenance
+
+    def test_passthrough_reaches_only_its_own_pool_and_is_gated(self):
+        engine = _engine("disagg", "0.24.0")
+        engine["decode"]["kv_cache_dtype"] = _field(None, "not-modeled")
+        engine["decode"]["extra_args"] = ["--kv-cache-dtype", "fp8", "--attention-config", '{"backend":"X"}']
+        engine["decode"]["env"] = {"VLLM_ENGINE_READY_TIMEOUT_S": "3600"}
+
+        response = client.post("/deploy", json=_body("dynamo-dgd", engine))
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        checks = {check["id"]: check for check in payload["checks"]}
+        assert checks["passthrough"]["status"] == "passed"
+        assert any("did not evaluate" in warning for warning in payload["warnings"])
+        documents = [doc for doc in yaml.safe_load_all(_files(payload)["k8s_deploy.yaml"]) if doc]
+        services = documents[0]["spec"]["services"]
+        decode = services["VllmDecodeWorker"]["extraPodSpec"]["mainContainer"]
+        prefill = services["VllmPrefillWorker"]["extraPodSpec"]["mainContainer"]
+        assert decode["args"][-4:] == engine["decode"]["extra_args"]
+        assert {"name": "VLLM_ENGINE_READY_TIMEOUT_S", "value": "3600"} in decode["env"]
+        assert "--attention-config" not in prefill["args"]
+
+    @pytest.mark.parametrize(
+        "token",
+        ["--max-num-seqs=64", "--no-enable-prefix-caching", "--model", "--served-model-name", "-tp"],
+    )
+    def test_passthrough_is_refused_on_every_target(self, token):
+        # Model identity belongs to the section, and a stated limit belongs to
+        # its field: a target that writes the model positionally cannot make a
+        # second spelling of it acceptable, so the refusal cannot depend on the
+        # target's argv.
+        for target, version in (("dynamo-dgd", "0.24.0"), ("llm-d", "0.31.0")):
+            engine = _engine("agg", version)
+            engine["agg"]["extra_args"] = [token]
+
+            response = client.post("/deploy", json=_body(target, engine))
+
+            assert response.status_code == 422, (target, response.text)
+            assert token.split("=", 1)[0] in response.json()["detail"]
 
     def test_the_zip_carries_the_same_files_with_runnable_scripts(self):
         response = client.post("/deploy?format=zip", json=DGD_AGG)
@@ -516,6 +595,38 @@ class TestLlmdArtifact:
         assert overlay["namespace"] == "configiq"
         assert "images" not in overlay
 
+    def test_an_aggregated_overlay_carries_passthrough_without_replacing_the_argv(self):
+        baseline = _files(
+            client.post("/deploy", json=_body("llm-d", _engine("agg", "0.31.0"))).json()
+        )
+        engine = _engine("agg", "0.31.0")
+        engine["agg"]["extra_args"] = ["--attention-config", '{"backend":"X"}']
+        engine["agg"]["env"] = {"VLLM_ENGINE_READY_TIMEOUT_S": "3600"}
+
+        payload = client.post("/deploy", json=_body("llm-d", engine)).json()
+
+        checks = {check["id"]: check for check in payload["checks"]}
+        assert checks["passthrough"]["status"] == "passed", checks["passthrough"]
+        assert checks["resources"]["status"] == "passed", checks["resources"]
+
+        files = _files(payload)
+        touched = [
+            name
+            for name, text in files.items()
+            if name.endswith((".yaml", ".yml")) and "--attention-config" in text
+        ]
+        assert len(touched) == 1, touched
+        server = _only_model_server(files[touched[0]])
+        before = _only_model_server(baseline[touched[0]])
+
+        assert server["args"][-2:] == ["--attention-config", '{"backend":"X"}']
+        assert {"name": "VLLM_ENGINE_READY_TIMEOUT_S", "value": "3600"} in server["env"]
+        # An aggregated patch writes the whole argv, so appending must not drop
+        # what the target already renders there.
+        assert server["args"][: len(before["args"])] == before["args"]
+        existing_env = {item["name"] for item in before.get("env") or []}
+        assert existing_env <= {item["name"] for item in server["env"]}
+
     def test_a_disaggregated_overlay_pins_the_sidecar_and_renders_a_disaggregatedset(self):
         response = client.post("/deploy", json=_body("llm-d", _engine("disagg", "0.31.0")))
 
@@ -545,6 +656,17 @@ class TestLlmdArtifact:
         assert kinds["resources"]["status"] == "passed"
         assert "DisaggregatedSet" in kinds["resources"]["detail"]
 
+    def test_a_disaggregated_overlay_carries_each_pool_passthrough(self):
+        engine = _engine("disagg", "0.31.0")
+        engine["prefill"]["extra_args"] = ["--enforce-eager"]
+        engine["decode"]["env"] = {"VLLM_USE_RUST_FRONTEND": "1"}
+
+        response = client.post("/deploy", json=_body("llm-d", engine))
+
+        assert response.status_code == 200, response.text
+        checks = {check["id"]: check for check in response.json()["checks"]}
+        assert checks["passthrough"]["status"] == "passed"
+
     def test_the_bundle_carries_the_router_values_it_installs(self):
         payload = client.post("/deploy", json=_body("llm-d", _engine("disagg", "0.31.0"))).json()
         files = _files(payload)
@@ -568,6 +690,41 @@ class TestLlmdArtifact:
 
         assert f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}" in files
         assert f"llm-d/{catalog.LLM_D_ROUTER_BASE_VALUES}" in files
+
+    def _installed_router_digest(self, mode: str) -> str:
+        """The digest of the configuration text the bundle's router values embed."""
+        reference = catalog.llm_d_vendor_dir() / catalog.LLM_D_ROUTER_VALUES_BY_MODE[mode]
+        values = yaml.safe_load(reference.read_text())
+        (text,) = values["router"]["epp"]["pluginsCustomConfig"].values()
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    @pytest.mark.parametrize(
+        ("mode", "policy", "path"),
+        [
+            ("agg", "llm-d-optimized-baseline", "guides/optimized-baseline.yaml"),
+            ("disagg", "llm-d-pd-disaggregation", "guides/pd-disaggregation.yaml"),
+        ],
+    )
+    def test_the_artifact_installs_the_router_configuration_the_run_evaluated(
+        self, mode, policy, path
+    ):
+        router = _router(policy=policy, path=path, sha256=self._installed_router_digest(mode))
+
+        payload = client.post(
+            "/deploy", json=_body("llm-d", _engine(mode, "0.31.0", router=router))
+        ).json()
+
+        checks = {check["id"]: check for check in payload["checks"]}
+        assert checks["router-config"]["status"] == "passed", checks["router-config"]
+        assert policy in checks["router-config"]["detail"]
+
+    def test_a_router_configuration_the_target_does_not_install_is_refused(self):
+        router = _router(sha256="0" * 64)
+
+        response = client.post("/deploy", json=_body("llm-d", _engine("agg", "0.31.0", router=router)))
+
+        assert response.status_code == 500
+        assert "router-config" in response.json()["detail"]
 
     def test_install_runs_preflight_after_prerequisites(self):
         install = _files(client.post("/deploy", json=_body("llm-d", _engine("agg", "0.31.0"))).json())[
@@ -706,6 +863,123 @@ class TestEngineLimitGate:
         assert any(
             "--no-enable-prefix-caching" in failure for failure in self._failures(role, args)
         )
+
+
+ROUTER_CONFIG_TEXT = (
+    "apiVersion: llm-d.ai/v1\n"
+    "kind: EndpointPickerConfig\n"
+    "plugins:\n"
+    "  - type: prefix-cache-scorer\n"
+)
+
+
+def _router_values(text: str = ROUTER_CONFIG_TEXT) -> str:
+    """A Helm values document shaped like the llm-d router's, one config embedded."""
+    return yaml.safe_dump({"router": {"epp": {"pluginsCustomConfig": {"config.yaml": text}}}})
+
+
+def _router(**overrides: Any) -> dict[str, Any]:
+    router = {
+        "policy": "llm-d-optimized-baseline",
+        "path": "guides/optimized-baseline.yaml",
+        "sha256": hashlib.sha256(ROUTER_CONFIG_TEXT.encode()).hexdigest(),
+        "version": "v1.0.0-blis.6",
+    }
+    router.update(overrides)
+    return router
+
+
+def _target(kind: str = "llm-d") -> catalog.DeployTarget:
+    return catalog.DeployTarget(
+        id=kind,
+        name=kind,
+        description="",
+        kind=kind,
+        modes=("agg", "disagg"),
+        backends=("vllm",),
+        engine_versions=("0.31.0",),
+    )
+
+
+class TestRouterConfigGate:
+    """The artifact has to install the router configuration the run evaluated."""
+
+    def _check(self, engine: dict[str, Any], files: dict[str, str], kind: str = "llm-d"):
+        return render_module._assert_router_config(_section(engine), files, _target(kind))
+
+    def test_the_digest_the_run_reported_must_be_the_one_the_values_carry(self):
+        engine = _engine("agg", "0.31.0", router=_router())
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        check = self._check(engine, {reference: _router_values()})
+
+        assert check.status == "passed"
+        assert "llm-d-optimized-baseline" in check.detail
+
+    def test_a_different_configuration_fails_instead_of_deploying_it(self):
+        engine = _engine("agg", "0.31.0", router=_router(sha256="0" * 64))
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        check = self._check(engine, {reference: _router_values()})
+
+        assert check.status == "failed"
+        assert "llm-d-optimized-baseline" in check.detail
+
+    def test_values_with_no_configuration_text_cannot_be_compared(self):
+        engine = _engine("agg", "0.31.0", router=_router())
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        assert self._check(engine, {reference: "router: {}"}).status == "failed"
+        assert self._check(engine, {}).status == "failed"
+
+    def test_the_disaggregated_layout_compares_the_pd_values(self):
+        engine = _engine("disagg", "0.31.0", router=_router())
+
+        check = self._check(
+            engine, {f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['disagg']}": _router_values()}
+        )
+
+        assert check.status == "passed"
+
+    def test_a_section_with_no_router_is_reported_as_unavailable(self):
+        check = self._check(_engine("agg", "0.31.0"), {})
+
+        assert check.status == "skipped"
+        assert "no router configuration" in check.detail
+
+    def test_a_target_with_no_router_values_is_reported_as_unavailable(self):
+        # The artifact cannot carry the router, so it is not a fidelity failure:
+        # it says what it cannot do and the rest of the bundle still renders.
+        check = self._check(_engine("agg", "0.24.0", router=_router()), {}, kind="dynamo-dgd")
+
+        assert check.status == "skipped"
+        assert "cannot carry" in check.detail
+
+
+class TestPassthroughGate:
+    def _failures(self, args, env):
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["extra_args"] = ["--a", "1", "--b"]
+        engine["agg"]["env"] = {"X": "1"}
+        failures, _ = render_module._assert_passthrough(
+            [("agg", 2, [{"name": "modelserver", "args": args, "env": env}])], _section(engine)
+        )
+        return failures
+
+    def test_the_arguments_must_appear_in_order_with_the_env(self):
+        assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "1"}]) == []
+        assert self._failures(["--model", "m", "--b", "--a", "1"], [{"name": "X", "value": "1"}])
+        assert self._failures(["--model", "m", "--a", "1", "--b"], [{"name": "X", "value": "2"}])
+
+    def test_a_variable_filled_from_a_secret_is_neither_replaced_nor_passed(self):
+        secret = {"name": "X", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+        engine = _engine("agg", "0.24.0")
+        engine["agg"]["env"] = {"X": "1"}
+        roles = [("agg", 2, [{"name": "modelserver", "args": [], "env": [secret, {"name": "X", "value": "1"}]}])]
+
+        with pytest.raises(DeployUnsupportedRequest, match="agg: X"):
+            render_module._refuse_secret_overrides(roles, _section(engine))
+        assert self._failures(["--a", "1", "--b"], [secret, {"name": "X", "value": "1"}])
 
 
 class TestKustomizeCommand:

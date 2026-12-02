@@ -149,6 +149,28 @@ the render-gate checks that verified them, and any accepted departure (such as a
 deliberate engine release mismatch). Add `?format=zip` for the same bundle as an
 archive with the scripts' executable bit preserved.
 
+A validated recipe often needs settings no engine limit names: an attention
+backend, a tool-call parser, an environment variable. Each role's `extra_args`
+and `env` carry them, and the artifact appends them verbatim to that role's
+model server. The render gate checks they arrive as given, and the bundle warns
+that the simulator did not evaluate them. To keep one source for every setting,
+a flag that names a limit the role states, a value the engine section already
+names (`--model`, `--served-model-name`), or one the target already renders is
+refused, as is a short alias such as `-tp`; to pass such a limit as a flag,
+leave its field's value null. Model identity is refused on every target, whether
+the target spells it as a flag or as a positional argument. A variable in `env`
+takes precedence over one the target sets, except one the target fills from a
+secret, which is refused. Only the names of these settings are recorded in
+`PROVENANCE.md`; values are omitted there because they are caller input.
+
+An `engine` section also reports the router configuration the run routed with
+(`router`: the policy, its file in the simulator's pinned build, and the digest
+of the text). When it is present, the render gate compares that digest with the
+configuration text the artifact's own router values embed. If they differ the
+render fails: the artifact would deploy a router the prediction never priced. A
+section that reports no router, or a target that installs none, skips the check
+with the reason instead of pretending the artifact matches.
+
 The browser never assembles manifests and the UI toggle only hides the deploy
 action; the REST and MCP endpoints are always available.
 

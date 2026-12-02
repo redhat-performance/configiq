@@ -1,4 +1,5 @@
-import { test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { test } from './live-build'
 import appConfig from '../public/config.json'
 import { DEFAULT_WORKLOAD } from '../lib/workload-presets'
 import { readAlternateCatalogs, type LiveSimulatorCatalog } from './live-catalog'

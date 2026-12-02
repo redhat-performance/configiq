@@ -1,4 +1,4 @@
-import { test } from '@playwright/test'
+import { test } from './live-build'
 import appConfig from '../public/config.json'
 import type { WorkloadPreset } from '../lib/workload-presets'
 import { checkRecommend, goalLabels, type RecommendScenario } from './live-ui'

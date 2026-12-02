@@ -26,6 +26,8 @@ function role(overrides: Partial<EngineRole> = {}): EngineRole {
     enable_chunked_prefill: evaluated(true),
     kv_cache_dtype: evaluated('fp8'),
     quantization: evaluated('bf16'),
+    extra_args: [],
+    env: {},
     ...overrides,
   }
 }
@@ -39,6 +41,7 @@ function engine(overrides: Partial<EngineSection> = {}): EngineSection {
     agg: role(),
     prefill: null,
     decode: null,
+    router: null,
     ...overrides,
   }
 }

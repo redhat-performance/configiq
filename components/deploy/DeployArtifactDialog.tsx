@@ -91,6 +91,14 @@ function EngineSummary({ engine }: { engine: EngineSection }) {
         <span className={styles.summaryLabel}>Model</span>
         <span className={styles.summaryValue}>{engine.model}</span>
       </div>
+      <div className={styles.summaryRow}>
+        <span className={styles.summaryLabel}>Router</span>
+        <span className={styles.summaryValue}>
+          {engine.router == null
+            ? 'not reported by the evaluated run'
+            : `${engine.router.policy} (${engine.router.sha256.slice(0, 12)})`}
+        </span>
+      </div>
       {roles.map(({ role, label, limits }) => (
         <div key={role} className={styles.summaryRow}>
           <span className={styles.summaryLabel}>{label}</span>
@@ -143,6 +151,8 @@ export function DeployArtifactDialog({
   const [downloadError, setDownloadError] = React.useState<string | null>(null);
   const inFlight = React.useRef<AbortController | null>(null);
   const downloadRequest = React.useRef<AbortController | null>(null);
+  const downloadAction = React.useRef<HTMLButtonElement>(null);
+  const renderInitiator = React.useRef<Element | null>(null);
 
   // Cancel unfinished work when the dialog unmounts; a late answer must not
   // overwrite a newer dialog state. Closing cancels separately, because the
@@ -278,6 +288,7 @@ export function DeployArtifactDialog({
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
+    renderInitiator.current = document.activeElement;
     setRendering(true);
     setRenderError(null);
     setDownloadError(null);
@@ -291,6 +302,18 @@ export function DeployArtifactDialog({
       if (!controller.signal.aborted) setRendering(false);
     }
   };
+
+  // A successful render removes the action that started it. Take focus only
+  // when it was lost with that action: a slow render leaves the reader free to
+  // move to another field, and their focus must stay there.
+  React.useEffect(() => {
+    if (artifact == null) return;
+    const active = document.activeElement;
+    if (active == null || active === document.body || active === renderInitiator.current) {
+      downloadAction.current?.focus();
+    }
+    renderInitiator.current = null;
+  }, [artifact]);
 
   const handleDownload = async () => {
     const input = requestInput();
@@ -490,6 +513,7 @@ export function DeployArtifactDialog({
                 <Alert
                   variant="success"
                   isInline
+                  isLiveRegion
                   title={`Render gate passed for ${artifact.target}`}
                   className={styles.alert}
                 >
@@ -534,27 +558,29 @@ export function DeployArtifactDialog({
         )}
       </ModalBody>
       <ModalFooter>
-        {artifact != null && (
+        {artifact == null ? (
+          <Button
+            variant="primary"
+            onClick={() => {
+              void handleRender();
+            }}
+            isLoading={rendering}
+            isDisabled={!canRender}
+          >
+            Render artifact
+          </Button>
+        ) : (
           <Button
             variant="primary"
             icon={<DownloadIcon />}
             onClick={handleDownload}
             isLoading={downloading}
             isDisabled={downloading}
+            innerRef={downloadAction}
           >
             Download .zip
           </Button>
         )}
-        <Button
-          variant={artifact == null ? 'primary' : 'secondary'}
-          onClick={() => {
-            void handleRender();
-          }}
-          isLoading={rendering}
-          isDisabled={!canRender}
-        >
-          Render artifact
-        </Button>
         <Button variant="link" onClick={onClose}>
           Close
         </Button>

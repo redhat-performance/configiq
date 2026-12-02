@@ -13,6 +13,7 @@ the caller discovers is broken after applying it.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import re
 import subprocess
@@ -23,11 +24,12 @@ from typing import Any
 
 import yaml
 
-from ..engine_models import EngineSection
+from ..engine_models import EngineRole, EngineSection
 from . import bundle
 from . import engine as engine_lowering
 from .catalog import (
     LLM_D_BASE_BY_MODE,
+    LLM_D_ROUTER_VALUES_BY_MODE,
     LLM_D_SIDECAR_IMAGE,
     LLM_D_SIDECAR_IMAGE_NAME,
     LLM_D_VLLM_IMAGE,
@@ -214,6 +216,158 @@ def _assert_engine_limits(
     return failures, assertions
 
 
+def _extend_args(args: list[Any], role_name: str, role: EngineRole) -> None:
+    rendered = {name for token in args if (name := engine_lowering.flag_name(str(token)))}
+    restated = [token for token in role.extra_args if engine_lowering.flag_name(token) in rendered]
+    if restated:
+        raise engine_lowering.DeployUnsupportedRequest(
+            f"{role_name}: the target already renders "
+            + ", ".join(token.split("=", 1)[0] for token in restated)
+            + "; extra_args may only add settings the target leaves unset"
+        )
+    args.extend(role.extra_args)
+
+
+def _patched_server(ops: list[dict[str, Any]], role_name: str) -> tuple[dict[str, Any], str] | None:
+    """The op that writes ``role_name``'s model-server argv in a JSON patch, and its container path.
+
+    A disaggregated overlay patches each pool by index, guarded by a ``test``
+    op on the pool's name.
+    """
+    pools = [
+        str(op["path"]).removesuffix("/name")
+        for op in ops
+        if op.get("op") == "test" and str(op.get("path", "")).endswith("/name") and op.get("value") == role_name
+    ]
+    for pool in pools:
+        for op in ops:
+            path = str(op.get("path", ""))
+            if (
+                op.get("op") in ("add", "replace")
+                and path.startswith(pool + "/")
+                and path.endswith("/args")
+                and isinstance(op.get("value"), list)
+            ):
+                return op, path.removesuffix("/args")
+    return None
+
+
+def _apply_passthrough(generated: dict[str, str], engine: EngineSection) -> dict[str, str]:
+    """Append each role's ``extra_args`` and ``env`` to its generated model server.
+
+    Every target writes the whole argv in its generated files, so a flag those
+    files carry is one the target renders. Environment variables are appended
+    after the target's own, so the deployed container takes these values.
+    """
+    wanted = {
+        name: role
+        for name, role in engine_lowering.roles_for_mode(engine).items()
+        if role.extra_args or role.env
+    }
+    if not wanted:
+        return generated
+    parsed = {
+        name: list(yaml.safe_load_all(text))
+        for name, text in generated.items()
+        if name.endswith((".yaml", ".yml")) and name != "kustomization.yaml"
+    }
+    touched: set[str] = set()
+    for role_name, role in wanted.items():
+        found = []
+        for name, docs in parsed.items():
+            if len(docs) == 1 and isinstance(docs[0], list):
+                patched = _patched_server(docs[0], role_name)
+                if patched is not None:
+                    found.append((name, patched))
+                continue
+            dicts = [doc for doc in docs if isinstance(doc, dict)]
+            match = _match_role(_roles(dicts), role_name)
+            container = _model_server(match[2]) if match is not None else None
+            if container is not None:
+                found.append((name, container))
+        if len(found) != 1:
+            raise DeployRenderError(
+                f"{role_name}: expected one generated model server to carry extra_args "
+                f"and env, found {len(found)}"
+            )
+        name, server = found[0]
+        env = [{"name": key, "value": value} for key, value in role.env.items()]
+        if isinstance(server, tuple):
+            op, container_path = server
+            _extend_args(op["value"], role_name, role)
+            parsed[name][0].extend(
+                {"op": "add", "path": f"{container_path}/env/-", "value": item} for item in env
+            )
+        else:
+            _extend_args(server.setdefault("args", []), role_name, role)
+            server.setdefault("env", []).extend(env)
+        touched.add(name)
+    return {
+        name: yaml.safe_dump_all(parsed[name], sort_keys=False) if name in touched else text
+        for name, text in generated.items()
+    }
+
+
+def _refuse_secret_overrides(
+    roles: list[tuple[str, int | None, list[dict[str, Any]]]],
+    engine: EngineSection,
+) -> None:
+    """Refuse an ``env`` entry that would replace a variable the target fills from a reference.
+
+    A JSON-patch overlay does not carry the base container's env, so this reads
+    the assembled manifest.
+    """
+    refused = []
+    for role_name, role in engine_lowering.roles_for_mode(engine).items():
+        actual = _match_role(roles, role_name) if role.env else None
+        container = _model_server(actual[2]) if actual is not None else None
+        if container is None:
+            continue
+        referenced = {
+            str(item.get("name"))
+            for item in container.get("env") or []
+            if isinstance(item, dict) and "valueFrom" in item
+        }
+        refused += [f"{role_name}: {name}" for name in role.env if name in referenced]
+    if refused:
+        raise engine_lowering.DeployUnsupportedRequest(
+            "env may not replace a variable the target fills from a secret or other reference: "
+            + ", ".join(refused)
+        )
+
+
+def _assert_passthrough(
+    roles: list[tuple[str, int | None, list[dict[str, Any]]]],
+    engine: EngineSection,
+) -> tuple[list[str], int]:
+    """Every passthrough argument and variable reaches the model server as given."""
+    failures: list[str] = []
+    assertions = 0
+    for role_name, expected in engine_lowering.roles_for_mode(engine).items():
+        if not expected.extra_args and not expected.env:
+            continue
+        actual = _match_role(roles, role_name)
+        container = _model_server(actual[2]) if actual is not None else None
+        if container is None:
+            failures.append(f"{role_name}: no model-server container")
+            continue
+        args = [str(token) for token in container.get("args") or []]
+        assertions += 1
+        width = len(expected.extra_args)
+        if width and not any(
+            args[start : start + width] == expected.extra_args
+            for start in range(len(args) - width + 1)
+        ):
+            failures.append(f"{role_name}: extra_args do not appear in order in the argv")
+        env = [item for item in container.get("env") or [] if isinstance(item, dict)]
+        for name, value in expected.env.items():
+            assertions += 1
+            entries = [item for item in env if item.get("name") == name]
+            if not entries or entries[-1].get("value") != value or any("valueFrom" in item for item in entries):
+                failures.append(f"{role_name}: env {name} is {entries!r}, expected {value!r}")
+    return failures, assertions
+
+
 def _assert_images(
     roles: list[tuple[str, int | None, list[dict[str, Any]]]],
     *,
@@ -238,6 +392,84 @@ def _assert_images(
             f"routing sidecar {LLM_D_SIDECAR_IMAGE!r} is not among {sorted(set(images))}"
         )
     return failures
+
+
+def _router_digests(values_text: str) -> list[str]:
+    """Digests of the router configuration text a Helm values document carries.
+
+    The llm-d router values embed the EndpointPickerConfig as a block scalar
+    under ``router.epp.pluginsCustomConfig``. Reading it back and hashing the
+    text is what lets an artifact be compared with a run without deciding which
+    policy name maps to which file.
+    """
+    try:
+        values = yaml.safe_load(values_text)
+    except yaml.YAMLError:
+        return []
+    if not isinstance(values, dict):
+        return []
+    router = values.get("router")
+    epp = router.get("epp") if isinstance(router, dict) else None
+    configs = epp.get("pluginsCustomConfig") if isinstance(epp, dict) else None
+    if not isinstance(configs, dict):
+        return []
+    return [
+        hashlib.sha256(text.encode("utf-8")).hexdigest()
+        for text in configs.values()
+        if isinstance(text, str)
+    ]
+
+
+def _assert_router_config(
+    engine: EngineSection, files: dict[str, str], target: DeployTarget
+) -> DeployCheck:
+    """The artifact installs the router configuration the prediction evaluated.
+
+    A mismatch is a fidelity failure: the prediction priced a run that routed
+    with one plugin chain, and the artifact would deploy another. A target that
+    carries no router values, or a section that reports no router, is reported
+    as unavailable rather than failed, because nothing can be compared.
+    """
+    router = engine.router
+    if router is None:
+        return DeployCheck(
+            id="router-config",
+            status="skipped",
+            detail=(
+                "this engine section reports no router configuration, so the "
+                "artifact installs the target's own and there is nothing to compare"
+            ),
+        )
+    if target.kind != "llm-d":
+        return DeployCheck(
+            id="router-config",
+            status="skipped",
+            detail=(
+                f"this target installs no router values, so it cannot carry "
+                f"{router.policy!r}; the artifact does not reproduce the router the "
+                "prediction evaluated"
+            ),
+        )
+    reference = f"llm-d/{LLM_D_ROUTER_VALUES_BY_MODE[engine.mode]}"
+    digests = _router_digests(files.get(reference, ""))
+    if router.sha256 not in digests:
+        carried = ", ".join(digests) if digests else "no configuration text"
+        return DeployCheck(
+            id="router-config",
+            status="failed",
+            detail=(
+                f"{reference} carries {carried}, but the prediction evaluated "
+                f"{router.sha256} ({router.policy})"
+            ),
+        )
+    return DeployCheck(
+        id="router-config",
+        status="passed",
+        detail=(
+            f"{reference} embeds {router.policy} at {router.sha256}, the configuration "
+            "the prediction evaluated"
+        ),
+    )
 
 
 def _assert_no_placeholders(rendered: str) -> list[str]:
@@ -615,6 +847,7 @@ def render(
             f"the generator produced no deployable file for target {target.id!r}; "
             f"it produced {sorted(rendered)}"
         )
+    generated = _apply_passthrough(generated, engine)
     omitted = sorted(set(rendered) - set(generated))
     if omitted:
         warnings.append(
@@ -677,6 +910,7 @@ def render(
         raise DeployRenderError("the render gate produced no Kubernetes resources")
 
     roles = _roles(docs)
+    _refuse_secret_overrides(roles, engine)
     kinds = sorted({str(doc.get("kind")) for doc in docs})
     required = (
         ["DisaggregatedSet"]
@@ -703,6 +937,20 @@ def render(
             assertions=limit_assertions,
         )
     )
+
+    if any(role.extra_args or role.env for role in engine_lowering.roles_for_mode(engine).values()):
+        passthrough_failures, passthrough_assertions = _assert_passthrough(roles, engine)
+        checks.append(
+            _check(
+                "passthrough",
+                passthrough_failures,
+                "the model server carries every extra_args token and env entry as given",
+                assertions=passthrough_assertions,
+            )
+        )
+        warnings.append(
+            "extra_args and env are rendered as given; the simulator did not evaluate them."
+        )
 
     checks.append(
         _check(
@@ -739,6 +987,8 @@ def render(
                 assertions=len(references),
             )
         )
+
+    checks.append(_assert_router_config(engine, files, target))
 
     failed = [check for check in checks if check.status == "failed"]
     if failed:

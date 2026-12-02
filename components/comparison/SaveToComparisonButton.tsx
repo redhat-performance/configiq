@@ -37,9 +37,9 @@ interface SaveToComparisonButtonProps {
    */
   accessibleName?: string;
   /**
-   * Render a square, bordered, icon-only control for a dense table column. It
-   * shows the same bookmark/check/error icons as the labelled control, so one
-   * action never has two visual identities.
+   * Render a plain icon-only control for a dense table column, matching the
+   * neighbouring row actions. It shows the same bookmark/check/error icons as
+   * the labelled control, so one action never has two visual identities.
    */
   iconOnly?: boolean;
 }
@@ -125,7 +125,7 @@ export function SaveToComparisonButton({
           : accessibleName == null ? 'Save result' : `Save result for ${accessibleName}`);
     const control = (
       <Button
-        variant="control"
+        variant="plain"
         size="sm"
         className={styles.iconButton}
         icon={icon}
