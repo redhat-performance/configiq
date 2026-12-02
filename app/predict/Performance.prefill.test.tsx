@@ -393,7 +393,7 @@ describe('performance page widget handoff', () => {
     expect(container.textContent).toContain('24.0 ms');
     expect(container.querySelector('[data-term="requestLatency"]')).not.toBeNull();
     expect(container.querySelector('[data-term="ttft"]')).not.toBeNull();
-    expect(container.querySelector('[data-term="concurrent"]')).not.toBeNull();
+    expect(container.querySelector('[data-term="concurrentUsers"]')).not.toBeNull();
     expect(container.querySelector('[data-term="tpot"]')).not.toBeNull();
   });
 
@@ -945,8 +945,62 @@ describe('performance page parameter defaults', () => {
     expect(pressed).toContain('Interactive chat');
   });
 
-  it('omits the per-user request count by default', async () => {
-    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+  it('sends one request per user by default', async () => {
+    await mountAt('');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    // One user sending one request is the same single request the API's
+    // omission default produced, but now the field states it explicitly so
+    // raising concurrency adds load instead of silently repeating one request.
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0])
+      .toMatchObject({ batch_size: 1, requests_per_load_unit: 1 });
+  });
+
+  it('multiplies concurrent users into the simulated request count', async () => {
+    await mountAt('');
+
+    await act(async () => {
+      const users = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent users"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(users, '8');
+      users.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    // The strip above the panel states the load the run will exercise, so a
+    // reader can tell that eight users now means eight requests.
+    expect(container.textContent).toContain('8 concurrent users, 8 simulated requests');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0])
+      .toMatchObject({ batch_size: 8, requests_per_load_unit: 1 });
+  });
+
+  it('reads a link that omits the request count as a single cold request', async () => {
+    // Links written before the per-user control omit it and meant one request
+    // in total. Keeping that meaning is why the page always states the count in
+    // the links it now writes.
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&concurrency=8');
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Requests per user"]')?.value)
+      .toBe('');
+    expect(container.textContent).toContain('8 concurrent users, 1 simulated request');
 
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button'))

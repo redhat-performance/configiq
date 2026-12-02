@@ -56,8 +56,10 @@ does not search: it evaluates the configuration you give it. It also accepts
 `prefix`, the leading tokens of `isl` shared by every request, and
 `requests_per_load_unit`, the simulated requests per concurrency slot. Omitting
 the request count simulates one request in total; setting it simulates
-`max(1, round(batch_size × value))` requests. `/recommend` accepts `prefix` but
-not `requests_per_load_unit`.
+`max(1, round(batch_size × value))` requests. The Performance page sends `1` by
+default, so its concurrent-users control adds load; clearing the field there is
+an explicit single-request run. `/recommend` accepts `prefix` but not
+`requests_per_load_unit`.
 
 `POST /memory` requires `model_path` and `system`. The selected simulator
 answers it from its own memory model; a simulator that does not model memory

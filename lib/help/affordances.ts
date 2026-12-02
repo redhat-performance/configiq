@@ -80,6 +80,14 @@ export const HELP_AFFORDANCES: HelpAffordance[] = [
     keywords: ['share', 'link', 'permalink', 'copy'],
   },
   {
+    id: 'predict-concurrent-users',
+    route: '/predict',
+    doc: 'user-scenarios',
+    anchor: 'shared-prefixes-and-repeated-requests',
+    label: 'Concurrent users',
+    keywords: ['concurrent users', 'concurrency', 'batch size', 'load', 'traffic'],
+  },
+  {
     id: 'predict-prefix',
     route: '/predict',
     doc: 'user-scenarios',

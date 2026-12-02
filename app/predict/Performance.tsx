@@ -76,6 +76,11 @@ import { buildPredictEntry } from '@/lib/comparison/predict-entry';
  * `prefix` is deliberately not one of them. Links written before the
  * system-prompt default left it out and meant 0, so every generated link states
  * it explicitly and an opened link without it applies 0 (`absent` below).
+ *
+ * `requestsPerLoadUnit` is not one either. The page now starts at 1 request per
+ * user, but a link written before that control existed omits it and meant one
+ * cold request in total. Omitting the new default would make those two states
+ * indistinguishable, so every generated link states the count.
  */
 const PREDICT_LINK_DEFAULTS: PredictLinkValues = {
   isl: 2048,
@@ -464,8 +469,10 @@ export default function Performance() {
   const [prefillMaxSeqLen, setPrefillMaxSeqLen] = React.useState<number | null>(null);
   const [decodeMaxSeqLen, setDecodeMaxSeqLen] = React.useState<number | null>(null);
   const [testPrefix, setTestPrefix] = React.useState(DEFAULT_WORKLOAD.prefix ?? 0);
-  // Empty means the request omits it: the simulator runs one total request.
-  const [requestsPerLoadUnit, setRequestsPerLoadUnit] = React.useState<number | null>(null);
+  // One request per user is the starting point, so raising concurrency adds
+  // load. Empty is the explicit cold-request mode: the request omits the field
+  // and the simulator runs one request in total.
+  const [requestsPerLoadUnit, setRequestsPerLoadUnit] = React.useState<number | null>(1);
   const [testTpSize, setTestTpSize] = React.useState(1);
   const effectiveContextLimit = servingPolicyOverride && servingManualContextLimit !== null
     ? servingManualContextLimit
@@ -509,7 +516,7 @@ export default function Performance() {
   const [decodeMaxSeqLenInput, setDecodeMaxSeqLenInput] = React.useState('');
   const [concurrentUsersInput, setConcurrentUsersInput] = React.useState('1');
   const [prefixInput, setPrefixInput] = React.useState(String(DEFAULT_WORKLOAD.prefix ?? 0));
-  const [requestsPerLoadUnitInput, setRequestsPerLoadUnitInput] = React.useState('');
+  const [requestsPerLoadUnitInput, setRequestsPerLoadUnitInput] = React.useState('1');
   const [tpSizeInput, setTpSizeInput] = React.useState('1');
   const [ppSizeInput, setPpSizeInput] = React.useState('1');
   const [moeEpSizeInput, setMoeEpSizeInput] = React.useState('');
@@ -746,8 +753,9 @@ export default function Performance() {
         write: (value) => handlePrefixChange(String(value)),
       },
       requestsPerLoadUnit: {
-        // Empty is a real choice (one cold request), so an unset control is
-        // omitted rather than sent as a default.
+        // The page starts at one request per user, so a generated link states
+        // the count explicitly. An empty control is the explicit cold-request
+        // mode and is omitted, which keeps that older meaning for the field.
         read: () => requestsPerLoadUnit ?? undefined,
         write: (value) => handleRequestsPerLoadUnitChange(String(value)),
       },
@@ -1280,6 +1288,12 @@ export default function Performance() {
 
   const validationWarnings = getValidationWarnings();
 
+  // The load this run exercises. Empty is the explicit cold-request mode, which
+  // sends one request in total however many users are configured.
+  const simulatedRequestCount = requestsPerLoadUnit != null
+    ? testConcurrentUsers * requestsPerLoadUnit
+    : 1;
+
   // Build accordion sections dynamically from current state
   const buildAccordionSections = (): AccordionSection[] => {
     const spec = modelSpecs.get(model);
@@ -1301,9 +1315,10 @@ export default function Performance() {
         { k: 'OSL', v: `${testOSL}` },
         { k: 'users', v: `${testConcurrentUsers}` },
         { k: 'prefix', v: `${testPrefix}` },
-        ...(requestsPerLoadUnit != null
-          ? [{ k: 'requests/user', v: `${requestsPerLoadUnit}` }]
-          : []),
+        // Always state the count: the field's default changed, so a blank row
+        // would leave a reader unable to tell one-per-user from one-in-total.
+        { k: 'requests/user', v: requestsPerLoadUnit != null ? `${requestsPerLoadUnit}` : 'single request' },
+        { k: 'total requests', v: `${simulatedRequestCount}` },
       ],
       fields: [
         {
@@ -1325,7 +1340,7 @@ export default function Performance() {
         {
           label: 'Concurrent users',
           value: concurrentUsersInput,
-          term: 'concurrent',
+          term: 'concurrentUsers',
           type: 'number' as const,
           invalid: invalidUsers,
           onChange: (val: string) => handleConcurrentUsersChange(val)
@@ -1344,7 +1359,7 @@ export default function Performance() {
           term: 'requestsPerUser',
           type: 'number' as const,
           invalid: invalidRequestsPerLoadUnit,
-          error: `Enter a count from 1 to ${MAX_REQUESTS_PER_LOAD_UNIT.toLocaleString('en-US')}, or leave it empty.`,
+          error: `Enter a count from 1 to ${MAX_REQUESTS_PER_LOAD_UNIT.toLocaleString('en-US')}, or leave it empty to simulate one request in total.`,
           errorId: 'predict-requests-per-user-error',
           onChange: (val: string) => handleRequestsPerLoadUnitChange(val)
         },
@@ -1769,7 +1784,8 @@ export default function Performance() {
 
       <InfoStrip data-tour="warning">
         Based on your configuration — ISL: {testISL}, OSL: {testOSL}, {testKVCachePrecision} KV cache,
-        {' '}{testConcurrentUsers} concurrent {testConcurrentUsers === 1 ? 'user' : 'users'}.
+        {' '}{testConcurrentUsers} concurrent {testConcurrentUsers === 1 ? 'user' : 'users'},
+        {' '}{simulatedRequestCount} simulated {simulatedRequestCount === 1 ? 'request' : 'requests'}.
         {' '}<InfoStripAction onClick={handleCustomizeClick}>Adjust? (see &lsquo;Want to change assumptions?&rsquo; below)</InfoStripAction>
       </InfoStrip>
 

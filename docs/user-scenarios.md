@@ -70,11 +70,11 @@ The Performance page has two related controls:
 
 - **Shared prefix tokens** says how much of the input is shared. The simulator
   computes that part once and reuses it, which is what prefix caching reflects.
-- **Requests per user** says how many requests each concurrent user sends. A run
-  simulates concurrent users × requests per user requests, and every request
-  after the first can reuse the prefix. Leave the field empty to simulate one
-  request in total. That is not the same as one request per user, and it is not
-  the same as setting the field to 1.
+- **Requests per user** says how many requests each concurrent user sends. It
+  defaults to 1, so a run simulates concurrent users × requests per user
+  requests, and every request after the first can reuse the prefix. Leave the
+  field empty only for an explicit single cold request: the run simulates one
+  request in total, so concurrency sets the batch size but adds no load.
 
 `POST /predict` takes both `prefix` and `requests_per_load_unit`.
 `POST /recommend` takes `prefix` and credits it when sizing capacity, but not a
