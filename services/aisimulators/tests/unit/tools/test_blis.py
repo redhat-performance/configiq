@@ -488,7 +488,7 @@ def test_generated_documents_use_catalog_id_and_requested_deployment():
         "tp": 2, "pp": 1, "dp": 1, "enable_expert_parallel": False,
     }
     assert pool["engine"]["quantization"] == "nvfp4"
-    assert pool["engine"]["cache_dtype"] == "fp8"
+    assert pool["engine"]["kv_cache_dtype"] == "fp8"
     assert pool["engine"]["compilation_config"] == {"cudagraph_mode": "PIECEWISE"}
     assert "cudagraph_mode" not in pool["engine"]
     assert pool["engine"]["enable_prefix_caching"] is True
@@ -744,7 +744,7 @@ def test_serving_config_is_absent_when_the_result_has_no_deployment():
 def test_half_cache_dtype_leaves_the_blis_model_default_unmodified():
     _scenario, deployment = build_documents(_scenario_request(cache_dtype="half"))
 
-    assert "cache_dtype" not in deployment["pools"][0]["engine"]
+    assert "kv_cache_dtype" not in deployment["pools"][0]["engine"]
 
 
 @pytest.mark.parametrize(
@@ -762,13 +762,26 @@ def test_cache_dtype_is_emitted_under_the_name_the_engine_accepts(requested, emi
     """The API's aliases are resolved here; the engine names the format its own way.
 
     `bfloat16`/`float16` are the values the rules pack accepts for
-    `engine.cache_dtype`, so `bf16`/`fp16` must not reach the deployment document.
+    `engine.kv_cache_dtype`, so `bf16`/`fp16` must not reach the deployment document.
     `nvfp4` is a cache format the pack accepts, so the adapter forwards it instead
     of refusing a value the engine supports.
     """
     _scenario, deployment = build_documents(_scenario_request(cache_dtype=requested))
 
-    assert deployment["pools"][0]["engine"]["cache_dtype"] == emitted
+    assert deployment["pools"][0]["engine"]["kv_cache_dtype"] == emitted
+
+
+def test_vllm_cache_dtype_is_emitted_as_kv_cache_dtype():
+    """The vLLM engine block takes `kv_cache_dtype`; `cache_dtype` is refused.
+
+    A document that wrote the older name failed at run start-up, so a KV
+    precision the caller stated cost the whole prediction.
+    """
+    _scenario, deployment = build_documents(_scenario_request(cache_dtype="FP8"))
+
+    engine = deployment["pools"][0]["engine"]
+    assert engine["kv_cache_dtype"] == "fp8"
+    assert "cache_dtype" not in engine
 
 
 def test_scenario_rejects_cross_node_and_unrepresentable_parallelism():
@@ -880,7 +893,7 @@ def test_disagg_documents_define_two_pools_and_name_the_pd_router_config(tmp_pat
     }
     assert [pool["role"] for pool in deployment["pools"]] == ["prefill", "decode"]
     assert [pool["engine"]["block_size"] for pool in deployment["pools"]] == [64, 64]
-    assert [pool["engine"]["cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
+    assert [pool["engine"]["kv_cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
     assert deployment["pd_transfer"] == {"connector": "NixlConnector"}
     assert deployment["router"]["endpoint_picker_config"] == (
         "router/guides/pd-disaggregation.yaml"

@@ -1464,7 +1464,7 @@ _ENGINE_DOCUMENT_FIELDS: dict[str, dict[str, tuple[str, bool] | None]] = {
         "block_size": ("block_size", False),
         "gpu_memory_utilization": ("gpu_memory_utilization", False),
         "enable_prefix_caching": ("enable_prefix_caching", False),
-        "kv_cache_dtype": ("cache_dtype", False),
+        "kv_cache_dtype": ("kv_cache_dtype", False),
         "quantization": ("quantization", False),
     },
     "sglang": {

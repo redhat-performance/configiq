@@ -49,7 +49,7 @@ _WEIGHT_QUANTIZATION = {
     "mxfp4": "mxfp4",
     "nvfp4": "nvfp4",
 }
-#: The API's KV-cache spellings, mapped to the names ``engine.cache_dtype``
+#: The API's KV-cache spellings, mapped to the names ``engine.kv_cache_dtype``
 #: accepts. ``bf16`` and ``fp16`` are aliases the API accepts; the engine names
 #: the formats ``bfloat16`` and ``float16``, and a document that says otherwise is
 #: refused, so the alias is resolved here rather than forwarded.
@@ -209,7 +209,7 @@ def _vllm_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None) 
     if weight_quant:
         engine["quantization"] = weight_quant
     if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
+        engine["kv_cache_dtype"] = cache_dtype
     if pool.prefix_caching is not None:
         engine["enable_prefix_caching"] = pool.prefix_caching
     return engine
@@ -280,7 +280,7 @@ def _vllm_colocated_engine(request: ScenarioRequest, max_model_len: int) -> dict
     if quantization:
         engine["quantization"] = quantization
     if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
+        engine["kv_cache_dtype"] = cache_dtype
     # Only settings the request actually asked for are stated; the engine's own
     # defaults apply to the rest and the build reports back what it resolved.
     if request.gpu_memory_utilization is not None:

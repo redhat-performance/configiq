@@ -158,11 +158,11 @@ these. A simulator that states no median returns null for them. BLIS reads its
 Result's `ttft_p50_ms`, `tpot_p50_ms` and `e2e_p50_ms`; AISim's summary names the
 same statistics `median_ttft_ms`, `median_itl_ms` and `median_e2e_latency_ms`.
 
-`kvcache_quant_mode` does not reach a vLLM pool of the pinned BLIS build: the
-adapter writes the engine key `cache_dtype`, and that build refuses it
-(`kv_cache_dtype` is the name it takes), so the run fails at start-up. Callers
-that need a KV precision on BLIS leave it out until the adapter writes the new
-key.
+`kvcache_quant_mode` takes `bf16`, `fp16`, `half`, `fp8`, `fp8_e4m3`,
+`fp8_e5m2` and `nvfp4`; any other value is a 422. The adapter writes it under
+the engine key each kind takes, so a run that states a KV precision evaluates
+that precision instead of failing at start-up. SGLang names a smaller set of
+values than vLLM; a value it cannot name is refused for that engine.
 
 `gemm_quant_mode` takes `bf16`, `fp16`, `half`, `fp8`, `int8`, `int4`, `mxfp4` and
 `nvfp4`, and reads AISim's `int8_wo` and `int4_wo` as `int8` and `int4`; any other
