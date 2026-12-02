@@ -34,7 +34,6 @@ import uvicorn
 from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from aisimulate_core.sdk.backends.factory import get_backend
@@ -5227,7 +5226,6 @@ app = FastAPI(
     title="AISimulators API",
     description="GPU recommendation, performance estimation, and memory estimation for LLM inference.",
     version="1.0.0",
-    default_response_class=ORJSONResponse,
 )
 
 # Initialize OpenTelemetry (tracing + metrics + HTTP middleware) if the optional
