@@ -22,6 +22,13 @@ import type { ScorecardSource } from './types';
  * in a way another is not. A difference of medians is not the median of the
  * differences; where a simulator reports the median TPOT itself, the two agree
  * to 0.2%.
+ *
+ * Every point is derived here, including the mean fallback, rather than read
+ * from the response's `tpot_p50`. That field is the simulator's own TPOT
+ * definition (inter-token latency), which need not match the measured source's;
+ * taking it for one source or one statistic would score two different
+ * quantities under one label. Latency and TTFT name the same quantity in both
+ * statistics, so the definition is what changes between them.
  */
 export interface PredictedMedians {
   ttftMs: number;
