@@ -3723,7 +3723,9 @@ class TestMemory:
         mock_kv.side_effect = ValueError("unsupported model/backend/GPU for KV-cache estimation")
         resp = client.post("/memory", json=VALID_MEMORY_BODY)
         assert resp.status_code == 422
-        assert "No performance data" in resp.json()["detail"]
+        # The client-actionable diagnostic is kept rather than replaced with a
+        # generic "no performance data" sentence.
+        assert resp.json()["detail"] == "unsupported model/backend/GPU for KV-cache estimation"
 
     @patch("tools.api_service.app.estimate_kv_cache")
     def test_unexpected_error_returns_500(self, mock_kv):
