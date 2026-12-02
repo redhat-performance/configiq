@@ -303,7 +303,7 @@ describe('Compare resolution and prediction assumptions', () => {
     expect(retryCall).toContain('workloadField=isl')
   })
 
-  it('retries the current selection after the reader moves past a failed refresh', async () => {
+  it('disables retry while a replacement selection is resolving', async () => {
     const params = new URLSearchParams({
       v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
       configurationKey: configuration.key,
@@ -325,7 +325,8 @@ describe('Compare resolution and prediction assumptions', () => {
     await act(async () => { islOption?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await vi.waitFor(() => expect(buttonByText('Retry update')).toBeDefined())
 
-    // Move on to another GPU while the failed selection is still on screen.
+    // Move on to another GPU while the failed selection is still on screen. Its
+    // resolve is held, so the older retry must not be usable until it settles.
     failWorkload = null
     holdAccelerator = 'B200'
     const gpuToggle = Array.from(host.querySelectorAll('button'))
@@ -335,14 +336,18 @@ describe('Compare resolution and prediction assumptions', () => {
       .find(option => option.textContent?.includes('B200'))
     await act(async () => { b200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
-    await act(async () => { buttonByText('Retry update')?.click() })
+    await vi.waitFor(() => {
+      const retry = buttonByText('Retry update')
+      expect(retry).toBeDefined()
+      expect(retry?.disabled).toBe(true)
+    })
 
-    const retryCall = vi.mocked(fetch).mock.calls
+    const pendingCall = vi.mocked(fetch).mock.calls
       .map(([input]) => String(input))
       .filter(url => url.includes('mode=resolve'))
       .at(-1)
-    expect(retryCall).toContain('accelerator=B200')
-    expect(retryCall).not.toContain('isl=2048')
+    expect(pendingCall).toContain('accelerator=B200')
+    expect(pendingCall).not.toContain('isl=2048')
   })
 
   it('explains a Settings default the resolver replaced with a measured release', async () => {

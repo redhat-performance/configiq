@@ -1114,6 +1114,7 @@ export default function BenchmarkComparisonPage() {
           {notice.retry && (
             <Button
               variant="link"
+              isDisabled={isResolving && notice.retry === 'resolve'}
               onClick={() => {
                 if (notice.retry === 'compare') void runComparison()
                 else void resolve(
