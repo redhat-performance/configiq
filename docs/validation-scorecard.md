@@ -75,13 +75,17 @@ The measured TTFT and TPOT are medians over each run's requests, so the
 prediction is the simulator's median where it reports one: `/predict` returns
 `ttft_p50`, `tpot_p50` and `request_latency_p50` beside the means. A simulator
 that reports no median pair is scored on its mean and marked `mean (no median
-reported)` on its points and in its totals, so it stays on the scorecard and the
-reader sees what its error contains. The fallback is formed from the mean
-latency and mean TTFT in the source's definition below; the response's own
-`tpot` mean is a different quantity and is not substituted. A median TTFT with
-no median latency is not paired with a mean: the pair is all-or-nothing, so one
-statistic describes the whole prediction. The statistic is part of the
-prediction cache key.
+reported)` in the published artifact and in its totals, so it stays on the
+scorecard and the reader sees what its error contains. The fallback is formed
+from the mean latency and mean TTFT in the source's definition below; the
+response's own `tpot` mean is a different quantity and is not substituted. A
+median TTFT with no median latency is not paired with a mean: the pair is
+all-or-nothing, so one statistic describes the whole prediction. The statistic
+is part of the prediction cache key.
+
+An artifact written before a prediction recorded its statistic keeps its
+numbers, but its totals carry no label: the label is not inferred from what the
+snapshot no longer says.
 
 The two measured sources do not define TPOT alike, so the predicted TPOT is
 formed from the simulator's median latency and median TTFT in the source's

@@ -174,8 +174,18 @@ describe('buildTotals predicted statistic', () => {
     expect(statisticOf(points, 'aisim')).toEqual(new Set(['mean (no median reported)']));
   });
 
-  it('reads a prediction from before the field existed as the mean it was', () => {
-    expect(statisticOf([point({ simulator: 'blis', predicted: predicted() })])).toEqual(new Set(['mean (no median reported)']));
+  it('publishes no label for a prediction that predates the statistic', () => {
+    expect(statisticOf([point({ simulator: 'blis', predicted: predicted() })])).toEqual(new Set([undefined]));
+  });
+
+  it('publishes no label when any counted point did not record its statistic', () => {
+    // The total contains a contribution whose statistic is unknown, so it
+    // cannot claim the one the other points recorded.
+    const points = [
+      point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),
+      point({ identity: 'b', simulator: 'blis', predicted: predicted() }),
+    ];
+    expect(statisticOf(points)).toEqual(new Set([undefined]));
   });
 
   it('does not let a point the scoring path drops decide the label', () => {

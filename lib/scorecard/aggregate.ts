@@ -228,6 +228,8 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
     observations: Observation[];
     /** The statistics of the predictions behind the observations. */
     statistics: Set<string>;
+    /** True when a counted point's prediction did not record its statistic. */
+    unknownStatistic: boolean;
   }
 
   const buckets = new Map<string, Bucket>();
@@ -248,14 +250,18 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
             releaseMatch,
             observations: [],
             statistics: new Set<string>(),
+            unknownStatistic: false,
           };
           // Only a point the scoring path accepts says what the total is made of:
           // one whose measurement is below the floor is dropped from the
-          // numbers, so its statistic must not label them. A prediction with no
-          // recorded statistic comes from a snapshot that scored means, so it
-          // counts as the mean it was.
+          // numbers, so its statistic must not label them. A prediction from a
+          // snapshot that predates the field did not record which statistic it
+          // scored; it takes part in the numbers but leaves the total with no
+          // label, because the total then contains a contribution whose
+          // statistic is unknown rather than one it can name.
           if (signedRelativeError(predictedMs, measuredMs, metric) !== null) {
-            bucket.statistics.add(point.predicted.statistic ?? PREDICTED_MEAN_FALLBACK);
+            if (point.predicted.statistic) bucket.statistics.add(point.predicted.statistic);
+            else bucket.unknownStatistic = true;
           }
           bucket.observations.push({
             configurationKey: seriesKey(point),
@@ -289,7 +295,9 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
         value: values[statistic],
         configurations: stats.configurations,
         points: stats.points,
-        predictedStatistic: predictedStatisticOf(bucket.statistics),
+        predictedStatistic: bucket.unknownStatistic
+          ? undefined
+          : predictedStatisticOf(bucket.statistics),
       });
     }
   }
@@ -302,7 +310,8 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
     || left.statistic.localeCompare(right.statistic));
 }
 
-function predictedStatisticOf(statistics: ReadonlySet<string>): ScorecardTotalPredictedStatistic {
+function predictedStatisticOf(statistics: ReadonlySet<string>): ScorecardTotalPredictedStatistic | undefined {
+  if (statistics.size === 0) return undefined;
   if (statistics.size === 1 && statistics.has(PREDICTED_MEDIAN)) return PREDICTED_MEDIAN;
   if (statistics.size === 1 && statistics.has(PREDICTED_MEAN_FALLBACK)) return PREDICTED_MEAN_FALLBACK;
   return 'mixed';
