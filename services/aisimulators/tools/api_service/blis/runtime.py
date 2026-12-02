@@ -15,15 +15,15 @@ from .errors import BlisCatalogError
 #: prints names that commit, not a release, and is too long to read there.
 #: A commit build sets BLIS_BASE_TAG to its release; a release build sets
 #: BLIS_VERSION to its tag.
-DEFAULT_BLIS_RELEASE = "v0.20.0"
+DEFAULT_BLIS_RELEASE = "v0.21.0"
 #: The build fact the pinned binary reports: the pseudo-version `blis version`
 #: prints for the pinned commit because no release tag contains it. The image
 #: sets BLIS_VERSION to this and the build fails if the binary prints otherwise.
-DEFAULT_BLIS_VERSION = "0.20.1-0.20261202091837-58100f20d860"
+DEFAULT_BLIS_VERSION = "0.21.0"
 #: The commit the pinned BLIS binary was built from. The binary embeds no
 #: revision in the version string, so the image sets BLIS_COMMIT alongside
 #: BLIS_VERSION; the literal mirrors the commit a source checkout gets.
-DEFAULT_BLIS_COMMIT = "58100f20d860f0b98eb6dad0ab4861a598f4551e"
+DEFAULT_BLIS_COMMIT = "7eee6fd75b21915a7cdd95634f66c175298409d1"
 
 #: A Go pseudo-version (`vX.Y.Z-0.<timestamp>-<commit>`) names a commit, not a
 #: release. It is build provenance; blis_release() reports the release the

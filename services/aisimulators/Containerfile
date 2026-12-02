@@ -15,10 +15,8 @@
 #     no scenario directory is bundled.
 #
 # BLIS normally comes from its published release image, and this stage returns to
-# one (`ghcr.io/inference-sim/blis:vX.Y.Z@sha256:...`) once a release carries the
-# commands this service reads. Until then it builds the binary from the pushed
-# head of the companion branch, so the image carries the artifact the API contract
-# in this tree describes rather than one that predates it. See
+# one (`ghcr.io/inference-sim/blis:vX.Y.Z@sha256:...`) once a release carries
+# everything this service reads. Until then it builds the release tag from source. See
 # services/aisimulators/README.md for the commands and their releases.
 #
 # BLIS embeds its catalog, coefficient registry, and engine facts in the binary
@@ -27,28 +25,25 @@
 # different build's catalog. See services/aisimulators/README.md.
 
 # --- BLIS build -------------------------------------------------------------------
-# TEMPORARY: built from inference-sim's deploy/api branch at the commit pinned
-# below (upstream main plus the companion changes in this stack), tagged
-# deploy-api-20261202-58100f20 in natoscott/inference-sim so a rewrite of the
-# branch cannot orphan it:
-#   https://github.com/inference-sim/inference-sim/pull/2693  (blis version --json)
-#   https://github.com/inference-sim/inference-sim/pull/2694  (pool memory in the Result)
-#   https://github.com/inference-sim/inference-sim/pull/2695  (blis catalog list)
-#   https://github.com/inference-sim/inference-sim/pull/2696  (chip board power)
-#   https://github.com/inference-sim/inference-sim/pull/2763  (version document schema)
-#   https://github.com/inference-sim/inference-sim/pull/2764  (catalog list document schema)
-# Pin the commit, not the branch name, so the image cannot drift. Replace this
-# stage with the release image once those land in a tagged release.
-ARG BLIS_REPOSITORY=https://github.com/natoscott/inference-sim.git
-ARG BLIS_COMMIT=58100f20d860f0b98eb6dad0ab4861a598f4551e
-# The highest release the pinned commit descends from. The toolchain derives a
+# Built from source at the commit of the upstream release tag v0.21.0
+# (inference-sim/inference-sim). The release carries `blis version --json`,
+# `blis catalog list` and the benchmark protocols as workload presets. It does not
+# yet carry the chip board power (inference-sim#2696) or the per-pool memory terms
+# the adapter reads (#2694), so the pin gate fails until the pin moves to a release
+# that carries them.
+# Pin the commit, not the tag name, so the image cannot drift. Replace this stage
+# with the release image once a release carries what the adapter reads.
+ARG BLIS_REPOSITORY=https://github.com/inference-sim/inference-sim.git
+ARG BLIS_COMMIT=7eee6fd75b21915a7cdd95634f66c175298409d1
+# The highest release the pinned commit descends from (here the tag itself, so the
+# binary prints the release). For a commit past a tag, the toolchain derives a
 # commit's pseudo-version by describing it against the nearest tag, so the fetch
 # has to reach back to that tag: a depth-1 checkout carries none, and `blis
 # version` would report v0.0.0-... instead of the version this image states.
 # It has to be the *highest* such tag: naming an older release does not merely
 # lose precision, it claims a pre-release of a release the build already
 # contains, so the reported version sorts below code that is newer than it.
-ARG BLIS_BASE_TAG=v0.20.0
+ARG BLIS_BASE_TAG=v0.21.0
 ARG BLIS_FETCH_DEPTH=25
 # The Go version is inferred-sim's own: it is the `go` directive this commit
 # states, and a build with another toolchain is not the artifact the pin names.
@@ -105,12 +100,13 @@ LABEL org.opencontainers.image.licenses=Apache-2.0
 # `blis version` prints names that commit, not a release, and is too long for
 # the footer; a release build sets BLIS_VERSION to its tag without the `v`.
 # Keep in step with the build stage above.
-ARG BLIS_BASE_TAG=v0.20.0
-# The BLIS build fact proven at build time: the Go pseudo-version `blis version`
-# prints for the pinned commit, because no release tag contains it. The build
+ARG BLIS_BASE_TAG=v0.21.0
+# The BLIS build fact proven at build time: what `blis version` prints for the
+# pinned commit (a release tag prints its version; a commit no tag contains prints
+# a Go pseudo-version). The build
 # fails unless the binary prints exactly this. Keep in step with BLIS_COMMIT
 # above.
-ARG BLIS_VERSION=0.20.1-0.20261202091837-58100f20d860
+ARG BLIS_VERSION=0.21.0
 # The commit the binary was built from, reported alongside BLIS_VERSION. The
 # binary embeds no revision in that string, so the image states it; leave this
 # empty for the default BLIS_VERSION and runtime.py resolves the pinned commit.

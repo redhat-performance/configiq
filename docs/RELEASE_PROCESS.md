@@ -143,7 +143,7 @@ image cannot pair a binary with a different build's catalog:
 
 | Argument | Upstream |
 |---|---|
-| `BLIS_REPOSITORY` | the fork holding the `deploy/api` branch, while the build is a source build |
+| `BLIS_REPOSITORY` | the repository the source build fetches (upstream `inference-sim/inference-sim` for a release tag; a fork only for a commit no release contains) |
 | `BLIS_COMMIT` | the commit the binary and `/simulators` revision report |
 | `BLIS_BASE_TAG` | the highest release the pinned commit descends from; the fetch reaches back to it so the toolchain can name the commit's pseudo-version, and naming an older release makes that version claim a pre-release of code the build already contains. It is also the `v`-prefixed release `/simulators` reports for a commit build |
 | `BLIS_FETCH_DEPTH` | how far back that fetch goes; it must reach `BLIS_BASE_TAG` |
@@ -155,7 +155,7 @@ image cannot pair a binary with a different build's catalog:
 pinned commit with the Go toolchain `BLIS_GO_VERSION` names and reads it the way
 the adapter does: `blis version --json` (pseudo-version, commit, each engine's
 modelled release and roles), `blis catalog list --json` (models, chips,
-fabrics, and chip board power), one catalog-backed prediction, and one
+fabrics, and a board power where a chip states one), one catalog-backed prediction, and one
 disaggregated prediction that reports memory for both pools. Run it locally
 from `services/aisimulators` with `uv run python scripts/smoke_blis_pin.py`
 before opening a pin-bump pull request; `--binary` checks an already-built

@@ -5315,15 +5315,15 @@ class TestSimulatorRevision:
 
         # A commit build reports the release it descends from; the pseudo-version
         # names the commit and is too long for the footer.
-        monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
+        monkeypatch.setenv("BLIS_VERSION", "0.21.1-0.20261210000000-aaaaaaaaaaaa")
         assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
         monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
         assert app_module.blis_release() == "v0.20.1"
 
         # A release build's tag wins over a stale base tag.
-        monkeypatch.setenv("BLIS_VERSION", "0.21.0")
-        assert app_module.blis_release() == "v0.21.0"
+        monkeypatch.setenv("BLIS_VERSION", "0.22.0")
+        assert app_module.blis_release() == "v0.22.0"
 
     def test_aisim_release_reports_the_sdk_version_with_a_v_prefix(self, monkeypatch):
         import aisimulate
