@@ -25,7 +25,7 @@ configuration:
 | Serving backend and engine release | Measured row, when the catalogue lists that release |
 | Pipeline parallel (`pp`), data parallel (`dp`) | Fixed at 1 — the dataset does not record them |
 | Weight precision | Measured row's weight quantisation, else its precision, when it names a format |
-| Expert parallel width | Measured row's width, else the `EP` of an InferenceX topology, for an aggregated run and when above one |
+| Expert parallel width | Measured row's width, else the `EP` of an InferenceX topology, for an aggregated run and when above one and dividing the tensor width |
 | Expert tensor width | Resolved by the simulator |
 
 A setting a simulator cannot honour comes back as a 422 and the point is

@@ -845,7 +845,7 @@ export async function buildScorecard(options: BuildOptions): Promise<BuildResult
               concurrency: level.concurrency,
               topology,
               backend,
-              settings: recordedSettings(group.values, servingMode),
+              settings: recordedSettings(group.values, servingMode, tp),
             }, null),
           },
         });

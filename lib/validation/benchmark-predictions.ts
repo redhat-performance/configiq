@@ -136,14 +136,20 @@ export interface RecordedSettings {
  * Settings the measured run recorded, in the form `/predict` takes them.
  *
  * Weight precision follows the Benchmark comparison page, which reads the
- * recorded weight quantisation, else the run's precision. KV precision is not
- * sent: the gateway cannot yet carry it to every simulator build (see the
- * service README), so sending it would turn those points into engine
- * failures. The expert-parallel width is the recorded `moe_ep_size`, else
- * the decode pool's `EP` in an InferenceX topology ("D TP8/EP8"); an
- * aggregated run has one pool, so that is the run's width. A width of one is
- * the default and is not sent. A disaggregated run is not given a width: its
- * pools have their own, and the request has no per-pool field for it here.
+ * recorded weight quantisation, else the run's precision. The expert-parallel
+ * width is the recorded `moe_ep_size`, else the decode pool's `EP` in an
+ * InferenceX topology ("D TP8/EP8"); an aggregated run has one pool, so that
+ * is the run's width. A width of one is the default and is not sent. A
+ * disaggregated run is not given a width: its pools have their own, and the
+ * request has no per-pool field for it here.
+ *
+ * An expert-parallel width is sent only when it divides the tensor width. The
+ * request fixes attention DP at 1, so a service that requires
+ * `tp * attention_dp` to be a whole number of expert replicas refuses a width
+ * that does not divide `tp`. Sending it would turn a measured run into an
+ * unsupported point for a topology the dataset cannot reproduce with the
+ * fields this request carries; omitting it lets the service resolve its own
+ * default, which is the shape an aggregated run of that width can be run in.
  *
  * Only what the run recorded is sent. A setting left out is the simulator's
  * default, and a simulator that cannot honour one sent answers 422, which the
@@ -152,6 +158,7 @@ export interface RecordedSettings {
 export function recordedSettings(
   configuration: DatasetConfiguration | null | undefined,
   servingMode: ServingMode,
+  tp: number,
 ): RecordedSettings {
   const settings: RecordedSettings = {}
   const weights = gemmQuantMode(quantLabel(configuration?.weight_quantization ?? configuration?.precision))
@@ -160,7 +167,7 @@ export function recordedSettings(
     const recorded = positiveInteger(configuration?.moe_ep_size)
     const decodeEp = /D\s*TP\d+\/EP(\d+)/i.exec(configuration?.inferencex_topology ?? '')
     const width = recorded ?? positiveInteger(decodeEp?.[1])
-    if (width !== null && width > 1) settings.moe_ep_size = width
+    if (width !== null && width > 1 && tp % width === 0) settings.moe_ep_size = width
   }
   return settings
 }

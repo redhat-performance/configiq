@@ -152,39 +152,45 @@ describe('precision labels', () => {
 
 describe('recordedSettings', () => {
   it('sends the precision an InferenceX row records', () => {
-    expect(recordedSettings(configuration({ precision: 'fp4' }), 'agg')).toEqual({ gemm_quant_mode: 'nvfp4' })
+    expect(recordedSettings(configuration({ precision: 'fp4' }), 'agg', 8)).toEqual({ gemm_quant_mode: 'nvfp4' })
   })
 
   it('prefers the recorded weight quantisation to the precision', () => {
-    const settings = recordedSettings(configuration({ weight_quantization: 'fp8', precision: 'fp4' }), 'agg')
+    const settings = recordedSettings(configuration({ weight_quantization: 'fp8', precision: 'fp4' }), 'agg', 8)
     expect(settings.gemm_quant_mode).toBe('fp8')
   })
 
   it('sends nothing for a weight format the dataset marks unknown', () => {
-    expect(recordedSettings(configuration({ weight_quantization: 'unknown', precision: 'auto' }), 'agg')).toEqual({})
+    expect(recordedSettings(configuration({ weight_quantization: 'unknown', precision: 'auto' }), 'agg', 8)).toEqual({})
   })
 
   it('does not send the KV precision, which the gateway cannot yet carry to BLIS', () => {
-    expect(recordedSettings(configuration({ kv_quantization: 'fp8' }), 'agg')).toEqual({})
+    expect(recordedSettings(configuration({ kv_quantization: 'fp8' }), 'agg', 8)).toEqual({})
   })
 
   it('reads the expert-parallel width from the decode pool of an InferenceX topology', () => {
     const topology = 'aggregated · single-node · P TP8/EP8 · D TP8/EP8 · 8 GPUs'
-    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'agg')).toEqual({ moe_ep_size: 8 })
+    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'agg', 8)).toEqual({ moe_ep_size: 8 })
   })
 
   it('prefers a recorded width to the topology and does not send a width of one', () => {
-    expect(recordedSettings(configuration({ moe_ep_size: '4', inferencex_topology: 'D TP8/EP8' }), 'agg')).toEqual({ moe_ep_size: 4 })
-    expect(recordedSettings(configuration({ inferencex_topology: 'aggregated · P TP8/EP1 · D TP8/EP1' }), 'agg')).toEqual({})
+    expect(recordedSettings(configuration({ moe_ep_size: '4', inferencex_topology: 'D TP8/EP8' }), 'agg', 8)).toEqual({ moe_ep_size: 4 })
+    expect(recordedSettings(configuration({ inferencex_topology: 'aggregated · P TP8/EP1 · D TP8/EP1' }), 'agg', 8)).toEqual({})
+  })
+
+  it('does not send a width that does not divide the tensor width', () => {
+    // The request fixes attention DP at 1, so an expert width must divide tp.
+    expect(recordedSettings(configuration({ moe_ep_size: '8' }), 'agg', 4)).toEqual({})
+    expect(recordedSettings(configuration({ moe_ep_size: '6' }), 'agg', 8)).toEqual({})
   })
 
   it('does not give a disaggregated run one width for two pools', () => {
     const topology = 'disaggregated · P TP8/EP8 · D TP8/EP16 · workers P1/D1'
-    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'disagg')).toEqual({})
+    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'disagg', 8)).toEqual({})
   })
 
   it('sends nothing when the run recorded nothing', () => {
-    expect(recordedSettings(configuration(), 'agg')).toEqual({})
-    expect(recordedSettings(null, 'agg')).toEqual({})
+    expect(recordedSettings(configuration(), 'agg', 8)).toEqual({})
+    expect(recordedSettings(null, 'agg', 8)).toEqual({})
   })
 })
