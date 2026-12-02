@@ -784,6 +784,15 @@ def test_vllm_cache_dtype_is_emitted_as_kv_cache_dtype():
     assert "cache_dtype" not in engine
 
 
+def test_engine_payload_reads_a_stated_kv_dtype_from_the_vllm_pool():
+    _scenario, deployment = build_documents(_scenario_request(cache_dtype="FP8"))
+    pool = deployment["pools"][0]
+
+    engine = blis_service._engine_role_payload(pool, engine_kind="vllm", replicas=1)
+
+    assert engine["kv_cache_dtype"] == {"value": "fp8", "source": "evaluated"}
+
+
 def test_scenario_rejects_cross_node_and_unrepresentable_parallelism():
     with pytest.raises(BlisUnsupportedRequest, match="single-node"):
         build_documents(_scenario_request(tp=16))
