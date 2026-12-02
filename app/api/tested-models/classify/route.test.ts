@@ -26,6 +26,26 @@ function registryWith(pairs: unknown[], approvedModels: string[] = ['org/model']
   return JSON.stringify({ schemaVersion: 2, gate, approvedModels, pairs })
 }
 
+const drawableDashboard = {
+  schemaVersion: 2,
+  id: 'model__h200',
+  throughputCurves: [{
+    isl: 1000, osl: 1000, turns: 1, tp: 1, sweepId: 's',
+    points: [{ concurrency: 1, measuredConcurrency: 1, throughput: 100, throughputMin: 90, throughputMax: 110, latency: 10, observations: 1 }],
+  }],
+}
+
+/** Serve the registry and the dashboard artifact from the same readFile mock. */
+function mockBundle(registryJson: string, dashboardPayload: unknown | null = null) {
+  mockReadFile.mockImplementation((async (path: Parameters<typeof readFile>[0]) => {
+    if (String(path).includes('/dashboard/')) {
+      if (dashboardPayload === null) throw new Error('missing dashboard')
+      return JSON.stringify(dashboardPayload)
+    }
+    return registryJson
+  }) as never)
+}
+
 const validatedPair = {
   id: 'model__h200', modelId: 'org/model', systemId: 'h200_sxm',
   status: 'validated', classifier: 'xgboost', tritonModel: 'model__h200',
@@ -42,7 +62,7 @@ afterEach(() => {
 
 describe('POST /api/tested-models/classify', () => {
   it('maps Triton class probabilities using the strict production threshold', async () => {
-    mockReadFile.mockResolvedValue(registryWith([validatedPair]) as never)
+    mockBundle(registryWith([validatedPair]), drawableDashboard)
     const fetchMock = vi.fn(() => Promise.resolve(Response.json({ outputs: [{ data: [0.8] }] })))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -52,18 +72,19 @@ describe('POST /api/tested-models/classify', () => {
       confidence: 0.8,
       pair_id: 'model__h200',
       dashboard_href: '/tested-models/model__h200',
+      dashboard_available: true,
       boundary_href: '/tested-models/model__h200#boundary',
     })
     expect(fetchMock).toHaveBeenCalledWith('http://host.containers.internal:8000/v2/models/model__h200/infer', expect.objectContaining({ method: 'POST' }))
   })
 
   it('returns a graph link without calling Triton for a measured pair without an envelope', async () => {
-    mockReadFile.mockResolvedValue(registryWith([{
+    mockBundle(registryWith([{
       ...validatedPair,
       status: 'measured_no_envelope',
       gate: { passed: false, reasons: ['test_auc_below_minimum'], thresholds: gate },
       diagnostics: { trainingStatus: 'trained', reasons: ['test_auc_below_minimum'] },
-    }]) as never)
+    }]), drawableDashboard)
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -74,8 +95,29 @@ describe('POST /api/tested-models/classify', () => {
       confidence: null,
       pair_id: 'model__h200',
       dashboard_href: '/tested-models/model__h200',
+      dashboard_available: true,
     })
     expect(body.reasons[0]).toContain('no classifier passes the validation gate')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not promise a graph when the dashboard artifact is missing', async () => {
+    mockBundle(registryWith([{
+      ...validatedPair,
+      status: 'measured_no_envelope',
+      gate: { passed: false, reasons: ['test_auc_below_minimum'], thresholds: gate },
+      diagnostics: { trainingStatus: 'trained', reasons: ['test_auc_below_minimum'] },
+    }]), null)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await POST(new Request('http://localhost/api/tested-models/classify', { method: 'POST', body: JSON.stringify(input) }))
+    const body = await response.json()
+    expect(body).toMatchObject({
+      status: 'measured_no_envelope',
+      pair_id: 'model__h200',
+      dashboard_available: false,
+    })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -113,7 +155,7 @@ describe('POST /api/tested-models/classify', () => {
   })
 
   it('refuses to score a backend the pair was not measured on', async () => {
-    mockReadFile.mockResolvedValue(registryWith([validatedPair]) as never)
+    mockBundle(registryWith([validatedPair]), drawableDashboard)
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -128,6 +170,7 @@ describe('POST /api/tested-models/classify', () => {
       confidence: null,
       pair_id: 'model__h200',
       dashboard_href: '/tested-models/model__h200',
+      dashboard_available: true,
     })
     expect(body.reasons[0]).toContain('not sglang')
     expect(fetchMock).not.toHaveBeenCalled()

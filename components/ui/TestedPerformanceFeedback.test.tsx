@@ -182,6 +182,29 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
     expect(host.querySelectorAll('li')).toHaveLength(0)
   })
 
+  it('does not claim the graph is available when the dashboard cannot be drawn', async () => {
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{
+          ...prediction,
+          status: 'measured_no_envelope',
+          confidence: null,
+          dashboard_available: false,
+        }}
+        predictionInput={input}
+        predictionThroughput={1234.5}
+      />,
+    )
+
+    expect(host.textContent).toContain('the measured graph could not be loaded')
+    expect(host.textContent).not.toContain('The graph is available')
+    const url = linkUrl()
+    expect(url.pathname).toBe('/tested-models/google_gemma_4_31b_it__h200')
+    // The overlay would land on an empty chart, so the snapshot is suppressed.
+    expect(url.searchParams.get('predThroughput')).toBeNull()
+    expect(host.textContent).toContain('View pair details')
+  })
+
   it('still shows reasons that add detail beyond the status message', async () => {
     await mount(
       <TestedPerformanceFeedback

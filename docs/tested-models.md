@@ -96,7 +96,14 @@ the number of `observations`, and the median `latency`. `kneePoints` include
 
 The dashboard route rejects a payload whose `schemaVersion` is not `2` with
 `409`, so an artifact set from a different release is reported as an
-unsupported schema rather than rendered as an empty chart.
+unsupported schema rather than rendered as an empty chart. It returns `404`
+when a schema-v2 payload has no curve with any points.
+
+`validate_artifacts.py` enforces the same contract for every pair that declares
+a `dashboardPath`: the file must exist, be schema v2, name its pair, and carry
+at least one curve with at least one numeric point. The classifier response
+also reports `dashboard_available`, so the feedback banner never promises a
+graph that the reader cannot draw.
 
 The classifier's `version` feature is a backend-scoped major.minor family, not
 a raw label. Training rows (`vLLM-0.24.0`) and runtime catalog versions
