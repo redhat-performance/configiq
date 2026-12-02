@@ -164,8 +164,14 @@ describe('recordedSettings', () => {
     expect(recordedSettings(configuration({ weight_quantization: 'unknown', precision: 'auto' }), 'agg', 8)).toEqual({})
   })
 
-  it('does not send the KV precision, which the gateway cannot yet carry to BLIS', () => {
-    expect(recordedSettings(configuration({ kv_quantization: 'fp8' }), 'agg', 8)).toEqual({})
+  it('sends the KV precision the run recorded when it names a mode', () => {
+    expect(recordedSettings(configuration({ kv_quantization: 'fp8' }), 'agg', 8)).toEqual({ kvcache_quant_mode: 'fp8' })
+    expect(recordedSettings(configuration({ kv_quantization: 'nvfp4' }), 'agg', 8)).toEqual({ kvcache_quant_mode: 'nvfp4' })
+  })
+
+  it('leaves a KV precision the dataset does not name to the simulator default', () => {
+    expect(recordedSettings(configuration({ kv_quantization: 'unknown' }), 'agg', 8)).toEqual({})
+    expect(recordedSettings(configuration({ kv_quantization: 'auto' }), 'agg', 8)).toEqual({})
   })
 
   it('reads the expert-parallel width from the decode pool of an InferenceX topology', () => {

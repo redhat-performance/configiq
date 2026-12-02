@@ -25,6 +25,7 @@ configuration:
 | Serving backend and engine release | Measured row, when the catalogue lists that release |
 | Pipeline parallel (`pp`), data parallel (`dp`) | Fixed at 1 — the dataset does not record them |
 | Weight precision | Measured row's weight quantisation, else its precision, when it names a format |
+| KV cache precision | Measured row's KV quantisation, when it names a mode the API takes |
 | Expert parallel width | Measured row's width, else the `EP` of an InferenceX topology, for an aggregated run and when above one and dividing the tensor width |
 | Expert tensor width | Resolved by the simulator |
 
@@ -34,8 +35,6 @@ to the model checkpoint's own format is not an override and is not applied twice
 
 What the measured row records and the scorecard still does **not** send:
 
-- KV cache precision. The BLIS adapter writes an engine key the pinned build
-  refuses for a vLLM pool, so sending it fails those runs.
 - Speculative decoding. `/predict` has no field for it.
 - Prefix caching, data-parallel attention, `max_num_seqs`, `max_num_batched_tokens`
   and the GPU memory fraction. `/predict` accepts some of these and the sweep does

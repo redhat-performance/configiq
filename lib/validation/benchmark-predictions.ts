@@ -129,6 +129,7 @@ export function kvcacheQuantMode(label: string): string | undefined {
 /** The serving settings of a measured run that a prediction request can carry. */
 export interface RecordedSettings {
   gemm_quant_mode?: string
+  kvcache_quant_mode?: string
   moe_ep_size?: number
 }
 
@@ -136,12 +137,15 @@ export interface RecordedSettings {
  * Settings the measured run recorded, in the form `/predict` takes them.
  *
  * Weight precision follows the Benchmark comparison page, which reads the
- * recorded weight quantisation, else the run's precision. The expert-parallel
- * width is the recorded `moe_ep_size`, else the decode pool's `EP` in an
- * InferenceX topology ("D TP8/EP8"); an aggregated run has one pool, so that
- * is the run's width. A width of one is the default and is not sent. A
- * disaggregated run is not given a width: its pools have their own, and the
- * request has no per-pool field for it here.
+ * recorded weight quantisation, else the run's precision. KV precision is the
+ * recorded `kv_quantization`, sent under `kvcache_quant_mode` when it names a
+ * format the API takes; an unrecorded or unnamed format is left to the
+ * simulator's default rather than guessed. The expert-parallel width is the
+ * recorded `moe_ep_size`, else the decode pool's `EP` in an InferenceX topology
+ * ("D TP8/EP8"); an aggregated run has one pool, so that is the run's width. A
+ * width of one is the default and is not sent. A disaggregated run is not given
+ * a width: its pools have their own, and the request has no per-pool field for
+ * it here.
  *
  * An expert-parallel width is sent only when it divides the tensor width. The
  * request fixes attention DP at 1, so a service that requires
@@ -163,6 +167,8 @@ export function recordedSettings(
   const settings: RecordedSettings = {}
   const weights = gemmQuantMode(quantLabel(configuration?.weight_quantization ?? configuration?.precision))
   if (weights) settings.gemm_quant_mode = weights
+  const kvCache = kvcacheQuantMode(quantLabel(configuration?.kv_quantization))
+  if (kvCache) settings.kvcache_quant_mode = kvCache
   if (servingMode === 'agg') {
     const recorded = positiveInteger(configuration?.moe_ep_size)
     const decodeEp = /D\s*TP\d+\/EP(\d+)/i.exec(configuration?.inferencex_topology ?? '')

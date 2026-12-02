@@ -134,9 +134,10 @@ describe('requestBody', () => {
   };
 
   it('carries the settings the run recorded to every simulator', () => {
-    const body = requestBody(plan, { ...run, settings: { gemm_quant_mode: 'nvfp4', moe_ep_size: 8 } }, null);
+    const body = requestBody(plan, { ...run, settings: { gemm_quant_mode: 'nvfp4', kvcache_quant_mode: 'fp8', moe_ep_size: 8 } }, null);
 
     expect(body.gemm_quant_mode).toBe('nvfp4');
+    expect(body.kvcache_quant_mode).toBe('fp8');
     expect(body.moe_ep_size).toBe(8);
     expect(body.simulator).toBe('blis');
     expect(requestBody({ ...plan, simulator: 'aisim' }, { ...run, settings: { gemm_quant_mode: 'nvfp4' } }, null).gemm_quant_mode).toBe('nvfp4');
@@ -146,6 +147,7 @@ describe('requestBody', () => {
     const body = requestBody(plan, { ...run, settings: {} }, null);
 
     expect(body).not.toHaveProperty('gemm_quant_mode');
+    expect(body).not.toHaveProperty('kvcache_quant_mode');
     expect(body).not.toHaveProperty('moe_ep_size');
   });
 });
