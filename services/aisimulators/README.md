@@ -666,6 +666,24 @@ Each window draws its trial budget from that window's own upper bound
 `MIN_GPUS_CANDIDATE_TIMEOUT_S`, default 30), and the same parallelism is passed
 to the SDK so the budget and the config cannot disagree.
 
+#### Closed-loop concurrency is sized, not assumed
+
+A `min_gpus` request with `target_concurrency` asks for the fewest GPUs that
+hold that many in-flight requests within the latency SLA. The trial must actually
+fill every slot, so its request count scales with the target instead of stopping
+at a fixed ceiling:
+
+`min(max(1, target_concurrency x CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT), CLOSED_LOOP_MAX_REQUESTS)`
+
+`CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT` defaults to 6 (waves per trial) and
+`CLOSED_LOOP_MAX_REQUESTS` to 4096 (one trial's hard ceiling). The old fixed
+ceiling of 32 requests meant a target above ~30 could never fill its slots, so
+every larger target returned the same cluster. A longer replay costs wall-clock
+time per candidate, so the window's trial budget is divided by how much longer
+the replay got, down to a floor of eight trials
+(`_MIN_GPUS_MIN_TRIALS`). A spent budget stays visible in `sweep.max_trials`
+and `sweep.evaluated`.
+
 `AISIMULATORS_MAX_CANDIDATE_GPUS` (default 1024) is a soft ceiling. When the
 fit floor is at or above it, the effective ceiling is `max(configured,
 floor × 2)`, so a large model still has room to search. Discovery of the fit

@@ -1730,6 +1730,42 @@ class TestMinGpusTrialBudget:
         assert app_module._recommendation_trial_budget("min_gpus", 16) == (12, 3, 7)
 
 
+class TestClosedLoopRequestSlice:
+    """The replayed request slice grows with the concurrency it must fill."""
+
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_stop_requests_cover_several_waves(self, monkeypatch):
+        monkeypatch.delenv("CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT", raising=False)
+        monkeypatch.delenv("CLOSED_LOOP_MAX_REQUESTS", raising=False)
+
+        assert app_module._closed_loop_stop_requests(32) == 192
+        assert app_module._closed_loop_stop_requests(1) == 6
+
+    def test_stop_requests_grow_with_the_target(self):
+        # The old fixed ceiling of 32 requests could not fill a slot above ~30.
+        for target in (40, 64, 128, 512):
+            assert app_module._closed_loop_stop_requests(target) >= target
+
+    def test_stop_requests_are_bounded(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        assert app_module._closed_loop_stop_requests(512) == 100
+
+    def test_replay_factor_shrinks_the_trial_budget_without_erasing_it(self):
+        request = self._request(target_concurrency=64)
+        factor = app_module._closed_loop_replay_factor(request)
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 64, replay_factor=factor
+        )
+        baseline, _, _ = app_module._recommendation_trial_budget("min_gpus", 64)
+
+        assert factor > 1
+        assert trials < baseline
+        assert trials >= app_module._MIN_GPUS_MIN_TRIALS
+
+
 class TestRunMinGpusWindows:
     def _request(self):
         return app_module.RecommendRequest.model_validate(VALID_RECOMMEND_BODY)

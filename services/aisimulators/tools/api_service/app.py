@@ -1377,6 +1377,9 @@ _AUTO_WINDOW_MIN_GPUS = 16
 #: sets the budget (one trial per candidate GPU) up to this cap, so a wide
 #: window is sampled properly while a narrow one stays cheap.
 _MIN_GPUS_MAX_TRIALS = 32
+#: Floor on min_gpus trials when a closed-loop replay is longer than the old
+#: fixed-request run. A window still has to be a search, not a single sample.
+_MIN_GPUS_MIN_TRIALS = 8
 #: Concurrent candidate evaluations for one min_gpus window.
 _MIN_GPUS_PARALLELISM = 4
 #: Per-candidate replay timeout for one min_gpus window.
@@ -1441,6 +1444,16 @@ def _effective_search_ceiling(configured: int, fit_floor: int) -> int:
 #: The replay window must scale with the rate; a fixed request count would
 #: measure a different (shorter) window at every target.
 _DEMAND_REQUESTS_PER_LOAD_UNIT = 5
+#: Waves of requests a closed-loop sizing trial replays per concurrency slot.
+#: A trial must fill every slot it claims to evaluate. The old ceiling of 32
+#: requests stopped filling slots above ~30, so `/recommend` returned the same
+#: configuration for every target concurrency above that. Wall-clock cost grows
+#: with this multiplier (one mean request latency per wave), so it is a budget,
+#: not a fidelity dial: raising it costs time per candidate.
+_CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT = 6
+#: Hard ceiling on one closed-loop trial, independent of the target. Bounds a
+#: very large concurrency so a single candidate cannot outlast the search.
+_CLOSED_LOOP_MAX_REQUESTS = 4096
 #: Wall-clock budget for the whole demand search. A demand run grows its GPU
 #: window rather than sampling one enormous window, so several bounded sweeps
 #: share this budget. Kept below the gateway timeout so the caller still gets
@@ -1477,6 +1490,54 @@ def _sweep_seed() -> int:
 
 def _demand_requests_per_load_unit() -> int:
     return _positive_int_env("DEMAND_REQUESTS_PER_LOAD_UNIT", _DEMAND_REQUESTS_PER_LOAD_UNIT)
+
+
+def _closed_loop_requests_per_load_unit() -> int:
+    return _positive_int_env(
+        "CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT", _CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT
+    )
+
+
+def _closed_loop_max_requests() -> int:
+    return _positive_int_env("CLOSED_LOOP_MAX_REQUESTS", _CLOSED_LOOP_MAX_REQUESTS)
+
+
+def _closed_loop_stop_requests(concurrency: int) -> int:
+    """Requests one closed-loop sizing trial generates.
+
+    Every concurrency slot must fill at least once, so the count grows with the
+    target instead of stopping at a fixed ceiling. The cap bounds a single
+    trial's wall-clock cost when the target is very large.
+    """
+    return min(
+        max(1, concurrency * _closed_loop_requests_per_load_unit()),
+        _closed_loop_max_requests(),
+    )
+
+
+def _configured_concurrency(req: RecommendRequest) -> int:
+    """The closed-loop in-flight cap a request asks the simulator to fill."""
+    return int(req.target_concurrency or 1)
+
+
+def _closed_loop_replay_factor(req: RecommendRequest) -> float:
+    """How much longer a closed-loop trial is than the old fixed-request run.
+
+    The previous ceiling of 32 requests made a high-concurrency trial replay
+    less than one wave. A trial now replays
+    `_closed_loop_stop_requests / concurrency` waves, so a window samples fewer
+    candidates to stay inside the same wall-clock budget. The floor on trials
+    keeps a window a search rather than a single sample; a spent budget stays
+    visible in `sweep.max_trials` and `sweep.evaluated`.
+    """
+    if req.objective != "min_gpus" or req.sla_mode != "enforce" or req.target_request_rate is not None:
+        return 1.0
+    concurrency = _configured_concurrency(req)
+    if concurrency <= 0:
+        return 1.0
+    before = max(4, min(32, concurrency * 4)) / concurrency
+    after = _closed_loop_stop_requests(concurrency) / concurrency
+    return max(1.0, after / max(before, 1e-9))
 
 
 def _demand_offered_requests(rate: float) -> int:
@@ -1556,11 +1617,15 @@ def _is_no_viable_config(error: Exception) -> bool:
 def _recommendation_trial_budget(
     objective: str,
     window_max_gpus: int,
+    *,
+    replay_factor: float = 1.0,
 ) -> tuple[int, int, int]:
     """Return `(max_trials, parallelism, candidate_timeout_seconds)`.
 
     The trial budget is split across the searched deployment modes, so these
-    are totals, not per-mode counts.
+    are totals, not per-mode counts. `replay_factor` divides the candidate
+    count when each candidate replays a longer closed-loop load than the old
+    fixed-request run, keeping the window inside the same wall-clock budget.
     """
     narrow_window = window_max_gpus == 1
     if objective == "pareto":
@@ -1587,6 +1652,8 @@ def _recommendation_trial_budget(
     # the ladder can still shrink the actual trials; the cap keeps a large
     # ceiling from turning one window into an unbounded sweep.
     max_trials = min(_min_gpus_max_trials(), max(8, window_max_gpus))
+    if replay_factor > 1.0:
+        max_trials = max(_MIN_GPUS_MIN_TRIALS, int(max_trials / replay_factor))
     parallelism = min(_min_gpus_parallelism(), max_trials)
     return max_trials, parallelism, _min_gpus_candidate_timeout_seconds()
 
@@ -1750,7 +1817,7 @@ def _aisimulate_recommendation_config(
     parallelism = min(parallelism, max_trials)
     if candidate_timeout_override is not None:
         candidate_timeout_seconds = max(1, candidate_timeout_override)
-    concurrency = int(req.target_concurrency or 1)
+    concurrency = _configured_concurrency(req)
     has_rate = req.target_request_rate is not None
     if is_pareto:
         load: dict[str, Any] = {"type": "kv_capacity_fraction", "fraction": {"range": {"min": 0.1, "max": 0.9}}}
@@ -1763,7 +1830,9 @@ def _aisimulate_recommendation_config(
         stop = {"requests_per_load_unit": _demand_requests_per_load_unit()}
     else:
         load = {"type": "concurrency", "concurrency": concurrency}
-        stop = {"requests": max(4, min(32, concurrency * 4))}
+        # The request count scales with the slots, so a target above the old
+        # fixed ceiling is actually simulated at that concurrency.
+        stop = {"requests": _closed_loop_stop_requests(concurrency)}
     workers: dict[str, Any] = {
         "aggregated": {"parallelism": {"preset": "default"}},
     }
@@ -2764,7 +2833,11 @@ def _run_min_gpus_windows(
             break
         remaining = max(1.0, deadline - time.monotonic())
         window_max_trials, window_parallelism, candidate_timeout = (
-            _recommendation_trial_budget(req.objective, upper)
+            _recommendation_trial_budget(
+                req.objective,
+                upper,
+                replay_factor=_closed_loop_replay_factor(req),
+            )
         )
         attempted.append((lower, upper))
         # Honour this window's own trial budget when time allows. The per-wave
