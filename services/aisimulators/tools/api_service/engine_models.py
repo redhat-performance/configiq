@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 #: How a value in :class:`EngineField` is known.
 EngineSource = Literal["evaluated", "requested", "backend-default", "not-modeled"]
@@ -67,6 +67,22 @@ class EngineRole(BaseModel):
     enable_chunked_prefill: EngineField
     kv_cache_dtype: EngineField
     quantization: EngineField
+    extra_args: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Model-server arguments a validated recipe needs beyond the limits above, "
+            "appended verbatim to the role's argv. The simulator did not evaluate "
+            "them. A flag the limits or the target already render is refused."
+        ),
+    )
+    env: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Environment variables set verbatim on the role's model-server container, "
+            "after the target's own, so they take precedence. The simulator did not "
+            "evaluate them."
+        ),
+    )
 
 
 class EngineSection(BaseModel):
