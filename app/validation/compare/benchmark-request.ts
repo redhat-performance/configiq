@@ -12,6 +12,7 @@ import {
 } from '@/lib/validation/benchmark-types';
 
 export type SelectionKey = 'accelerator' | 'model' | 'isl' | 'osl' | 'tp';
+export type PreferredWorkloadField = Extract<SelectionKey, 'isl' | 'osl' | 'tp'>;
 
 export type Selection = Pick<BenchmarkFilters, SelectionKey>;
 
@@ -53,6 +54,7 @@ export function buildResolveParams(
   selection: Selection,
   backend: string,
   backendVersion: string,
+  preferredWorkloadField?: PreferredWorkloadField,
 ): URLSearchParams {
   const params = new URLSearchParams({ mode: 'resolve' });
   for (const key of SELECTION_KEYS) {
@@ -60,6 +62,7 @@ export function buildResolveParams(
   }
   if (backend) params.set('backend', backend);
   if (backendVersion) params.set('backendVersion', backendVersion);
+  if (preferredWorkloadField) params.set('workloadField', preferredWorkloadField);
   return params;
 }
 

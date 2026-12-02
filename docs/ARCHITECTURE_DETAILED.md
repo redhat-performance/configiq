@@ -168,19 +168,26 @@ GPU sizing formulas or call external service URLs directly from the browser.
    Measured runtime configurations retain their source and serving settings; a
    selection returns only its own source's rows. If either dataset fails to
    load, measurements from the other remain available.
-3. The page starts from the shared model and GPU defaults, then exposes input
-   and output tokens, tensor parallel size, and the measured runtime
-   configuration. Serving backend and version come from Settings and are never
+3. The page starts from the shared model and GPU defaults, with input tokens,
+   output tokens, and tensor parallel size blank. The user can choose any one
+   workload field first; the other two option lists narrow to workload tuples
+   measured for the current model, GPU, backend, version, and selected values.
+   Runtime configurations become available after all three workload fields are
+   selected. Serving backend and version come from Settings and are never
    repaired implicitly: a backend/version the benchmark did not measure produces
    an explicit empty state linking to Settings. When Settings leaves the version
    at the simulator default, the resolver uses the newest measured release for
    that backend and GPU and explains the substitution via `versionFallback`.
-4. Invalid workload selections repair to the nearest measured value instead of
-   clearing the form. The model is never changed silently; the GPU repairs only
-   when the model has no data there, and ISL/OSL/TP repair to the nearest
-   measured value. Every repair is returned as an adjustment reason and shown in
-   the UI.
-5. Selected measurements are grouped by source and concurrency. The page asks
+4. Changing the model or GPU clears the workload fields so the user can choose
+   among that selection's measured tuples. Invalid supplied selections, such as
+   values from an older shared link, repair to the nearest measured value. The
+   model is never changed silently; the GPU repairs only when the model has no
+   data there. Every repair is returned as an adjustment reason and shown in the
+   UI.
+5. Dataset availability alerts remain visible while the page refreshes filter
+   options. A fresh response clears an alert when that dataset is available
+   again, avoiding repeated disappearance and reappearance during selection.
+6. Selected measurements are grouped by source and concurrency. The page asks
    every simulator in the catalog that supports the selected model, GPU, and
    serving backend to predict at up to 24 measured concurrency levels, with at
    most three requests in flight. The Settings simulator does not restrict this
@@ -188,13 +195,13 @@ GPU sizing formulas or call external service URLs directly from the browser.
    instead of being substituted. The measured release is sent only when that
    simulator lists it for the GPU; otherwise the field is omitted and the
    service resolves its own default.
-6. Prediction assumptions default to the selected benchmark run's serving mode
+7. Prediction assumptions default to the selected benchmark run's serving mode
    and precision. Pipeline, data, and expert parallelism are not recorded by the
    benchmark and default to the simulator's own resolution; changing any
    assumption requires an explicit override and labels the affected series.
    Percentage differences are hidden when a prediction's resolved version,
    serving mode, or assumptions differ from the measurement.
-7. PatternFly flip tiles show source-labeled measured and predicted values for
+8. PatternFly flip tiles show source-labeled measured and predicted values for
    TTFT, TPOT, throughput, throughput per user, and request latency. Clicking a
    tile, or activating its table button from the keyboard, flips it to a table
    of that metric with the benchmark value, each simulator's value, and the

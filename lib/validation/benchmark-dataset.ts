@@ -470,6 +470,8 @@ export function filterRows(rows: DatasetRow[], filters: Partial<BenchmarkFilters
 
 export function getFilterOptions(rows: DatasetRow[], filters: BenchmarkFilters): Record<BenchmarkFilterKey, string[]> {
   return Object.fromEntries(BENCHMARK_FILTER_KEYS.map(key => {
+    // Each workload selector leaves its own value open and narrows from every
+    // other selected dimension, so the controls cascade across measured rows.
     const matchingRows = filterRows(rows, { ...filters, [key]: '' })
     return [key, benchmarkFilterValues(matchingRows, key)]
   })) as Record<BenchmarkFilterKey, string[]>

@@ -34,6 +34,18 @@ describe('buildResolveParams', () => {
     expect([...params.keys()]).toEqual(['mode', 'accelerator', 'model', 'isl', 'osl', 'backend']);
     expect(params.get('backend')).toBe('vllm');
   });
+
+  it('forwards the workload field the user changed', () => {
+    const params = buildResolveParams(selection, 'vllm', '0.31.0', 'osl');
+
+    expect(params.get('workloadField')).toBe('osl');
+  });
+
+  it('also forwards a changed tensor-parallel field', () => {
+    const params = buildResolveParams(selection, 'vllm', '0.31.0', 'tp');
+
+    expect(params.get('workloadField')).toBe('tp');
+  });
 });
 
 describe('buildDataParams', () => {

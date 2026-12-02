@@ -109,6 +109,18 @@
 
 .cardHead { margin-bottom: 18px; }
 
+.resolveStatus {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 132px;
+  min-height: 21px;
+  color: var(--gc-text-2);
+  font: 400 12.5px/1.5 var(--gc-font-sans);
+  white-space: nowrap;
+}
+
 .cardHead h2,
 .resultsHead h2 {
   color: var(--gc-text);
@@ -304,6 +316,14 @@
 .buttonSpinner { margin-right: 8px; }
 
 .results { margin-top: 28px; }
+
+.staleResultsNote {
+  min-height: 20px;
+  margin: -8px 0 12px;
+  color: var(--gc-text-2);
+  font: 500 12.5px/1.5 var(--gc-font-sans);
+  white-space: nowrap;
+}
 
 .resultsHead {
   align-items: flex-end;
@@ -605,6 +625,7 @@
   .assumptionsHead,
   .filterFooter,
   .settingsRow { flex-direction: column; align-items: flex-start; }
+  .resolveStatus { justify-content: flex-start; }
   .flipCard { min-height: 460px; }
 }
 
