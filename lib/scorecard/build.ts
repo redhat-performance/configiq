@@ -447,11 +447,12 @@ class ModelConfigStore {
 
 /**
  * What a cached prediction holds. It is part of the key, so answers cached
- * under another definition (means, before medians) are asked for again. So is
- * the measured source: the prediction's TPOT is formed in that source's
- * definition, and two sources can send the same request body.
+ * under another definition (means, before medians, or a fallback formed from
+ * the service's own TPOT mean) are asked for again. So is the measured source:
+ * the prediction's TPOT is formed in that source's definition, and two sources
+ * can send the same request body.
  */
-export const PREDICTION_DEFINITION = 'median-tpot-by-source-v1';
+export const PREDICTION_DEFINITION = 'median-tpot-by-source-v2';
 
 export function cacheKey(
   simulatorId: string,

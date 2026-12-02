@@ -82,11 +82,22 @@ export function isModelConfigRejection(detail: string | null): boolean {
  * The measured TTFT and TPOT are medians over the run's requests
  * (`aggregateBenchmarkRows`), so a simulator that reports medians is scored on
  * them, with TPOT in the definition of the source compared with
- * (`predictedTpotMs`). `ttft` and `tpot` are means and stay as they are for the
- * Predict page.
- * A simulator that reports no median is scored on its mean and labelled, not
- * left out: its error then mixes the simulator's gap with the gap between a
- * mean and a median, and the label says so.
+ * (`predictedTpotMs`).
+ *
+ * The fallback is in that same definition, formed from the mean latency and
+ * mean TTFT. The response's own `tpot` mean is not used: it is the service's
+ * definition of TPOT (inter-token latency), not the source's, so falling back
+ * to it would change the quantity while claiming only to change the statistic.
+ * The response's `tpot_p50` is not used either, for the same reason: every
+ * point is formed from the latency/TTFT the source's definition names, so the
+ * median and mean paths differ only in the statistic of those inputs.
+ *
+ * A simulator that reports no median pair is scored on its mean and labelled,
+ * not left out: its error then mixes the simulator's gap with the gap between a
+ * mean and a median, and the label says so. The pair is all-or-nothing: a
+ * median TTFT with no median latency is not paired with a mean latency, because
+ * the difference of two medians is not the median of two differences and mixing
+ * the two statistics in one TPOT would not describe either.
  */
 function readPrediction(
   record: Record<string, unknown>,
@@ -99,7 +110,11 @@ function readPrediction(
     : null;
   const median = ttftP50 !== null && tpotP50 !== null;
   const ttftMs = median ? ttftP50 : finiteNumber(record.ttft);
-  const tpotMs = median ? tpotP50 : finiteNumber(record.tpot);
+  const latencyMean = finiteNumber(record.request_latency);
+  const tpotMean = !median && ttftMs !== null && latencyMean !== null
+    ? predictedTpotMs(shape.source, { ttftMs, requestLatencyMs: latencyMean }, shape.osl)
+    : null;
+  const tpotMs = median ? tpotP50 : tpotMean;
   if (ttftMs === null || tpotMs === null) return null;
   return {
     ttftMs,
