@@ -220,6 +220,37 @@ describe('DeployArtifactButton', () => {
     });
   });
 
+  it('offers the render action again only after an option changes', async () => {
+    vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+
+    // The artifact on screen is the render that action would repeat, so the
+    // action is gone and focus lands on the next step.
+    expect(buttons().some(candidate => candidate.textContent?.includes('Render artifact'))).toBe(false);
+    expect(document.activeElement).toBe(buttonNamed('Download .zip'));
+
+    const namespace = document.querySelector<HTMLInputElement>('#deploy-namespace')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        namespace,
+        'team-a',
+      );
+      namespace.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // Editing clears the artifact, which brings the render action back.
+    expect(document.body.textContent).not.toContain('Render gate passed');
+    await act(async () => buttonNamed('Render artifact').click());
+
+    expect(renderDeployArtifact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ namespace: 'team-a' }),
+      expect.any(AbortSignal),
+    );
+  });
+
   it('shows a refusal with the reason the service gave', async () => {
     vi.mocked(renderDeployArtifact).mockRejectedValue(
       new DeployError('DEPLOY_TARGET_MISMATCH', 'the evaluated limits cannot be reproduced'),

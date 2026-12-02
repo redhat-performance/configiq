@@ -151,6 +151,7 @@ export function DeployArtifactDialog({
   const [downloadError, setDownloadError] = React.useState<string | null>(null);
   const inFlight = React.useRef<AbortController | null>(null);
   const downloadRequest = React.useRef<AbortController | null>(null);
+  const downloadAction = React.useRef<HTMLButtonElement>(null);
 
   // Cancel unfinished work when the dialog unmounts; a late answer must not
   // overwrite a newer dialog state. Closing cancels separately, because the
@@ -299,6 +300,12 @@ export function DeployArtifactDialog({
       if (!controller.signal.aborted) setRendering(false);
     }
   };
+
+  // A render replaces the action that started it, so keep keyboard focus on the
+  // next action instead of letting the modal choose a form control.
+  React.useEffect(() => {
+    if (artifact != null) downloadAction.current?.focus();
+  }, [artifact]);
 
   const handleDownload = async () => {
     const input = requestInput();
@@ -498,6 +505,7 @@ export function DeployArtifactDialog({
                 <Alert
                   variant="success"
                   isInline
+                  isLiveRegion
                   title={`Render gate passed for ${artifact.target}`}
                   className={styles.alert}
                 >
@@ -542,27 +550,29 @@ export function DeployArtifactDialog({
         )}
       </ModalBody>
       <ModalFooter>
-        {artifact != null && (
+        {artifact == null ? (
+          <Button
+            variant="primary"
+            onClick={() => {
+              void handleRender();
+            }}
+            isLoading={rendering}
+            isDisabled={!canRender}
+          >
+            Render artifact
+          </Button>
+        ) : (
           <Button
             variant="primary"
             icon={<DownloadIcon />}
             onClick={handleDownload}
             isLoading={downloading}
             isDisabled={downloading}
+            innerRef={downloadAction}
           >
             Download .zip
           </Button>
         )}
-        <Button
-          variant={artifact == null ? 'primary' : 'secondary'}
-          onClick={() => {
-            void handleRender();
-          }}
-          isLoading={rendering}
-          isDisabled={!canRender}
-        >
-          Render artifact
-        </Button>
         <Button variant="link" onClick={onClose}>
           Close
         </Button>
