@@ -370,7 +370,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
             ? <Label color="green" isCompact>Validated envelope</Label>
             : <Label color="blue" isCompact>Measured, no validated envelope</Label>}
           <CopyLinkButton getUrl={shared.build} />
-          <GoBackButton />
+          <GoBackButton fallbackHref={testedModelsFilterHref({ modelId: pair.modelId })} />
         </div>
       </div>
 

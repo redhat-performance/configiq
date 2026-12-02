@@ -102,7 +102,7 @@ export function TestedModelsIndex({ initialModel = '', initialSystem = '' }: Tes
             classification questions; a measured pair without a validated envelope still exposes its graph.
           </p>
         </div>
-        <GoBackButton />
+        <GoBackButton fallbackHref="/" />
       </div>
 
       {!isAvailable && (

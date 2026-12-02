@@ -10,11 +10,11 @@ import { TestedModelPair } from './TestedModelPair'
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current search rather than the app router.
 const navigation = vi.hoisted(() => ({ search: '' }))
-const router = vi.hoisted(() => ({ back: vi.fn() }))
+const router = vi.hoisted(() => ({ back: vi.fn(), push: vi.fn() }))
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(navigation.search),
-  useRouter: () => ({ back: router.back }),
+  useRouter: () => ({ back: router.back, push: router.push }),
 }))
 
 vi.mock('next/link', () => ({
@@ -182,6 +182,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   navigation.search = ''
   router.back.mockClear()
+  router.push.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -195,6 +196,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -240,6 +242,8 @@ function lineStyles(): Array<{ opacity: string; strokeWidth: string }> {
 
 describe('TestedModelPair throughput chart', () => {
   it('goes back to the page the reader came from instead of assuming predict', async () => {
+    // There is a history entry to return to.
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
     await mount()
 
     // Naming /predict here sent a reader who arrived from another tool to a
@@ -253,6 +257,21 @@ describe('TestedModelPair throughput chart', () => {
 
     await act(async () => goBack?.click())
     expect(router.back).toHaveBeenCalledTimes(1)
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the envelope list when the page has nothing to go back to', async () => {
+    // A shared link opened in a fresh tab is the first history entry; the
+    // pair's parent page is the next best destination.
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(1)
+    await mount()
+
+    const goBack = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === 'Go back')
+    await act(async () => goBack?.click())
+
+    expect(router.back).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith(`/tested-models?model=${encodeURIComponent(pair.modelId)}`)
   })
 
   it('draws one line per tensor-parallel width for the default workload', async () => {
