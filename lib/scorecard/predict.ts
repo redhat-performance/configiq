@@ -3,6 +3,7 @@ import {
   PREDICTED_MEAN_FALLBACK,
   PREDICTED_MEDIAN,
   type ScorecardPrediction,
+  type ScorecardProtocolReport,
   type ScorecardSource,
 } from './types';
 
@@ -24,6 +25,8 @@ export interface PredictOutcome {
   reason: string | null;
   prediction: ScorecardPrediction | null;
   engineVersion: string | null;
+  /** What the gateway says the run followed, when the request named a protocol. */
+  protocol: ScorecardProtocolReport | null;
   /** Simulator the response named, when it named one. */
   simulator: string | null;
   httpStatus: number | null;
@@ -60,6 +63,27 @@ function reportedEngineVersion(data: unknown): string | null {
     return provenance.engine_version.trim();
   }
   return null;
+}
+
+/** The gateway's statement of the protocol the run followed (`workload_protocol` in the response). */
+function reportedProtocol(data: unknown): ScorecardProtocolReport | null {
+  if (!data || typeof data !== 'object') return null;
+  const block = (data as Record<string, unknown>).workload_protocol;
+  if (!block || typeof block !== 'object') return null;
+  const record = block as Record<string, unknown>;
+  const window = record.window && typeof record.window === 'object' ? record.window as Record<string, unknown> : {};
+  const requests = record.requests && typeof record.requests === 'object' ? record.requests as Record<string, unknown> : {};
+  return {
+    source: typeof record.source === 'string' ? record.source : null,
+    windowSeconds: finiteNumber(window.duration_s),
+    windowRequests: finiteNumber(window.requests),
+    generated: finiteNumber(requests.generated),
+    completed: finiteNumber(requests.completed),
+    inFlightAtEnd: finiteNumber(requests.in_flight_at_horizon),
+    unmodelled: Array.isArray(record.unmodelled)
+      ? record.unmodelled.filter((entry): entry is string => typeof entry === 'string')
+      : [],
+  };
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -163,6 +187,7 @@ export async function predictPoint(
         : `Request failed: ${error instanceof Error ? error.message : String(error)}`,
       prediction: null,
       engineVersion: null,
+      protocol: null,
       simulator: null,
       httpStatus: null,
       durationMs: Date.now() - started,
@@ -191,6 +216,7 @@ export async function predictPoint(
       reason: detail ?? `HTTP ${response.status}`,
       prediction: null,
       engineVersion: null,
+      protocol: null,
       simulator: reportedSimulator(data),
       httpStatus: response.status,
       durationMs,
@@ -203,6 +229,7 @@ export async function predictPoint(
       reason: 'The response was not a JSON object.',
       prediction: null,
       engineVersion: null,
+      protocol: null,
       simulator: null,
       httpStatus: response.status,
       durationMs,
@@ -216,6 +243,7 @@ export async function predictPoint(
       reason: `Requested ${options.expectedSimulator}, but the service answered as ${simulator}.`,
       prediction: null,
       engineVersion: null,
+      protocol: null,
       simulator,
       httpStatus: response.status,
       durationMs,
@@ -230,6 +258,7 @@ export async function predictPoint(
       reason: 'The response did not include finite TTFT and TPOT values.',
       prediction: null,
       engineVersion: reportedEngineVersion(data),
+      protocol: reportedProtocol(data),
       simulator,
       httpStatus: response.status,
       durationMs,
@@ -241,6 +270,7 @@ export async function predictPoint(
     reason: null,
     prediction,
     engineVersion: reportedEngineVersion(data),
+    protocol: reportedProtocol(data),
     simulator,
     httpStatus: response.status,
     durationMs,

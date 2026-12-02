@@ -133,6 +133,20 @@ describe('requestBody', () => {
     backend: 'vllm',
   };
 
+  it('asks for a protocol in place of the fixed request count, never both', () => {
+    const body = requestBody(plan, { ...run, settings: {}, protocol: { name: 'guidellm-concurrent', duration_seconds: 250 } }, null);
+
+    expect(body.workload_protocol).toEqual({ name: 'guidellm-concurrent', duration_seconds: 250 });
+    expect(body).not.toHaveProperty('requests_per_load_unit');
+  });
+
+  it('keeps the fixed request count for a simulator that takes no protocol', () => {
+    const body = requestBody(plan, { ...run, settings: {} }, null);
+
+    expect(body).not.toHaveProperty('workload_protocol');
+    expect(body.requests_per_load_unit).toBeGreaterThan(0);
+  });
+
   it('carries the settings the run recorded to every simulator', () => {
     const body = requestBody(plan, { ...run, settings: { gemm_quant_mode: 'nvfp4', kvcache_quant_mode: 'fp8', moe_ep_size: 8 } }, null);
 
