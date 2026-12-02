@@ -26,7 +26,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/hooks/useCostings', () => ({ useCostings: vi.fn() }))
 vi.mock('@/lib/hooks/useInfrastructureOffers', () => ({ useInfrastructureOffers: vi.fn() }))
-vi.mock('@/lib/api/recommend-stream', () => ({ readRecommendStream: vi.fn() }))
+vi.mock('@/lib/api/recommend-stream', () => ({
+  readRecommendStream: vi.fn(),
+  RecommendStreamError: class RecommendStreamError extends Error {},
+}))
 vi.mock('@/lib/huggingface/fetch-config', () => ({ fetchModelConfig: vi.fn() }))
 vi.mock('@/lib/app-config', () => ({ getAppConfig: () => appConfig }))
 vi.mock('next/dynamic', () => ({ default: () => (props: { points?: unknown; samples?: unknown; path?: unknown; currentCapacityUsedPct?: unknown; hostedModelLabel?: string; infrastructureModelLabel?: string }) => <div data-testid="chart">Comparison chart {props.hostedModelLabel} {props.infrastructureModelLabel} {JSON.stringify(props.points)}{JSON.stringify(props.samples)}path={String(props.path)}current={String(props.currentCapacityUsedPct)}</div> }))
@@ -1205,7 +1208,9 @@ describe('Hybrid page composition', () => {
   it('shows no fabricated configuration when live sizing fails', async () => {
     vi.mocked(readRecommendStream).mockResolvedValue({ status: 'failed', requestId: 'bad', error: { code: 'NO_FIT', message: 'No fit' } })
     await render(); await click('Calculate')
-    expect(host.textContent).toContain('Comparison unavailable')
+    expect(host.textContent).toContain('One GPU system could not be sized')
+    expect(host.textContent).toContain('NVIDIA L40S')
+    expect(host.textContent).toContain('No configuration with vLLM meets this workload for Qwen/Qwen3-8B.')
     expect(host.querySelector('#hybrid-rented-configuration')).toBeNull()
   })
 

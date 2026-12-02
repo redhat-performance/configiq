@@ -309,13 +309,16 @@ function recommendErrorTitle(code?: string): string {
   switch (code) {
     case 'AISIM_TIMEOUT': return 'Request timed out'
     case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found'
+    case 'NO_FIT': return 'No valid configuration found'
+    case 'AISIM_UNSUPPORTED': return 'Request not supported'
+    case 'AISIM_BUSY': return 'Sizing service busy'
     case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable'
     case 'AISIM_NOT_CONFIGURED': return 'Service not configured'
     case 'AISIM_INVALID_RESPONSE': return 'Unexpected response'
     case 'SIMULATOR_MISMATCH': return 'Simulator mismatch'
     case 'INVALID_REQUEST': return 'Invalid input'
     case 'NETWORK_ERROR': return 'Connection error'
-    default: return 'Something went wrong'
+    default: return 'Sizing failed'
   }
 }
 
@@ -482,6 +485,9 @@ export async function checkPredict(
     assertKnownFailure(options, errorCode, errorMessage)
     await expect(page.getByText(predictErrorTitle(errorCode), { exact: true })).toBeVisible()
     if (!['OOM', 'AUTH_REQUIRED', 'MODEL_NOT_FOUND', 'AISIM_TIMEOUT'].includes(errorCode)) {
+      if (errorMessage) {
+        await page.getByText('Technical details', { exact: true }).click()
+      }
       await expect(page.getByText(errorMessage ?? 'AISimulators prediction failed', { exact: true })).toBeVisible()
     }
     return
@@ -830,7 +836,8 @@ export async function checkRecommend(
     assertKnownFailure(options, result.error?.code, result.error?.message)
     await expect(page.getByText(recommendErrorTitle(result.error?.code), { exact: true })).toBeVisible()
     if (result.error?.message && ['AISIM_NO_CONFIGURATION', 'SIMULATOR_MISMATCH'].includes(result.error.code ?? '')) {
-      await expect(page.locator('[class*="errorMsg"]')).toHaveText(result.error.message)
+      await page.getByText('Technical details', { exact: true }).click()
+      await expect(page.getByText(result.error.message, { exact: true })).toBeVisible()
     }
     return
   }

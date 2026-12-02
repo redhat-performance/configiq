@@ -5192,9 +5192,13 @@ def _memory_breakdown_gb(breakdown: MemoryBreakdown | None) -> float | None:
 
 
 #: Version rejections the engine runner wraps as RuntimeError("ValueError: ..."),
-#: so they arrive by text rather than by exception type.
+#: so they arrive by text rather than by exception type. An unsupported
+#: model/backend/GPU combination is likewise a client-actionable rejection, not
+#: a service failure, and SDK wording varies in case.
 _UNSERVABLE_MESSAGE = re.compile(
     r"is not a queryable version|no queryable versions defined|no timing data for"
+    r"|unsupported model/backend/gpu",
+    re.IGNORECASE,
 )
 
 #: A replay that reaches a compute shape the selected performance data never

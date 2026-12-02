@@ -9,7 +9,10 @@ import { readRecommendStream } from '@/lib/api/recommend-stream'
 import { useHybridSizing } from './useHybridSizing'
 import { TEST_OFFERS } from '@/lib/hybrid-savings/__fixtures__/offers'
 
-vi.mock('@/lib/api/recommend-stream', () => ({ readRecommendStream: vi.fn() }))
+vi.mock('@/lib/api/recommend-stream', () => ({
+  readRecommendStream: vi.fn(),
+  RecommendStreamError: class RecommendStreamError extends Error {},
+}))
 
 function gpu(systemId: string): GpuOption {
   return { systemId, label: systemId, vendor: null, architecture: null, vramGb: null,
@@ -68,6 +71,10 @@ describe('Hybrid live sizing orchestration', () => {
     await act(async () => hook.runSizing(input))
     expect(hook.candidates).toEqual([])
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures[0]).toMatchObject({
+      systemId: 'l40s',
+      code: 'AISIM_NO_CONFIGURATION',
+    })
     expect(hook.sizingError).not.toBeNull()
   })
   it('forwards simulator/version and rejects results from a different simulator', async () => {
@@ -104,6 +111,7 @@ describe('Hybrid live sizing orchestration', () => {
     expect(hook.candidates).toHaveLength(1)
     expect(hook.candidates[0]).toMatchObject({ systemId: 'unpriced', cloudHourlyCostPerInstance: null, purchasePricePerReplica: null })
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures).toEqual([{ systemId: 'bad', code: 'NO_FIT', message: 'No fit' }])
     expect(hook.progress).toEqual({ completed: 2, total: 2 })
     expect(hook.sizingError).toBeNull()
   })
@@ -150,7 +158,8 @@ describe('Hybrid live sizing orchestration', () => {
     fetchMock.mockRejectedValue(new Error('offline'))
     await act(async () => hook.runSizing(input))
     expect(hook.failedSystems).toBe(1)
-    expect(hook.sizingError).toContain('could not find')
+    expect(hook.sizingFailures).toEqual([{ systemId: 'l40s', code: null, message: 'offline' }])
+    expect(hook.sizingError).toContain('No GPU system')
     expect(hook.isSizing).toBe(false)
     const pending = deferred()
     fetchMock.mockReturnValue(pending.promise)
