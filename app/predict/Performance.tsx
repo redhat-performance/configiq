@@ -371,33 +371,6 @@ export default function Performance() {
     setGpuReady(true);
   }, [hydrated, prefillChecked, catalogLoading, gpuReady, gpu, settingsDefaultSystem, selectableGpus]);
 
-  React.useEffect(() => {
-    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
-    if (!selectableGpus.some(option => option.systemId === gpu)) {
-      setGpu(selectableGpus[0]?.systemId ?? '');
-    }
-  }, [gpuReady, gpu, selectableGpus, testedOnly]);
-
-  // Accepting a shared simulator narrows the catalog, and the effect above
-  // replaces a system that simulator does not offer. Put the linked system back
-  // once it is selectable; declare this after the replacement so it wins.
-  React.useEffect(() => {
-    const pending = pendingLinkedSystem.current;
-    if (!pending) return;
-    if (!selectableGpus.some(option => option.systemId === pending)) return;
-    pendingLinkedSystem.current = null;
-    setGpu(pending);
-    // Restoring the system changes the model/GPU pair, so the reset below runs
-    // and clears the reader's overrides. Park them again for the reset to carry
-    // out, exactly as a link's own overrides are parked.
-    const overrides = pendingLinkedOverrides.current;
-    pendingLinkedOverrides.current = null;
-    if (overrides) parkOverride(overrides);
-    markInputsDirty();
-    // The narrowing is what matters here, not a keystroke.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectableGpus]);
-
   const [expanded, setExpanded] = React.useState<string[]>(['perf']);
 
   // 🧪 TEST: Inference config engine integration
@@ -559,6 +532,37 @@ export default function Performance() {
   const markInputsDirty = () => {
     if (testResult || isCalculating) setInputsDirty(true);
   };
+
+  React.useEffect(() => {
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
+    const nextGpu = selectableGpus.some(option => option.systemId === gpu)
+      ? gpu
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextGpu !== gpu) {
+      setGpu(nextGpu);
+      if (testResult || isCalculating) setInputsDirty(true);
+    }
+  }, [gpuReady, gpu, selectableGpus, testedOnly, testResult, isCalculating]);
+
+  // Accepting a shared simulator narrows the catalog, and the effect above
+  // replaces a system that simulator does not offer. Put the linked system back
+  // once it is selectable; declare this after the replacement so it wins.
+  React.useEffect(() => {
+    const pending = pendingLinkedSystem.current;
+    if (!pending) return;
+    if (!selectableGpus.some(option => option.systemId === pending)) return;
+    pendingLinkedSystem.current = null;
+    setGpu(pending);
+    // Restoring the system changes the model/GPU pair, so the reset below runs
+    // and clears the reader's overrides. Park them again for the reset to carry
+    // out, exactly as a link's own overrides are parked.
+    const overrides = pendingLinkedOverrides.current;
+    pendingLinkedOverrides.current = null;
+    if (overrides) parkOverride(overrides);
+    markInputsDirty();
+    // The narrowing is what matters here, not a keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectableGpus]);
 
   const handleIslChange = (raw: string) => {
     const digits = raw.replace(/[^0-9]/g, '');

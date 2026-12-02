@@ -136,24 +136,6 @@ export default function KvCacheCalc() {
     setGpuReady(true)
   }, [hydrated, catalogLoading, gpuReady, settingsDefaultSystem, selectableGpus])
 
-  React.useEffect(() => {
-    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return
-    if (!selectableGpus.some(gpu => gpu.systemId === system)) {
-      setSystem(selectableGpus[0]?.systemId ?? '')
-    }
-  }, [gpuReady, system, selectableGpus, testedOnly])
-
-  // Accepting a shared simulator narrows the catalog, and the effect above
-  // replaces a system that simulator does not offer. Put the linked system back
-  // once it is selectable; declare this after the replacement so it wins.
-  React.useEffect(() => {
-    const pending = pendingLinkedSystem.current
-    if (!pending) return
-    if (!selectableGpus.some(option => option.systemId === pending)) return
-    pendingLinkedSystem.current = null
-    setSystem(pending)
-  }, [selectableGpus])
-
   const defaultMaxNumTokens = DEFAULT_WORKLOAD.isl + DEFAULT_WORKLOAD.osl
   const [maxNumTokens, setMaxNumTokens] = React.useState(defaultMaxNumTokens)
   const [maxBatchSize, setMaxBatchSize] = React.useState(128)
@@ -181,6 +163,29 @@ export default function KvCacheCalc() {
   const markInputsDirty = () => {
     if (results.length > 0 || loading) setInputsDirty(true)
   }
+
+  React.useEffect(() => {
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return
+    const nextSystem = selectableGpus.some(gpu => gpu.systemId === system)
+      ? system
+      : selectableGpus[0]?.systemId ?? ''
+    if (nextSystem !== system) {
+      setSystem(nextSystem)
+      if (results.length > 0 || loading) setInputsDirty(true)
+    }
+  }, [gpuReady, system, selectableGpus, testedOnly, results.length, loading])
+
+  // Accepting a shared simulator narrows the catalog, and the effect above
+  // replaces a system that simulator does not offer. Put the linked system back
+  // once it is selectable; declare this after the replacement so it wins.
+  React.useEffect(() => {
+    const pending = pendingLinkedSystem.current
+    if (!pending) return
+    if (!selectableGpus.some(option => option.systemId === pending)) return
+    pendingLinkedSystem.current = null
+    setSystem(pending)
+  }, [selectableGpus])
+
   const [debugRequest, setDebugRequest] = React.useState<Record<string, unknown> | Record<string, unknown>[] | null>(null)
   const [debugResponse, setDebugResponse] = React.useState<Record<string, unknown> | Record<string, unknown>[] | null>(null)
   const [debugStatus, setDebugStatus] = React.useState<number | null>(null)

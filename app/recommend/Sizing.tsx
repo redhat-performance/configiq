@@ -713,14 +713,21 @@ export default function Sizing() {
 
   // Fetch live pricing
 
+  const selectedGpuIsSelectable = selectableGpus.some(gpu => gpu.systemId === gpuSystem);
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
+  const resultGpuLabel = catalogGpus.find(gpu => gpu.systemId === params?.system)?.label
+    ?? (params?.system || currentGpuOption?.label || gpuSystem || 'GPU system');
 
   React.useEffect(() => {
     if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
-    if (!selectableGpus.some(gpu => gpu.systemId === gpuSystem)) {
-      setGpuSystem(selectableGpus[0]?.systemId ?? '');
+    const nextSystem = selectableGpus.some(gpu => gpu.systemId === gpuSystem)
+      ? gpuSystem
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextSystem !== gpuSystem) {
+      setGpuSystem(nextSystem);
+      if (primaryResult || isLoading || frontier.status !== 'idle') setInputsDirty(true);
     }
-  }, [gpuReady, gpuSystem, selectableGpus, testedOnly]);
+  }, [gpuReady, gpuSystem, selectableGpus, testedOnly, primaryResult, isLoading, frontier.status]);
 
   // Accepting a shared simulator narrows the catalog, and the effect above
   // replaces a system that simulator does not offer. Put the linked system back
@@ -1454,6 +1461,7 @@ export default function Sizing() {
             isDisabled={
               isLoading ||
               simulatorUnavailable ||
+              !selectedGpuIsSelectable ||
               !paretoSupported ||
               isCapacity ||
               modelUnsupported ||
@@ -1472,7 +1480,7 @@ export default function Sizing() {
           <Button
             variant="primary"
             onClick={handleCalculate}
-            isDisabled={isLoading || simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
+            isDisabled={isLoading || simulatorUnavailable || !selectedGpuIsSelectable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
           >
             {isLoading && runMode === 'sizing' ? 'Calculating...' : 'Calculate'}
           </Button>
@@ -1960,7 +1968,7 @@ export default function Sizing() {
                     </Label>
                   </span>
                   <span className={styles.tileValue} data-testid="recommend-gpus">
-                    {gpuCount}<span className={styles.tileUnit}>× {currentGpuOption.label}</span>
+                    {gpuCount}<span className={styles.tileUnit}>× {resultGpuLabel}</span>
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'

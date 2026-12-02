@@ -770,6 +770,12 @@ export default function HybridSavings() {
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
             </div>
+            {testedOnly && model && !catalogLoading && gpuOptions.length === 0 && (
+              <Alert title="No tested GPU systems are available" variant="warning" isInline>
+                No tested GPU systems are available for this model with the selected simulator and backend. Change the model,
+                choose another simulator in Settings, or turn off Tested only.
+              </Alert>
+            )}
             <div className={styles.inputActions}>
               <div className={styles.workloadPresets} role="group" aria-label="Workload type" id="hybrid-profile" data-tour="workload-presets">
                 <span className={styles.workloadLabel}>Workload:</span>
