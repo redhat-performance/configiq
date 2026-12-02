@@ -315,6 +315,17 @@ def test_dashboard_validator_rejects_a_payload_with_no_drawable_curve(tmp_path) 
         validate_artifacts._validate_dashboard(pair, path)
 
 
+def test_dashboard_validator_rejects_points_without_coordinates(tmp_path) -> None:
+    pair = "model__h200"
+    path = tmp_path / f"{pair}.json"
+    payload = _dashboard_payload(pair)
+    payload["throughputCurves"][0]["points"] = [{}]
+    path.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="has an invalid throughput"):
+        validate_artifacts._validate_dashboard(pair, path)
+
+
 def test_dashboard_validator_rejects_a_missing_file(tmp_path) -> None:
     with pytest.raises(ValueError, match="unreadable"):
         validate_artifacts._validate_dashboard("model__h200", tmp_path / "model__h200.json")

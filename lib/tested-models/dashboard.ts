@@ -24,10 +24,28 @@ export function dashboardSchemaVersion(payload: unknown): unknown {
     : undefined
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
 /**
- * True when the payload has at least one curve with at least one point, so the
- * chart has something to draw. A schema-2 payload with no curves is still not a
- * usable graph.
+ * The chart plots `throughput` against `concurrency` and draws a band between
+ * `throughputMin` and `throughputMax`, so a point missing any of them cannot be
+ * drawn even though it is present in the array.
+ */
+function isDrawablePoint(point: unknown): boolean {
+  if (!point || typeof point !== 'object') return false
+  const candidate = point as Record<string, unknown>
+  return isFiniteNumber(candidate.concurrency)
+    && isFiniteNumber(candidate.throughput)
+    && isFiniteNumber(candidate.throughputMin)
+    && isFiniteNumber(candidate.throughputMax)
+}
+
+/**
+ * True when the payload has at least one curve with at least one point the
+ * chart can place. A schema-2 payload with no curves, or with points that carry
+ * no coordinates, is still not a usable graph.
  */
 export function isRenderableDashboard(payload: unknown): boolean {
   if (dashboardSchemaVersion(payload) !== SUPPORTED_DASHBOARD_SCHEMA_VERSION) return false
@@ -36,7 +54,7 @@ export function isRenderableDashboard(payload: unknown): boolean {
   return curves.some(curve => {
     if (!curve || typeof curve !== 'object') return false
     const points = (curve as { points?: unknown }).points
-    return Array.isArray(points) && points.length > 0
+    return Array.isArray(points) && points.some(isDrawablePoint)
   })
 }
 

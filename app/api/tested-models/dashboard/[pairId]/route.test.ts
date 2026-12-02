@@ -45,6 +45,19 @@ describe('GET /api/tested-models/dashboard/[pairId]', () => {
     expect(await response.json()).toMatchObject({ error: 'Dashboard has no measured curves' })
   })
 
+  it('returns 404 for points that carry no coordinates', async () => {
+    mockReadFile.mockResolvedValue(JSON.stringify({
+      schemaVersion: 2,
+      pairId: 'model__h200',
+      throughputCurves: [{ isl: 1000, osl: 1000, turns: 1, tp: 1, sweepId: 's', points: [{}] }],
+    }) as never)
+
+    const response = await GET(new Request('http://localhost'), context)
+
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: 'Dashboard has no measured curves' })
+  })
+
   it('rejects an older payload instead of rendering it as an empty chart', async () => {
     mockReadFile.mockResolvedValue(JSON.stringify({
       schemaVersion: 1,
