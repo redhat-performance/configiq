@@ -1214,6 +1214,20 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector('#hybrid-rented-configuration')).toBeNull()
   })
 
+  it('keeps the failed run model in the alert after the form is edited', async () => {
+    vi.mocked(readRecommendStream).mockResolvedValue({ status: 'failed', requestId: 'bad', error: { code: 'NO_FIT', message: 'No fit' } })
+    await render(); await click('Calculate')
+    const input = host.querySelector<HTMLInputElement>('#hybrid-model')!
+    await act(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'unpriced/model')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(host.textContent).toContain('for Qwen/Qwen3-8B')
+    expect(host.textContent).not.toContain('for unpriced/model')
+  })
+
   it('hides stale results, preserves a valid manual choice and resets an ineligible one', async () => {
     await render(); await click('Calculate')
     const rented = host.querySelector<HTMLInputElement>('#hybrid-rented-configuration')!

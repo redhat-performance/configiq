@@ -271,13 +271,9 @@ function NumberField({
 function SizingFailuresAlert({
   failures,
   gpuOptions,
-  model,
-  backend,
 }: {
   failures: SizingFailure[]
   gpuOptions: GpuOption[]
-  model: string
-  backend: string
 }) {
   if (failures.length === 0) return null
 
@@ -289,8 +285,8 @@ function SizingFailuresAlert({
       presented: presentApiError(failure.code, failure.message, {
         failureTitle: 'Sizing failed',
         subject: {
-          model: model || null,
-          backend: backend ? backendDisplayLabel(backend) : null,
+          model: failure.model || null,
+          backend: failure.backend ? backendDisplayLabel(failure.backend) : null,
         },
       }),
     }
@@ -949,9 +945,7 @@ export default function HybridSavings() {
             {sizingFailures.length > 0 && (
               <SizingFailuresAlert
                 failures={sizingFailures}
-                gpuOptions={gpuOptions}
-                model={model}
-                backend={inferenceBackend}
+                gpuOptions={allGpuOptions}
               />
             )}
             {sizingError && sizingFailures.length === 0 && <Alert title="Comparison unavailable" variant="danger" isInline>{sizingError}</Alert>}

@@ -396,9 +396,11 @@ the versions the SDK ships for that system, so the caller can retry or omit the
 field. The same 422 class covers a compute shape the selected data never
 measured (`EmpiricalNotImplementedError` inside the replay engine), which
 previously surfaced as a generic 500. A model/backend/GPU combination the
-simulator cannot model is also a 422, including when the engine runner wraps the
-SDK's `ValueError` in a `RuntimeError`; it is a client-actionable rejection, not
-a service failure.
+simulator cannot model is also a 422 — on `/predict`, `/estimate`, `/recommend`,
+and `/memory` — including when the engine runner wraps the SDK's `ValueError` in
+a `RuntimeError`; it is a client-actionable rejection, not a service failure.
+Those endpoints keep the SDK's diagnostic as the detail rather than replacing it
+with a generic sentence.
 
 ### MoE / FFN width resolution
 

@@ -485,9 +485,11 @@ export async function checkPredict(
     assertKnownFailure(options, errorCode, errorMessage)
     await expect(page.getByText(predictErrorTitle(errorCode), { exact: true })).toBeVisible()
     if (!['OOM', 'AUTH_REQUIRED', 'MODEL_NOT_FOUND', 'AISIM_TIMEOUT'].includes(errorCode)) {
-      if (errorMessage) {
-        await page.getByText('Technical details', { exact: true }).click()
-      }
+      // The alert always keeps the diagnostic under Technical details, even
+      // when the response omitted its message and the adapter supplied a
+      // fallback. Expand it whenever the control exists.
+      const details = page.getByText('Technical details', { exact: true })
+      if (await details.count() > 0) await details.click()
       await expect(page.getByText(errorMessage ?? 'AISimulators prediction failed', { exact: true })).toBeVisible()
     }
     return

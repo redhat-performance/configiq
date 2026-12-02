@@ -644,12 +644,14 @@ export default function Sizing() {
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
 
   // The failure explains the request that was submitted, not whatever the form
-  // holds after the user edits it. Spell the submitted values for display.
+  // holds after the user edits it. Spell the submitted values for display, and
+  // resolve the GPU against the full catalog so a catalog switch cannot replace
+  // its name with a raw id.
   const errorSubject = React.useMemo(() => ({
     model: params?.model_path ?? null,
-    system: params?.system ? gpuSystemDisplayLabel(params.system, selectableGpus) : null,
+    system: params?.system ? gpuSystemDisplayLabel(params.system, allCatalogGpus) : null,
     backend: params?.backend ? backendDisplayLabel(params.backend) : null,
-  }), [params, selectableGpus]);
+  }), [params, allCatalogGpus]);
 
   React.useEffect(() => {
     if (!gpuReady || selectableGpus.length === 0) return;

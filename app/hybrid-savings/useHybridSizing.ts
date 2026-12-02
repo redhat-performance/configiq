@@ -85,6 +85,10 @@ export interface SizingFailure {
   code: string | null
   /** The backend diagnostic, kept verbatim for the technical-details view. */
   message: string
+  /** Model submitted for this run, so later form edits cannot re-attribute it. */
+  model: string
+  /** Backend requested for this run (catalog id). */
+  backend: string
 }
 
 /** Four concurrent live searches; only the current, uncancelled run may publish results. */
@@ -163,17 +167,43 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
           const data = await readRecommendStream(response)
           if (!current()) return
           if (data.status !== 'completed') {
-            failures.push({ systemId: gpu.systemId, code: data.error.code, message: data.error.message })
+            failures.push({
+              systemId: gpu.systemId,
+              code: data.error.code,
+              message: data.error.message,
+              model: input.model,
+              backend: input.backend,
+            })
             continue
           }
-          if (data.simulator !== input.simulator ||
-              ![data.recommendation.gpusPerReplica, data.recommendation.replicasNeeded].every(value => Number.isSafeInteger(value) && value > 0) ||
-              ![data.throughput.tokensPerSecond, data.performance.ttftLatencyMs, data.performance.tpotMs].every(value => Number.isFinite(value) && value > 0) ||
-              data.performance.ttftLatencyMs > input.targetTtftMs || data.performance.tpotMs > input.targetTpotMs) {
+          if (data.simulator !== input.simulator) {
+            failures.push({
+              systemId: gpu.systemId,
+              code: 'SIMULATOR_MISMATCH',
+              message: 'The response did not confirm the requested simulator.',
+              model: input.model,
+              backend: input.backend,
+            })
+            continue
+          }
+          if (![data.recommendation.gpusPerReplica, data.recommendation.replicasNeeded].every(value => Number.isSafeInteger(value) && value > 0) ||
+              ![data.throughput.tokensPerSecond, data.performance.ttftLatencyMs, data.performance.tpotMs].every(value => Number.isFinite(value) && value > 0)) {
+            failures.push({
+              systemId: gpu.systemId,
+              code: 'AISIM_INVALID_RESPONSE',
+              message: 'The response did not include usable sizing or performance values.',
+              model: input.model,
+              backend: input.backend,
+            })
+            continue
+          }
+          if (data.performance.ttftLatencyMs > input.targetTtftMs || data.performance.tpotMs > input.targetTpotMs) {
             failures.push({
               systemId: gpu.systemId,
               code: 'AISIM_NO_CONFIGURATION',
               message: 'No configuration met the requested latency targets.',
+              model: input.model,
+              backend: input.backend,
             })
             continue
           }
@@ -184,6 +214,8 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
             systemId: gpu.systemId,
             code: error instanceof RecommendStreamError ? error.code : null,
             message: error instanceof Error ? error.message : String(error),
+            model: input.model,
+            backend: input.backend,
           })
         } finally {
           if (current()) setProgress(previous => ({ ...previous, completed: previous.completed + 1 }))
