@@ -279,6 +279,7 @@ directory and checked before the response is written:
 | `images` | The model-server image is the pinned one, and a P/D layout also pins the routing sidecar. |
 | `placeholders` | No upstream `REPLACE_*` placeholder survives. |
 | `install-references` | Every file `install.sh` passes to Helm with `-f` is in the bundle (Kustomize targets only). |
+| `router-config` | The router values the bundle installs embed the configuration text the evaluated run routed with. |
 
 A failed check is a 500 naming the check, not a bundle that breaks on apply.
 

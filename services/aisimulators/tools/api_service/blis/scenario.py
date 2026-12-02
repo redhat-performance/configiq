@@ -427,7 +427,7 @@ def _is_disaggregated(request: ScenarioRequest) -> bool:
     return request.prefill_pool is not None or request.decode_pool is not None
 
 
-def _layout(request: ScenarioRequest) -> str:
+def scenario_layout(request: ScenarioRequest) -> str:
     """The deployment layout, named as the router index names it."""
     return "disagg" if _is_disaggregated(request) else "agg"
 
@@ -524,7 +524,7 @@ def write_scenario(
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
     scenario, deployment = build_documents(request)
-    config = router_config(runtime, _layout(request))
+    config = router_config(runtime, scenario_layout(request))
     router_path = Path("router") / config.path
     deployment["router"] = {"endpoint_picker_config": router_path.as_posix()}
     filename = f"{scenario['name']}.yaml"

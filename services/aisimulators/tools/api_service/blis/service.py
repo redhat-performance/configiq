@@ -23,6 +23,7 @@ from .catalog import (
 from .engines import BlisEngine, cached_engines
 from .errors import BlisUnsupportedRequest
 from .memory import PoolMemory, pool_memory_from_result
+from .router import router_config
 from .runner import (
     BlisExecutionError,
     BlisTimeoutError,
@@ -36,6 +37,7 @@ from .scenario import (
     ScenarioPoolRequest,
     ScenarioRequest,
     build_documents,
+    scenario_layout,
     write_scenario,
 )
 
@@ -1512,6 +1514,21 @@ def _engine_role_payload(
     }
 
 
+def _router_payload(resolved: _ResolvedRequest, scenario: ScenarioRequest) -> dict[str, Any]:
+    """The router configuration this run routes with, as the deploy contract states it.
+
+    The same resolution the scenario writer used, so the reported digest is the
+    digest of the file the run read.
+    """
+    config = router_config(resolved.runtime, scenario_layout(scenario))
+    return {
+        "policy": config.policy,
+        "path": config.path,
+        "sha256": config.sha256,
+        "version": config.router_version or None,
+    }
+
+
 def _engine_section_payload(
     request: RecommendInput,
     resolved: _ResolvedRequest,
@@ -1541,6 +1558,7 @@ def _engine_section_payload(
         "model": request.model_path,
         "backend": resolved.engine_kind,
         "backend_version": engine_version,
+        "router": _router_payload(resolved, scenario),
     }
     if scenario.prefill_pool is not None and scenario.decode_pool is not None:
         return {

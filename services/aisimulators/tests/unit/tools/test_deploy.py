@@ -12,6 +12,7 @@ CI job and the image both provide them.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import io
 import json
 import zipfile
@@ -686,6 +687,41 @@ class TestLlmdArtifact:
         assert f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}" in files
         assert f"llm-d/{catalog.LLM_D_ROUTER_BASE_VALUES}" in files
 
+    def _installed_router_digest(self, mode: str) -> str:
+        """The digest of the configuration text the bundle's router values embed."""
+        reference = catalog.llm_d_vendor_dir() / catalog.LLM_D_ROUTER_VALUES_BY_MODE[mode]
+        values = yaml.safe_load(reference.read_text())
+        (text,) = values["router"]["epp"]["pluginsCustomConfig"].values()
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    @pytest.mark.parametrize(
+        ("mode", "policy", "path"),
+        [
+            ("agg", "llm-d-optimized-baseline", "guides/optimized-baseline.yaml"),
+            ("disagg", "llm-d-pd-disaggregation", "guides/pd-disaggregation.yaml"),
+        ],
+    )
+    def test_the_artifact_installs_the_router_configuration_the_run_evaluated(
+        self, mode, policy, path
+    ):
+        router = _router(policy=policy, path=path, sha256=self._installed_router_digest(mode))
+
+        payload = client.post(
+            "/deploy", json=_body("llm-d", _engine(mode, "0.31.0", router=router))
+        ).json()
+
+        checks = {check["id"]: check for check in payload["checks"]}
+        assert checks["router-config"]["status"] == "passed", checks["router-config"]
+        assert policy in checks["router-config"]["detail"]
+
+    def test_a_router_configuration_the_target_does_not_install_is_refused(self):
+        router = _router(sha256="0" * 64)
+
+        response = client.post("/deploy", json=_body("llm-d", _engine("agg", "0.31.0", router=router)))
+
+        assert response.status_code == 500
+        assert "router-config" in response.json()["detail"]
+
     def test_install_runs_preflight_after_prerequisites(self):
         install = _files(client.post("/deploy", json=_body("llm-d", _engine("agg", "0.31.0"))).json())[
             "install.sh"
@@ -823,6 +859,97 @@ class TestEngineLimitGate:
         assert any(
             "--no-enable-prefix-caching" in failure for failure in self._failures(role, args)
         )
+
+
+ROUTER_CONFIG_TEXT = (
+    "apiVersion: llm-d.ai/v1\n"
+    "kind: EndpointPickerConfig\n"
+    "plugins:\n"
+    "  - type: prefix-cache-scorer\n"
+)
+
+
+def _router_values(text: str = ROUTER_CONFIG_TEXT) -> str:
+    """A Helm values document shaped like the llm-d router's, one config embedded."""
+    return yaml.safe_dump({"router": {"epp": {"pluginsCustomConfig": {"config.yaml": text}}}})
+
+
+def _router(**overrides: Any) -> dict[str, Any]:
+    router = {
+        "policy": "llm-d-optimized-baseline",
+        "path": "guides/optimized-baseline.yaml",
+        "sha256": hashlib.sha256(ROUTER_CONFIG_TEXT.encode()).hexdigest(),
+        "version": "v1.0.0-blis.6",
+    }
+    router.update(overrides)
+    return router
+
+
+def _target(kind: str = "llm-d") -> catalog.DeployTarget:
+    return catalog.DeployTarget(
+        id=kind,
+        name=kind,
+        description="",
+        kind=kind,
+        modes=("agg", "disagg"),
+        backends=("vllm",),
+        engine_versions=("0.31.0",),
+    )
+
+
+class TestRouterConfigGate:
+    """The artifact has to install the router configuration the run evaluated."""
+
+    def _check(self, engine: dict[str, Any], files: dict[str, str], kind: str = "llm-d"):
+        return render_module._assert_router_config(_section(engine), files, _target(kind))
+
+    def test_the_digest_the_run_reported_must_be_the_one_the_values_carry(self):
+        engine = _engine("agg", "0.31.0", router=_router())
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        check = self._check(engine, {reference: _router_values()})
+
+        assert check.status == "passed"
+        assert "llm-d-optimized-baseline" in check.detail
+
+    def test_a_different_configuration_fails_instead_of_deploying_it(self):
+        engine = _engine("agg", "0.31.0", router=_router(sha256="0" * 64))
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        check = self._check(engine, {reference: _router_values()})
+
+        assert check.status == "failed"
+        assert "llm-d-optimized-baseline" in check.detail
+
+    def test_values_with_no_configuration_text_cannot_be_compared(self):
+        engine = _engine("agg", "0.31.0", router=_router())
+        reference = f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['agg']}"
+
+        assert self._check(engine, {reference: "router: {}"}).status == "failed"
+        assert self._check(engine, {}).status == "failed"
+
+    def test_the_disaggregated_layout_compares_the_pd_values(self):
+        engine = _engine("disagg", "0.31.0", router=_router())
+
+        check = self._check(
+            engine, {f"llm-d/{catalog.LLM_D_ROUTER_VALUES_BY_MODE['disagg']}": _router_values()}
+        )
+
+        assert check.status == "passed"
+
+    def test_a_section_with_no_router_is_reported_as_unavailable(self):
+        check = self._check(_engine("agg", "0.31.0"), {})
+
+        assert check.status == "skipped"
+        assert "no router configuration" in check.detail
+
+    def test_a_target_with_no_router_values_is_reported_as_unavailable(self):
+        # The artifact cannot carry the router, so it is not a fidelity failure:
+        # it says what it cannot do and the rest of the bundle still renders.
+        check = self._check(_engine("agg", "0.24.0", router=_router()), {}, kind="dynamo-dgd")
+
+        assert check.status == "skipped"
+        assert "cannot carry" in check.detail
 
 
 class TestPassthroughGate:
