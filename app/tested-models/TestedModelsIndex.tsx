@@ -17,6 +17,7 @@ import {
 import { testedModelsFilterHref, testedPairHref } from '@/lib/tested-models/links'
 import type { RegistryPair } from '@/lib/tested-models/registry-types'
 import { TestedModelsShell } from './TestedModelsShell'
+import { GoBackButton } from './GoBackButton'
 import styles from './TestedModels.module.css'
 
 interface TestedModelsIndexProps {
@@ -101,7 +102,7 @@ export function TestedModelsIndex({ initialModel = '', initialSystem = '' }: Tes
             classification questions; a measured pair without a validated envelope still exposes its graph.
           </p>
         </div>
-        <Link href="/predict" className={styles.backLink}>Back to performance prediction</Link>
+        <GoBackButton fallbackHref="/" />
       </div>
 
       {!isAvailable && (
