@@ -25,7 +25,7 @@ import { FrontierPanel } from '@/components/frontier/FrontierPanel';
 import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel';
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
-import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
@@ -331,7 +331,7 @@ export default function Sizing() {
     inferenceBackend === 'vllm' ? 'vLLM' : inferenceBackend,
     backendVersion || engineBackend?.defaultVersion,
   ].filter(Boolean).join(' ');
-  const { pairs: testedPairs, validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
+  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
   const MODEL_OPTIONS = catalogModels;
   const [networkFabric, setNetworkFabric] = React.useState<string | null>(null);
   const availableNetworks = support?.networks ?? networkOptions;
@@ -345,6 +345,7 @@ export default function Sizing() {
 
   // Input state
   const [model, setModel] = React.useState('');
+  const [testedOnly, setTestedOnly] = React.useState(false);
   // Persist the model only after a pick in this tool. Filter-driven
   // replacements must not overwrite the cross-tool default.
   const modelTouched = React.useRef(false);
@@ -373,9 +374,15 @@ export default function Sizing() {
     () => new Set(testedPairs.filter(pair => pair.modelId === model).map(pair => pair.systemId)),
     [testedPairs, model],
   );
+  const validatedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    [testedPairs, model],
+  );
   const selectableGpus = React.useMemo(
-    () => testedSystemsFirst(catalogGpus, testedSystemsForModel),
-    [catalogGpus, testedSystemsForModel],
+    () => testedOnly
+      ? catalogGpus.filter(gpu => validatedSystemsForModel.has(gpu.systemId))
+      : testedSystemsFirst(catalogGpus, testedSystemsForModel),
+    [catalogGpus, testedSystemsForModel, testedOnly, validatedSystemsForModel],
   );
 
   // Start from the system remembered across tools. A saved system the current
@@ -709,11 +716,11 @@ export default function Sizing() {
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
 
   React.useEffect(() => {
-    if (!gpuReady || selectableGpus.length === 0) return;
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
     if (!selectableGpus.some(gpu => gpu.systemId === gpuSystem)) {
-      setGpuSystem(selectableGpus[0].systemId);
+      setGpuSystem(selectableGpus[0]?.systemId ?? '');
     }
-  }, [gpuReady, gpuSystem, selectableGpus]);
+  }, [gpuReady, gpuSystem, selectableGpus, testedOnly]);
 
   // Accepting a shared simulator narrows the catalog, and the effect above
   // replaces a system that simulator does not offer. Put the linked system back
@@ -1327,11 +1334,12 @@ export default function Sizing() {
               placeholder="e.g. meta-llama/Llama-3.1-70B-Instruct"
               allowCustom
                 supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+                onTestedOnlyChange={setTestedOnly}
               hfToken={hfToken}
             />
           </div>
 
-          <GpuSystemInput id="adv-gpu" value={gpuSystem} onChange={(value) => { setGpuSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} />
+          <GpuSystemInput id="adv-gpu" value={gpuSystem} onChange={(value) => { setGpuSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} emptyLabel={testedOnly ? 'No tested GPU systems for this model.' : undefined} />
         </div>
 
         {simulatorUnavailable && (
@@ -1474,7 +1482,7 @@ export default function Sizing() {
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
-        {paretoDisabledReason && (
+        {modelFromSettingsApplied && !catalogLoading && paretoDisabledReason && (
           <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>

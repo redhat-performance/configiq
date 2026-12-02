@@ -342,6 +342,15 @@ export function validatedModelIds(registry: Pick<TestedModelsRegistry, 'pairs'>)
   return [...new Set(registry.pairs.filter(pair => pair.status === 'validated').map(pair => pair.modelId))]
 }
 
+/** Systems with a validated pairing for this model, in registry order. */
+export function validatedSystemIdsForModel(pairs: readonly RegistryPair[], modelId: string): string[] {
+  return [...new Set(
+    pairs
+      .filter(pair => pair.status === 'validated' && pair.modelId === modelId)
+      .map(pair => pair.systemId),
+  )]
+}
+
 /**
  * Keep every catalog option selectable but list options with tested
  * measurements first. Tested hardware is an annotation, never a filter.
