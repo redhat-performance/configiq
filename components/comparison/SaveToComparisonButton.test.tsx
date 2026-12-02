@@ -174,6 +174,15 @@ describe('SaveToComparisonButton', () => {
     expect(host.textContent).toContain('Saved to comparison.');
   });
 
+  it('renders the dense save as a plain icon beside the other row actions', async () => {
+    await renderIconOnly(entry, null, 'candidate-001');
+
+    // The row actions are borderless; a boxed save control would read as a
+    // different kind of action in the same column band.
+    expect(button().className).toContain('pf-m-plain');
+    expect(button().className).not.toContain('pf-m-control');
+  });
+
   it('keeps the icon-only control unavailable with a reason', async () => {
     await renderIconOnly(entry, 'Only feasible candidates can be saved.', 'candidate-001');
 
