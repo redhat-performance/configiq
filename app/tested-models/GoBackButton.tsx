@@ -13,6 +13,23 @@ interface GoBackButtonProps {
   fallbackHref: string
 }
 
+interface NavigationApi {
+  canGoBack?: boolean
+}
+
+/**
+ * Whether the browser has an entry behind this one.
+ *
+ * `history.length` counts forward entries too, so after going back it still
+ * reports the entry that was just left and "Go back" would do nothing. The
+ * Navigation API answers the direction, and is used where the browser has it;
+ * the length is only a fallback for browsers that do not.
+ */
+function canGoBack(): boolean {
+  const navigation = (window as Window & { navigation?: NavigationApi }).navigation
+  return navigation?.canGoBack ?? window.history.length > 1
+}
+
 /**
  * Returns to the page the reader arrived from.
  *
@@ -28,7 +45,7 @@ export function GoBackButton({ fallbackHref }: GoBackButtonProps) {
       type="button"
       className={styles.backButton}
       onClick={() => {
-        if (window.history.length > 1) router.back()
+        if (canGoBack()) router.back()
         else router.push(fallbackHref)
       }}
     >
