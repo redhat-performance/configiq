@@ -221,7 +221,9 @@ paths:
         and prefill/decode disaggregated predictions are supported; P/D requests
         require an explicit `fabric` from `GET /networks`, matching GPU systems
         for both pools, and DP=1. The BLIS path creates dedicated prefill and
-        decode pools, NIXL transfer, and an always-disaggregate router profile.
+        decode pools, a NIXL transfer connector, and names the pinned build's
+        reference router configuration for the layout, written verbatim beside
+        the scenario.
         Unsupported settings return an error instead of falling back to
         AISim. With `include=memory`, BLIS answers with the pool memory its own
         kernel sized for the run: one record per pool, which is also copied onto

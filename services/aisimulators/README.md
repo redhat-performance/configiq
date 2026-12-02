@@ -493,6 +493,16 @@ simulate `max(1, round(batch_size x requests_per_load_unit))` total requests
 when it is specified, the same rule AISim uses. When omitted, both modes
 simulate one total request.
 
+Both modes also name the router configuration the run routed with, from the
+reference files the pinned build embeds (`blis router-configs --json`): the
+colocated guide for an aggregated scenario and the P/D guide for a
+disaggregated one. The adapter writes the file verbatim beside the scenario and
+verifies its digest against the build's report, so the run and the artifact
+that describes it name the same bytes rather than two copies that can drift. A
+build that ships no file for the layout, or ships bytes that do not match its
+own digest, is refused instead of falling back to a configuration this service
+composes.
+
 The run also pins the prompt and output token distributions to the requested
 ISL/OSL (`min = max = requested`, stdev 0), so a prompt longer than BLIS's
 default 7000-token ceiling is simulated instead of rejected. With a shared

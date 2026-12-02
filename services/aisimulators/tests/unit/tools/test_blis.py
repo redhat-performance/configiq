@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -9,6 +10,7 @@ import pytest
 import yaml
 
 from tools.api_service.blis import engines as blis_engines
+from tools.api_service.blis import router as blis_router
 from tools.api_service.blis import service as blis_service
 from tools.api_service.blis.catalog import (
     BlisCatalog,
@@ -36,6 +38,27 @@ from tools.api_service.blis.scenario import (
     write_scenario,
 )
 from tools.api_service.replay.capture import ReplayRecorder, capture_into
+
+
+@pytest.fixture(autouse=True)
+def _reference_router_build(monkeypatch):
+    """Answer `router-configs` for the placeholder binaries the tests name.
+
+    A path that exists is a real script a test wrote, and is executed so the
+    resolver is exercised against its own output. A path that does not exist
+    cannot be run at all: the service tests only use it as an identity, so they
+    get the report a pinned build would print.
+    """
+    original = blis_router.run_blis_command
+    report = json.dumps(_router_report())
+
+    def fake(command, *, operation, timeout_seconds=30.0):
+        if Path(command[0]).is_file():
+            return original(command, operation=operation, timeout_seconds=timeout_seconds)
+        assert command[1:] == ["router-configs", "--json"], command
+        return report
+
+    monkeypatch.setattr(blis_router, "run_blis_command", fake)
 
 
 def _catalog_model(
@@ -423,6 +446,76 @@ def test_catalog_report_without_models_is_an_explicit_error():
         parse_catalog([])
 
 
+#: The reference router files the pinned build reports, keyed by the path the
+#: index names. The contents are stand-ins: what matters is that the scenario
+#: writes these exact bytes, not a document this service authored.
+_ROUTER_FILES = {
+    "guides/optimized-baseline.yaml": (
+        "apiVersion: inference.networking.x-k8s.io/v1alpha1\n"
+        "kind: EndpointPickerConfig\n"
+        "plugins:\n"
+        "  - type: prefix-cache-scorer\n"
+    ),
+    "guides/pd-disaggregation.yaml": (
+        "apiVersion: inference.networking.x-k8s.io/v1alpha1\n"
+        "kind: EndpointPickerConfig\n"
+        "plugins:\n"
+        "  - type: always-disagg-pd-decider\n"
+    ),
+}
+
+#: The fork's index: each policy names the file for each layout, with a null
+#: where the policy does not apply to that layout.
+_ROUTER_POLICIES = [
+    {
+        "name": "llm-d-optimized-baseline",
+        "files": {"colocated": "guides/optimized-baseline.yaml", "pd": None},
+    },
+    {
+        "name": "llm-d-pd-disaggregation",
+        "files": {"colocated": None, "pd": "guides/pd-disaggregation.yaml"},
+    },
+]
+
+
+def _router_report(
+    *,
+    policies: list[dict] | None = None,
+    files: dict[str, str] | None = None,
+    digests: dict[str, str] | None = None,
+) -> dict:
+    """A report shaped exactly like `blis router-configs --json`."""
+    shipped = dict(_ROUTER_FILES if files is None else files)
+    digests = digests or {}
+    return {
+        "router_module": "github.com/llm-d/llm-d-router",
+        "version": "v1.0.0-blis.6",
+        "index": {"policies": _ROUTER_POLICIES if policies is None else policies},
+        "files": {
+            name: {
+                "sha256": digests.get(
+                    name, hashlib.sha256(content.encode("utf-8")).hexdigest()
+                ),
+                "content": content,
+            }
+            for name, content in shipped.items()
+        },
+    }
+
+
+def _router_runtime(tmp_path: Path, report: dict | None = None) -> BlisRuntime:
+    """A runtime whose `router-configs --json` prints the report.
+
+    The script is named from the report so two reports never share the cached
+    entry the resolver keys by binary path.
+    """
+    payload = json.dumps(report if report is not None else _router_report(), sort_keys=True)
+    script = tmp_path / f"blis-{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+    script.write_text(f"#!/bin/sh\ncat <<'BLIS_ROUTER_CONFIGS'\n{payload}\nBLIS_ROUTER_CONFIGS\n")
+    script.chmod(0o755)
+    return BlisRuntime(str(script))
+
+
 def _scenario_request(**overrides) -> ScenarioRequest:
     values = {
         "engine_kind": "vllm",
@@ -531,7 +624,7 @@ def test_colocated_scenario_keeps_the_default_block_without_a_kernel_rule():
 
 
 def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
-    filename = write_scenario(tmp_path, _scenario_request())
+    filename = write_scenario(tmp_path, _scenario_request(), _router_runtime(tmp_path))
     docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
 
     assert filename.endswith(".yaml")
@@ -539,8 +632,13 @@ def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
 
 
 def test_different_engine_settings_get_distinct_scenario_files(tmp_path: Path):
-    first = write_scenario(tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9))
-    second = write_scenario(tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92))
+    runtime = _router_runtime(tmp_path)
+    first = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9), runtime
+    )
+    second = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92), runtime
+    )
 
     assert first != second
     assert len(list(tmp_path.glob("*.yaml"))) == 2
@@ -846,16 +944,16 @@ def test_unservable_guidance_names_only_the_limiting_pool():
     assert "decode_max_seq_len" not in detail
 
 
-def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
+def test_disagg_documents_define_two_pools_and_name_the_pd_router_config(tmp_path: Path):
     request = _scenario_request(
         fabric="ib-400g",
         prefill_pool=_pool_request("prefill", nodes=2),
         decode_pool=_pool_request("decode", nodes=1),
     )
 
-    scenario, deployment = build_documents(request)
-    filename = write_scenario(tmp_path, request)
-    router_config = yaml.safe_load((tmp_path / "router/pd-always.yaml").read_text())
+    filename = write_scenario(tmp_path, request, _router_runtime(tmp_path))
+    docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
+    scenario, deployment = docs
 
     assert scenario["cluster"] == {
         "hardware": "h100",
@@ -867,15 +965,72 @@ def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
     assert [pool["engine"]["block_size"] for pool in deployment["pools"]] == [64, 64]
     assert [pool["engine"]["cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
     assert deployment["pd_transfer"] == {"connector": "NixlConnector"}
-    assert deployment["router"]["endpoint_picker_config"] == "router/pd-always.yaml"
-    assert router_config["kind"] == "EndpointPickerConfig"
-    assert {plugin["type"] for plugin in router_config["plugins"]} >= {
-        "always-disagg-pd-decider",
-        "disagg-profile-handler",
-        "prefill-filter",
-        "decode-filter",
-    }
-    assert filename.endswith(".yaml")
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/pd-disaggregation.yaml"
+    )
+    # The build's bytes, not a document this service authored or re-serialized.
+    assert (tmp_path / "router/guides/pd-disaggregation.yaml").read_text() == (
+        _ROUTER_FILES["guides/pd-disaggregation.yaml"]
+    )
+
+
+def test_aggregated_documents_name_the_colocated_router_config(tmp_path: Path):
+    filename = write_scenario(tmp_path, _scenario_request(), _router_runtime(tmp_path))
+    _scenario, deployment = yaml.safe_load_all((tmp_path / filename).read_text())
+
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/optimized-baseline.yaml"
+    )
+    assert (tmp_path / "router/guides/optimized-baseline.yaml").read_text() == (
+        _ROUTER_FILES["guides/optimized-baseline.yaml"]
+    )
+
+
+def test_router_config_refuses_a_policy_the_build_does_not_ship(tmp_path: Path):
+    runtime = _router_runtime(tmp_path, _router_report(policies=_ROUTER_POLICIES[:1]))
+
+    with pytest.raises(BlisUnsupportedRequest, match="no 'llm-d-pd-disaggregation' policy"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_policy_that_does_not_name_the_layout(tmp_path: Path):
+    # The selected policy exists but applies to the other layout only.
+    policies = [
+        {
+            "name": "llm-d-pd-disaggregation",
+            "files": {"colocated": "guides/pd-disaggregation.yaml", "pd": None},
+        }
+    ]
+    runtime = _router_runtime(tmp_path, _router_report(policies=policies))
+
+    with pytest.raises(BlisUnsupportedRequest, match="does not apply to 'pd'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_file_the_index_names_but_the_build_lacks(tmp_path: Path):
+    runtime = _router_runtime(
+        tmp_path, _router_report(files={"guides/optimized-baseline.yaml": "plugins: []\n"})
+    )
+
+    with pytest.raises(BlisExecutionError, match="names 'guides/pd-disaggregation.yaml'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_content_that_does_not_match_its_digest(tmp_path: Path):
+    runtime = _router_runtime(
+        tmp_path,
+        _router_report(digests={"guides/pd-disaggregation.yaml": "0" * 64}),
+    )
+
+    with pytest.raises(BlisExecutionError, match="does not match the digest"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_layout_it_has_no_policy_for(tmp_path: Path):
+    runtime = _router_runtime(tmp_path)
+
+    with pytest.raises(BlisUnsupportedRequest, match="no reference router configuration"):
+        blis_router.router_config(runtime, "serving")
 
 
 def test_disagg_pools_use_the_model_kernel_block_multiple():
@@ -3038,9 +3193,13 @@ def test_memory_captures_the_command_that_produced_the_report(monkeypatch, catal
     assert "run" in invocation.command
     assert "memory" not in invocation.command
     assert "$BLIS_BINARY" in invocation.command
-    assert len(invocation.files) == 1
-    assert invocation.files[0].path.startswith("configiq-")
-    assert invocation.files[0].path.endswith(".yaml")
+    # The run reads the scenario and the router configuration that scenario
+    # names, so both are captured beside the command that read them.
+    paths = [file.path for file in invocation.files]
+    assert len(paths) == 2, paths
+    scenario_path = next(path for path in paths if path.startswith("configiq-"))
+    assert scenario_path.endswith(".yaml")
+    assert "router/guides/optimized-baseline.yaml" in paths
 
 
 # ─── recommend memory ────────────────────────────────────────────────────────

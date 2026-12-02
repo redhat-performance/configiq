@@ -859,7 +859,7 @@ def _run_scenario(
     candidate_id: str | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="configiq-blis-") as scenario_directory:
-        filename = write_scenario(scenario_directory, scenario)
+        filename = write_scenario(scenario_directory, scenario, resolved.runtime)
         request = RunRequest(
             scenario=filename,
             scenario_directory=scenario_directory,
