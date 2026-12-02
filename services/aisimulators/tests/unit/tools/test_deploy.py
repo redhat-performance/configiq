@@ -605,7 +605,11 @@ class TestLlmdArtifact:
         assert checks["resources"]["status"] == "passed", checks["resources"]
 
         files = _files(payload)
-        touched = [name for name, text in files.items() if "--attention-config" in text]
+        touched = [
+            name
+            for name, text in files.items()
+            if name.endswith((".yaml", ".yml")) and "--attention-config" in text
+        ]
         assert len(touched) == 1, touched
         server = _only_model_server(files[touched[0]])
         before = _only_model_server(baseline[touched[0]])
