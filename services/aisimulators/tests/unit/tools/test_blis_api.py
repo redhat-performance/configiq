@@ -74,42 +74,48 @@ def _catalog() -> BlisCatalog:
 
 
 #: One pool's memory as a run's Result reports it, with the figures verified
-#: against a real build. Every figure is per rank except `kv.aggregate_*`.
+#: against a real build. Every figure is per rank except the derived
+#: `kv.aggregate_*` terms. The `role` is the key the Result files the block
+#: under, not part of the block itself.
 MEMORY_POOL = {
     "role": "colocated",
     "engine": "vllm",
-    "device_bytes": 85_029_158_917,
-    "budget_bytes": 76_526_243_026,
-    "reserved_bytes": 0,
-    "fixed": {
-        "total": 17_656_971_264,
-        "weights": 16_059_990_016,
-        "activation_peak": 738_197_504,
-        "cuda_graph": 858_783_744,
-        "eplb_redundant": 0,
-        "comm_buffers": 0,
-        "non_torch": 0,
-        "engine_buffers": 0,
+    "per_gpu": {
+        "device_total_bytes": 85_029_158_917,
+        "budget_bytes": 76_526_243_026,
+        "weights_bytes": 16_059_990_016,
+        "activation_peak_bytes": 738_197_504,
+        "cuda_graph_bytes": 858_783_744,
+        "eplb_redundant_bytes": 0,
+        "comm_buffers_bytes": 0,
+        "non_torch_in_budget_bytes": 0,
+        "engine_buffers_bytes": 0,
+        "lora_reserved_bytes": 0,
+        "kv_pool_bytes": 58_869_153_792,
+        "slack_bytes": 117_970,
     },
-    "allocatable_bytes": 58_869_271_762,
-    "kv": {
-        "block_tokens": 16,
-        "block_bytes": 2_097_152,
-        "per_token_bytes": 131_072,
-        "blocks_per_rank": 28_071,
-        "tokens_per_rank": 449_136,
-        "bytes_per_rank": 58_869_153_792,
-        "data_parallel": 1,
-        "aggregate_blocks": 28_071,
-        "aggregate_tokens": 449_136,
-        "aggregate_bytes": 58_869_153_792,
-    },
+    "cuda_graph_in_budget": True,
+    "gpus_per_replica": 1,
+    "data_parallel": 1,
+    "block_size_tokens": 16,
+    "kv_bytes_per_block": 2_097_152,
+    "num_gpu_blocks": 28_072,
+    "kv_blocks": 28_071,
+    "aggregate_blocks": 28_071,
 }
 
 
 def _pool_memory(pool=None):
     block = pool or MEMORY_POOL
-    result = {"reports": {"engine": {block["role"]: {"memory": block}}}}
+    result = {
+        "reports": {
+            "kernel": {
+                block["role"]: {
+                    "memory": {key: value for key, value in block.items() if key != "role"}
+                }
+            }
+        }
+    }
     return pool_memory_from_result(result)[0]
 
 
@@ -326,11 +332,12 @@ def test_blis_disagg_predict_puts_each_pools_memory_on_its_worker():
     decode_pool = _pool_memory({
         **MEMORY_POOL,
         "role": "decode",
-        "kv": {
-            **MEMORY_POOL["kv"],
-            "bytes_per_rank": 30_000_000_000,
-            "tokens_per_rank": 228_882,
+        "per_gpu": {
+            **MEMORY_POOL["per_gpu"],
+            "kv_pool_bytes": 30_000_000_000,
         },
+        "kv_blocks": 14_305,
+        "aggregate_blocks": 14_305,
     })
     prediction = SimpleNamespace(
         **_prediction().__dict__,

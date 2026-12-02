@@ -2957,7 +2957,9 @@ def test_disagg_estimate_rejects_heterogeneous_systems_before_runtime_load():
 
 
 #: One pool's memory as a run's Result reports it, with the figures verified
-#: against a real build. Every figure is per rank except `kv.aggregate_*`.
+#: against a real build. Every figure is per rank except the derived
+#: `kv.aggregate_*` terms. The `role` is the key the Result files the block
+#: under, not part of the block itself.
 def _memory_block(
     *,
     role: str = "colocated",
@@ -2965,35 +2967,33 @@ def _memory_block(
     kv_bytes_per_rank: int = 58_869_153_792,
     kv_tokens_per_rank: int = 449_136,
 ) -> dict:
+    block_tokens = 16
+    blocks = kv_tokens_per_rank // block_tokens
     return {
         "role": role,
         "engine": engine,
-        "device_bytes": 85_029_158_917,
-        "budget_bytes": 76_526_243_026,
-        "reserved_bytes": 0,
-        "fixed": {
-            "total": 17_656_971_264,
-            "weights": 16_059_990_016,
-            "activation_peak": 738_197_504,
-            "cuda_graph": 858_783_744,
-            "eplb_redundant": 0,
-            "comm_buffers": 0,
-            "non_torch": 0,
-            "engine_buffers": 0,
+        "per_gpu": {
+            "device_total_bytes": 85_029_158_917,
+            "budget_bytes": 76_526_243_026,
+            "weights_bytes": 16_059_990_016,
+            "activation_peak_bytes": 738_197_504,
+            "cuda_graph_bytes": 858_783_744,
+            "eplb_redundant_bytes": 0,
+            "comm_buffers_bytes": 0,
+            "non_torch_in_budget_bytes": 0,
+            "engine_buffers_bytes": 0,
+            "lora_reserved_bytes": 0,
+            "kv_pool_bytes": kv_bytes_per_rank,
+            "slack_bytes": 117_970,
         },
-        "allocatable_bytes": 58_869_271_762,
-        "kv": {
-            "block_tokens": 16,
-            "block_bytes": 2_097_152,
-            "per_token_bytes": 131_072,
-            "blocks_per_rank": 28_071,
-            "tokens_per_rank": kv_tokens_per_rank,
-            "bytes_per_rank": kv_bytes_per_rank,
-            "data_parallel": 1,
-            "aggregate_blocks": 28_071,
-            "aggregate_tokens": kv_tokens_per_rank,
-            "aggregate_bytes": kv_bytes_per_rank,
-        },
+        "cuda_graph_in_budget": True,
+        "gpus_per_replica": 1,
+        "data_parallel": 1,
+        "block_size_tokens": block_tokens,
+        "kv_bytes_per_block": 2_097_152,
+        "num_gpu_blocks": blocks + 1,
+        "kv_blocks": blocks,
+        "aggregate_blocks": blocks,
     }
 
 
@@ -3003,48 +3003,54 @@ def _memory_block(
 SGLANG_MEMORY_BLOCK = {
     "role": "colocated",
     "engine": "sglang",
-    "device_bytes": 85_520_809_984,
-    "budget_bytes": 81_603_922_498,
-    "reserved_bytes": 0,
-    "fixed": {
-        "total": 17_957_912_576,
-        "weights": 16_059_990_016,
-        "activation_peak": 738_197_504,
-        "cuda_graph": 1_159_725_056,
-        "eplb_redundant": 0,
-        "comm_buffers": 0,
-        "non_torch": 0,
-        "engine_buffers": 0,
+    "per_gpu": {
+        "device_total_bytes": 85_520_809_984,
+        "budget_bytes": 81_603_922_498,
+        "weights_bytes": 16_059_990_016,
+        "activation_peak_bytes": 738_197_504,
+        "cuda_graph_bytes": 1_159_725_056,
+        "eplb_redundant_bytes": 0,
+        "comm_buffers_bytes": 0,
+        "non_torch_in_budget_bytes": 0,
+        "engine_buffers_bytes": 0,
+        "lora_reserved_bytes": 0,
+        "kv_pool_bytes": 52_160_888_832,
+        # The flat memory-fraction slack SGLang leaves; the real build states a
+        # figure this size too, so the fixture has to carry it for the budget
+        # equation to balance.
+        "slack_bytes": 11_485_121_090,
     },
-    "allocatable_bytes": 52_160_889_192,
-    "kv": {
-        "block_tokens": 1,
-        "block_bytes": 131_072,
-        "per_token_bytes": 131_072,
-        "blocks_per_rank": 397_956,
-        "tokens_per_rank": 397_956,
-        "bytes_per_rank": 52_160_888_832,
-        "data_parallel": 1,
-        "aggregate_blocks": 397_956,
-        "aggregate_tokens": 397_956,
-        "aggregate_bytes": 52_160_888_832,
-    },
+    "cuda_graph_in_budget": True,
+    "gpus_per_replica": 1,
+    "data_parallel": 1,
+    "block_size_tokens": 1,
+    "kv_bytes_per_block": 131_072,
+    "num_gpu_blocks": 397_956,
+    "kv_blocks": 397_956,
+    "aggregate_blocks": 397_956,
 }
 
 
 def _memory_result(*, pools: list[dict] | None = None) -> dict:
-    """A Result carrying each pool's memory under its role's engine section."""
+    """A Result carrying each pool's memory under its role's kernel section."""
     blocks = pools if pools is not None else [_memory_block()]
     return {
         "reports": {
-            "engine": {block["role"]: {"memory": block} for block in blocks}
+            "kernel": {
+                block["role"]: {
+                    "memory": {key: value for key, value in block.items() if key != "role"}
+                }
+                for block in blocks
+            }
         }
     }
 
 
 def _with_pool_memory(result: dict, *, pools: list[dict] | None = None) -> dict:
     """Attach each pool's memory to an existing Result document."""
-    result["reports"]["engine"].update(_memory_result(pools=pools)["reports"]["engine"])
+    kernel = result.setdefault("reports", {}).setdefault("kernel", {})
+    for role, section in _memory_result(pools=pools)["reports"]["kernel"].items():
+        kernel.setdefault(role, {}).update(section)
     return result
 
 
@@ -3071,6 +3077,9 @@ def test_memory_report_reads_every_term_blis_states():
         pool.weights_bytes + pool.activations_bytes
         + pool.runtime_overhead_bytes + pool.comm_overhead_bytes
     ) == pool.fixed.total
+    # The fixed occupancy, the reservation and the allocatable remainder are
+    # the whole budget, so no charged term is missing from the record.
+    assert pool.fixed.total + pool.reserved_bytes + pool.allocatable_bytes == pool.budget_bytes
 
 
 def test_memory_report_reads_the_other_engines_numbers_too():
@@ -3082,18 +3091,23 @@ def test_memory_report_reads_the_other_engines_numbers_too():
     # default carried over from another kind.
     assert pool.kv.block_tokens == 1
     assert pool.runtime_overhead_bytes == 1_159_725_056
+    # SGLang leaves a flat memory-fraction slack; allocatable is the KV pool
+    # plus that slack, and the three charged parts still fill the budget.
+    assert pool.allocatable_bytes == pool.kv.bytes_per_rank + 11_485_121_090
+    assert pool.fixed.total + pool.reserved_bytes + pool.allocatable_bytes == pool.budget_bytes
 
 
 def test_memory_report_refuses_a_block_outside_its_contract():
     block = _memory_block()
     broken = {
-        "reports": {"engine": {"colocated": {"memory": {
-            **block, "kv": {**block["kv"], "bytes_per_rank": "big"},
+        "reports": {"kernel": {"colocated": {"memory": {
+            **block,
+            "per_gpu": {**block["per_gpu"], "kv_pool_bytes": "big"},
         }}}},
     }
     with pytest.raises(
         BlisExecutionError,
-        match=r"no integer at reports\.engine\.colocated\.memory\.kv\.bytes_per_rank",
+        match=r"no integer at reports\.kernel\.colocated\.memory\.per_gpu\.kv_pool_bytes",
     ):
         pool_memory_from_result(broken)
 
@@ -3101,7 +3115,7 @@ def test_memory_report_refuses_a_block_outside_its_contract():
 def test_pool_memory_from_result_skips_the_cluster_section_and_empty_pools():
     result = {
         "reports": {
-            "engine": {
+            "kernel": {
                 "colocated": {"memory": _memory_block()},
                 # The cluster section carries run-wide figures and no pool
                 # memory; a role without a memory block has none either.
@@ -3118,7 +3132,7 @@ def test_pool_memory_from_result_skips_the_cluster_section_and_empty_pools():
 
 def test_pool_memory_from_result_is_empty_when_the_build_reports_none():
     assert pool_memory_from_result({}) == ()
-    assert pool_memory_from_result({"reports": {"engine": {"cluster": {}}}}) == ()
+    assert pool_memory_from_result({"reports": {"kernel": {"cluster": {}}}}) == ()
 
 
 def _memory_input(**overrides) -> blis_service.MemoryInput:
