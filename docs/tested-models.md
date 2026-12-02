@@ -105,6 +105,13 @@ at least one curve with at least one numeric point. The classifier response
 also reports `dashboard_available`, so the feedback banner never promises a
 graph that the reader cannot draw.
 
+`e2e/tested-models-dashboards.spec.ts` holds a deployed host to that contract:
+every pair that declares a `dashboardPath` must serve a drawable payload, and
+the pair page must draw the envelope instead of the unavailable notice. It runs
+with the nightly and weekly dev suites and with the release sanity check, so a
+bundle that lags the image fails a check rather than silently emptying the
+charts.
+
 The classifier's `version` feature is a backend-scoped major.minor family, not
 a raw label. Training rows (`vLLM-0.24.0`) and runtime catalog versions
 (`0.24.0`) both normalize to `vLLM-0.24`;
