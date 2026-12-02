@@ -238,7 +238,7 @@ def check_version(version_report: dict[str, Any], pin: BlisPin) -> dict[str, str
         if not isinstance(engine, dict):
             raise SmokeFailure(f"blis version --json reports a malformed engine entry: {engine!r}")
         kind = engine.get("kind")
-        modelled = engine.get("modeled_version")
+        modelled = engine.get("kernel_behaviour_version")
         roles = engine.get("roles")
         if not isinstance(kind, str) or not kind:
             raise SmokeFailure(f"an engine entry names no kind: {engine!r}")

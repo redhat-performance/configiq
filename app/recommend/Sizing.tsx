@@ -1119,6 +1119,11 @@ export default function Sizing() {
   const e2eLatencyMs = useCountUp(result?.performance.requestLatencyMs ?? 0, 750, 0);
   const tpsVal = useCountUp(result?.throughput.tokensPerSecond ?? 0, 750, 0);
   const memVal = useCountUp(result?.memory.value ?? 0, 750, 1);
+  // `performance.concurrency` falls back to 0 when the simulator measured
+  // none; the response's concurrency block keeps "not measured" distinct.
+  const measuredConcurrency = result
+    ? (result.concurrencyTarget ? result.concurrencyTarget.achieved : result.performance.concurrency)
+    : null;
 
   const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
   const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
@@ -1951,13 +1956,13 @@ export default function Sizing() {
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
-                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${result.performance.concurrency} concurrent users`
+                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured'}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                       : `${parallelLabel(result.recommendation)} · ${
                           resultIsDemand
                             ? `${result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'} observed concurrent`
                             : resultIsCapacity
                               ? `${result.capacity?.capacitySequences ?? result.performance.concurrency} sequences fit · ${result.capacity?.targetConcurrency ?? result.performance.concurrency} requested`
-                              : `${result.performance.concurrency} concurrent users`
+                              : `${measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured'}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                         }`}
                   </span>
                 </>
@@ -1985,7 +1990,10 @@ export default function Sizing() {
                           .map(p => p.workers * p.gpusPerWorker)
                           .join(' + '))} = {result.recommendation.gpusPerReplica}
                       </span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · {result.concurrencyTarget.achieved != null ? <>measured <span className={styles.em}>{result.concurrencyTarget.achieved}</span></> : 'concurrency not measured'}</>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -2002,7 +2010,10 @@ export default function Sizing() {
                       {result.recommendation.moeTensorParallelSize != null && result.recommendation.moeTensorParallelSize > 1 &&
                         <>expert tensor parallel (ETP) = <span className={styles.em}>{result.recommendation.moeTensorParallelSize}</span><br /></>}
                       gpus/worker = <span className={styles.em}>{result.recommendation.gpusPerReplica}</span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · {result.concurrencyTarget.achieved != null ? <>measured <span className={styles.em}>{result.concurrencyTarget.achieved}</span></> : 'concurrency not measured'}</>
+                      )}
                     </div>
                   </>
                 )

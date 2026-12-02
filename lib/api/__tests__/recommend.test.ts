@@ -667,6 +667,38 @@ describe('callRecommend', () => {
     })
   })
 
+  it('reads the concurrency the service measured against the target', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 126, met: true },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('completed')
+    expect((result as RecommendResult).concurrencyTarget).toEqual({
+      requested: 128,
+      achieved: 126,
+      met: true,
+    })
+  })
+
+  it('rejects a response whose replay did not fill the requested concurrency', async () => {
+    // The service rejects this shape itself; a response that still carries it
+    // must not be rendered as a sizing answer for the stated target.
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 64, met: false },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      error: { code: 'AISIM_NO_CONFIGURATION' },
+    })
+  })
+
   it('calls /recommend at the configured API URL', async () => {
     const mockFetch = mockFetchOk(EXTERNAL_RESPONSE)
     vi.stubGlobal('fetch', mockFetch)

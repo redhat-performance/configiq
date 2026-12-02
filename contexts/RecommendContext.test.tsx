@@ -154,6 +154,29 @@ describe('RecommendContext request construction', () => {
     expect(body).not.toHaveProperty('fabric')
   })
 
+  it('does not invent a concurrency the caller omitted', async () => {
+    await render()
+
+    await act(async () => {
+      startSizing({
+        model_path: 'org/model',
+        system: 'h200_sxm',
+        isl: 2048,
+        osl: 128,
+        sla_mode: 'enforce',
+        ttft: 1000,
+        simulator: 'aisim',
+      })
+      await Promise.resolve()
+    })
+
+    const fetchMock = vi.mocked(fetch)
+    const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
+    // The API requires exactly one load target; a browser default would be a
+    // request the caller never made.
+    expect(body).not.toHaveProperty('target_concurrency')
+  })
+
   it('builds a throughput-demand request without latency bounds', async () => {
     await render()
 

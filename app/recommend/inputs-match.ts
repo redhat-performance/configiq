@@ -141,18 +141,18 @@ export function submittedInputsMatch(
     case 'throughput_demand':
       return (params.target_request_rate ?? null) === inputs.demandRate
     case 'concurrency_capacity':
-      return (params.target_concurrency ?? 32) === inputs.targetConcurrency
+      return params.target_concurrency === inputs.targetConcurrency
     case 'min_gpus': {
       const submittedLatency = params.request_latency ?? null
       // An end-to-end bound replaces the decomposed TTFT/TPOT bounds. Compare
       // the shape that was actually sent, including a switch between the two.
       if (submittedLatency != null || inputs.requestLatency != null) {
         return submittedLatency === inputs.requestLatency &&
-          (params.target_concurrency ?? 32) === inputs.targetConcurrency
+          params.target_concurrency === inputs.targetConcurrency
       }
       return params.ttft === inputs.ttft &&
         (params.tpot ?? 30) === inputs.tpot &&
-        (params.target_concurrency ?? 32) === inputs.targetConcurrency
+        params.target_concurrency === inputs.targetConcurrency
     }
     default:
       return false

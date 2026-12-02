@@ -1,11 +1,12 @@
 """Read the engines a BLIS build models, as the build itself reports them.
 
-The build's own engine snapshot (for example ``0.34.0+0fda86a35419``) is the
-upstream tree the rules pack was generated from. It is not the release whose
-serving behaviour the kernel prices, and it is not a release a user can match
-benchmarked results against. ``blis version --json`` reports the modelled release
-beside the build snapshot; a build that predates that flag reports nothing here, and
-callers must show the version as unreported rather than substitute the snapshot.
+The engine's own version (for example ``0.34.0+0fda86a35419``) is the upstream
+tree stack.json records and every Result's engine record states. It is not the
+release whose serving behaviour the kernel prices, and it is not a release a user
+can match benchmarked results against. ``blis version --json`` reports the
+kernel-behaviour release beside the engine's own version; a build that predates
+that report names no release here, and callers must show the version as
+unreported rather than substitute the engine's version.
 """
 
 from __future__ import annotations
@@ -25,11 +26,11 @@ class BlisEngine:
     """One engine kind a BLIS build can run."""
 
     kind: str
-    #: The upstream release whose serving behaviour the kernel prices.
+    #: The kernel-behaviour release whose serving behaviour the kernel prices.
     modeled_version: str | None
     #: The upstream commit of ``modeled_version``, when the build names it.
     modeled_commit: str | None
-    #: The release the rules pack was generated from. Provenance only.
+    #: The engine's own version this build runs. Provenance only.
     build_version: str | None
     #: Serving roles the build models for this kind.
     roles: tuple[str, ...]
@@ -58,9 +59,9 @@ def parse_engines(document: Any) -> tuple[BlisEngine, ...]:
         engines.append(
             BlisEngine(
                 kind=kind,
-                modeled_version=_string(entry, "modeled_version"),
-                modeled_commit=_string(entry, "modeled_commit"),
-                build_version=_string(entry, "build_version"),
+                modeled_version=_string(entry, "kernel_behaviour_version"),
+                modeled_commit=_string(entry, "kernel_behaviour_commit"),
+                build_version=_string(entry, "version"),
                 roles=tuple(
                     role for role in roles if isinstance(role, str)
                 ) if isinstance(roles, list) else (),

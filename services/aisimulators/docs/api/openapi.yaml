@@ -2607,12 +2607,12 @@ components:
           description: The part of the device this pool may use (bytes).
         reserved_bytes:
           type: integer
-          description: Memory reserved before the pool is sized (bytes).
+          description: Static reservation (for example LoRA adapters) the engine gives up before sizing the KV pool (bytes).
         fixed:
           $ref: '#/components/schemas/MemoryPoolFixed'
         allocatable_bytes:
           type: integer
-          description: Bytes left for the KV pool after the fixed occupancy (bytes).
+          description: Bytes the budget leaves for the KV pool and unclaimed slack after the fixed occupancy and reservation (bytes).
         kv:
           $ref: '#/components/schemas/MemoryPoolKv'
 

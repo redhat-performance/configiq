@@ -63,6 +63,17 @@
   text-decoration: none;
 }
 .backLink:hover { text-decoration: underline; }
+.backButton {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--blue);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.backButton:hover { text-decoration: underline; }
 .headerActions {
   display: flex;
   flex-direction: column;
@@ -510,6 +521,7 @@ button.legendItem:hover { border-color: var(--line2); }
   .header { display: block; }
   .headerActions { align-items: flex-start; margin-top: 16px; }
   .backLink { display: inline-block; margin-top: 12px; }
+  .backButton { display: inline-block; margin-top: 12px; }
   .eyebrow .backLink { margin-top: 0; }
   .filterGrid { grid-template-columns: 1fr; }
   .pairRow { display: block; }

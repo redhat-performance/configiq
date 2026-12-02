@@ -44,6 +44,7 @@ import {
 } from '@/lib/tested-models/throughput-series'
 import { formatThroughput } from '@/lib/utils/format'
 import { TestedModelsShell } from '../TestedModelsShell'
+import { GoBackButton } from '../GoBackButton'
 import styles from '../TestedModels.module.css'
 
 interface Dashboard {
@@ -369,7 +370,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
             ? <Label color="green" isCompact>Validated envelope</Label>
             : <Label color="blue" isCompact>Measured, no validated envelope</Label>}
           <CopyLinkButton getUrl={shared.build} />
-          <Link href="/predict" className={styles.backLink}>Back to performance prediction</Link>
+          <GoBackButton fallbackHref={testedModelsFilterHref({ modelId: pair.modelId })} />
         </div>
       </div>
 

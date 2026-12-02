@@ -10,9 +10,11 @@ import { TestedModelPair } from './TestedModelPair'
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current search rather than the app router.
 const navigation = vi.hoisted(() => ({ search: '' }))
+const router = vi.hoisted(() => ({ back: vi.fn(), push: vi.fn() }))
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(navigation.search),
+  useRouter: () => ({ back: router.back, push: router.push }),
 }))
 
 vi.mock('next/link', () => ({
@@ -179,6 +181,8 @@ let host: HTMLDivElement
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   navigation.search = ''
+  router.back.mockClear()
+  router.push.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -192,6 +196,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  delete (window as NavigationApiWindow).navigation
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -235,7 +241,62 @@ function lineStyles(): Array<{ opacity: string; strokeWidth: string }> {
   }))
 }
 
+type NavigationApiWindow = Window & { navigation?: { canGoBack?: boolean } }
+
+function stubNavigation(canGoBack: boolean | undefined) {
+  Object.defineProperty(window, 'navigation', {
+    configurable: true,
+    value: canGoBack === undefined ? undefined : { canGoBack },
+  })
+}
+
+async function clickGoBack() {
+  const goBack = [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent === 'Go back')
+  expect(goBack, 'Go back control').toBeDefined()
+  await act(async () => goBack?.click())
+}
+
 describe('TestedModelPair throughput chart', () => {
+  it('goes back to the page the reader came from instead of assuming predict', async () => {
+    // The browser reports an entry behind this one.
+    stubNavigation(true)
+    await mount()
+
+    // Naming /predict here sent a reader who arrived from another tool to a
+    // page they never visited; history already records the right one.
+    expect(host.textContent).not.toContain('Back to performance prediction')
+    expect(host.querySelector('a[href="/predict"]')).toBeNull()
+
+    await clickGoBack()
+    expect(router.back).toHaveBeenCalledTimes(1)
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('falls back when only forward entries remain', async () => {
+    // Going back from a pair leaves that pair in front of this page, so the
+    // total history length still exceeds one even though nothing is behind it.
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+    stubNavigation(false)
+    await mount()
+
+    await clickGoBack()
+    expect(router.back).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith(`/tested-models?model=${encodeURIComponent(pair.modelId)}`)
+  })
+
+  it('falls back when a fresh tab has no history and no Navigation API', async () => {
+    // A shared link opened in a fresh tab is the first history entry; the
+    // pair's parent page is the next best destination.
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(1)
+    stubNavigation(undefined)
+    await mount()
+
+    await clickGoBack()
+    expect(router.back).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith(`/tested-models?model=${encodeURIComponent(pair.modelId)}`)
+  })
+
   it('draws one line per tensor-parallel width for the default workload', async () => {
     await mount()
 
