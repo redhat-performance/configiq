@@ -154,10 +154,14 @@ backend, a tool-call parser, an environment variable. Each role's `extra_args`
 and `env` carry them, and the artifact appends them verbatim to that role's
 model server. The render gate checks they arrive as given, and the bundle warns
 that the simulator did not evaluate them. To keep one source for every setting,
-a flag that names a limit the role states, or one the target already renders, is
+a flag that names a limit the role states, a value the engine section already
+names (`--model`, `--served-model-name`), or one the target already renders is
 refused, as is a short alias such as `-tp`; to pass such a limit as a flag,
-leave its field's value null. A variable in `env` takes precedence over one the
-target sets, except one the target fills from a secret, which is refused.
+leave its field's value null. Model identity is refused on every target, whether
+the target spells it as a flag or as a positional argument. A variable in `env`
+takes precedence over one the target sets, except one the target fills from a
+secret, which is refused. Only the names of these settings are recorded in
+`PROVENANCE.md`; values are omitted there because they are caller input.
 
 The browser never assembles manifests and the UI toggle only hides the deploy
 action; the REST and MCP endpoints are always available.

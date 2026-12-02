@@ -1836,9 +1836,13 @@ components:
             /deploy` appends them verbatim to the role's argv, and the render
             gate checks that they appear there in order. The simulator did not
             evaluate them, so a deployment that carries any returns a warning.
-            A flag naming a limit this role states, one the target already
-            renders, or a short alias such as `-tp` is refused with 422: leave the limit's value null to pass
-            it here instead.
+            A flag naming a limit this role states, a value the engine section
+            already names (`--model`, `--served-model-name`), one the target
+            already renders, or a short alias such as `-tp` is refused with
+            422: leave the limit's value null to pass it here instead. Model
+            identity is refused on every target, whether the target spells it
+            as a flag or as a positional argument. Only the names of these
+            arguments are recorded in `PROVENANCE.md`; values are omitted.
         env:
           type: object
           additionalProperties:
@@ -1849,7 +1853,8 @@ components:
             model-server container, after the target's own so they take
             precedence. A variable the target fills from a secret or other
             reference cannot be replaced and is refused with 422. The render
-            gate checks each one's deployed value.
+            gate checks each one's deployed value. Only the names of these
+            variables are recorded in `PROVENANCE.md`; values are omitted.
 
     EngineSection:
       type: object

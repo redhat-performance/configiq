@@ -120,6 +120,12 @@ def _lowered_serving_value(field_name: str, field: EngineField) -> Any:
     return field.value
 
 
+#: Settings the section states outside a role's limits. A passthrough flag that
+#: names one restates the contract itself, so it is refused everywhere rather
+#: than only on targets that happen to render the flag.
+_CONTRACT_FLAGS = frozenset({"model", "served_model_name"})
+
+
 def flag_name(token: str) -> str | None:
     """The setting a ``--flag`` or ``--flag=value`` token names, spelled as a field.
 
@@ -133,16 +139,21 @@ def flag_name(token: str) -> str | None:
 
 
 def _passthrough_conflicts(role_name: str, role: EngineRole) -> list[str]:
-    """Passthrough flags that restate a limit this section already states.
+    """Passthrough flags that restate a value this section already states.
 
     A short alias such as ``-tp`` is refused outright: which setting it names
     belongs to the engine's parser, so it cannot be compared with the limits.
+
+    Model identity is refused on every target. The section names the model and
+    the served name, so whether a target spells the value as a flag or as a
+    positional argument cannot make a second spelling of it acceptable.
     """
     limits = {
         name
         for name in EngineRole.model_fields
-        if name not in ("extra_args", "env") and getattr(role, name).value is not None
-    }
+        if name not in ("extra_args", "env")
+        and getattr(getattr(role, name, None), "value", None) is not None
+    } | _CONTRACT_FLAGS
     short = [
         f"{role_name}: {token} is a short alias; spell it as its --long flag"
         for token in role.extra_args
@@ -150,6 +161,11 @@ def _passthrough_conflicts(role_name: str, role: EngineRole) -> list[str]:
     ]
     return short + [
         f"{role_name}: {token.split('=', 1)[0]} restates {name}"
+        + (
+            " (the section names the model, so model identity is not a passthrough setting)"
+            if name in _CONTRACT_FLAGS
+            else ""
+        )
         for token in role.extra_args
         if (name := flag_name(token)) in limits
     ]
@@ -203,9 +219,9 @@ def validate(engine: EngineSection, target: DeployTarget, *, allow_version_misma
     ]
     if conflicts:
         raise DeployUnsupportedRequest(
-            "extra_args may not restate a limit the engine section states: "
+            "extra_args may not restate a value the engine section states: "
             + "; ".join(conflicts)
-            + ". Set the limit in its field, or leave the field unstated and pass the flag."
+            + ". Set it in the engine section rather than repeating it as a flag."
         )
     unrenderable = [
         f"{role_name}.{name}={getattr(role, name).value!r}"
