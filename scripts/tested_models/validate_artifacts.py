@@ -8,18 +8,22 @@ classifier. Validation therefore checks two different contracts:
   Triton artifacts.
 * ``measured_no_envelope`` pairs must not expose classifier artifacts, so the
   API can serve their graphs without emitting a verdict.
+* every pair that declares a dashboard path must carry a schema-v2 payload with
+  at least one drawable curve, so a stale artifact set cannot ship.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
 VALIDATED = "validated"
 MEASURED_NO_ENVELOPE = "measured_no_envelope"
 SUPPORTED_STATUSES = {VALIDATED, MEASURED_NO_ENVELOPE}
+SUPPORTED_DASHBOARD_SCHEMA_VERSION = 2
 
 
 def _gate_passes(pair: dict, gate: dict) -> bool:
@@ -37,7 +41,68 @@ def _gate_passes(pair: dict, gate: dict) -> bool:
     )
 
 
-def _validate_v2(registry: dict, triton_dir: Path) -> set[str]:
+def _require_number(record: dict, key: str, where: str) -> float:
+    value = record.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{where} has an invalid {key}")
+    return float(value)
+
+
+def _validate_dashboard(pair_id: str, path: Path) -> int:
+    """Reject a dashboard the pair page cannot draw.
+
+    The reader only accepts schema v2 and draws ``throughputCurves``. Checking
+    the file here is what makes a bundle built by older code fail at build time
+    instead of shipping and rendering an empty chart.
+    """
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"dashboard for {pair_id} is unreadable: {path}") from error
+    if not isinstance(payload, dict):
+        raise TypeError(f"dashboard for {pair_id} must be an object")
+    schema_version = payload.get("schemaVersion")
+    if schema_version != SUPPORTED_DASHBOARD_SCHEMA_VERSION:
+        raise ValueError(
+            f"dashboard for {pair_id} has schemaVersion {schema_version!r}; "
+            f"expected {SUPPORTED_DASHBOARD_SCHEMA_VERSION}. Rebuild the tested-model bundle."
+        )
+    if payload.get("id") != pair_id:
+        raise ValueError(f"dashboard for {pair_id} names a different pair: {payload.get('id')!r}")
+
+    curves = payload.get("throughputCurves")
+    if not isinstance(curves, list) or not curves:
+        raise ValueError(f"dashboard for {pair_id} has no throughput curves")
+
+    for curve_index, curve in enumerate(curves):
+        where = f"dashboard for {pair_id} curve {curve_index}"
+        if not isinstance(curve, dict):
+            raise TypeError(f"{where} must be an object")
+        for key in ("isl", "osl", "turns", "tp"):
+            _require_number(curve, key, where)
+        points = curve.get("points")
+        if not isinstance(points, list) or not points:
+            raise ValueError(f"{where} has no points")
+        for point_index, point in enumerate(points):
+            point_where = f"{where} point {point_index}"
+            if not isinstance(point, dict):
+                raise TypeError(f"{point_where} must be an object")
+            throughput = _require_number(point, "throughput", point_where)
+            throughput_min = _require_number(point, "throughputMin", point_where)
+            throughput_max = _require_number(point, "throughputMax", point_where)
+            _require_number(point, "concurrency", point_where)
+            if throughput < 0 or throughput_min < 0 or throughput_max < 0:
+                raise ValueError(f"{point_where} has a negative throughput")
+            if throughput_min > throughput_max:
+                raise ValueError(f"{point_where} has throughputMin above throughputMax")
+            observations = point.get("observations")
+            if isinstance(observations, bool) or not isinstance(observations, int) or observations < 1:
+                raise ValueError(f"{point_where} has an invalid observations count")
+
+    return len(curves)
+
+
+def _validate_v2(registry: dict, triton_dir: Path, dashboard_dir: Path | None = None) -> set[str]:
     gate = registry.get("gate")
     if not isinstance(gate, dict):
         raise TypeError("registry v2 is missing its validation gate")
@@ -64,6 +129,8 @@ def _validate_v2(registry: dict, triton_dir: Path) -> set[str]:
     pairs = registry.get("pairs")
     if not isinstance(pairs, list) or not pairs:
         raise ValueError("registry contains no measured pairs")
+    if dashboard_dir is None:
+        raise TypeError("registry v2 requires a dashboard directory")
 
     ids = set()
     validated = 0
@@ -82,6 +149,18 @@ def _validate_v2(registry: dict, triton_dir: Path) -> set[str]:
         for key in ("records", "concurrencyLevelCount"):
             if not isinstance(coverage.get(key), int):
                 raise TypeError(f"invalid coverage {key} for {pair_id}")
+
+        dashboard_path = pair.get("dashboardPath")
+        if dashboard_path is None:
+            # Only a pair with no aggregate rows has nothing to plot.
+            diagnostics = pair.get("diagnostics") or {}
+            if diagnostics.get("trainingStatus") != "skipped_no_aggregate_rows":
+                raise ValueError(f"pair {pair_id} has measurements but no dashboard path")
+        else:
+            expected = f"dashboard/{pair_id}.json"
+            if dashboard_path != expected:
+                raise ValueError(f"pair {pair_id} declares an unexpected dashboard path: {dashboard_path!r}")
+            _validate_dashboard(pair_id, dashboard_dir / f"{pair_id}.json")
 
         if status == MEASURED_NO_ENVELOPE:
             leaked = [key for key in ("classifier", "tritonModel", "featureSchema") if key in pair]
@@ -145,12 +224,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=Path("data/tested-models/stage6/registry/registry.json"))
     parser.add_argument("--triton-dir", type=Path, default=Path("data/tested-models/stage6/registry/triton"))
+    parser.add_argument("--dashboard-dir", type=Path, default=Path("data/tested-models/stage6/registry/dashboard"))
     args = parser.parse_args()
 
     registry = json.loads(args.registry.read_text())
     schema_version = registry.get("schemaVersion")
     if schema_version == 2:
-        _validate_v2(registry, args.triton_dir)
+        _validate_v2(registry, args.triton_dir, args.dashboard_dir)
     elif schema_version == 1:
         _validate_v1(registry, args.triton_dir)
     else:

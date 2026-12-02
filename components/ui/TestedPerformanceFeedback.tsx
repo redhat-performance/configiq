@@ -138,6 +138,9 @@ export function TestedPerformanceFeedback({
   const detail = STATUS_DETAILS[prediction.status]
   if (!detail) return null
   const confidence = prediction.confidence == null ? null : `${Math.round(prediction.confidence * 100)}% confidence`
+  // A missing or stale dashboard means the reader cannot draw the graph. The
+  // banner must not say otherwise just because the registry lists measurements.
+  const dashboardUnavailable = prediction.dashboard_available === false
 
   const message = prediction.status === 'outside_validated_range'
     ? 'This configuration is outside the measured performance range for this model on this GPU system.'
@@ -146,7 +149,9 @@ export function TestedPerformanceFeedback({
       : prediction.status === 'within_validated_range'
         ? 'This configuration is inside the measured performance range for this model on this GPU system.'
         : prediction.status === 'measured_no_envelope'
-          ? 'Measurements exist for this model and GPU system, but no classifier passes the validation gate. The graph is available; no verdict is shown.'
+          ? dashboardUnavailable
+            ? 'Measurements exist for this model and GPU system, but no classifier passes the validation gate and the measured graph could not be loaded. No verdict is shown.'
+            : 'Measurements exist for this model and GPU system, but no classifier passes the validation gate. The graph is available; no verdict is shown.'
           : prediction.status === 'no_measurements'
             ? 'This model has no published measurements for the selected GPU system yet. No verdict is shown.'
             : 'The tested-model registry or classifier could not be evaluated. Tested status is unknown, not "untested".'
@@ -156,13 +161,17 @@ export function TestedPerformanceFeedback({
     : modelId
       ? testedModelsFilterHref({ modelId, systemId })
       : null
-  const snapshotHref = predictionSnapshotHref(prediction, predictionInput, predictionThroughput)
+  const snapshotHref = dashboardUnavailable
+    ? null
+    : predictionSnapshotHref(prediction, predictionInput, predictionThroughput)
   const href = snapshotHref ?? prediction.dashboard_href ?? fallbackHref
   const linkLabel = snapshotHref
     ? 'View your prediction on the measured envelope'
-    : prediction.status === 'measured_no_envelope' || prediction.status === 'no_measurements'
-      ? 'View tested coverage'
-      : 'View the measured performance envelope'
+    : dashboardUnavailable && prediction.pair_id
+      ? 'View pair details'
+      : prediction.status === 'measured_no_envelope' || prediction.status === 'no_measurements'
+        ? 'View tested coverage'
+        : 'View the measured performance envelope'
 
   return (
     <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid #d2d2d2', borderLeft: `4px solid ${BORDER_COLOR[detail.color]}`, background: '#fff' }}>

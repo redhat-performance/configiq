@@ -31,6 +31,37 @@ def _write_labeled_pair(labeled_dir, pair: str, *, records: int = 600) -> None:
         part.to_parquet(labeled_dir / f"{pair}.{split}.parquet", index=False)
 
 
+def _dashboard_payload(pair: str) -> dict:
+    """A minimal payload the pair page can draw, matching dashboard schema v2."""
+    return {
+        "schemaVersion": 2,
+        "id": pair,
+        "throughputCurves": [
+            {
+                "isl": 1000.0,
+                "osl": 1000.0,
+                "turns": 1.0,
+                "tp": 1.0,
+                "sweepId": "sweep-1",
+                "backend": "vllm",
+                "backendVersions": ["vLLM-0.10.2"],
+                "configLabel": "vLLM-0.10.2",
+                "points": [
+                    {
+                        "concurrency": 1.0,
+                        "measuredConcurrency": 1.0,
+                        "throughput": 100.0,
+                        "throughputMin": 90.0,
+                        "throughputMax": 110.0,
+                        "latency": 10.0,
+                        "observations": 1,
+                    }
+                ],
+            }
+        ],
+    }
+
+
 def _write_artifacts(model_dir, triton_dir, dashboard_dir, pair: str, report_entry: dict) -> None:
     model_dir.mkdir(parents=True, exist_ok=True)
     report_path = model_dir / "training-report.json"
@@ -45,16 +76,18 @@ def _write_artifacts(model_dir, triton_dir, dashboard_dir, pair: str, report_ent
         'backend: "fil"\ninput [ { dims: [ 1 ] } ]\nparameters: { key: "is_classifier" value: { string_value: "true" } }'
     )
     dashboard_dir.mkdir(parents=True, exist_ok=True)
-    (dashboard_dir / f"{pair}.json").write_text("{}")
+    (dashboard_dir / f"{pair}.json").write_text(json.dumps(_dashboard_payload(pair)))
 
 
-def _run_validator(registry_dir) -> int:
+def _run_validator(registry_dir, dashboard_dir) -> int:
     sys.argv = [
         "validate_artifacts.py",
         "--registry",
         str(registry_dir / "registry.json"),
         "--triton-dir",
         str(registry_dir / "triton"),
+        "--dashboard-dir",
+        str(dashboard_dir),
     ]
     return validate_artifacts.main()
 
@@ -120,12 +153,12 @@ def test_registry_v2_publishes_validated_pairs_and_keeps_weak_pairs_measured(tmp
     assert (registry_dir / "triton" / validated_pair).is_dir()
     assert not (registry_dir / "triton" / weak_pair).exists()
 
-    assert _run_validator(registry_dir) == 0
+    assert _run_validator(registry_dir, dashboard_dir) == 0
 
     # A validated pair stays strict about its Triton artifact.
     (registry_dir / "triton" / validated_pair / "config.pbtxt").unlink()
     with pytest.raises(FileNotFoundError):
-        _run_validator(registry_dir)
+        _run_validator(registry_dir, dashboard_dir)
 
 
 def test_validator_rejects_non_immutable_dataset_revision(tmp_path) -> None:
@@ -137,7 +170,7 @@ def test_validator_rejects_non_immutable_dataset_revision(tmp_path) -> None:
         "pairs": [],
     }
     with pytest.raises(ValueError, match="40-character"):
-        validate_artifacts._validate_v2(registry, tmp_path)
+        validate_artifacts._validate_v2(registry, tmp_path, tmp_path / "dashboard")
 
 
 def test_registry_keeps_pairs_that_were_never_trained(tmp_path) -> None:
@@ -165,7 +198,7 @@ def test_registry_keeps_pairs_that_were_never_trained(tmp_path) -> None:
         "test_auc_unavailable",
         "test_f1_unavailable",
     ]
-    assert _run_validator(registry_dir) == 0
+    assert _run_validator(registry_dir, dashboard_dir) == 0
 
 
 def test_registry_surfaces_split_warnings_and_selection_basis(tmp_path) -> None:
@@ -195,7 +228,7 @@ def test_registry_surfaces_split_warnings_and_selection_basis(tmp_path) -> None:
     assert entry["diagnostics"]["selectionBasis"] == "train_fallback"
     # reasons mirror the gate only; split warnings are reported separately.
     assert entry["diagnostics"]["reasons"] == ["test_auc_unavailable", "test_f1_below_minimum"]
-    assert _run_validator(registry_dir) == 0
+    assert _run_validator(registry_dir, dashboard_dir) == 0
 
 
 def test_validated_pair_keeps_split_warnings_out_of_gate_reasons(tmp_path) -> None:
@@ -227,13 +260,16 @@ def test_validated_pair_keeps_split_warnings_out_of_gate_reasons(tmp_path) -> No
     assert entry["diagnostics"]["warnings"] == ["validation_single_class"]
     assert entry["diagnostics"]["selectionBasis"] == "train_fallback"
     assert "reasons" not in entry["diagnostics"]
-    assert _run_validator(registry_dir) == 0
+    assert _run_validator(registry_dir, dashboard_dir) == 0
 
 
 def test_validator_rejects_measured_pairs_that_expose_a_classifier(tmp_path) -> None:
     pair = "model__h200"
     registry_dir = tmp_path / "registry"
     registry_dir.mkdir()
+    dashboard_dir = tmp_path / "dashboard"
+    dashboard_dir.mkdir()
+    (dashboard_dir / f"{pair}.json").write_text(json.dumps(_dashboard_payload(pair)))
     (registry_dir / "registry.json").write_text(json.dumps({
         "schemaVersion": 2,
         "gate": {"minRecords": 100, "minTestAuc": 0.7, "minTestF1": 0.3, "minConcurrencyLevels": 5},
@@ -244,12 +280,76 @@ def test_validator_rejects_measured_pairs_that_expose_a_classifier(tmp_path) -> 
             "systemId": "h200_sxm",
             "status": "measured_no_envelope",
             "coverage": {"records": 10, "concurrencyLevelCount": 1},
+            "dashboardPath": f"dashboard/{pair}.json",
             "classifier": "xgboost",
         }],
     }))
 
     with pytest.raises(ValueError, match="exposes classifier artifacts"):
-        _run_validator(registry_dir)
+        _run_validator(registry_dir, dashboard_dir)
+
+
+def test_dashboard_validator_rejects_a_stale_schema(tmp_path) -> None:
+    pair = "model__h200"
+    path = tmp_path / f"{pair}.json"
+    payload = _dashboard_payload(pair)
+    payload["schemaVersion"] = 1
+    path.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="schemaVersion 1"):
+        validate_artifacts._validate_dashboard(pair, path)
+
+
+def test_dashboard_validator_rejects_a_payload_with_no_drawable_curve(tmp_path) -> None:
+    pair = "model__h200"
+    path = tmp_path / f"{pair}.json"
+    payload = _dashboard_payload(pair)
+    payload["throughputCurves"][0]["points"] = []
+    path.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="has no points"):
+        validate_artifacts._validate_dashboard(pair, path)
+
+    path.write_text(json.dumps({"schemaVersion": 2, "id": pair, "throughputCurves": []}))
+    with pytest.raises(ValueError, match="has no throughput curves"):
+        validate_artifacts._validate_dashboard(pair, path)
+
+
+def test_dashboard_validator_rejects_points_without_coordinates(tmp_path) -> None:
+    pair = "model__h200"
+    path = tmp_path / f"{pair}.json"
+    payload = _dashboard_payload(pair)
+    payload["throughputCurves"][0]["points"] = [{}]
+    path.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="has an invalid throughput"):
+        validate_artifacts._validate_dashboard(pair, path)
+
+
+def test_dashboard_validator_rejects_a_missing_file(tmp_path) -> None:
+    with pytest.raises(ValueError, match="unreadable"):
+        validate_artifacts._validate_dashboard("model__h200", tmp_path / "model__h200.json")
+
+
+def test_validator_rejects_a_pair_with_measurements_but_no_dashboard_path(tmp_path) -> None:
+    registry_dir = tmp_path / "registry"
+    registry_dir.mkdir()
+    (registry_dir / "registry.json").write_text(json.dumps({
+        "schemaVersion": 2,
+        "gate": {"minRecords": 100, "minTestAuc": 0.7, "minTestF1": 0.3, "minConcurrencyLevels": 5},
+        "approvedModels": [],
+        "pairs": [{
+            "id": "model__h200",
+            "modelId": "model",
+            "systemId": "h200_sxm",
+            "status": "measured_no_envelope",
+            "coverage": {"records": 600, "concurrencyLevelCount": 5},
+            "diagnostics": {"trainingStatus": "trained"},
+        }],
+    }))
+
+    with pytest.raises(ValueError, match="no dashboard path"):
+        _run_validator(registry_dir, tmp_path / "dashboard")
 
 
 def test_dashboard_payload_contains_only_sanitized_derived_data(tmp_path, monkeypatch) -> None:
