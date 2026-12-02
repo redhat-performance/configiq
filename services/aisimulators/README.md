@@ -68,8 +68,10 @@ that adds the reports this adapter reads. No release image carries them yet:
 (`blis catalog list`) and
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
 (the chip board power that list reports) are open, and the image builds the
-commit the Containerfile pins (`natoscott/inference-sim@694802f5`, tagged
-`deploy-api-20261127-694802f5` so a rewrite of the branch cannot orphan it).
+commit the Containerfile pins (`natoscott/inference-sim@58100f20`, tagged
+`deploy-api-20261202-58100f20` so a rewrite of the branch cannot orphan it;
+the tag also carries the version and catalog-list document schema publications,
+#2763 and #2764).
 Once they land in a tagged release, the build stage returns to the published
 multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
@@ -82,8 +84,8 @@ states. Every pull request builds that pin and reads it with
 aggregated and disaggregated predictions before the adapter can be paired with
 a build it cannot read; see `docs/RELEASE_PROCESS.md` for what it covers.
 
-BLIS v0.19 embeds its catalog and coefficient registry in the binary and
-refuses the external clones earlier releases read, so a run takes neither
+BLIS v0.19 and later embed their catalog and coefficient registry in the binary
+and refuse the external clones earlier releases read, so a run takes neither
 `--catalog` nor `--registry`. The API reads the same facts from the binary with
 `blis catalog list --json`, so the image carries no data directory and cannot
 pair a binary with a different build's catalog.

@@ -113,7 +113,7 @@ def _version_report(inference_sim: str, engines: list[dict[str, Any]] | None = N
         "inference_sim": inference_sim,
         "engines": engines
         if engines is not None
-        else [{"kind": "vllm", "modeled_version": "0.31.0", "roles": ["colocated", "prefill", "decode"]}],
+        else [{"kind": "vllm", "kernel_behaviour_version": "0.31.0", "roles": ["colocated", "prefill", "decode"]}],
     }
 
 
@@ -138,7 +138,7 @@ def test_the_pinned_pseudo_version_with_its_commit_is_accepted():
 
 @pytest.mark.parametrize("roles", [[None], ["colocated", ""], ["colocated", 1]])
 def test_a_serving_role_that_is_not_a_name_is_rejected(roles: list[Any]):
-    engine = {"kind": "vllm", "modeled_version": "0.31.0", "roles": roles}
+    engine = {"kind": "vllm", "kernel_behaviour_version": "0.31.0", "roles": roles}
 
     with pytest.raises(gate.SmokeFailure, match="serving role"):
         gate.check_version(_version_report("v0.19.1", [engine]), _pin())

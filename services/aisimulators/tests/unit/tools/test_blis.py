@@ -1088,26 +1088,27 @@ def test_disagg_documents_reject_missing_fabric():
 #: The document `blis version --json` prints for the pinned build: the build's
 #: identity plus one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "0.19.2-0.20261127005804-694802f59d85",
-    "substrate": "4f9c2a0e1b",
+    "inference_sim": "0.20.1-0.20261202091837-58100f20d860",
+    "substrate": "0.20.1-0.20261202091837-58100f20d860",
     "engines": [
         {
             "kind": "sglang",
-            "modeled_version": "0.5.23",
-            "modeled_commit": "b1f2c3d4e5",
-            "build_version": "0.5.23",
-            "build_commit": "b1f2c3d4e5",
+            "version": "0.5.23",
+            "commit": "b1f2c3d4e5",
+            "kernel_behaviour_version": "0.5.23",
+            "kernel_behaviour_commit": "b1f2c3d4e5",
             "roles": ["colocated", "prefill", "decode"],
         },
         {
             "kind": "vllm",
-            "modeled_version": "0.31.0",
-            "modeled_commit": "0a1b2c3d4e",
-            "build_version": "0.34.0+0fda86a35419",
-            "build_commit": "0fda86a35419",
+            "version": "0.34.0+0fda86a35419",
+            "commit": "0fda86a35419",
+            "kernel_behaviour_version": "0.31.0",
+            "kernel_behaviour_commit": "0a1b2c3d4e",
             "roles": ["colocated", "prefill", "decode"],
         },
     ],
+    "llm_d": {"version": "1.0.0", "commit": "b9393d1a9f1d5a72ecd86f8d2b643ab54c2a9b92", "router_fork": "v1.0.0-blis.6"},
 }
 
 
@@ -1128,8 +1129,8 @@ def test_read_engines_asks_version_for_its_json_document(monkeypatch):
     assert captured["command"] == ["/opt/blis", "version", "--json"]
     assert [engine.kind for engine in engines] == ["sglang", "vllm"]
     vllm = engines[1]
-    # The modelled release is what a benchmark is comparable with; the build's
-    # own snapshot is provenance beside it, not a substitute for it.
+    # The kernel-behaviour release is what a benchmark is comparable with; the
+    # engine's own version is provenance beside it, not a substitute for it.
     assert (vllm.modeled_version, vllm.modeled_commit) == ("0.31.0", "0a1b2c3d4e")
     assert vllm.build_version == "0.34.0+0fda86a35419"
     assert vllm.roles == ("colocated", "prefill", "decode")
