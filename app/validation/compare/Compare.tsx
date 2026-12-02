@@ -68,7 +68,15 @@ import ComparisonPreview, {
   type EstimatePoint,
   type PredictionSeries,
 } from './ComparisonPreview'
-import { SELECTION_KEYS, buildDataParams, buildResolveParams, mergeSelection, type Selection, type SelectionKey } from './benchmark-request'
+import {
+  SELECTION_KEYS,
+  buildDataParams,
+  buildResolveParams,
+  mergeSelection,
+  type PreferredWorkloadField,
+  type Selection,
+  type SelectionKey,
+} from './benchmark-request'
 import styles from './validation-compare.module.css'
 
 type Notice = {
@@ -471,9 +479,13 @@ export default function BenchmarkComparisonPage() {
   const [assumptionInputs, setAssumptionInputs] = React.useState<PredictionAssumptions | null>(null)
   const [assumptionsOpen, setAssumptionsOpen] = React.useState(false)
   const requestId = React.useRef(0)
-  // The selection whose option refresh failed, so the alert can retry exactly
-  // that request instead of guessing from state that has since moved on.
-  const failedSelection = React.useRef<Selection | null>(null)
+  // The selection whose option refresh failed, together with the workload
+  // field the user touched, so the alert can retry exactly that request
+  // instead of guessing from state that has since moved on.
+  const failedSelection = React.useRef<{
+    selection: Selection
+    preferredWorkloadField?: PreferredWorkloadField
+  } | null>(null)
   // Incremented whenever inputs change, so a slower comparison cannot overwrite
   // results for a newer selection.
   const compareRequestId = React.useRef(0)
@@ -498,7 +510,7 @@ export default function BenchmarkComparisonPage() {
 
   const resolve = React.useCallback(async (
     next: Selection,
-    preferredWorkloadField?: 'isl' | 'osl' | 'tp',
+    preferredWorkloadField?: PreferredWorkloadField,
   ): Promise<ResolutionResponse | null> => {
     const currentRequest = requestId.current + 1
     requestId.current = currentRequest
@@ -559,7 +571,7 @@ export default function BenchmarkComparisonPage() {
       return data
     } catch (error) {
       if (currentRequest === requestId.current) {
-        failedSelection.current = next
+        failedSelection.current = { selection: next, preferredWorkloadField }
         setBenchmarkState(previous => previous === 'loaded' ? previous : 'unavailable')
         setNotice({
           variant: 'danger',
@@ -673,6 +685,10 @@ export default function BenchmarkComparisonPage() {
       ? { ...selection, [key]: value, isl: '', osl: '', tp: '' }
       : { ...selection, [key]: value }
     setSelection(next)
+    // Any input change means the user has moved past the failed request, so a
+    // visible retry must resolve the current selection rather than restore the
+    // one it replaced.
+    failedSelection.current = null
     markComparisonStale()
     setConfigurationOpen(false)
     void resolve(next, key === 'isl' || key === 'osl' || key === 'tp' ? key : undefined)
@@ -1100,7 +1116,10 @@ export default function BenchmarkComparisonPage() {
               variant="link"
               onClick={() => {
                 if (notice.retry === 'compare') void runComparison()
-                else void resolve(failedSelection.current ?? selection)
+                else void resolve(
+                  failedSelection.current?.selection ?? selection,
+                  failedSelection.current?.preferredWorkloadField,
+                )
               }}
             >
               {notice.retry === 'compare'
@@ -1456,9 +1475,11 @@ export default function BenchmarkComparisonPage() {
           {comparisonStale && measuredCount > 0
             ? isComparing || isResolving
               ? 'Previous results · updating…'
-              : hasCurrentResolution
+              : canCompare
                 ? 'Previous results · select Compare'
-                : 'Previous results · update failed'
+                : hasCurrentResolution
+                  ? 'Previous results · complete or correct the selection'
+                  : 'Previous results · update failed'
             : '\u00a0'}
         </p>
 

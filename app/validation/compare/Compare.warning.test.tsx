@@ -293,6 +293,56 @@ describe('Compare resolution and prediction assumptions', () => {
       expect(compareButton()?.disabled).toBe(false)
       expect(host.textContent).toContain('Previous results · select Compare')
     })
+
+    // The retry must preserve the field the reader touched, so the resolver
+    // repairs the other workload fields instead of this one.
+    const retryCall = vi.mocked(fetch).mock.calls
+      .map(([input]) => String(input))
+      .filter(url => url.includes('mode=resolve') && url.includes('isl=2048'))
+      .at(-1)
+    expect(retryCall).toContain('workloadField=isl')
+  })
+
+  it('retries the current selection after the reader moves past a failed refresh', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    const buttonByText = (label: string) => Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === label) as HTMLButtonElement | undefined
+    await vi.waitFor(() => {
+      expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('8,192 tokens')
+    })
+
+    failWorkload = { key: 'isl', value: '2048' }
+    const islToggle = host.querySelector('button[aria-label="Input tokens"]') as HTMLButtonElement
+    await act(async () => { islToggle.click() })
+    const islOption = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('2,048'))
+    await act(async () => { islOption?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await vi.waitFor(() => expect(buttonByText('Retry update')).toBeDefined())
+
+    // Move on to another GPU while the failed selection is still on screen.
+    failWorkload = null
+    holdAccelerator = 'B200'
+    const gpuToggle = Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'H200')
+    await act(async () => { gpuToggle?.click() })
+    const b200Option = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('B200'))
+    await act(async () => { b200Option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await act(async () => { buttonByText('Retry update')?.click() })
+
+    const retryCall = vi.mocked(fetch).mock.calls
+      .map(([input]) => String(input))
+      .filter(url => url.includes('mode=resolve'))
+      .at(-1)
+    expect(retryCall).toContain('accelerator=B200')
+    expect(retryCall).not.toContain('isl=2048')
   })
 
   it('explains a Settings default the resolver replaced with a measured release', async () => {
@@ -334,6 +384,34 @@ describe('Compare resolution and prediction assumptions', () => {
       expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('Select input tokens')
       expect(host.querySelector('button[aria-label="Output tokens"]')?.textContent).toContain('Select output tokens')
       expect(host.querySelector('button[aria-label="Tensor parallel size"]')?.textContent).toContain('Select tensor parallel size')
+    })
+  })
+
+  it('does not point at Compare when a model change left the selection incomplete', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    const compareButton = () => host.querySelector('[data-tour="compare"] button') as HTMLButtonElement | null
+    await vi.waitFor(() => expect(compareButton()?.disabled).toBe(false))
+
+    // Load measured results once so the stale note has previous results to describe.
+    await act(async () => { compareButton()?.click() })
+    await vi.waitFor(() => expect(host.textContent).toContain('1 measured concurrency level'))
+
+    const modelInput = host.querySelector('#benchmark-model') as HTMLInputElement | null
+    await act(async () => { modelInput?.click() })
+    const otherModel = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('other/model'))
+    await act(async () => { otherModel?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => {
+      expect(compareButton()?.disabled).toBe(true)
+      expect(host.textContent).toContain('Previous results · complete or correct the selection')
+      expect(host.textContent).not.toContain('Previous results · select Compare')
     })
   })
 
