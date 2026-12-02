@@ -152,6 +152,7 @@ export function DeployArtifactDialog({
   const inFlight = React.useRef<AbortController | null>(null);
   const downloadRequest = React.useRef<AbortController | null>(null);
   const downloadAction = React.useRef<HTMLButtonElement>(null);
+  const renderInitiator = React.useRef<Element | null>(null);
 
   // Cancel unfinished work when the dialog unmounts; a late answer must not
   // overwrite a newer dialog state. Closing cancels separately, because the
@@ -287,6 +288,7 @@ export function DeployArtifactDialog({
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
+    renderInitiator.current = document.activeElement;
     setRendering(true);
     setRenderError(null);
     setDownloadError(null);
@@ -301,10 +303,16 @@ export function DeployArtifactDialog({
     }
   };
 
-  // A render replaces the action that started it, so keep keyboard focus on the
-  // next action instead of letting the modal choose a form control.
+  // A successful render removes the action that started it. Take focus only
+  // when it was lost with that action: a slow render leaves the reader free to
+  // move to another field, and their focus must stay there.
   React.useEffect(() => {
-    if (artifact != null) downloadAction.current?.focus();
+    if (artifact == null) return;
+    const active = document.activeElement;
+    if (active == null || active === document.body || active === renderInitiator.current) {
+      downloadAction.current?.focus();
+    }
+    renderInitiator.current = null;
   }, [artifact]);
 
   const handleDownload = async () => {

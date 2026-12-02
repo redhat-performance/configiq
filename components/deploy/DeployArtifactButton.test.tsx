@@ -251,6 +251,31 @@ describe('DeployArtifactButton', () => {
     );
   });
 
+  it('leaves focus alone when the reader moved to another control during a render', async () => {
+    let resolveRender: (value: DeployArtifact) => void = () => {};
+    vi.mocked(renderDeployArtifact).mockReturnValue(
+      new Promise<DeployArtifact>(resolve => {
+        resolveRender = resolve;
+      }),
+    );
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+    const namespace = document.querySelector<HTMLInputElement>('#deploy-namespace')!;
+    await act(async () => namespace.focus());
+
+    await act(async () => {
+      resolveRender(artifact());
+    });
+    await act(async () => {});
+
+    // The render finished while the reader was in another field; their focus
+    // must not jump to the footer.
+    expect(document.body.textContent).toContain('Render gate passed for llm-d');
+    expect(document.activeElement).toBe(namespace);
+  });
+
   it('shows a refusal with the reason the service gave', async () => {
     vi.mocked(renderDeployArtifact).mockRejectedValue(
       new DeployError('DEPLOY_TARGET_MISMATCH', 'the evaluated limits cannot be reproduced'),
