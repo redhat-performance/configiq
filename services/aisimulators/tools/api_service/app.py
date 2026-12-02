@@ -1679,7 +1679,11 @@ def _recommendation_trial_budget(
     # ceiling from turning one window into an unbounded sweep.
     max_trials = min(_min_gpus_max_trials(), max(8, window_max_gpus))
     if replay_factor > 1.0:
-        max_trials = max(_MIN_GPUS_MIN_TRIALS, int(max_trials / replay_factor))
+        # The floor keeps a longer replay from collapsing the window to a
+        # single sample, but it must not raise a budget the caller (or the
+        # deployment) set below it.
+        floor = min(_MIN_GPUS_MIN_TRIALS, max_trials)
+        max_trials = max(floor, int(max_trials / replay_factor))
     parallelism = min(_min_gpus_parallelism(), max_trials)
     return max_trials, parallelism, _min_gpus_candidate_timeout_seconds()
 
@@ -2199,7 +2203,15 @@ def _concurrency_allowance(target: int) -> int:
 
 
 def _meets_concurrency_target(target: int, achieved: int | None) -> bool:
-    return achieved is not None and achieved >= target - _concurrency_allowance(target)
+    if achieved is None:
+        return False
+    # A replay capped below the target cannot generate the requested
+    # concurrency, so no ramp/drain allowance can make it a pass. The target is
+    # rejected before the search; this guard keeps a direct helper call honest
+    # too.
+    if _closed_loop_stop_requests(target) < target:
+        return False
+    return achieved >= target - _concurrency_allowance(target)
 
 
 def _concurrency_qualified_candidates(result: Any, req: RecommendRequest) -> list[Any]:
@@ -2892,6 +2904,20 @@ def _run_min_gpus_windows(
     A discovery failure starts from the wide one-GPU fallback window; it is
     logged rather than returned as a separate result.
     """
+    target = _concurrency_target(req)
+    cap = _closed_loop_max_requests()
+    if target is not None and target > cap:
+        # One replay cannot generate more requests than the cap, so the service
+        # could never measure this target. Reject it up front instead of
+        # spending the search budget and reporting an unverifiable answer.
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"target_concurrency {target} exceeds the {cap}-request closed-loop "
+                "replay cap (CLOSED_LOOP_MAX_REQUESTS); lower the target or raise the cap "
+                "to measure it."
+            ),
+        )
     configured = _max_candidate_gpus()
     if deadline is None:
         deadline = time.monotonic() + _min_gpus_search_budget_seconds()

@@ -1798,6 +1798,20 @@ class TestClosedLoopRequestSlice:
         assert trials < baseline
         assert trials >= app_module._MIN_GPUS_MIN_TRIALS
 
+    def test_replay_factor_does_not_raise_an_explicit_trial_cap(self, monkeypatch):
+        monkeypatch.setenv("MIN_GPUS_MAX_TRIALS", "4")
+        request = self._request(target_concurrency=32)
+        factor = app_module._closed_loop_replay_factor(request)
+
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 16, replay_factor=factor
+        )
+
+        assert factor > 1
+        # Eight trials is a floor for a truncated budget, not a licence to
+        # exceed a budget the deployment set lower.
+        assert trials == 4
+
 
 class TestClosedLoopConcurrencyTarget:
     """A closed-loop answer must hold the concurrency it was asked to size."""
@@ -1828,6 +1842,30 @@ class TestClosedLoopConcurrencyTarget:
         assert 1 <= allowance <= 3
         assert app_module._meets_concurrency_target(32, 32 - allowance)
         assert not app_module._meets_concurrency_target(32, 32 - allowance - 1)
+
+    def test_a_replay_that_cannot_fill_the_target_is_never_met(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+        target = 200
+
+        # The cap cannot generate the requested concurrency, so even a
+        # measurement at the cap is not evidence that the target was filled.
+        assert app_module._closed_loop_stop_requests(target) == 100
+        assert not app_module._meets_concurrency_target(target, 100)
+
+    def test_a_target_above_the_replay_cap_is_rejected_before_searching(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("the search must not start for an unmeasurable target")
+
+        monkeypatch.setattr(app_module, "_discover_fit_floor", unexpected)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request(target_concurrency=200))
+
+        assert raised.value.status_code == 422
+        assert "CLOSED_LOOP_MAX_REQUESTS" in raised.value.detail
+        assert "200" in raised.value.detail
 
     def test_only_candidates_that_filled_the_target_are_qualified(self):
         result = types.SimpleNamespace(
