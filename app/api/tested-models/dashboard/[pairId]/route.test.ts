@@ -18,7 +18,10 @@ describe('GET /api/tested-models/dashboard/[pairId]', () => {
     const payload = {
       schemaVersion: 2,
       pairId: 'model__h200',
-      throughputCurves: [{ isl: 1000, osl: 1000, turns: 1, tp: 1, sweepId: 's', points: [] }],
+      throughputCurves: [{
+        isl: 1000, osl: 1000, turns: 1, tp: 1, sweepId: 's',
+        points: [{ concurrency: 1, measuredConcurrency: 1, throughput: 100, throughputMin: 90, throughputMax: 110, latency: 10, observations: 1 }],
+      }],
     }
     mockReadFile.mockResolvedValue(JSON.stringify(payload) as never)
 
@@ -27,6 +30,19 @@ describe('GET /api/tested-models/dashboard/[pairId]', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(payload)
     expect(response.headers.get('Cache-Control')).toBe('no-store')
+  })
+
+  it('returns 404 for a schema v2 payload with no drawable curve', async () => {
+    mockReadFile.mockResolvedValue(JSON.stringify({
+      schemaVersion: 2,
+      pairId: 'model__h200',
+      throughputCurves: [],
+    }) as never)
+
+    const response = await GET(new Request('http://localhost'), context)
+
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: 'Dashboard has no measured curves' })
   })
 
   it('rejects an older payload instead of rendering it as an empty chart', async () => {
