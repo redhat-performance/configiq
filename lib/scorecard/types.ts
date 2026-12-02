@@ -40,6 +40,20 @@ export const SCORECARD_STATISTICS = ['mape', 'mdape', 'p90', 'bias'] as const;
 export type ScorecardStatistic = (typeof SCORECARD_STATISTICS)[number];
 
 /**
+ * The statistic a prediction is. The measured values are medians over the run's
+ * requests, so a prediction is the simulator's median where it reports one. A
+ * simulator that reports none is scored on its mean, and says so, rather than
+ * being left out.
+ */
+export const PREDICTED_MEDIAN = 'median';
+export const PREDICTED_MEAN_FALLBACK = 'mean (no median reported)';
+export const SCORECARD_PREDICTED_STATISTICS = [PREDICTED_MEDIAN, PREDICTED_MEAN_FALLBACK] as const;
+export type ScorecardPredictedStatistic = (typeof SCORECARD_PREDICTED_STATISTICS)[number];
+/** A total over points of both kinds says so. */
+export const SCORECARD_TOTAL_PREDICTED_STATISTICS = [...SCORECARD_PREDICTED_STATISTICS, 'mixed'] as const;
+export type ScorecardTotalPredictedStatistic = (typeof SCORECARD_TOTAL_PREDICTED_STATISTICS)[number];
+
+/**
  * Which points an aggregate covers. `matched` keeps only points whose measured
  * engine release is the one the simulator predicted with; `any` keeps every
  * point that produced both a measurement and a prediction.
@@ -137,6 +151,11 @@ export interface ScorecardPrediction {
   tpotMs: number;
   requestLatencyMs: number | null;
   outputTokensPerSecond: number | null;
+  /**
+   * Which statistic `ttftMs` and `tpotMs` are. Optional so a snapshot published
+   * before this field existed, which scored means, still reads.
+   */
+  statistic?: ScorecardPredictedStatistic;
 }
 
 /**
@@ -221,6 +240,8 @@ export interface ScorecardTotal {
   value: number;
   configurations: number;
   points: number;
+  /** The statistic of the predictions behind the value; absent in older snapshots. */
+  predictedStatistic?: ScorecardTotalPredictedStatistic;
 }
 
 /** A paired comparison between two simulators on the same measured levels. */
@@ -321,6 +342,7 @@ const predictionSchema = z.object({
   tpotMs: z.number(),
   requestLatencyMs: z.number().nullable(),
   outputTokensPerSecond: z.number().nullable(),
+  statistic: z.enum(SCORECARD_PREDICTED_STATISTICS).optional(),
 });
 
 export const scorecardPointSchema = z.object({
@@ -381,6 +403,7 @@ export const scorecardTotalSchema = z.object({
   value: z.number(),
   configurations: z.number().int().nonnegative(),
   points: z.number().int().nonnegative(),
+  predictedStatistic: z.enum(SCORECARD_TOTAL_PREDICTED_STATISTICS).optional(),
 });
 
 export const scorecardHeadToHeadSchema = z.object({

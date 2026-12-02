@@ -42,6 +42,8 @@ export interface TotalsSlice {
   values: StatisticSet;
   configurations: number;
   points: number;
+  /** What the predictions behind these values are; absent in older snapshots. */
+  predictedStatistic?: ScorecardTotal['predictedStatistic'];
 }
 
 export interface SelectTotalsOptions {
@@ -66,7 +68,9 @@ export function selectTotals(
   const values: Partial<StatisticSet> = {};
   let configurations = 0;
   let points = 0;
+  let predictedStatistic: ScorecardTotal['predictedStatistic'];
   for (const row of rows) {
+    predictedStatistic = row.predictedStatistic ?? predictedStatistic;
     values[row.statistic] = row.value;
     configurations = Math.max(configurations, row.configurations);
     points = Math.max(points, row.points);
@@ -81,6 +85,7 @@ export function selectTotals(
     },
     configurations,
     points,
+    predictedStatistic,
   };
 }
 

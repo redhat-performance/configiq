@@ -1,4 +1,4 @@
-import { aggregateObservations, headToHead, type Observation } from './metrics';
+import { aggregateObservations, headToHead, signedRelativeError, type Observation } from './metrics';
 import type { DatasetRow } from '@/lib/validation/benchmark-types';
 import {
   SCORECARD_METRICS,
@@ -12,6 +12,9 @@ import {
   type ScorecardSource,
   type ScorecardSourceOverlap,
   type ScorecardTotal,
+  type ScorecardTotalPredictedStatistic,
+  PREDICTED_MEAN_FALLBACK,
+  PREDICTED_MEDIAN,
 } from './types';
 
 /**
@@ -223,6 +226,8 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
     metric: ScorecardMetric;
     releaseMatch: ScorecardReleaseMatch;
     observations: Observation[];
+    /** The statistics of the predictions behind the observations. */
+    statistics: Set<string>;
   }
 
   const buckets = new Map<string, Bucket>();
@@ -242,7 +247,16 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
             metric,
             releaseMatch,
             observations: [],
+            statistics: new Set<string>(),
           };
+          // Only a point the scoring path accepts says what the total is made of:
+          // one whose measurement is below the floor is dropped from the
+          // numbers, so its statistic must not label them. A prediction with no
+          // recorded statistic comes from a snapshot that scored means, so it
+          // counts as the mean it was.
+          if (signedRelativeError(predictedMs, measuredMs, metric) !== null) {
+            bucket.statistics.add(point.predicted.statistic ?? PREDICTED_MEAN_FALLBACK);
+          }
           bucket.observations.push({
             configurationKey: seriesKey(point),
             metric,
@@ -275,6 +289,7 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
         value: values[statistic],
         configurations: stats.configurations,
         points: stats.points,
+        predictedStatistic: predictedStatisticOf(bucket.statistics),
       });
     }
   }
@@ -285,6 +300,12 @@ export function buildTotals(points: readonly ScorecardPoint[]): ScorecardTotal[]
     || left.metric.localeCompare(right.metric)
     || left.releaseMatch.localeCompare(right.releaseMatch)
     || left.statistic.localeCompare(right.statistic));
+}
+
+function predictedStatisticOf(statistics: ReadonlySet<string>): ScorecardTotalPredictedStatistic {
+  if (statistics.size === 1 && statistics.has(PREDICTED_MEDIAN)) return PREDICTED_MEDIAN;
+  if (statistics.size === 1 && statistics.has(PREDICTED_MEAN_FALLBACK)) return PREDICTED_MEAN_FALLBACK;
+  return 'mixed';
 }
 
 /** The paired view, in the artifact's own shape rather than the metrics module's. */

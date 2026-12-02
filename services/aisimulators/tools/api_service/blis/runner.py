@@ -182,6 +182,13 @@ def normalize_result(result: dict[str, Any]) -> dict[str, Any]:
     return {
         "ttft_mean_ms": metric("ttft_mean_ms"),
         "itl_mean_ms": metric("itl_mean_ms"),
+        # The medians beside the means. A benchmark report states the median of
+        # the per-request values, so a prediction compared with one has to be a
+        # median over requests too: `ttft_p50_ms` over the requests' TTFTs and
+        # `tpot_p50_ms` over the requests' own mean inter-token gaps.
+        "ttft_p50_ms": metric("ttft_p50_ms"),
+        "tpot_p50_ms": metric("tpot_p50_ms"),
+        "e2e_p50_ms": metric("e2e_p50_ms"),
         "e2e_mean_ms": metric("e2e_mean_ms"),
         "tokens_per_sec": metric("output_tok_s") if metric("output_tok_s") is not None else number(whole_run, "tokens_per_sec"),
         "responses_per_sec": metric("request_throughput") if metric("request_throughput") is not None else number(whole_run, "responses_per_sec"),

@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   comparisonRequestsPerLoadUnit,
   measuredPoolTopology,
+  gemmQuantMode,
+  kvcacheQuantMode,
   perPoolBatch,
   predictionFabric,
+  quantLabel,
+  recordedSettings,
 } from '../benchmark-predictions'
 import type { DatasetConfiguration } from '../benchmark-types'
 
@@ -124,5 +128,63 @@ describe('comparisonRequestsPerLoadUnit', () => {
     expect(comparisonRequestsPerLoadUnit(1_000_000)).toBe(1)
     expect(comparisonRequestsPerLoadUnit(0)).toBe(10)
     expect(comparisonRequestsPerLoadUnit(Number.NaN)).toBe(10)
+  })
+})
+
+describe('precision labels', () => {
+  it('reads the labels the Benchmark comparison page reads', () => {
+    expect(quantLabel('FP8-dynamic')).toBe('FP8')
+    expect(quantLabel('nvfp4')).toBe('NVFP4')
+    expect(quantLabel('fp4')).toBe('NVFP4')
+    expect(quantLabel('mxfp4')).toBe('MXFP4')
+    expect(quantLabel('bf16')).toBe('FP16')
+    expect(quantLabel('unknown')).toBe('')
+    expect(quantLabel(null)).toBe('')
+  })
+
+  it('sends a mode only where the label names one', () => {
+    expect(gemmQuantMode('FP8')).toBe('fp8')
+    expect(gemmQuantMode('FP16')).toBeUndefined()
+    expect(kvcacheQuantMode('FP8')).toBe('fp8')
+    expect(kvcacheQuantMode('INT8')).toBeUndefined()
+  })
+})
+
+describe('recordedSettings', () => {
+  it('sends the precision an InferenceX row records', () => {
+    expect(recordedSettings(configuration({ precision: 'fp4' }), 'agg')).toEqual({ gemm_quant_mode: 'nvfp4' })
+  })
+
+  it('prefers the recorded weight quantisation to the precision', () => {
+    const settings = recordedSettings(configuration({ weight_quantization: 'fp8', precision: 'fp4' }), 'agg')
+    expect(settings.gemm_quant_mode).toBe('fp8')
+  })
+
+  it('sends nothing for a weight format the dataset marks unknown', () => {
+    expect(recordedSettings(configuration({ weight_quantization: 'unknown', precision: 'auto' }), 'agg')).toEqual({})
+  })
+
+  it('does not send the KV precision, which the gateway cannot yet carry to BLIS', () => {
+    expect(recordedSettings(configuration({ kv_quantization: 'fp8' }), 'agg')).toEqual({})
+  })
+
+  it('reads the expert-parallel width from the decode pool of an InferenceX topology', () => {
+    const topology = 'aggregated · single-node · P TP8/EP8 · D TP8/EP8 · 8 GPUs'
+    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'agg')).toEqual({ moe_ep_size: 8 })
+  })
+
+  it('prefers a recorded width to the topology and does not send a width of one', () => {
+    expect(recordedSettings(configuration({ moe_ep_size: '4', inferencex_topology: 'D TP8/EP8' }), 'agg')).toEqual({ moe_ep_size: 4 })
+    expect(recordedSettings(configuration({ inferencex_topology: 'aggregated · P TP8/EP1 · D TP8/EP1' }), 'agg')).toEqual({})
+  })
+
+  it('does not give a disaggregated run one width for two pools', () => {
+    const topology = 'disaggregated · P TP8/EP8 · D TP8/EP16 · workers P1/D1'
+    expect(recordedSettings(configuration({ inferencex_topology: topology }), 'disagg')).toEqual({})
+  })
+
+  it('sends nothing when the run recorded nothing', () => {
+    expect(recordedSettings(configuration(), 'agg')).toEqual({})
+    expect(recordedSettings(null, 'agg')).toEqual({})
   })
 })

@@ -44,6 +44,8 @@ class ModelResolution:
     architecture: str | None = None
     #: Whether the graph's attention is the DSA sparse-MLA family.
     dsa: bool = False
+    #: The checkpoint's weight format (see `CatalogModel.weight_dtype`).
+    weight_dtype: str | None = None
     origin: str = "blis-catalog"
 
 
@@ -117,6 +119,10 @@ class CatalogModel:
     attention_heads: int | None = None
     attention_kv_heads: int | None = None
     attention_head_dim: int | None = None
+    #: The weight format the checkpoint is stored in (`bf16`, `fp8`, `int4`, ...).
+    #: A run priced with no quantization override uses it, so a request for this
+    #: same format asks for nothing different.
+    weight_dtype: str | None = None
     #: Names of the draft models this entry's graph lists, if any. A draft model
     #: is an auxiliary graph, not a model a request can serve.
     drafters: tuple[str, ...] = ()
@@ -218,6 +224,7 @@ class BlisCatalog:
             context_length=model.context_window,
             architecture=model.architecture,
             dsa=model.dsa,
+            weight_dtype=model.weight_dtype,
             origin="blis-catalog",
         )
 
@@ -344,6 +351,7 @@ def parse_model(entry: dict[str, Any]) -> CatalogModel | None:
         attention_heads=_positive_int(attention, "heads"),
         attention_kv_heads=_positive_int(attention, "kv_heads"),
         attention_head_dim=_positive_int(attention, "head_dim"),
+        weight_dtype=_string(entry, "weight_dtype"),
         drafters=tuple(
             name
             for drafter in _entries_of(entry, "drafters")
