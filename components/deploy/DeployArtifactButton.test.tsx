@@ -61,9 +61,17 @@ function engine(): EngineSection {
       enable_chunked_prefill: evaluated(true),
       kv_cache_dtype: evaluated('fp8'),
       quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
     },
     prefill: null,
     decode: null,
+    router: {
+      policy: 'llm-d-optimized-baseline',
+      path: 'guides/optimized-baseline.yaml',
+      sha256: 'a'.repeat(64),
+      version: 'v1.0.0-blis.6',
+    },
   };
 }
 
@@ -185,6 +193,10 @@ describe('DeployArtifactButton', () => {
     expect(document.body.textContent).toContain('Render gate passed for llm-d');
     expect(document.body.textContent).toContain('kustomize-build');
     expect(document.body.textContent).toContain('2 files');
+    // The router the run evaluated is stated up front, not inferred from the
+    // artifact, so the reader can see which configuration was priced.
+    expect(document.body.textContent).toContain('llm-d-optimized-baseline');
+    expect(document.body.textContent).toContain('aaaaaaaaaaaa');
   });
 
   it('downloads the archive only after the user asks for it', async () => {

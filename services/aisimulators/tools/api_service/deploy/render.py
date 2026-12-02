@@ -13,6 +13,7 @@ the caller discovers is broken after applying it.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import re
 import subprocess
@@ -28,6 +29,7 @@ from . import bundle
 from . import engine as engine_lowering
 from .catalog import (
     LLM_D_BASE_BY_MODE,
+    LLM_D_ROUTER_VALUES_BY_MODE,
     LLM_D_SIDECAR_IMAGE,
     LLM_D_SIDECAR_IMAGE_NAME,
     LLM_D_VLLM_IMAGE,
@@ -390,6 +392,84 @@ def _assert_images(
             f"routing sidecar {LLM_D_SIDECAR_IMAGE!r} is not among {sorted(set(images))}"
         )
     return failures
+
+
+def _router_digests(values_text: str) -> list[str]:
+    """Digests of the router configuration text a Helm values document carries.
+
+    The llm-d router values embed the EndpointPickerConfig as a block scalar
+    under ``router.epp.pluginsCustomConfig``. Reading it back and hashing the
+    text is what lets an artifact be compared with a run without deciding which
+    policy name maps to which file.
+    """
+    try:
+        values = yaml.safe_load(values_text)
+    except yaml.YAMLError:
+        return []
+    if not isinstance(values, dict):
+        return []
+    router = values.get("router")
+    epp = router.get("epp") if isinstance(router, dict) else None
+    configs = epp.get("pluginsCustomConfig") if isinstance(epp, dict) else None
+    if not isinstance(configs, dict):
+        return []
+    return [
+        hashlib.sha256(text.encode("utf-8")).hexdigest()
+        for text in configs.values()
+        if isinstance(text, str)
+    ]
+
+
+def _assert_router_config(
+    engine: EngineSection, files: dict[str, str], target: DeployTarget
+) -> DeployCheck:
+    """The artifact installs the router configuration the prediction evaluated.
+
+    A mismatch is a fidelity failure: the prediction priced a run that routed
+    with one plugin chain, and the artifact would deploy another. A target that
+    carries no router values, or a section that reports no router, is reported
+    as unavailable rather than failed, because nothing can be compared.
+    """
+    router = engine.router
+    if router is None:
+        return DeployCheck(
+            id="router-config",
+            status="skipped",
+            detail=(
+                "this engine section reports no router configuration, so the "
+                "artifact installs the target's own and there is nothing to compare"
+            ),
+        )
+    if target.kind != "llm-d":
+        return DeployCheck(
+            id="router-config",
+            status="skipped",
+            detail=(
+                f"this target installs no router values, so it cannot carry "
+                f"{router.policy!r}; the artifact does not reproduce the router the "
+                "prediction evaluated"
+            ),
+        )
+    reference = f"llm-d/{LLM_D_ROUTER_VALUES_BY_MODE[engine.mode]}"
+    digests = _router_digests(files.get(reference, ""))
+    if router.sha256 not in digests:
+        carried = ", ".join(digests) if digests else "no configuration text"
+        return DeployCheck(
+            id="router-config",
+            status="failed",
+            detail=(
+                f"{reference} carries {carried}, but the prediction evaluated "
+                f"{router.sha256} ({router.policy})"
+            ),
+        )
+    return DeployCheck(
+        id="router-config",
+        status="passed",
+        detail=(
+            f"{reference} embeds {router.policy} at {router.sha256}, the configuration "
+            "the prediction evaluated"
+        ),
+    )
 
 
 def _assert_no_placeholders(rendered: str) -> list[str]:
@@ -907,6 +987,8 @@ def render(
                 assertions=len(references),
             )
         )
+
+    checks.append(_assert_router_config(engine, files, target))
 
     failed = [check for check in checks if check.status == "failed"]
     if failed:

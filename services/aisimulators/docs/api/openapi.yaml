@@ -221,7 +221,9 @@ paths:
         and prefill/decode disaggregated predictions are supported; P/D requests
         require an explicit `fabric` from `GET /networks`, matching GPU systems
         for both pools, and DP=1. The BLIS path creates dedicated prefill and
-        decode pools, NIXL transfer, and an always-disaggregate router profile.
+        decode pools, a NIXL transfer connector, and names the pinned build's
+        reference router configuration for the layout, written verbatim beside
+        the scenario.
         Unsupported settings return an error instead of falling back to
         AISim. With `include=memory`, BLIS answers with the pool memory its own
         kernel sized for the run: one record per pool, which is also copied onto
@@ -670,7 +672,11 @@ paths:
         - for every target, it asserts that the rendered argv and replica
           counts carry the evaluated limits, that the model-server (and, for a
           P/D layout, the routing sidecar) images are pinned, and that no
-          upstream placeholder image survives.
+          upstream placeholder image survives;
+        - when the engine section reports a router, it asserts that the router
+          values the artifact installs embed the same configuration text the run
+          routed with: a different file is a different router, and the artifact
+          would not reproduce the measured routing.
 
         A gate that fails is an error, not a bundle the caller discovers is
         broken after applying it.
@@ -1856,6 +1862,41 @@ components:
             gate checks each one's deployed value. Only the names of these
             variables are recorded in `PROVENANCE.md`; values are omitted.
 
+    EngineRouter:
+      type: object
+      required: [policy, path, sha256]
+      description: |
+        The router configuration the evaluated run routed with. A run that
+        names no router block routes with the router's built-in default; a
+        recipe that needs a policy of its own names one of the reference files
+        its pinned router build embeds. Reported so a deployment can install the
+        same file instead of a similar-looking one.
+      properties:
+        policy:
+          type: string
+          description: |
+            The reference policy the simulator selected, as its router build
+            names it. It identifies the file for a reader; `sha256` is what a
+            deployment verifies.
+          example: llm-d-optimized-baseline
+        path:
+          type: string
+          description: |
+            The configuration file inside the simulator's pinned router build,
+            relative to that build's reference-configs root.
+          example: guides/optimized-baseline.yaml
+        sha256:
+          type: string
+          description: |
+            Digest of the configuration text the run evaluated. An artifact
+            whose own router values carry different text deploys a different
+            router, and `POST /deploy` refuses it.
+        version:
+          type: string
+          nullable: true
+          description: Router module version the simulator build embeds, when it reports one.
+          example: v1.0.0-blis.6
+
     EngineSection:
       type: object
       required: [model, backend, mode]
@@ -1909,6 +1950,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/EngineRole'
           nullable: true
+        router:
+          allOf:
+            - $ref: '#/components/schemas/EngineRouter'
+          nullable: true
+          description: |
+            The router configuration the run routed with. Null when the
+            simulator reports none, which is a capability it either lacks or
+            does not model; a deployment target that installs its own router
+            then cannot reproduce the run's routing.
 
     # ── Estimate ───────────────────────────────────────────────────────────
 
@@ -2825,12 +2875,19 @@ components:
       properties:
         id:
           type: string
-          enum: [kustomize-build, resources, engine-limits, passthrough, images, placeholders, install-references]
+          enum: [kustomize-build, resources, engine-limits, passthrough, images, placeholders, install-references, router-config]
         status:
           type: string
           enum: [passed, skipped, failed]
         detail:
           type: string
+          description: |
+            `router-config` compares the digest the engine section reports with
+            the configuration text the artifact's own router values embed. A
+            mismatch is `failed` and refuses the render: the artifact would
+            deploy a router the prediction did not price. A section that
+            reports no router, or a target that installs none, is `skipped`
+            with the reason.
 
     DeployArtifact:
       type: object

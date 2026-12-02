@@ -228,6 +228,20 @@ def _run_binary(
     return completed.stdout
 
 
+def run_blis_command(
+    command: list[str],
+    *,
+    operation: str,
+    timeout_seconds: float = 30.0,
+) -> str:
+    """Run one BLIS subcommand and return its stdout.
+
+    The same helper a simulation run uses, so a subcommand inherits the pinned
+    binary, the working directory, and the error shape.
+    """
+    return _run_binary(command, timeout_seconds=timeout_seconds, operation=operation)
+
+
 def run_blis(
     runtime: BlisRuntime,
     request: RunRequest,

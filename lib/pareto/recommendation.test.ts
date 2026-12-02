@@ -118,6 +118,7 @@ describe('candidateForRecommendation', () => {
       agg: null,
       prefill: null,
       decode: null,
+      router: null,
     }
     const recommended = candidateForRecommendation(result({ engine }))
 

@@ -163,6 +163,14 @@ takes precedence over one the target sets, except one the target fills from a
 secret, which is refused. Only the names of these settings are recorded in
 `PROVENANCE.md`; values are omitted there because they are caller input.
 
+An `engine` section also reports the router configuration the run routed with
+(`router`: the policy, its file in the simulator's pinned build, and the digest
+of the text). When it is present, the render gate compares that digest with the
+configuration text the artifact's own router values embed. If they differ the
+render fails: the artifact would deploy a router the prediction never priced. A
+section that reports no router, or a target that installs none, skips the check
+with the reason instead of pretending the artifact matches.
+
 The browser never assembles manifests and the UI toggle only hides the deploy
 action; the REST and MCP endpoints are always available.
 

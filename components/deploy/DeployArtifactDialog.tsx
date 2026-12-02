@@ -91,6 +91,14 @@ function EngineSummary({ engine }: { engine: EngineSection }) {
         <span className={styles.summaryLabel}>Model</span>
         <span className={styles.summaryValue}>{engine.model}</span>
       </div>
+      <div className={styles.summaryRow}>
+        <span className={styles.summaryLabel}>Router</span>
+        <span className={styles.summaryValue}>
+          {engine.router == null
+            ? 'not reported by the evaluated run'
+            : `${engine.router.policy} (${engine.router.sha256.slice(0, 12)})`}
+        </span>
+      </div>
       {roles.map(({ role, label, limits }) => (
         <div key={role} className={styles.summaryRow}>
           <span className={styles.summaryLabel}>{label}</span>

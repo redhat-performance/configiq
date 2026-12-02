@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -8,7 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.unit.tools.blis_router_fixtures import (
+    ROUTER_FILES,
+    ROUTER_POLICIES,
+    router_report,
+    router_runtime,
+)
 from tools.api_service.blis import engines as blis_engines
+from tools.api_service.blis import router as blis_router
 from tools.api_service.blis import service as blis_service
 from tools.api_service.blis.catalog import (
     BlisCatalog,
@@ -35,6 +43,7 @@ from tools.api_service.blis.scenario import (
     build_documents,
     write_scenario,
 )
+from tools.api_service.engine_models import EngineSection
 from tools.api_service.replay.capture import ReplayRecorder, capture_into
 
 
@@ -531,7 +540,7 @@ def test_colocated_scenario_keeps_the_default_block_without_a_kernel_rule():
 
 
 def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
-    filename = write_scenario(tmp_path, _scenario_request())
+    filename = write_scenario(tmp_path, _scenario_request(), router_runtime(tmp_path))
     docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
 
     assert filename.endswith(".yaml")
@@ -539,8 +548,13 @@ def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
 
 
 def test_different_engine_settings_get_distinct_scenario_files(tmp_path: Path):
-    first = write_scenario(tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9))
-    second = write_scenario(tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92))
+    runtime = router_runtime(tmp_path)
+    first = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9), runtime
+    )
+    second = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92), runtime
+    )
 
     assert first != second
     assert len(list(tmp_path.glob("*.yaml"))) == 2
@@ -846,16 +860,16 @@ def test_unservable_guidance_names_only_the_limiting_pool():
     assert "decode_max_seq_len" not in detail
 
 
-def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
+def test_disagg_documents_define_two_pools_and_name_the_pd_router_config(tmp_path: Path):
     request = _scenario_request(
         fabric="ib-400g",
         prefill_pool=_pool_request("prefill", nodes=2),
         decode_pool=_pool_request("decode", nodes=1),
     )
 
-    scenario, deployment = build_documents(request)
-    filename = write_scenario(tmp_path, request)
-    router_config = yaml.safe_load((tmp_path / "router/pd-always.yaml").read_text())
+    filename = write_scenario(tmp_path, request, router_runtime(tmp_path))
+    docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
+    scenario, deployment = docs
 
     assert scenario["cluster"] == {
         "hardware": "h100",
@@ -867,15 +881,128 @@ def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
     assert [pool["engine"]["block_size"] for pool in deployment["pools"]] == [64, 64]
     assert [pool["engine"]["cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
     assert deployment["pd_transfer"] == {"connector": "NixlConnector"}
-    assert deployment["router"]["endpoint_picker_config"] == "router/pd-always.yaml"
-    assert router_config["kind"] == "EndpointPickerConfig"
-    assert {plugin["type"] for plugin in router_config["plugins"]} >= {
-        "always-disagg-pd-decider",
-        "disagg-profile-handler",
-        "prefill-filter",
-        "decode-filter",
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/pd-disaggregation.yaml"
+    )
+    # The build's bytes, not a document this service authored or re-serialized.
+    assert (tmp_path / "router/guides/pd-disaggregation.yaml").read_text() == (
+        ROUTER_FILES["guides/pd-disaggregation.yaml"]
+    )
+
+
+def test_aggregated_documents_name_the_colocated_router_config(tmp_path: Path):
+    filename = write_scenario(tmp_path, _scenario_request(), router_runtime(tmp_path))
+    _scenario, deployment = yaml.safe_load_all((tmp_path / filename).read_text())
+
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/optimized-baseline.yaml"
+    )
+    assert (tmp_path / "router/guides/optimized-baseline.yaml").read_text() == (
+        ROUTER_FILES["guides/optimized-baseline.yaml"]
+    )
+
+
+def _resolved_engine(tmp_path: Path, catalog: BlisCatalog, request: ScenarioRequest):
+    return blis_service._ResolvedRequest(
+        catalog=catalog,
+        runtime=router_runtime(tmp_path),
+        model=request.model,
+        hardware=request.hardware,
+        gpus_per_node=request.gpus_per_node,
+        engine_kind=request.engine_kind,
+        engine=None,
+    )
+
+
+def test_engine_section_reports_the_router_the_run_evaluated(tmp_path: Path, catalog):
+    request = _scenario_request()
+
+    engine = blis_service._engine_section_payload(
+        replace(_demand_recommend_input(), include_engine=True),
+        _resolved_engine(tmp_path, catalog, request),
+        request,
+        "0.31.0",
+    )
+
+    assert engine["router"] == {
+        "policy": "llm-d-optimized-baseline",
+        "path": "guides/optimized-baseline.yaml",
+        "sha256": hashlib.sha256(
+            ROUTER_FILES["guides/optimized-baseline.yaml"].encode("utf-8")
+        ).hexdigest(),
+        "version": "v1.0.0-blis.6",
     }
-    assert filename.endswith(".yaml")
+
+
+def test_engine_section_reports_the_pd_router_for_a_disaggregated_run(tmp_path: Path, catalog):
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=_pool_request("prefill", nodes=2),
+        decode_pool=_pool_request("decode", nodes=1),
+    )
+
+    engine = blis_service._engine_section_payload(
+        replace(_demand_recommend_input(), include_engine=True),
+        _resolved_engine(tmp_path, catalog, request),
+        request,
+        "0.31.0",
+    )
+
+    assert engine["router"]["policy"] == "llm-d-pd-disaggregation"
+    assert engine["router"]["path"] == "guides/pd-disaggregation.yaml"
+    assert engine["router"]["sha256"] == hashlib.sha256(
+        ROUTER_FILES["guides/pd-disaggregation.yaml"].encode("utf-8")
+    ).hexdigest()
+    # The payload is what `/recommend` serializes, so it has to validate as the
+    # contract the deployment renderer reads.
+    assert EngineSection.model_validate(engine).router is not None
+
+
+def test_router_config_refuses_a_policy_the_build_does_not_ship(tmp_path: Path):
+    runtime = router_runtime(tmp_path, router_report(policies=ROUTER_POLICIES[:1]))
+
+    with pytest.raises(BlisUnsupportedRequest, match="no 'llm-d-pd-disaggregation' policy"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_policy_that_does_not_name_the_layout(tmp_path: Path):
+    # The selected policy exists but applies to the other layout only.
+    policies = [
+        {
+            "name": "llm-d-pd-disaggregation",
+            "files": {"colocated": "guides/pd-disaggregation.yaml", "pd": None},
+        }
+    ]
+    runtime = router_runtime(tmp_path, router_report(policies=policies))
+
+    with pytest.raises(BlisUnsupportedRequest, match="does not apply to 'pd'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_file_the_index_names_but_the_build_lacks(tmp_path: Path):
+    runtime = router_runtime(
+        tmp_path, router_report(files={"guides/optimized-baseline.yaml": "plugins: []\n"})
+    )
+
+    with pytest.raises(BlisExecutionError, match="names 'guides/pd-disaggregation.yaml'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_content_that_does_not_match_its_digest(tmp_path: Path):
+    runtime = router_runtime(
+        tmp_path,
+        router_report(digests={"guides/pd-disaggregation.yaml": "0" * 64}),
+    )
+
+    with pytest.raises(BlisExecutionError, match="does not match the digest"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_layout_it_has_no_policy_for(tmp_path: Path):
+    runtime = router_runtime(tmp_path)
+
+    with pytest.raises(BlisUnsupportedRequest, match="no reference router configuration"):
+        blis_router.router_config(runtime, "serving")
 
 
 def test_disagg_pools_use_the_model_kernel_block_multiple():
@@ -3038,9 +3165,13 @@ def test_memory_captures_the_command_that_produced_the_report(monkeypatch, catal
     assert "run" in invocation.command
     assert "memory" not in invocation.command
     assert "$BLIS_BINARY" in invocation.command
-    assert len(invocation.files) == 1
-    assert invocation.files[0].path.startswith("configiq-")
-    assert invocation.files[0].path.endswith(".yaml")
+    # The run reads the scenario and the router configuration that scenario
+    # names, so both are captured beside the command that read them.
+    paths = [file.path for file in invocation.files]
+    assert len(paths) == 2, paths
+    scenario_path = next(path for path in paths if path.startswith("configiq-"))
+    assert scenario_path.endswith(".yaml")
+    assert "router/guides/optimized-baseline.yaml" in paths
 
 
 # ─── recommend memory ────────────────────────────────────────────────────────
