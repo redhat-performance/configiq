@@ -128,6 +128,11 @@ or settings return an explicit client error. A BLIS failure is never retried
 through AISim, and an unknown `simulator` value is a 422 rather than a
 fall-through to another branch.
 
+`gemm_quant_mode`, `moe_quant_mode` and `kvcache_quant_mode` are passed to the
+selected simulator. A value that simulator's SDK does not name is a 422 whose
+message names the field and the values it accepts; it is not reported as an
+incomplete model config.
+
 `POST /memory` answers from the selected simulator. AISim uses its SDK memory
 model. BLIS reads the block its own run attaches to a Result, using the build's
 memory kernel, so the endpoint and a `/predict` run describe the same pool:

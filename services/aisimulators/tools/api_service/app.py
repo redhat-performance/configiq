@@ -1909,7 +1909,42 @@ def _resolve_moe_widths(
     return moe_tp, moe_ep
 
 
+def _validate_quant_modes(req: EstimateRequest) -> None:
+    """Refuse a quantization mode the simulator's SDK does not name.
+
+    The SDK resolves each mode with ``Enum[name]``, whose ``KeyError`` the
+    shared handler reports as an incomplete ``model_config``. That sends a
+    caller to fix the model when the setting they chose is the problem, so name
+    the field and the values the SDK accepts instead of letting the lookup
+    fail.
+    """
+    from aisimulate_core.quantization import (
+        GEMMQuantMode,
+        KVCacheQuantMode,
+        MoEQuantMode,
+    )
+
+    for field, value, modes in (
+        ("gemm_quant_mode", req.gemm_quant_mode, GEMMQuantMode),
+        ("moe_quant_mode", req.moe_quant_mode, MoEQuantMode),
+        ("kvcache_quant_mode", req.kvcache_quant_mode, KVCacheQuantMode),
+    ):
+        if value is None:
+            continue
+        supported = sorted(member.name for member in modes)
+        if value not in supported:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Unsupported {field}={value!r}; this simulator accepts: "
+                    f"{', '.join(supported)}. Omit it to use the model's own format."
+                ),
+            )
+
+
 def _aisimulate_prediction_config(req: EstimateRequest) -> dict[str, Any]:
+    _validate_quant_modes(req)
+
     from aisimulate.config.cli import CorePredictionConfig
 
     def worker(role: str) -> dict[str, Any]:

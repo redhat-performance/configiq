@@ -4391,6 +4391,28 @@ class TestEstimate:
         assert parallel.moe_tensor == 1
         assert parallel.moe_expert == 4
 
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("gemm_quant_mode", "mxfp4"),
+            ("moe_quant_mode", "mxfp4"),
+            ("kvcache_quant_mode", "int4"),
+        ],
+    )
+    def test_prediction_config_refuses_a_quant_mode_the_sdk_does_not_name(self, field, value):
+        body = {**VALID_ESTIMATE_BODY, field: value}
+        request = app_module.EstimateRequest.model_validate(body)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._aisimulate_prediction_config(request)
+
+        assert raised.value.status_code == 422
+        detail = raised.value.detail
+        # The setting is named, with the values the SDK takes, rather than the
+        # shared KeyError branch blaming the model_config.
+        assert field in detail
+        assert "model_config" not in detail
+
     def test_prediction_config_resolves_each_disagg_pool_width(self):
         body = {
             **VALID_ESTIMATE_BODY,
