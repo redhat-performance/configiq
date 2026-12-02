@@ -315,7 +315,11 @@ class RecommendRequest(BaseModel):
             "Target concurrent users (closed-loop load). With "
             "objective='concurrency_capacity' this is the number of sequences the "
             "deployment must hold at the per-sequence context length; it must be a "
-            "positive whole number and is a design input, not a derived demand."
+            "positive whole number and is a design input, not a derived demand. "
+            "With objective='min_gpus' the answer must sustain that many in-flight "
+            "requests within the latency SLA; the response reports it in "
+            "`concurrency_target`, and a request no evaluated configuration can "
+            "sustain returns 422 rather than an undersized cluster."
         ),
     )
     isl: int = Field(default=4000, description="Input sequence length.")
@@ -1011,6 +1015,25 @@ class ReplayRecordResponse(BaseModel):
     script: str | None = None
 
 
+class ConcurrencyTarget(BaseModel):
+    """Whether a closed-loop answer filled the concurrency it was asked to size.
+
+    Sizing a target concurrency means more than finding a shape whose latency
+    fits: the engine must also admit that many requests at once. ``achieved`` is
+    the mean in-flight count the winning replay measured, so a shape that
+    queues most of the target is visible as a value below ``requested`` rather
+    than being reported as the requested number.
+    """
+    requested: int
+    #: Mean in-flight requests the winning replay sustained. Null when the
+    #: simulator reported neither the field nor the rates needed to derive it.
+    achieved: int | None = None
+    #: `achieved >= requested` minus a ramp/drain allowance. Null when the
+    #: simulator reported no measurement, so "could not verify" is distinct
+    #: from a measured shortfall.
+    met: bool | None
+
+
 class RecommendResponse(BaseModel):
     configs: list[RecommendConfig]
     chosen_mode: str
@@ -1021,6 +1044,9 @@ class RecommendResponse(BaseModel):
     demand: DemandOutcome | None = None
     capacity: CapacityOutcome | None = None
     capacity_options: list[CapacityOption] = Field(default_factory=list)
+    #: Present only for a closed-loop min-GPU sizing request that stated a
+    #: concurrency: the requested target beside the mean the replay achieved.
+    concurrency_target: ConcurrencyTarget | None = None
     sweep: SweepMeta | None = None
     #: Present only when the request asked for `include=debug`: the commands and
     #: input files that reproduce this answer.
@@ -2121,24 +2147,90 @@ def _metric(metrics: dict[str, Any], *names: str) -> float | None:
     return None
 
 
-def _recommendation_concurrency(metrics: dict[str, Any], req: RecommendRequest) -> int | None:
-    """Return reported concurrency, or derive it from Little's law.
+def _measured_concurrency(metrics: dict[str, Any], *, open_loop: bool = False) -> int | None:
+    """In-flight requests the replay actually sustained.
 
-    The engine runner reports aggregate request throughput and latency, but does
-    not currently publish the legacy ``concurrency`` field used by this API.
+    A runner that publishes the field wins. Otherwise the value is derived with
+    Little's law from the measured request rate and mean latency. A missing
+    measurement returns None: the requested target is never echoed back as an
+    observation, or a configuration that never ran at that concurrency would
+    look like one that did.
     """
     reported = _coerce_int(metrics.get("concurrency") or metrics.get("concurrent_users"))
     if reported is not None:
         return reported
 
-    request_rate = _measured_request_rate(metrics, open_loop=req.target_request_rate is not None)
+    request_rate = _measured_request_rate(metrics, open_loop=open_loop)
     request_latency = _metric(metrics, "mean_e2e_latency_ms", "e2e_latency_ms", "request_latency")
     if request_rate is not None and request_latency is not None:
         return max(0, round(request_rate * request_latency / 1000.0))
+    return None
 
-    # This is only a last-resort compatibility fallback when a runner provides
-    # neither the legacy field nor enough measurements for Little's law.
-    return round(req.target_concurrency) if req.target_concurrency is not None else None
+
+def _recommendation_concurrency(metrics: dict[str, Any], req: RecommendRequest) -> int | None:
+    """Return reported concurrency, or derive it from Little's law."""
+    return _measured_concurrency(metrics, open_loop=req.target_request_rate is not None)
+
+
+def _concurrency_target(req: RecommendRequest) -> int | None:
+    """The closed-loop concurrency a min-GPU request must actually fill.
+
+    Absent for open-loop traffic, for objectives that do not simulate a fixed
+    concurrency, and when the caller left the load to the service.
+    """
+    if req.objective != "min_gpus" or req.sla_mode != "enforce":
+        return None
+    if req.target_request_rate is not None or req.target_concurrency is None:
+        return None
+    return _configured_concurrency(req)
+
+
+def _concurrency_allowance(target: int) -> int:
+    """Ramp/drain allowance for the mean in-flight measurement.
+
+    A closed-loop replay starts every slot at once and then drains the final
+    wave, so a run that fills every slot still averages below the cap. With `k`
+    waves the shortfall is about `target / (2k)`. This allowance is not a
+    relaxation of the target: a configuration the engine cannot admit falls
+    short by far more than the drain explains.
+    """
+    waves = max(_closed_loop_stop_requests(target) / max(target, 1), 1.0)
+    return max(1, math.ceil(target / (2 * waves)))
+
+
+def _meets_concurrency_target(target: int, achieved: int | None) -> bool:
+    return achieved is not None and achieved >= target - _concurrency_allowance(target)
+
+
+def _concurrency_qualified_candidates(result: Any, req: RecommendRequest) -> list[Any]:
+    """Feasible candidates that filled the requested closed-loop concurrency.
+
+    Returns the SDK's ranked selection unchanged when the request states no
+    concurrency target, so callers can use it unconditionally. When one is
+    stated, the whole feasible ledger is considered: the SDK's smallest-GPU
+    pick may be a shape the engine cannot admit at that concurrency, while a
+    larger one can. Fewest GPUs still wins among the candidates that qualify.
+    """
+    selected = list(getattr(result, "selected_candidates", None) or [])
+    target = _concurrency_target(req)
+    if target is None:
+        return selected
+    pool = getattr(result, "feasible_candidates", None)
+    if pool is None:
+        pool = selected
+    qualified = [
+        candidate
+        for candidate in pool
+        if (
+            # A candidate the simulator could not measure is not evidence of a
+            # shortfall; only a measured value below the target disqualifies it.
+            (observed := _measured_concurrency(
+                getattr(candidate, "metrics", None) or {}, open_loop=False
+            )) is None
+            or _meets_concurrency_target(target, observed)
+        )
+    ]
+    return sorted(qualified, key=lambda candidate: getattr(candidate, "used_gpus", 0) or 0)
 
 
 def _per_gpu_throughput(metrics: dict[str, Any], total_gpus: int | None) -> float | None:
@@ -2824,6 +2916,10 @@ def _run_min_gpus_windows(
     run_id: str | None = None
     result: Any | None = None
     best_gpus: int | None = None
+    #: Highest mean in-flight count any evaluated candidate reached. It explains
+    #: a rejection: the requested concurrency was never filled, whatever the
+    #: latency bounds allowed.
+    best_concurrency: int | None = None
     modes_searched: list[Literal["agg", "disagg"]] = []
 
     recorder = active_recorder()
@@ -2901,7 +2997,22 @@ def _run_min_gpus_windows(
             timed_out += int(getattr(counts, "timed_out", 0) or 0)
             run_id = getattr(getattr(window_result, "provenance", None), "run_id", None) or run_id
 
-            selected = getattr(window_result, "selected_candidates", None) or []
+            # Only candidates that filled the requested concurrency can narrow
+            # the window: a smaller shape the engine cannot admit at that load
+            # is not a valid minimum. When none qualify, the window is treated
+            # as having no answer and the ladder grows past it.
+            selected = _concurrency_qualified_candidates(window_result, req)
+            measured_pool = getattr(window_result, "feasible_candidates", None)
+            if measured_pool is None:
+                measured_pool = getattr(window_result, "selected_candidates", None) or []
+            for candidate in measured_pool:
+                observed = _measured_concurrency(
+                    getattr(candidate, "metrics", None) or {}, open_loop=False
+                )
+                if observed is not None:
+                    best_concurrency = (
+                        observed if best_concurrency is None else max(best_concurrency, observed)
+                    )
             candidate_gpus = getattr(selected[0], "used_gpus", None) if selected else None
             if candidate_gpus is not None:
                 # Keep the smallest candidate: a later window can return an
@@ -2939,7 +3050,19 @@ def _run_min_gpus_windows(
     if result is None:
         # Only wall-clock time sets `budget_exhausted`; a spent trial budget is
         # reported through `max_trials` and `evaluated` instead.
-        if budget_exhausted:
+        target = _concurrency_target(req)
+        if target is not None:
+            observed = (
+                f"the best evaluated configuration filled {best_concurrency} in flight"
+                if best_concurrency is not None
+                else "no evaluated configuration reported a concurrency measurement"
+            )
+            detail = (
+                f"No configuration between {floor} and {ceiling} GPUs on {req.system} "
+                f"sustained {target} concurrent users within the latency SLA: {observed}. "
+                "Raise the GPU ceiling or lower the target concurrency."
+            )
+        elif budget_exhausted:
             detail = (
                 f"The recommendation search reached its time budget after "
                 f"{len(attempted)} GPU window(s) (up to {attempted[-1][1]} GPUs) "
@@ -5827,13 +5950,25 @@ def post_recommend(
         capacity_options = capacity_result[3]
     else:
         assert result is not None
-        candidates = result.selected_candidates[: req.top_n]
+        # A min-GPU answer must hold the concurrency it was asked to size; the
+        # helper leaves an open-loop or non-min_gpus selection unchanged.
+        candidates = _concurrency_qualified_candidates(result, req)[: req.top_n]
         # Pareto returns the frontier via selected_candidates; the full ledger
         # is in result.candidates. Fail only when the sweep found nothing.
         if req.objective == "pareto":
             if not result.candidates:
                 raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
         elif not candidates:
+            target = _concurrency_target(req)
+            if target is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"No configuration meets the specified requirements: none sustained "
+                        f"{target} concurrent users within the latency SLA. "
+                        "Raise the GPU ceiling or lower the target concurrency."
+                    ),
+                )
             raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
         configs = [_aisimulate_candidate_config(candidate, req, include=includes) for candidate in candidates]
         if req.objective == "pareto":
@@ -5972,6 +6107,19 @@ def post_recommend(
                 else None
             ),
         )
+    concurrency_target: ConcurrencyTarget | None = None
+    requested_concurrency = _concurrency_target(req)
+    if requested_concurrency is not None:
+        achieved_concurrency = configs[0].concurrency if configs else None
+        concurrency_target = ConcurrencyTarget(
+            requested=requested_concurrency,
+            achieved=achieved_concurrency,
+            met=(
+                None
+                if achieved_concurrency is None
+                else _meets_concurrency_target(requested_concurrency, achieved_concurrency)
+            ),
+        )
     return RecommendResponse(
         configs=configs,
         chosen_mode=chosen_mode,
@@ -5981,6 +6129,7 @@ def post_recommend(
         demand=demand,
         capacity=capacity,
         capacity_options=capacity_options,
+        concurrency_target=concurrency_target,
         sweep=sweep,
         debug=_replay_record(recorder),
     )

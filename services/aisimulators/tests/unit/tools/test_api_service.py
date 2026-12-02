@@ -120,6 +120,11 @@ class MockCandidate:
         "tpot_ms": 28.118,
         "output_throughput_tok_s": 1678.925,
         "output_throughput_tok_s_per_gpu": 839.462,
+        # A default target-concurrency request must be measurable: Little's law
+        # at 16 req/s over a 2 s end-to-end latency is the 32 users the body
+        # asks for.
+        "mean_e2e_latency_ms": 2000.0,
+        "request_throughput_rps": 16.0,
     })
     prediction_config: dict = field(default_factory=lambda: {
         "engine": {
@@ -318,6 +323,34 @@ class TestRecommend:
         assert cfg["system"] == "h200_sxm"
         assert cfg["backend"] == "vllm"
         assert cfg["backend_version"] == "0.32.0"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_response_reports_the_concurrency_the_replay_filled(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        # Configured target 32; the mocked replay measures 16 req/s x 2 s.
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": 32,
+            "met": True,
+        }
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_unmeasured_concurrency_is_not_reported_as_met(self, mock_recommend):
+        candidate = MockCandidate(metrics={"ttft_ms": 471.378, "tpot_ms": 28.118})
+        mock_recommend.return_value = make_mock_recommendation_result([candidate])
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": None,
+            "met": None,
+        }
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_response_derives_compatibility_metrics_from_engine_report(self, mock_recommend):
@@ -1766,16 +1799,67 @@ class TestClosedLoopRequestSlice:
         assert trials >= app_module._MIN_GPUS_MIN_TRIALS
 
 
+class TestClosedLoopConcurrencyTarget:
+    """A closed-loop answer must hold the concurrency it was asked to size."""
+
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_open_loop_requests_have_no_closed_loop_target(self):
+        body = {**VALID_RECOMMEND_BODY, "target_concurrency": None, "target_request_rate": 10.0}
+
+        assert app_module._concurrency_target(
+            app_module.RecommendRequest.model_validate(body)
+        ) is None
+        assert app_module._concurrency_target(self._request()) == 32
+
+    def test_measured_concurrency_never_echoes_the_target(self):
+        request = self._request(target_concurrency=32)
+        metrics = {"request_throughput_rps": 2.0, "mean_e2e_latency_ms": 4000.0}
+
+        assert app_module._measured_concurrency(metrics) == 8
+        # No measurement is None, not the requested 32: an unmeasured run must
+        # not look like one that filled every slot.
+        assert app_module._recommendation_concurrency({}, request) is None
+
+    def test_allowance_covers_the_final_wave_only(self):
+        allowance = app_module._concurrency_allowance(32)
+
+        assert 1 <= allowance <= 3
+        assert app_module._meets_concurrency_target(32, 32 - allowance)
+        assert not app_module._meets_concurrency_target(32, 32 - allowance - 1)
+
+    def test_only_candidates_that_filled_the_target_are_qualified(self):
+        result = types.SimpleNamespace(
+            selected_candidates=[types.SimpleNamespace(used_gpus=2, metrics={})],
+            feasible_candidates=[
+                types.SimpleNamespace(
+                    used_gpus=2,
+                    metrics={"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0},
+                ),
+                types.SimpleNamespace(
+                    used_gpus=4,
+                    metrics={"request_throughput_rps": 8.0, "mean_e2e_latency_ms": 4000.0},
+                ),
+            ],
+        )
+
+        qualified = app_module._concurrency_qualified_candidates(result, self._request())
+
+        assert [candidate.used_gpus for candidate in qualified] == [4]
+
+
 class TestRunMinGpusWindows:
     def _request(self):
         return app_module.RecommendRequest.model_validate(VALID_RECOMMEND_BODY)
 
-    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",)):
+    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",), metrics: dict | None = None):
         return MockLedgerRecommendationResult(
             candidates=[
                 MockLedgerCandidate(
                     candidate_id=f"g{used_gpus}-{mode}",
                     used_gpus=used_gpus,
+                    metrics=metrics or {},
                     provenance=MockLedgerProvenance(
                         topology={
                             "deployment_mode": mode,
@@ -2039,6 +2123,25 @@ class TestRunMinGpusWindows:
 
         assert raised.value.status_code == 422
         assert "between 4 and 8 GPUs" in raised.value.detail
+
+    def test_a_cluster_that_cannot_fill_the_target_is_an_explicit_error(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "16")
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
+        # One measured in-flight request at a target of 32: the smallest shape
+        # cannot admit the requested concurrency, and no larger one was found.
+        below_target = {"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0}
+
+        def fake(request, *, window=None, **kwargs):
+            return self._result(8, metrics=below_target)
+
+        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request())
+
+        assert raised.value.status_code == 422
+        assert "sustained 32 concurrent users" in raised.value.detail
+        assert "filled 1 in flight" in raised.value.detail
 
     def test_wall_clock_budget_sets_budget_exhausted(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")

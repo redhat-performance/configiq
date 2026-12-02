@@ -684,6 +684,30 @@ the replay got, down to a floor of eight trials
 (`_MIN_GPUS_MIN_TRIALS`). A spent budget stays visible in `sweep.max_trials`
 and `sweep.evaluated`.
 
+The answer reports a `concurrency_target` block:
+
+- `requested` — the target the caller stated.
+- `achieved` — mean in-flight requests the winning replay measured, from the
+  replay's own concurrency field or Little's law
+  (`request_throughput_rps x mean_e2e_latency_ms / 1000`). It is never filled
+  from the request.
+- `met` — `achieved` at or above `requested` minus a ramp/drain allowance
+  (`ceil(target / (2 x waves))`), because a closed-loop run that fills every
+  slot still averages slightly below the cap while the final wave drains.
+  `null` when the simulator reported no measurement, which is "could not
+  verify", not a shortfall.
+
+A measured candidate below that bound is not a valid minimum, so the ladder
+grows past it. When no configuration qualifies, the request returns 422 whose
+detail names the requested concurrency and the best in-flight count any
+evaluated candidate reached. The service does not return an undersized cluster
+with a warning.
+
+BLIS sizes the same request with `blis run --concurrency <target>` and one full
+wave (`--num-requests <target>`), so every virtual user is admitted at once; it
+does not publish a separate measured in-flight count, so a BLIS answer omits
+`concurrency_target`.
+
 `AISIMULATORS_MAX_CANDIDATE_GPUS` (default 1024) is a soft ceiling. When the
 fit floor is at or above it, the effective ceiling is `max(configured,
 floor × 2)`, so a large model still has room to search. Discovery of the fit
