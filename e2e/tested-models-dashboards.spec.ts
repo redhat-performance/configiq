@@ -12,13 +12,14 @@ import type { RegistryPair, TestedModelsRegistry } from '../lib/tested-models/re
  *
  * These cases hold the deployment to the contract the reader enforces. Every
  * pair that declares a dashboard must serve a schema-2 payload with at least
- * one point the chart can place, and the pair page must draw that envelope
+ * one point the chart can place, and that pair's page must draw the envelope
  * rather than the unsupported-schema or missing-data notice.
  */
 
 const UNSUPPORTED_NOTICE = 'Dashboard data uses a schema this build does not support'
 const MISSING_NOTICE = 'Dashboard data is unavailable for this pair'
-const NO_CURVE_NOTICE = 'No throughput curve is available yet.'
+// The chart replaces itself with one of these when it has nothing to plot.
+const NO_CURVE_NOTICE = /(No throughput curve is available yet\.|No measured curve exists for the selected workload\.)/
 const NOTICE_PATTERN = new RegExp(`(${UNSUPPORTED_NOTICE}|${MISSING_NOTICE})`)
 
 /** The fields the chart reads: two axes plus the two edges of the band. */
@@ -79,31 +80,26 @@ test('every pair that declares a dashboard serves a payload the chart can draw',
   }
 })
 
-test('the pair page draws the envelope the API can serve', async ({ page, request }) => {
+test('every declared pair page draws the envelope its API payload describes', async ({ page, request }) => {
   const declared = declaredDashboards(await readRegistry(request))
   test.skip(declared.length === 0, 'The deployed registry declares no measured dashboard')
 
-  // Prefer a pair the API can serve, so this exercises the chart itself; when
-  // every dashboard is unavailable it checks the notice that replaces it.
-  let servable: RegistryPair | null = null
+  // Every page is rendered, not just the first servable one: a pair whose
+  // payload is fine but whose chart does not draw is the failure this case
+  // exists to catch. Soft assertions keep one bad page from hiding the rest.
   for (const pair of declared) {
-    if ((await request.get(dashboardUrl(pair))).status() === 200) {
-      servable = pair
-      break
+    const servable = (await request.get(dashboardUrl(pair))).status() === 200
+    await page.goto(`/tested-models/${pair.id}`)
+    const notice = page.getByText(NOTICE_PATTERN)
+
+    if (!servable) {
+      await expect.soft(notice, `${pair.id}: unavailable notice`).toBeVisible()
+      await expect.soft(page.getByText(NO_CURVE_NOTICE), `${pair.id}: empty chart`).toBeVisible()
+      continue
     }
+
+    await expect.soft(notice, `${pair.id}: unavailable notice`).toHaveCount(0)
+    await expect.soft(page.locator('[aria-label="Chart legend"]'), `${pair.id}: chart legend`).toBeVisible()
+    await expect.soft(page.getByText(NO_CURVE_NOTICE), `${pair.id}: empty chart`).toHaveCount(0)
   }
-  const pair = servable ?? declared[0]
-
-  await page.goto(`/tested-models/${pair.id}`)
-  const notice = page.getByText(NOTICE_PATTERN)
-
-  if (!servable) {
-    await expect(notice, `${pair.id}: unavailable notice`).toBeVisible()
-    await expect(page.getByText(NO_CURVE_NOTICE), `${pair.id}: empty chart`).toBeVisible()
-    return
-  }
-
-  await expect(notice, `${pair.id}: unavailable notice`).toHaveCount(0)
-  await expect(page.locator('[aria-label="Chart legend"]'), `${pair.id}: chart legend`).toBeVisible()
-  await expect(page.getByText(NO_CURVE_NOTICE), `${pair.id}: empty chart`).toHaveCount(0)
 })
