@@ -3051,15 +3051,15 @@ def _run_min_gpus_windows(
         # Only wall-clock time sets `budget_exhausted`; a spent trial budget is
         # reported through `max_trials` and `evaluated` instead.
         target = _concurrency_target(req)
-        if target is not None:
-            observed = (
-                f"the best evaluated configuration filled {best_concurrency} in flight"
-                if best_concurrency is not None
-                else "no evaluated configuration reported a concurrency measurement"
-            )
+        if target is not None and best_concurrency is not None:
+            # A measured shortfall is the reason nothing qualified. Without a
+            # measurement there is nothing to blame on concurrency, so fall
+            # through to the budget/no-configuration messages that explain the
+            # search itself.
             detail = (
                 f"No configuration between {floor} and {ceiling} GPUs on {req.system} "
-                f"sustained {target} concurrent users within the latency SLA: {observed}. "
+                f"sustained {target} concurrent users within the latency SLA: "
+                f"the best evaluated configuration filled {best_concurrency} in flight. "
                 "Raise the GPU ceiling or lower the target concurrency."
             )
         elif budget_exhausted:
