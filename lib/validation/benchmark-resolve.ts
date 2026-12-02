@@ -111,6 +111,33 @@ export function acceleratorNamesMatch(left: string, right: string): boolean {
   return containsNameToken(leftName, rightName) || containsNameToken(rightName, leftName)
 }
 
+/** Display-only prefixes a catalogue may put before the part it names. */
+const DISPLAY_PREFIX_TOKENS = new Set(['nvidia', 'amd', 'intel'])
+
+function withoutDisplayPrefix(label: string): string {
+  const tokens = label.split(/\s+/).filter(Boolean)
+  while (tokens.length > 1 && DISPLAY_PREFIX_TOKENS.has(tokens[0])) tokens.shift()
+  return tokens.join(' ')
+}
+
+/**
+ * Whether two accelerator labels differ only by a display prefix.
+ *
+ * `acceleratorNamesMatch` is deliberately looser so a measured `H200` still
+ * finds the catalogue's `NVIDIA H200 SXM`. The page must not use that looseness
+ * to *silence* a repair, though: `H100` and `NVIDIA H100 NVL 94GB` are different
+ * parts, and the reader needs to see that the measurements came from the other
+ * one. Only a vendor prefix is treated as the same part here.
+ */
+export function acceleratorLabelsAreSamePart(left: string, right: string): boolean {
+  // Fixed English catalogue labels: lower-casing must not depend on the
+  // runtime locale, or `Intel` becomes `ıntel` under tr-TR and stops matching.
+  const leftName = withoutDisplayPrefix(left.trim().toLowerCase())
+  const rightName = withoutDisplayPrefix(right.trim().toLowerCase())
+  if (!leftName || !rightName) return false
+  return leftName === rightName
+}
+
 /**
  * Pick a measured accelerator that can stand in for the requested one.
  *
@@ -214,7 +241,7 @@ export function resolveBenchmarkFilters(
       const pin = filters.backendVersion
         ? `${filters.backend ? `${filters.backend} ` : ''}${filters.backendVersion}`
         : filters.backend
-      if (!acceleratorNamesMatch(repaired, requestedAccelerator)) {
+      if (!acceleratorLabelsAreSamePart(repaired, requestedAccelerator)) {
         adjustments.push({
           field: 'accelerator',
           from: requestedAccelerator,

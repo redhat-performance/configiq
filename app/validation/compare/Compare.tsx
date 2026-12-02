@@ -71,7 +71,13 @@ import ComparisonPreview, {
 import { SELECTION_KEYS, buildDataParams, buildResolveParams, mergeSelection, type Selection, type SelectionKey } from './benchmark-request'
 import styles from './validation-compare.module.css'
 
-type Notice = { variant: 'info' | 'warning' | 'danger'; title: string; message: string }
+type Notice = {
+  variant: 'info' | 'warning' | 'danger'
+  title: string
+  message: string
+  /** The request that failed, so the alert can offer an action that fixes it. */
+  retry?: 'resolve' | 'compare'
+}
 type InferenceXSource = { url: string; retrievedAt: string; rowCount: number }
 type InferenceXRun = { url: string; date: string | null }
 type BenchmarkState = 'idle' | 'loaded' | 'empty' | 'unavailable'
@@ -465,6 +471,9 @@ export default function BenchmarkComparisonPage() {
   const [assumptionInputs, setAssumptionInputs] = React.useState<PredictionAssumptions | null>(null)
   const [assumptionsOpen, setAssumptionsOpen] = React.useState(false)
   const requestId = React.useRef(0)
+  // The selection whose option refresh failed, so the alert can retry exactly
+  // that request instead of guessing from state that has since moved on.
+  const failedSelection = React.useRef<Selection | null>(null)
   // Incremented whenever inputs change, so a slower comparison cannot overwrite
   // results for a newer selection.
   const compareRequestId = React.useRef(0)
@@ -532,8 +541,11 @@ export default function BenchmarkComparisonPage() {
           title: 'No benchmark data for this selection',
           message: data.unavailable.message,
         })
-      } else if ((data.adjustments?.length ?? 0) > 0) {
-        const reasons = (data.adjustments ?? []).map(adjustment => adjustment.reason)
+      } else if ((data.adjustments?.length ?? 0) > 0 || data.versionFallback) {
+        const reasons = [
+          ...(data.adjustments ?? []).map(adjustment => adjustment.reason),
+          ...(data.versionFallback ? [data.versionFallback.message] : []),
+        ]
         setNotice({
           variant: 'info',
           title: 'Selection adjusted to measured values',
@@ -542,15 +554,18 @@ export default function BenchmarkComparisonPage() {
       } else {
         setNotice(null)
       }
+      failedSelection.current = null
       setHasCurrentResolution(true)
       return data
     } catch (error) {
       if (currentRequest === requestId.current) {
+        failedSelection.current = next
         setBenchmarkState(previous => previous === 'loaded' ? previous : 'unavailable')
         setNotice({
           variant: 'danger',
           title: 'Benchmark data unavailable',
           message: error instanceof Error ? error.message : 'Could not load the benchmark dataset.',
+          retry: 'resolve',
         })
       }
       return null
@@ -991,6 +1006,7 @@ export default function BenchmarkComparisonPage() {
         variant: 'danger',
         title: 'Comparison failed',
         message: error instanceof Error ? error.message : 'Could not compare this benchmark run.',
+        retry: 'compare',
       })
     } finally {
       if (!stale()) setIsComparing(false)
@@ -1079,8 +1095,18 @@ export default function BenchmarkComparisonPage() {
           {unavailable && (unavailable.field === 'backend' || unavailable.field === 'backendVersion') && (
             <p><Link href="/settings">Change the serving backend or version in Settings</Link></p>
           )}
-          {notice.variant === 'danger' && !source && !inferencexSource && (
-            <Button variant="link" onClick={() => void resolve(selection)}>Retry dataset load</Button>
+          {notice.retry && (
+            <Button
+              variant="link"
+              onClick={() => {
+                if (notice.retry === 'compare') void runComparison()
+                else void resolve(failedSelection.current ?? selection)
+              }}
+            >
+              {notice.retry === 'compare'
+                ? 'Retry comparison'
+                : source || inferencexSource ? 'Retry update' : 'Retry dataset load'}
+            </Button>
           )}
         </Alert>
       )}
@@ -1428,7 +1454,11 @@ export default function BenchmarkComparisonPage() {
         </div>
         <p className={styles.staleResultsNote} role="status" aria-live="polite">
           {comparisonStale && measuredCount > 0
-            ? 'Previous results · select Compare'
+            ? isComparing || isResolving
+              ? 'Previous results · updating…'
+              : hasCurrentResolution
+                ? 'Previous results · select Compare'
+                : 'Previous results · update failed'
             : '\u00a0'}
         </p>
 

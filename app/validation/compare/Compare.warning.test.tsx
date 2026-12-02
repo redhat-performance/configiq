@@ -47,9 +47,15 @@ const [configuration] = getConfigurationOptions([{
   turns: 1,
 }])
 
+const source = {
+  id: 'redhat', url: 'https://huggingface.co/datasets/example', revision: '1',
+  lastModified: null, loadedAt: '2026-11-01T00:00:00Z', rowCount: 1,
+}
+
 const options = {
-  accelerator: ['H200', 'B200'], model: ['org/model'], backend: ['vllm'], backendVersion: ['0.31.0'],
-  isl: ['8192'], osl: ['1024'], tp: ['1'],
+  accelerator: ['H200', 'B200'], model: ['org/model', 'other/model'], backend: ['vllm'],
+  backendVersion: ['0.31.0'],
+  isl: ['2048', '8192'], osl: ['1024'], tp: ['1'],
 }
 
 let host: HTMLDivElement
@@ -58,6 +64,8 @@ let holdAccelerator: string | null
 let resolveHeldFetch: ((response: Response) => void) | null
 let inferencexUnavailable: boolean
 let failAccelerator: string | null
+let failWorkload: { key: 'isl' | 'osl' | 'tp'; value: string } | null
+let versionFallbackMessage: string | null
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -65,16 +73,38 @@ beforeEach(() => {
   resolveHeldFetch = null
   inferencexUnavailable = true
   failAccelerator = null
+  failWorkload = null
+  versionFallbackMessage = null
   window.history.replaceState({}, '', '/validation/compare?v=1&configurationKey=removed')
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const params = new URL(input, window.location.origin).searchParams
+    if (params.get('mode') === 'data') {
+      return new Response(JSON.stringify({
+        status: 'ok',
+        source,
+        inferencexSource: null,
+        matchedRows: 1,
+        benchmarkPoints: [{
+          concurrency: 8, ttftSeconds: 0.1, tpotSeconds: 0.01,
+          outputTokensPerSecond: 100, outputTokensPerSecondPerUser: 12.5,
+          requestLatencySeconds: 1,
+        }],
+        inferencexPoints: [],
+        benchmarkVersion: 'v0.31.0',
+        inferencexVersion: null,
+        inferencexRuns: [],
+      }), { status: 200 })
+    }
     if (holdAccelerator && params.get('accelerator') === holdAccelerator) {
       return new Promise<Response>(resolve => { resolveHeldFetch = resolve })
     }
     if (failAccelerator && params.get('accelerator') === failAccelerator) {
+      throw new Error('Could not refresh measured options.')
+    }
+    if (failWorkload && params.get(failWorkload.key) === failWorkload.value) {
       throw new Error('Could not refresh measured options.')
     }
     const model = params.get('model') ?? ''
@@ -84,14 +114,12 @@ beforeEach(() => {
     const tp = params.get('tp') ?? ''
     const payload = {
       status: 'ok',
-      source: {
-        id: 'redhat', url: 'https://huggingface.co/datasets/example', revision: '1',
-        lastModified: null, loadedAt: '2026-11-01T00:00:00Z', rowCount: 1,
-      },
+      source,
       inferencexError: model && inferencexUnavailable ? 'Private dataset unavailable.' : null,
       filters: {
         accelerator, model, backend: 'vllm', backendVersion: '0.31.0', isl, osl, tp,
       },
+      versionFallback: versionFallbackMessage ? { value: 'v0.31.0', message: versionFallbackMessage } : null,
       options,
       configurations: model && isl && osl && tp ? [configuration] : [],
     }
@@ -219,6 +247,120 @@ describe('Compare resolution and prediction assumptions', () => {
       expect(host.textContent).toContain('Could not refresh measured options.')
       expect(compareButton()?.disabled).toBe(true)
     })
+  })
+
+  it('offers a retry when an option refresh fails and recovers from it', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    const buttonByText = (label: string) => Array.from(host.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === label) as HTMLButtonElement | undefined
+    const compareButton = () => host.querySelector('[data-tour="compare"] button') as HTMLButtonElement | null
+
+    await vi.waitFor(() => expect(compareButton()?.disabled).toBe(false))
+
+    // Load measured results once so the page has "previous results" to keep.
+    await act(async () => { compareButton()?.click() })
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('1 measured concurrency level')
+      expect(compareButton()?.disabled).toBe(false)
+    })
+
+    failWorkload = { key: 'isl', value: '2048' }
+    const islToggle = host.querySelector('button[aria-label="Input tokens"]') as HTMLButtonElement
+    await act(async () => { islToggle.click() })
+    const islOption = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('2,048'))
+    expect(islOption).toBeDefined()
+    await act(async () => { islOption?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('Could not refresh measured options.')
+      expect(compareButton()?.disabled).toBe(true)
+      // The note must not tell the reader to select a Compare button that is disabled.
+      expect(host.textContent).toContain('Previous results · update failed')
+      expect(buttonByText('Retry update')).toBeDefined()
+    })
+
+    failWorkload = null
+    await act(async () => { buttonByText('Retry update')?.click() })
+
+    await vi.waitFor(() => {
+      expect(compareButton()?.disabled).toBe(false)
+      expect(host.textContent).toContain('Previous results · select Compare')
+    })
+  })
+
+  it('explains a Settings default the resolver replaced with a measured release', async () => {
+    versionFallbackMessage = 'Settings leaves the version at the simulator default, so the comparison uses v0.31.0.'
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('Selection adjusted to measured values')
+      expect(host.textContent).toContain('Settings leaves the version at the simulator default')
+    })
+  })
+
+  it('clears the workload selections when the model changes', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('8,192 tokens')
+    })
+
+    const modelInput = host.querySelector('#benchmark-model') as HTMLInputElement | null
+    expect(modelInput).not.toBeNull()
+    await act(async () => { modelInput?.click() })
+    const otherModel = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.includes('other/model'))
+    expect(otherModel).toBeDefined()
+    await act(async () => { otherModel?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('button[aria-label="Input tokens"]')?.textContent).toContain('Select input tokens')
+      expect(host.querySelector('button[aria-label="Output tokens"]')?.textContent).toContain('Select output tokens')
+      expect(host.querySelector('button[aria-label="Tensor parallel size"]')?.textContent).toContain('Select tensor parallel size')
+    })
+  })
+
+  it('clears one workload field without disturbing the others', async () => {
+    const params = new URLSearchParams({
+      v: '1', model: 'org/model', accelerator: 'H200', isl: '8192', osl: '1024', tp: '1',
+      configurationKey: configuration.key,
+    })
+    window.history.replaceState({}, '', `/validation/compare?${params.toString()}`)
+    await act(async () => root.render(<BenchmarkComparisonPage />))
+
+    const islToggle = () => host.querySelector('button[aria-label="Input tokens"]')
+    await vi.waitFor(() => expect(islToggle()?.textContent).toContain('8,192 tokens'))
+
+    await act(async () => { (islToggle() as HTMLButtonElement).click() })
+    const clearOption = Array.from(document.body.querySelectorAll('[role="option"]'))
+      .find(option => option.textContent?.trim() === 'Clear selection')
+    expect(clearOption).toBeDefined()
+    await act(async () => { clearOption?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await vi.waitFor(() => {
+      expect(islToggle()?.textContent).toContain('Select input tokens')
+      expect(host.querySelector('button[aria-label="Output tokens"]')?.textContent).toContain('1,024 tokens')
+      expect(host.querySelector('button[aria-label="Tensor parallel size"]')?.textContent).toContain('TP 1')
+    })
+    const compareButton = host.querySelector('[data-tour="compare"] button') as HTMLButtonElement | null
+    expect(compareButton?.disabled).toBe(true)
   })
 
   it('shows the selected run’s recorded parallel sizes as prediction assumptions', async () => {

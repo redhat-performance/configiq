@@ -68,6 +68,19 @@ beforeEach(() => {
 })
 
 describe('GET /api/validation/benchmark', () => {
+  it('lists the models without enumerating every configuration for the unfiltered root request', async () => {
+    const request = new NextRequest('https://configiq.dev/api/validation/benchmark?mode=resolve')
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.filters.model).toBe('')
+    expect(body.options.model).toEqual(['example/model'])
+    // A configuration key runs to hundreds of characters, so the root request
+    // must not serialise the whole unfiltered list.
+    expect(body.configurations).toEqual([])
+  })
+
   it('starts with blank workload fields, then narrows options for any first choice', async () => {
     const model = 'google/gemma-4-31B-it'
     const workloadRows: DatasetRow[] = [

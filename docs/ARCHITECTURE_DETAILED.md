@@ -177,7 +177,7 @@ GPU sizing formulas or call external service URLs directly from the browser.
    repaired implicitly: a backend/version the benchmark did not measure produces
    an explicit empty state linking to Settings. When Settings leaves the version
    at the simulator default, the resolver uses the newest measured release for
-   that backend and GPU.
+   that backend and GPU and explains the substitution via `versionFallback`.
 4. Changing the model or GPU clears the workload fields so the user can choose
    among that selection's measured tuples. Invalid supplied selections, such as
    values from an older shared link, repair to the nearest measured value. The

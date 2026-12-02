@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceleratorNamesMatch, resolveBenchmarkFilters } from '../benchmark-resolve'
+import { acceleratorLabelsAreSamePart, acceleratorNamesMatch, resolveBenchmarkFilters } from '../benchmark-resolve'
 import type { BenchmarkFilters, DatasetRow } from '../benchmark-types'
 
 const filters: BenchmarkFilters = {
@@ -36,6 +36,17 @@ describe('benchmark accelerator matching', () => {
     expect(acceleratorNamesMatch('B200', 'GB200')).toBe(false)
     expect(acceleratorNamesMatch('NVIDIA GB200', 'B200')).toBe(false)
   })
+
+  it('only treats a display prefix as the same part when deciding to report a repair', () => {
+    expect(acceleratorLabelsAreSamePart('NVIDIA H200', 'H200')).toBe(true)
+    expect(acceleratorLabelsAreSamePart('AMD MI300X', 'MI300X')).toBe(true)
+    expect(acceleratorLabelsAreSamePart('H200', 'h200')).toBe(true)
+    // A variant suffix names a different part, so a repair must stay visible.
+    expect(acceleratorLabelsAreSamePart('NVIDIA H100 NVL 94GB', 'H100')).toBe(false)
+    expect(acceleratorLabelsAreSamePart('NVIDIA H200 SXM', 'H200')).toBe(false)
+    expect(acceleratorLabelsAreSamePart('B200', 'GB200')).toBe(false)
+    expect(acceleratorLabelsAreSamePart('', 'H200')).toBe(false)
+  })
 })
 
 describe('resolveBenchmarkFilters', () => {
@@ -48,6 +59,22 @@ describe('resolveBenchmarkFilters', () => {
     expect(resolution.unavailable).toBeNull()
     expect(resolution.filters.accelerator).toBe('H200')
     expect(resolution.adjustments).toEqual([])
+  })
+
+  it('still reports a repair when the requested label names a different variant', () => {
+    const resolution = resolveBenchmarkFilters(
+      [row({ model: 'openai/gpt-oss-120b' })],
+      { ...filters, model: 'openai/gpt-oss-120b', accelerator: 'NVIDIA H100 NVL 94GB' },
+    )
+
+    expect(resolution.filters.accelerator).toBe('H200')
+    expect(resolution.adjustments).toEqual([
+      expect.objectContaining({
+        field: 'accelerator',
+        from: 'NVIDIA H100 NVL 94GB',
+        to: 'H200',
+      }),
+    ])
   })
 
   it('canonicalizes a Settings release pin to the measured label', () => {
