@@ -2131,7 +2131,7 @@ export default function Performance() {
       </div>
       )}
 
-        {testResult && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
+        {testResult && !inputsDirty && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
           <div style={{
             border: '1px solid #d2d2d2', borderRadius: '6px', padding: '14px',
             fontSize: '13px', fontFamily: 'var(--font-mono)', color: '#54585c',
@@ -2142,7 +2142,7 @@ export default function Performance() {
           </div>
         )}
 
-        {testResult && costingsEnabled && gpuPricePerHour != null && (
+        {testResult && !inputsDirty && costingsEnabled && gpuPricePerHour != null && (
         <div className={styles.costTilesGrid}>
           <div data-testid="cloud-cost-tile">
             <FlipTile
