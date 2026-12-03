@@ -7,6 +7,8 @@
  * measured serving parameters.
  */
 
+import type { MeasuredSupport } from './support'
+
 export type ClassifierRequestKind = 'recommend' | 'predict'
 
 export type ClassifierServingMode = 'agg' | 'disagg'
@@ -103,4 +105,9 @@ export interface ClassifierPrediction {
   dashboard_available?: boolean
   /** Canonical link to the measured boundary section. */
   boundary_href?: string | null
+  /**
+   * How far this request is from the pair's measured coverage. Kept separate
+   * from `confidence`, which is the classifier's probability band.
+   */
+  support?: MeasuredSupport | null
 }
