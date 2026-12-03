@@ -58,6 +58,51 @@ that list: it returns `no_measurements` with a reason instead of applying an
 envelope trained on a different runtime. Bundles that predate `backends` are
 treated as unknown and stay permissive.
 
+Coverage also records `workloads` (each `{isl, osl, turns}`) and
+`tensorParallelSizes`. Both are additive: a bundle that omits them is not
+claiming the dimension was unmeasured, it predates the field. Support omits an
+absent dimension rather than inferring it from the chart, the manifest, or the
+GPU specification.
+
+### Measured support
+
+`POST /api/tested-models/classify` returns `support` beside the classifier
+band. The band (`within_validated_range`, `near_validated_boundary`,
+`outside_validated_range`) is the classifier's probability. `support` is the
+distance from measured coverage and is computed from `coverage`, never from the
+classifier score or a simulator name:
+
+- `measured` — every recorded range contains the request.
+- `near_extrapolation` — the request is outside at least one recorded range,
+  or asks for an unmeasured set value such as a tensor-parallel width, but not
+  far enough for `far_extrapolation`.
+- `far_extrapolation` — concurrency, sequence length, or tensor parallel
+  exceeds its measured maximum by more than 1.5×. A request below a measured
+  minimum stays `near`: it asks for less work, not for a measured load the data
+  cannot cover. A tensor-parallel width between two measured widths stays
+  `near` too: it was never run, but it is not a larger load.
+- `unknown` — the pair has no validated envelope, or no coverage to assess. It
+  is not a passing range.
+
+`drivers` names each dimension that missed, with the requested value and the
+measured bounds. A backend-version family has no ordering, so its driver has a
+null ratio. `distance` is the largest relative overshoot above a measured
+maximum (0.5 means 50% above); it is 0 inside and null when no above-maximum
+overshoot was quantified. A below-minimum gap stays on the driver, because its
+ratio grows without bound as the request shrinks. `ranges` lists only ranges
+the bundle records.
+`exact_workload_measured` is true only when the request's ISL/OSL shape appears
+in `workloads`; null means the bundle did not record workloads. The classify
+request carries no turn count, so turn counts do not affect an exact match.
+
+A live bundle built before `workloads` and `tensorParallelSizes` were added
+assesses concurrency and backend version only. The pair page shows the ranges
+the bundle records and says when a dimension was not recorded.
+
+Support is throughput-based. It does not confirm that a TTFT, TPOT, or latency
+target is met, and the feedback banner says so whenever the request carries one
+of those targets.
+
 ### Measurement families
 
 Rows come in two throughput families that must never be averaged together:
@@ -386,8 +431,11 @@ model/system pair:
   `/tested-models?model=<modelId>&system=<systemId>`
 
 The classifier API returns `dashboard_href` and `boundary_href` for the same
-locations. When the prediction carries an aggregate throughput, the sizing
-pages build the pair link with the snapshot above so the reader sees their own
-point against the measured curve. The API never substitutes a different
-simulator or classifier; a pair without a validated envelope returns
-`measured_no_envelope` with no verdict.
+locations, plus `support` beside the verdict. `support.level` is independent of
+`confidence`: the classifier can be confident while the request is far from
+measured coverage, and the banner reports both. When the prediction carries an
+aggregate throughput, the sizing pages build the pair link with the snapshot
+above so the reader sees their own point against the measured curve. The API
+never substitutes a different simulator or classifier; a pair without a
+validated envelope returns `measured_no_envelope` with no verdict and
+`support.level: unknown`.

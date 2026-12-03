@@ -42,6 +42,7 @@ import {
   type ThroughputCurve,
   type Workload,
 } from '@/lib/tested-models/throughput-series'
+import { formatSupportValue } from '@/lib/tested-models/support'
 import { formatThroughput } from '@/lib/utils/format'
 import { TestedModelsShell } from '../TestedModelsShell'
 import { GoBackButton } from '../GoBackButton'
@@ -90,6 +91,21 @@ function testMetrics(pair: PublicRegistryPair): { roc_auc?: number | null; f1?: 
 function percent(value: number): string {
   const rounded = Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1)
   return `${value > 0 ? '+' : ''}${rounded}%`
+}
+
+type CoverageRangeDimension = 'concurrency' | 'sequence_length' | 'tensor_parallel'
+
+const COVERAGE_RANGE_LABELS: Record<CoverageRangeDimension, string> = {
+  concurrency: 'Concurrency',
+  sequence_length: 'Sequence length',
+  tensor_parallel: 'Tensor parallel',
+}
+
+/** Join names the way the notice reads: "A", "A and B", "A, B, and C". */
+function joinDimensions(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? ''
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
 }
 
 /** Track the rendered chart width so Victory matches the card. */
@@ -318,6 +334,45 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const gpuSpecs = gpuSystemSpecs(pair.systemId, catalogGpus)
   const modelChips = modelFacetChips(pair.modelId, modelSpecs.get(pair.modelId))
 
+  // Only ranges the bundle actually recorded are shown. A missing range is
+  // omitted, never reconstructed from the chart or the GPU spec. The same
+  // guards decide which dimensions the notice names as unrecorded.
+  const measuredRanges: Array<{
+    dimension: CoverageRangeDimension
+    label: string
+    value: string
+    note: string
+  }> = []
+  if (coverage?.concurrencyLevels.length) {
+    const levels = coverage.concurrencyLevels
+    measuredRanges.push({
+      dimension: 'concurrency',
+      label: COVERAGE_RANGE_LABELS.concurrency,
+      value: `${formatSupportValue('concurrency', Math.min(...levels))} – ${formatSupportValue('concurrency', Math.max(...levels))}`,
+      note: `${levels.length} measured levels`,
+    })
+  }
+  if (coverage?.workloads?.length) {
+    const budgets = coverage.workloads.map(workload => workload.isl + workload.osl)
+    measuredRanges.push({
+      dimension: 'sequence_length',
+      label: COVERAGE_RANGE_LABELS.sequence_length,
+      value: `${formatSupportValue('sequence_length', Math.min(...budgets))} – ${formatSupportValue('sequence_length', Math.max(...budgets))}`,
+      note: `${coverage.workloads.length} measured workload shapes`,
+    })
+  }
+  if (coverage?.tensorParallelSizes?.length) {
+    measuredRanges.push({
+      dimension: 'tensor_parallel',
+      label: COVERAGE_RANGE_LABELS.tensor_parallel,
+      value: coverage.tensorParallelSizes.join(', '),
+      note: 'Measured widths',
+    })
+  }
+  const missingDimensions = (Object.keys(COVERAGE_RANGE_LABELS) as CoverageRangeDimension[])
+    .filter(dimension => !measuredRanges.some(range => range.dimension === dimension))
+    .map(dimension => COVERAGE_RANGE_LABELS[dimension])
+
   const predictionWorkloadNote = predictionWorkload && workload
     && !isSameWorkload(workload, predictionWorkload)
     && comparison?.replicaComparable !== false ? (
@@ -441,6 +496,29 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
           <span className={styles.cardSub}>Held-out test split</span>
         </section>
       </div>
+
+      {measuredRanges.length > 0 && (
+        <section className={styles.panel} aria-label="Measured coverage ranges">
+          <div className={styles.panelHeader}>
+            <h2 className={styles.panelTitle}>Measured coverage</h2>
+            <span className={styles.panelHint}>Ranges a verdict is measured against</span>
+          </div>
+          <div className={styles.rangeGrid}>
+            {measuredRanges.map(range => (
+              <div className={styles.metricItem} key={range.label}>
+                <span className={styles.metricLabel}>{range.label}</span>
+                <strong className={styles.metricValue}>{range.value}</strong>
+                <span className={styles.cardSub}>{range.note}</span>
+              </div>
+            ))}
+          </div>
+          {missingDimensions.length > 0 && (
+            <p className={styles.panelNote}>
+              Not recorded in this bundle: {joinDimensions(missingDimensions)}. Support never guesses an unrecorded range.
+            </p>
+          )}
+        </section>
+      )}
 
       <section className={styles.panel} aria-label="Validation gate">
         <div className={styles.panelHeader}>

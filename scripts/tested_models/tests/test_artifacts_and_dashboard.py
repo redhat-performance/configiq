@@ -147,6 +147,10 @@ def test_registry_v2_publishes_validated_pairs_and_keeps_weak_pairs_measured(tmp
     assert by_id[validated_pair]["coverage"]["concurrencyLevelCount"] == 5
     assert by_id[validated_pair]["coverage"]["backendVersions"] == ["vLLM-0.10.2"]
     assert by_id[validated_pair]["coverage"]["backends"] == ["vllm"]
+    assert by_id[validated_pair]["coverage"]["workloads"] == [
+        {"isl": 1000, "osl": 1000, "turns": 1},
+    ]
+    assert by_id[validated_pair]["coverage"]["tensorParallelSizes"] == [1]
     assert by_id[weak_pair]["status"] == "measured_no_envelope"
     assert by_id[weak_pair]["diagnostics"]["reasons"] == ["test_auc_below_minimum", "test_f1_below_minimum"]
     assert "classifier" not in by_id[weak_pair]
@@ -547,6 +551,83 @@ def test_dashboard_curves_separate_workloads_sweeps_and_turn_counts(tmp_path) ->
     multi_turn = [curve for curve in curves if curve["turns"] == 5]
     assert len(multi_turn) == 1
     assert [point["throughput"] for point in multi_turn[0]["points"]] == [1500.0]
+
+
+def test_coverage_records_workload_shapes_and_tensor_parallel_widths(tmp_path) -> None:
+    pair = "model__h200"
+    labeled_dir = tmp_path / "labeled"
+    labeled_dir.mkdir()
+    frame = pd.DataFrame([
+        {
+            "isl": 1000.0, "osl": 1000.0, "turns": 1.0, "tp": 1.0,
+            "concurrency": 1.0, "backend_version": "vLLM-0.24.0",
+        },
+        {
+            "isl": 8000.0, "osl": 1000.0, "turns": 5.0, "tp": 2.0,
+            "concurrency": 2.0, "backend_version": "vLLM-0.24.0",
+        },
+        {
+            # A duplicate shape must appear once, not once per row.
+            "isl": 1000.0, "osl": 1000.0, "turns": 1.0, "tp": 1.0,
+            "concurrency": 4.0, "backend_version": "vLLM-0.24.0",
+        },
+    ])
+    frame.to_parquet(labeled_dir / f"{pair}.train.parquet", index=False)
+
+    coverage = build_registry.coverage_for(pair, labeled_dir, 0)
+
+    assert coverage["workloads"] == [
+        {"isl": 1000, "osl": 1000, "turns": 1},
+        {"isl": 8000, "osl": 1000, "turns": 5},
+    ]
+    assert coverage["tensorParallelSizes"] == [1, 2]
+
+
+def test_coverage_omits_dimensions_the_bundle_does_not_record(tmp_path) -> None:
+    pair = "model__h200"
+    labeled_dir = tmp_path / "labeled"
+    labeled_dir.mkdir()
+    # Older labeled frames carry only concurrency; the workload and tensor
+    # columns are absent, so support must not see an empty "measured" list.
+    frame = pd.DataFrame({
+        "concurrency": [1.0, 2.0],
+        "backend_version": ["vLLM-0.24.0", "vLLM-0.24.0"],
+    })
+    frame.to_parquet(labeled_dir / f"{pair}.train.parquet", index=False)
+
+    coverage = build_registry.coverage_for(pair, labeled_dir, 0)
+
+    assert "workloads" not in coverage
+    assert "tensorParallelSizes" not in coverage
+    assert coverage["concurrencyLevels"] == [1.0, 2.0]
+
+
+def test_optional_coverage_is_validated_only_when_present() -> None:
+    # A bundle built before the fields existed stays readable.
+    validate_artifacts._validate_optional_coverage(
+        {"records": 600, "concurrencyLevelCount": 5}, "model__h200",
+    )
+    validate_artifacts._validate_optional_coverage(
+        {
+            "workloads": [{"isl": 1000, "osl": 1000, "turns": 1}],
+            "tensorParallelSizes": [1, 2, 4],
+        },
+        "model__h200",
+    )
+    with pytest.raises(TypeError, match="must be a list"):
+        validate_artifacts._validate_optional_coverage({"workloads": {}}, "model__h200")
+    with pytest.raises(ValueError, match="negative"):
+        validate_artifacts._validate_optional_coverage(
+            {"workloads": [{"isl": -1, "osl": 1000, "turns": 1}]}, "model__h200",
+        )
+    with pytest.raises(ValueError, match="non-integer"):
+        validate_artifacts._validate_optional_coverage(
+            {"workloads": [{"isl": 1000, "osl": 1000, "turns": 1.5}]}, "model__h200",
+        )
+    with pytest.raises(ValueError, match="tensorParallelSizes"):
+        validate_artifacts._validate_optional_coverage(
+            {"tensorParallelSizes": [0]}, "model__h200",
+        )
 
 
 def test_gate_rejects_non_finite_metrics() -> None:
