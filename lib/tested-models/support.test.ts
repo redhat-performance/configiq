@@ -107,6 +107,42 @@ describe('assessSupport', () => {
     })
   })
 
+  it('leaves a zero-length request unquantified instead of non-finite', () => {
+    const support = assessSupport(request({ isl: 0, osl: 0 }), coverage)
+
+    expect(support.level).toBe('near_extrapolation')
+    expect(support.distance).toBeNull()
+    expect(support.drivers).toEqual([
+      {
+        dimension: 'sequence_length',
+        requested: 0,
+        measuredMin: 2000,
+        measuredMax: 9000,
+        ratio: null,
+      },
+    ])
+    // JSON.stringify turns Infinity into null, so a finite check is the only
+    // way to prove the response never carried a hidden non-finite distance.
+    expect(JSON.stringify(support)).not.toContain('Infinity')
+  })
+
+  it('treats a tensor-parallel width beyond the measured maximum as far', () => {
+    const support = assessSupport(request({ tp_size: 8 }), coverage)
+
+    expect(support.level).toBe('far_extrapolation')
+    expect(support.distance).toBe(1)
+    expect(support.drivers).toEqual([
+      {
+        dimension: 'tensor_parallel',
+        requested: 8,
+        measuredMin: 1,
+        measuredMax: 4,
+        ratio: 2,
+        measuredValues: [1, 2, 4],
+      },
+    ])
+  })
+
   it('flags a tensor-parallel width that falls between measured widths', () => {
     const support = assessSupport(request({ tp_size: 3 }), coverage)
 
@@ -166,7 +202,7 @@ describe('assessSupport', () => {
 describe('supportNote', () => {
   it('summarizes the ranges and the exact workload match', () => {
     expect(supportNote(assessSupport(request(), coverage))).toBe(
-      'Measured concurrency 4–32, token budget 2k–9k, tensor parallel 1–4. '
+      'Measured concurrency 4–32, sequence length 2k–9k, tensor parallel 1–4. '
       + 'This request is inside every recorded range. This exact input/output shape was measured.',
     )
   })
@@ -174,28 +210,45 @@ describe('supportNote', () => {
   it('names the dimension and the overshoot that moved the request out', () => {
     const note = supportNote(assessSupport(request({ concurrency: 64 }), coverage))
 
-    expect(note).toContain('Measured concurrency 4–32, token budget 2k–9k, tensor parallel 1–4.')
+    expect(note).toContain('Measured concurrency 4–32, sequence length 2k–9k, tensor parallel 1–4.')
     expect(note).toContain('Your concurrency (64) is 2× the measured maximum (32).')
   })
 
   it('describes an overshoot rather than a larger below-minimum ratio', () => {
-    // Concurrency 1 is 4× below the minimum, a bigger raw ratio than the token
-    // budget overshoot. A below-minimum request asks for less load, so the
-    // overshoot is the better explanation of why the request left coverage.
+    // Concurrency 1 is 4× below the minimum, a bigger raw ratio than the
+    // sequence length overshoot. A below-minimum request asks for less load, so
+    // the overshoot is the better explanation of why the request left coverage.
     const note = supportNote(assessSupport(
       request({ concurrency: 1, isl: 30000, osl: 1000 }),
       coverage,
     ))
 
-    expect(note).toContain('Your token budget (31k) is 3.4× the measured maximum (9k).')
+    expect(note).toContain('Your sequence length (31k) is 3.4× the measured maximum (9k).')
     expect(note).not.toContain('below the measured minimum')
     expect(note).toContain('1 other dimension is also outside measured coverage.')
   })
 
-  it('does not claim an exact workload when only the token budget is covered', () => {
+  it('keeps an overshoot ahead of a larger below-minimum ratio across categories', () => {
+    // Concurrency 1 is 128× below the minimum while sequence length is only
+    // 2× the maximum. Category, not the raw ratio, must decide the sentence.
+    const wideConcurrency: RegistryCoverage = {
+      ...coverage,
+      concurrencyLevels: [128, 256],
+      concurrencyLevelCount: 2,
+    }
+    const note = supportNote(assessSupport(
+      request({ concurrency: 1, isl: 17000, osl: 1000 }),
+      wideConcurrency,
+    ))
+
+    expect(note).toContain('Your sequence length (18k) is 2× the measured maximum (9k).')
+    expect(note).not.toContain('below the measured minimum')
+  })
+
+  it('does not claim an exact workload when only the sequence length is covered', () => {
     const note = supportNote(assessSupport(request({ isl: 2000, osl: 1000 }), coverage))
 
-    expect(note).toContain('This exact input/output shape was not measured, only its token budget.')
+    expect(note).toContain('This exact input/output shape was not measured, only its sequence length.')
   })
 
   it('says nothing for unknown support', () => {

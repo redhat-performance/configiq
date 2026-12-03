@@ -93,6 +93,21 @@ function percent(value: number): string {
   return `${value > 0 ? '+' : ''}${rounded}%`
 }
 
+type CoverageRangeDimension = 'concurrency' | 'sequence_length' | 'tensor_parallel'
+
+const COVERAGE_RANGE_LABELS: Record<CoverageRangeDimension, string> = {
+  concurrency: 'Concurrency',
+  sequence_length: 'Sequence length',
+  tensor_parallel: 'Tensor parallel',
+}
+
+/** Join names the way the notice reads: "A", "A and B", "A, B, and C". */
+function joinDimensions(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? ''
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
+}
+
 /** Track the rendered chart width so Victory matches the card. */
 function useElementWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
   const ref = React.useRef<T>(null)
@@ -320,12 +335,19 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const modelChips = modelFacetChips(pair.modelId, modelSpecs.get(pair.modelId))
 
   // Only ranges the bundle actually recorded are shown. A missing range is
-  // omitted, never reconstructed from the chart or the GPU spec.
-  const measuredRanges: Array<{ label: string; value: string; note: string }> = []
+  // omitted, never reconstructed from the chart or the GPU spec. The same
+  // guards decide which dimensions the notice names as unrecorded.
+  const measuredRanges: Array<{
+    dimension: CoverageRangeDimension
+    label: string
+    value: string
+    note: string
+  }> = []
   if (coverage?.concurrencyLevels.length) {
     const levels = coverage.concurrencyLevels
     measuredRanges.push({
-      label: 'Concurrency',
+      dimension: 'concurrency',
+      label: COVERAGE_RANGE_LABELS.concurrency,
       value: `${formatSupportValue('concurrency', Math.min(...levels))} – ${formatSupportValue('concurrency', Math.max(...levels))}`,
       note: `${levels.length} measured levels`,
     })
@@ -333,18 +355,23 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   if (coverage?.workloads?.length) {
     const budgets = coverage.workloads.map(workload => workload.isl + workload.osl)
     measuredRanges.push({
-      label: 'Token budget',
+      dimension: 'sequence_length',
+      label: COVERAGE_RANGE_LABELS.sequence_length,
       value: `${formatSupportValue('sequence_length', Math.min(...budgets))} – ${formatSupportValue('sequence_length', Math.max(...budgets))}`,
       note: `${coverage.workloads.length} measured workload shapes`,
     })
   }
   if (coverage?.tensorParallelSizes?.length) {
     measuredRanges.push({
-      label: 'Tensor parallel',
+      dimension: 'tensor_parallel',
+      label: COVERAGE_RANGE_LABELS.tensor_parallel,
       value: coverage.tensorParallelSizes.join(', '),
       note: 'Measured widths',
     })
   }
+  const missingDimensions = (Object.keys(COVERAGE_RANGE_LABELS) as CoverageRangeDimension[])
+    .filter(dimension => !measuredRanges.some(range => range.dimension === dimension))
+    .map(dimension => COVERAGE_RANGE_LABELS[dimension])
 
   const predictionWorkloadNote = predictionWorkload && workload
     && !isSameWorkload(workload, predictionWorkload)
@@ -485,9 +512,9 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
               </div>
             ))}
           </div>
-          {measuredRanges.length < 3 && (
+          {missingDimensions.length > 0 && (
             <p className={styles.panelNote}>
-              Only dimensions recorded in this bundle are shown. Support never guesses an unrecorded range.
+              Not recorded in this bundle: {joinDimensions(missingDimensions)}. Support never guesses an unrecorded range.
             </p>
           )}
         </section>

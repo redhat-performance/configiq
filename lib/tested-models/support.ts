@@ -92,18 +92,24 @@ function rangeDriver(
   // set-based dimension is only satisfied by a value that was measured.
   if (inSet === null && insideRange) return null
 
-  const overshoot = requested > range.max
-    ? requested / range.max
-    : requested < range.min
-      ? range.min / requested
-      : 1
+  // A relative overshoot needs a positive request. Zero cannot be a multiple
+  // of the measured minimum, and dividing by it would make the distance
+  // non-finite (which JSON then serializes as null, hiding the bug). Keep the
+  // driver but leave its distance unquantified. A set value inside the range
+  // is unmeasured, not a larger load, so its ratio is a neutral 1.
+  const ratio = insideRange
+    ? 1
+    : requested > range.max
+      ? requested / range.max
+      : requested > 0
+        ? range.min / requested
+        : null
   const driver: SupportDriver = {
     dimension,
     requested,
     measuredMin: range.min,
     measuredMax: range.max,
-    // An unmeasured value inside the range has no distance to quantify.
-    ratio: insideRange ? 1 : overshoot,
+    ratio,
   }
   if (measured.length > 0) driver.measuredValues = measured
   return driver
@@ -221,7 +227,7 @@ export function assessSupport(
 
 const DIMENSION_LABELS: Record<NumericSupportDimension, string> = {
   concurrency: 'concurrency',
-  sequence_length: 'token budget',
+  sequence_length: 'sequence length',
   tensor_parallel: 'tensor parallel',
 }
 
@@ -266,7 +272,7 @@ function describeDriver(driver: SupportDriver): string {
 
   const requested = formatSupportValue(driver.dimension, Number(driver.requested))
   const label = driver.dimension === 'sequence_length'
-    ? 'Your token budget'
+    ? 'Your sequence length'
     : driver.dimension === 'tensor_parallel'
       ? 'Tensor parallel'
       : 'Your concurrency'
@@ -295,22 +301,32 @@ function describeDriver(driver: SupportDriver): string {
 }
 
 /**
- * Rank which driver best explains the verdict.
+ * Categorize a driver for ordering the sentence.
  *
  * An overshoot above a measured maximum is the strongest explanation, because
  * it is the only case that can make `far_extrapolation`. A below-minimum
  * request can have a large ratio but asks for less load, so it must not outrank
- * a real overshoot in the sentence.
+ * a real overshoot however large that ratio looks.
  */
-function driverPriority(driver: SupportDriver): number {
+function driverCategory(driver: SupportDriver): number {
   if (typeof driver.requested === 'number' && driver.measuredMax !== null) {
-    if (driver.requested > driver.measuredMax) return 100 + (driver.ratio ?? 0)
-    if (driver.measuredMin !== null && driver.requested < driver.measuredMin) {
-      return 20 + (driver.ratio ?? 0)
-    }
+    if (driver.requested > driver.measuredMax) return 3
+    if (driver.measuredMin !== null && driver.requested < driver.measuredMin) return 1
   }
-  if (driver.dimension === 'backend_version') return 50
-  return 10
+  if (driver.dimension === 'backend_version') return 2
+  return 0
+}
+
+/**
+ * Order drivers by category first, then by ratio within a category.
+ *
+ * Comparing the ratio across categories is what let a below-minimum request
+ * with a huge multiple hide the overshoot that made the verdict `far`.
+ */
+function compareDrivers(left: SupportDriver, right: SupportDriver): number {
+  const byCategory = driverCategory(right) - driverCategory(left)
+  if (byCategory !== 0) return byCategory
+  return (right.ratio ?? 0) - (left.ratio ?? 0)
 }
 
 /**
@@ -332,14 +348,12 @@ export function supportNote(support: MeasuredSupport | null | undefined): string
     const exact = support.exact_workload_measured === true
       ? ' This exact input/output shape was measured.'
       : support.exact_workload_measured === false
-        ? ' This exact input/output shape was not measured, only its token budget.'
+        ? ' This exact input/output shape was not measured, only its sequence length.'
         : ''
     return `Measured ${ranges}. This request is ${inside}.${exact}`
   }
 
-  const driver = [...support.drivers].sort(
-    (left, right) => driverPriority(right) - driverPriority(left),
-  )[0]
+  const driver = [...support.drivers].sort(compareDrivers)[0]
   if (!driver) {
     return ranges ? `Measured ${ranges}. This request extends beyond the measured coverage.` : null
   }

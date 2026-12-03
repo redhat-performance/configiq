@@ -309,7 +309,7 @@ describe('TestedModelPair throughput chart', () => {
     expect(text).toContain('Measured coverage')
     expect(text).toContain('Concurrency')
     expect(text).toContain('1 – 40')
-    expect(text).toContain('Token budget')
+    expect(text).toContain('Sequence length')
     expect(text).toContain('2k – 9k')
     expect(text).toContain('Tensor parallel')
     expect(text).toContain('1, 2')
@@ -329,9 +329,22 @@ describe('TestedModelPair throughput chart', () => {
 
     const text = host.textContent ?? ''
     expect(text).toContain('Concurrency')
-    expect(text).not.toContain('Token budget')
-    expect(text).not.toContain('Tensor parallel')
+    expect(text).not.toContain('Sequence length 2k')
+    expect(text).not.toContain('Tensor parallel 1')
+    expect(text).toContain('Not recorded in this bundle: Sequence length and Tensor parallel.')
     expect(text).toContain('Support never guesses an unrecorded range')
+  })
+
+  it('names a single unrecorded dimension', async () => {
+    const noTensor: PublicRegistryPair = {
+      ...pair,
+      coverage: { ...pair.coverage!, tensorParallelSizes: undefined },
+    }
+    await mount('', noTensor)
+
+    const text = host.textContent ?? ''
+    expect(text).toContain('Not recorded in this bundle: Tensor parallel.')
+    expect(text).not.toContain('Sequence length and Tensor parallel')
   })
 
   it('draws one line per tensor-parallel width for the default workload', async () => {
