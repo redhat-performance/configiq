@@ -76,9 +76,11 @@ classifier score or a simulator name:
 - `near_extrapolation` — the request is outside at least one recorded range,
   or asks for an unmeasured set value such as a tensor-parallel width, but not
   far enough for `far_extrapolation`.
-- `far_extrapolation` — concurrency or token budget exceeds the measured
-  maximum by more than 1.5×. A request below a measured minimum stays `near`:
-  it asks for less work, not for a measured load the data cannot cover.
+- `far_extrapolation` — concurrency, sequence length, or tensor parallel
+  exceeds its measured maximum by more than 1.5×. A request below a measured
+  minimum stays `near`: it asks for less work, not for a measured load the data
+  cannot cover. A tensor-parallel width between two measured widths stays
+  `near` too: it was never run, but it is not a larger load.
 - `unknown` — the pair has no validated envelope, or no coverage to assess. It
   is not a passing range.
 
