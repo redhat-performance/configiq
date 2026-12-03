@@ -1201,6 +1201,24 @@ describe('callRecommend', () => {
     expect((result as RecommendErrorResponse).error.message).toBe(detail)
   })
 
+  it('reads a normalized error.message body', async () => {
+    const message = 'ValueError: unsupported model/backend/GPU for KV-cache estimation: gpu_sku=h200_sxm'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: { code: 'AISIM_UNSUPPORTED', message },
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.message).toBe(message)
+    expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
+  })
+
   it('maps a Pydantic validation detail on 422 to INVALID_REQUEST', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false,

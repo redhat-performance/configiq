@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import type { RecommendResult } from '@/lib/api/recommend'
-import { readRecommendStream } from '@/lib/api/recommend-stream'
+import { RecommendStreamError, readRecommendStream } from '@/lib/api/recommend-stream'
 import type { GpuOption } from '@/lib/hooks/useCatalog'
 import type { InfrastructureCandidate } from '@/lib/hybrid-savings/calc'
 import { resolveRentedCloudOffers, type RentedCloudOffer } from '@/lib/hybrid-savings/cloud-offer-catalog'
@@ -78,6 +78,19 @@ interface SizingInput {
   modelConfig?: Record<string, unknown>
 }
 
+/** Why one GPU system did not produce a usable sizing result. */
+export interface SizingFailure {
+  systemId: string
+  /** The API's error code when it sent one. */
+  code: string | null
+  /** The backend diagnostic, kept verbatim for the technical-details view. */
+  message: string
+  /** Model submitted for this run, so later form edits cannot re-attribute it. */
+  model: string
+  /** Backend requested for this run (catalog id). */
+  backend: string
+}
+
 /** Four concurrent live searches; only the current, uncancelled run may publish results. */
 export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProvider: string | null) {
   const [sized, setSized] = React.useState<{ result: RecommendResult; gpu: GpuOption }[]>([])
@@ -92,7 +105,7 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
   const [isSizing, setIsSizing] = React.useState(false)
   const [progress, setProgress] = React.useState({ completed: 0, total: 0 })
   const [sizingError, setSizingError] = React.useState<string | null>(null)
-  const [failedSystems, setFailedSystems] = React.useState(0)
+  const [sizingFailures, setSizingFailures] = React.useState<SizingFailure[]>([])
   const [lastSizingSignature, setLastSizingSignature] = React.useState<string | null>(null)
   const abortRef = React.useRef<AbortController | null>(null)
   const runIdRef = React.useRef(0)
@@ -115,14 +128,14 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
     const runId = ++runIdRef.current
     const current = () => !controller.signal.aborted && runIdRef.current === runId
     const results: { result: RecommendResult; gpu: GpuOption }[] = []
-    let failures = 0
+    const failures: SizingFailure[] = []
     let nextIndex = 0
 
     setIsSizing(true)
     setSizingError(null)
     setSized([])
     setLastSizingSignature(null)
-    setFailedSystems(0)
+    setSizingFailures([])
     setProgress({ completed: 0, total: input.gpuOptions.length })
 
     const worker = async () => {
@@ -153,17 +166,57 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
           })
           const data = await readRecommendStream(response)
           if (!current()) return
-          if (data.status !== 'completed' || data.simulator !== input.simulator ||
-              ![data.recommendation.gpusPerReplica, data.recommendation.replicasNeeded].every(value => Number.isSafeInteger(value) && value > 0) ||
-              ![data.throughput.tokensPerSecond, data.performance.ttftLatencyMs, data.performance.tpotMs].every(value => Number.isFinite(value) && value > 0) ||
-              data.performance.ttftLatencyMs > input.targetTtftMs || data.performance.tpotMs > input.targetTpotMs) {
-            failures += 1
+          if (data.status !== 'completed') {
+            failures.push({
+              systemId: gpu.systemId,
+              code: data.error.code,
+              message: data.error.message,
+              model: input.model,
+              backend: input.backend,
+            })
+            continue
+          }
+          if (data.simulator !== input.simulator) {
+            failures.push({
+              systemId: gpu.systemId,
+              code: 'SIMULATOR_MISMATCH',
+              message: 'The response did not confirm the requested simulator.',
+              model: input.model,
+              backend: input.backend,
+            })
+            continue
+          }
+          if (![data.recommendation.gpusPerReplica, data.recommendation.replicasNeeded].every(value => Number.isSafeInteger(value) && value > 0) ||
+              ![data.throughput.tokensPerSecond, data.performance.ttftLatencyMs, data.performance.tpotMs].every(value => Number.isFinite(value) && value > 0)) {
+            failures.push({
+              systemId: gpu.systemId,
+              code: 'AISIM_INVALID_RESPONSE',
+              message: 'The response did not include usable sizing or performance values.',
+              model: input.model,
+              backend: input.backend,
+            })
+            continue
+          }
+          if (data.performance.ttftLatencyMs > input.targetTtftMs || data.performance.tpotMs > input.targetTpotMs) {
+            failures.push({
+              systemId: gpu.systemId,
+              code: 'AISIM_NO_CONFIGURATION',
+              message: 'No configuration met the requested latency targets.',
+              model: input.model,
+              backend: input.backend,
+            })
             continue
           }
           results.push({ result: data, gpu })
-        } catch {
+        } catch (error) {
           if (!current()) return
-          failures += 1
+          failures.push({
+            systemId: gpu.systemId,
+            code: error instanceof RecommendStreamError ? error.code : null,
+            message: error instanceof Error ? error.message : String(error),
+            model: input.model,
+            backend: input.backend,
+          })
         } finally {
           if (current()) setProgress(previous => ({ ...previous, completed: previous.completed + 1 }))
         }
@@ -173,14 +226,25 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
     await Promise.all(Array.from({ length: Math.min(4, input.gpuOptions.length) }, worker))
     if (!current()) return
     setSized(results)
-    setFailedSystems(failures)
+    setSizingFailures(failures)
     setLastSizingSignature(input.signature)
     setIsSizing(false)
     if (results.length === 0) {
-      setSizingError('AISimulators could not find a configuration that meets this model and workload target.')
+      setSizingError('No GPU system produced a configuration that meets this model and workload target.')
     }
   }
 
   const resultSimulator = sized[0]?.result.simulator ?? null
-  return { candidates, resultSimulator, isSizing, progress, sizingError, failedSystems, lastSizingSignature, runSizing, cancel }
+  return {
+    candidates,
+    resultSimulator,
+    isSizing,
+    progress,
+    sizingError,
+    sizingFailures,
+    failedSystems: sizingFailures.length,
+    lastSizingSignature,
+    runSizing,
+    cancel,
+  }
 }

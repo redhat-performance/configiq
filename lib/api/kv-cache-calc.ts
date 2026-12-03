@@ -138,8 +138,14 @@ export async function callKvCacheCalc(
   if (!response.ok) {
     let detail = `AISimulators API returned HTTP ${response.status}`
     try {
-      const body = await response.json()
+      const body = await response.json() as {
+        detail?: unknown
+        error?: { message?: unknown }
+      }
       if (typeof body.detail === 'string') detail = body.detail
+      else if (typeof body.error?.message === 'string' && body.error.message.length > 0) {
+        detail = body.error.message
+      }
     } catch { /* ignore parse errors */ }
 
     const code = response.status === 422 ? 'AISIM_UNSUPPORTED' : 'AISIM_UNAVAILABLE'

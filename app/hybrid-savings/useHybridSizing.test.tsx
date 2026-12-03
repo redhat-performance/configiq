@@ -9,7 +9,10 @@ import { readRecommendStream } from '@/lib/api/recommend-stream'
 import { useHybridSizing } from './useHybridSizing'
 import { TEST_OFFERS } from '@/lib/hybrid-savings/__fixtures__/offers'
 
-vi.mock('@/lib/api/recommend-stream', () => ({ readRecommendStream: vi.fn() }))
+vi.mock('@/lib/api/recommend-stream', () => ({
+  readRecommendStream: vi.fn(),
+  RecommendStreamError: class RecommendStreamError extends Error {},
+}))
 
 function gpu(systemId: string): GpuOption {
   return { systemId, label: systemId, vendor: null, architecture: null, vramGb: null,
@@ -57,23 +60,31 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 describe('Hybrid live sizing orchestration', () => {
   it.each([
-    { throughput: { tokensPerSecond: NaN } }, { throughput: { tokensPerSecond: 0 } },
-    { recommendation: { gpusPerReplica: 1.5, replicasNeeded: 1 } },
-    { recommendation: { gpusPerReplica: 1, replicasNeeded: 0 } },
-    { performance: { ttftLatencyMs: Infinity, tpotMs: 20 } },
-    { performance: { ttftLatencyMs: 5001, tpotMs: 20 } },
-    { performance: { ttftLatencyMs: 100, tpotMs: 61 } },
-  ])('does not price incomplete results or missed latency targets: %j', async invalid => {
+    { invalid: { throughput: { tokensPerSecond: NaN } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { throughput: { tokensPerSecond: 0 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { recommendation: { gpusPerReplica: 1.5, replicasNeeded: 1 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { recommendation: { gpusPerReplica: 1, replicasNeeded: 0 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { performance: { ttftLatencyMs: Infinity, tpotMs: 20 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { performance: { ttftLatencyMs: 5001, tpotMs: 20 } }, code: 'AISIM_NO_CONFIGURATION' },
+    { invalid: { performance: { ttftLatencyMs: 100, tpotMs: 61 } }, code: 'AISIM_NO_CONFIGURATION' },
+  ])('does not price incomplete results or missed latency targets: %j', async ({ invalid, code }) => {
     vi.mocked(readRecommendStream).mockResolvedValue({ ...result, ...invalid } as RecommendResponse)
     await act(async () => hook.runSizing(input))
     expect(hook.candidates).toEqual([])
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures[0]).toMatchObject({
+      systemId: 'l40s',
+      code,
+      model: input.model,
+      backend: input.backend,
+    })
     expect(hook.sizingError).not.toBeNull()
   })
   it('forwards simulator/version and rejects results from a different simulator', async () => {
     await act(async () => hook.runSizing({ ...input, simulator: 'blis', backendVersion: '0.11.0' }))
     expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toMatchObject({ simulator: 'blis', backend_version: '0.11.0' })
     expect(hook.candidates).toEqual([])
+    expect(hook.sizingFailures[0]).toMatchObject({ code: 'SIMULATOR_MISMATCH' })
     expect(hook.sizingError).not.toBeNull()
     vi.mocked(readRecommendStream).mockResolvedValue({ ...result, simulator: 'blis' } as RecommendResponse)
     await act(async () => hook.runSizing({ ...input, simulator: 'blis', backendVersion: '0.11.0' }))
@@ -104,6 +115,7 @@ describe('Hybrid live sizing orchestration', () => {
     expect(hook.candidates).toHaveLength(1)
     expect(hook.candidates[0]).toMatchObject({ systemId: 'unpriced', cloudHourlyCostPerInstance: null, purchasePricePerReplica: null })
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures).toEqual([{ systemId: 'bad', code: 'NO_FIT', message: 'No fit', model: input.model, backend: input.backend }])
     expect(hook.progress).toEqual({ completed: 2, total: 2 })
     expect(hook.sizingError).toBeNull()
   })
@@ -150,7 +162,8 @@ describe('Hybrid live sizing orchestration', () => {
     fetchMock.mockRejectedValue(new Error('offline'))
     await act(async () => hook.runSizing(input))
     expect(hook.failedSystems).toBe(1)
-    expect(hook.sizingError).toContain('could not find')
+    expect(hook.sizingFailures).toEqual([{ systemId: 'l40s', code: null, message: 'offline', model: input.model, backend: input.backend }])
+    expect(hook.sizingError).toContain('No GPU system')
     expect(hook.isSizing).toBe(false)
     const pending = deferred()
     fetchMock.mockReturnValue(pending.promise)

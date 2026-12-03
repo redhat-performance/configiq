@@ -9,6 +9,12 @@
   margin-bottom: 6px;
 }
 
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .label {
   font-size: 12px;
   font-weight: 600;
