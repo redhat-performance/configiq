@@ -42,6 +42,7 @@ import {
   type ThroughputCurve,
   type Workload,
 } from '@/lib/tested-models/throughput-series'
+import { formatSupportValue } from '@/lib/tested-models/support'
 import { formatThroughput } from '@/lib/utils/format'
 import { TestedModelsShell } from '../TestedModelsShell'
 import { GoBackButton } from '../GoBackButton'
@@ -318,6 +319,33 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const gpuSpecs = gpuSystemSpecs(pair.systemId, catalogGpus)
   const modelChips = modelFacetChips(pair.modelId, modelSpecs.get(pair.modelId))
 
+  // Only ranges the bundle actually recorded are shown. A missing range is
+  // omitted, never reconstructed from the chart or the GPU spec.
+  const measuredRanges: Array<{ label: string; value: string; note: string }> = []
+  if (coverage?.concurrencyLevels.length) {
+    const levels = coverage.concurrencyLevels
+    measuredRanges.push({
+      label: 'Concurrency',
+      value: `${formatSupportValue('concurrency', Math.min(...levels))} – ${formatSupportValue('concurrency', Math.max(...levels))}`,
+      note: `${levels.length} measured levels`,
+    })
+  }
+  if (coverage?.workloads?.length) {
+    const budgets = coverage.workloads.map(workload => workload.isl + workload.osl)
+    measuredRanges.push({
+      label: 'Token budget',
+      value: `${formatSupportValue('sequence_length', Math.min(...budgets))} – ${formatSupportValue('sequence_length', Math.max(...budgets))}`,
+      note: `${coverage.workloads.length} measured workload shapes`,
+    })
+  }
+  if (coverage?.tensorParallelSizes?.length) {
+    measuredRanges.push({
+      label: 'Tensor parallel',
+      value: coverage.tensorParallelSizes.join(', '),
+      note: 'Measured widths',
+    })
+  }
+
   const predictionWorkloadNote = predictionWorkload && workload
     && !isSameWorkload(workload, predictionWorkload)
     && comparison?.replicaComparable !== false ? (
@@ -441,6 +469,29 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
           <span className={styles.cardSub}>Held-out test split</span>
         </section>
       </div>
+
+      {measuredRanges.length > 0 && (
+        <section className={styles.panel} aria-label="Measured coverage ranges">
+          <div className={styles.panelHeader}>
+            <h2 className={styles.panelTitle}>Measured coverage</h2>
+            <span className={styles.panelHint}>Ranges a verdict is measured against</span>
+          </div>
+          <div className={styles.rangeGrid}>
+            {measuredRanges.map(range => (
+              <div className={styles.metricItem} key={range.label}>
+                <span className={styles.metricLabel}>{range.label}</span>
+                <strong className={styles.metricValue}>{range.value}</strong>
+                <span className={styles.cardSub}>{range.note}</span>
+              </div>
+            ))}
+          </div>
+          {measuredRanges.length < 3 && (
+            <p className={styles.panelNote}>
+              Only dimensions recorded in this bundle are shown. Support never guesses an unrecorded range.
+            </p>
+          )}
+        </section>
+      )}
 
       <section className={styles.panel} aria-label="Validation gate">
         <div className={styles.panelHeader}>

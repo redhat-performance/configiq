@@ -102,6 +102,37 @@ def _validate_dashboard(pair_id: str, path: Path) -> int:
     return len(curves)
 
 
+def _validate_optional_coverage(coverage: dict, pair_id: str) -> None:
+    """Validate additive coverage fields when a bundle records them.
+
+    Older bundles omit these keys, which means "not recorded" and must stay
+    readable. When they are present they must describe real measurements, so a
+    reader never derives support from a malformed shape.
+    """
+    workloads = coverage.get("workloads")
+    if workloads is not None:
+        if not isinstance(workloads, list):
+            raise TypeError(f"coverage workloads for {pair_id} must be a list")
+        for index, workload in enumerate(workloads):
+            where = f"coverage workload {index} for {pair_id}"
+            if not isinstance(workload, dict):
+                raise TypeError(f"{where} must be an object")
+            for key in ("isl", "osl", "turns"):
+                if _require_number(workload, key, where) < 0:
+                    raise ValueError(f"{where} has a negative {key}")
+            if not float(workload["turns"]).is_integer():
+                raise ValueError(f"{where} has a non-integer turns value")
+    sizes = coverage.get("tensorParallelSizes")
+    if sizes is not None:
+        if not isinstance(sizes, list):
+            raise TypeError(f"coverage tensorParallelSizes for {pair_id} must be a list")
+        for value in sizes:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"coverage tensorParallelSizes for {pair_id} must be positive integers",
+                )
+
+
 def _validate_v2(registry: dict, triton_dir: Path, dashboard_dir: Path | None = None) -> set[str]:
     gate = registry.get("gate")
     if not isinstance(gate, dict):
@@ -149,6 +180,7 @@ def _validate_v2(registry: dict, triton_dir: Path, dashboard_dir: Path | None = 
         for key in ("records", "concurrencyLevelCount"):
             if not isinstance(coverage.get(key), int):
                 raise TypeError(f"invalid coverage {key} for {pair_id}")
+        _validate_optional_coverage(coverage, pair_id)
 
         dashboard_path = pair.get("dashboardPath")
         if dashboard_path is None:

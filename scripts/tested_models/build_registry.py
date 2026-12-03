@@ -65,6 +65,17 @@ def gate_thresholds() -> dict:
     }
 
 
+def _numeric_series(frame: pd.DataFrame, column: str) -> pd.Series:
+    """Read a numeric column, treating an absent column as unknown values."""
+    if column not in frame.columns:
+        return pd.Series([float("nan")] * len(frame), index=frame.index, dtype=float)
+    return pd.to_numeric(frame[column], errors="coerce")
+
+
+def _json_number(value: float) -> int | float:
+    return int(value) if float(value).is_integer() else float(value)
+
+
 def coverage_for(pair_id: str, labeled_dir: Path | None, fallback_records: int) -> dict:
     """Summarize the measured coverage of one pair from its labeled splits."""
     frames: list[pd.DataFrame] = []
@@ -83,7 +94,7 @@ def coverage_for(pair_id: str, labeled_dir: Path | None, fallback_records: int) 
         }
 
     frame = pd.concat(frames, ignore_index=True)
-    concurrency = pd.to_numeric(frame.get("concurrency"), errors="coerce").dropna()
+    concurrency = _numeric_series(frame, "concurrency").dropna()
     levels = sorted({float(value) for value in concurrency.unique()})
     versions = frame.get("backend_version", pd.Series(dtype="object"))
     backend_source = frame.get("backend", versions)
@@ -94,13 +105,41 @@ def coverage_for(pair_id: str, labeled_dir: Path | None, fallback_records: int) 
         }
         - {"unknown"}
     )
-    return {
+    coverage = {
         "records": len(frame),
         "concurrencyLevels": levels,
         "concurrencyLevelCount": len(levels),
         "backendVersions": sorted({str(value) for value in versions.dropna().unique()}),
         "backends": backends,
     }
+    # Workload shapes and tensor-parallel widths let the classify endpoint say
+    # how far a request is from measured data without re-deriving it in the
+    # browser. A column the bundle does not record stays absent, not empty:
+    # the reader treats absence as "not recorded", so emitting an empty list
+    # would falsely claim the dimension was measured.
+    workload_columns = pd.DataFrame(
+        {
+            "isl": _numeric_series(frame, "isl"),
+            "osl": _numeric_series(frame, "osl"),
+            "turns": _numeric_series(frame, "turns"),
+        }
+    ).dropna()
+    workloads = [
+        {
+            "isl": _json_number(row.isl),
+            "osl": _json_number(row.osl),
+            "turns": _json_number(row.turns),
+        }
+        for row in workload_columns.drop_duplicates().sort_values(["isl", "osl", "turns"]).itertuples()
+    ]
+    if workloads:
+        coverage["workloads"] = workloads
+    tensor_parallel_sizes = sorted({
+        int(value) for value in _numeric_series(frame, "tp").dropna().unique()
+    })
+    if tensor_parallel_sizes:
+        coverage["tensorParallelSizes"] = tensor_parallel_sizes
+    return coverage
 
 
 def evaluate_gate(report_entry: dict, coverage: dict) -> dict:
