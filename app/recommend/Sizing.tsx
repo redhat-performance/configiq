@@ -13,6 +13,8 @@ import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle
 import DollarSignIcon from '@patternfly/react-icons/dist/esm/icons/dollar-sign-icon';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
 import { WarningPanel } from '@/components/ui/WarningPanel';
+import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
+import { backendDisplayLabel } from '@/lib/backend-labels';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
 
@@ -26,6 +28,7 @@ import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
@@ -62,6 +65,7 @@ import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance';
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { Term } from '@/app/predict/performanceHelpers';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { AMORT_MONTHS_5YR, HOURS_PER_MONTH, formatLatencyBound } from '@/lib/utils/format';
 
 /** Offered rate a demand run starts from; the UI labels it as the default. */
@@ -226,74 +230,6 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
   }, [target, duration]);
   const factor = Math.pow(10, decimals);
   return Math.round(val * factor) / factor;
-}
-
-// ─── Friendly error messages ────────────────────────────────────────────────
-
-function friendlyErrorTitle(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT': return 'Request timed out';
-    case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found';
-    case 'AISIM_UNSUPPORTED': return 'Request not supported';
-    case 'AISIM_BUSY': return 'Sizing service busy';
-    case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable';
-    case 'AISIM_NOT_CONFIGURED': return 'Service not configured';
-    case 'AISIM_INVALID_RESPONSE': return 'Unexpected response';
-    case 'SIMULATOR_MISMATCH': return 'Simulator mismatch';
-    case 'INVALID_REQUEST': return 'Invalid input';
-    case 'NETWORK_ERROR': return 'Connection error';
-    default: return 'Something went wrong';
-  }
-}
-
-function friendlyErrorMessage(code: string | null, raw: string): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'The AISimulators service took too long to respond. This can happen with complex configurations.';
-    case 'AISIM_NO_CONFIGURATION':
-      return raw || 'No valid GPU configuration found for this model and hardware combination.';
-    case 'AISIM_UNSUPPORTED':
-      return raw || 'The selected simulator cannot model this request.';
-    case 'AISIM_BUSY':
-      return raw || 'Another search is already running. Try again shortly.';
-    case 'SIMULATOR_MISMATCH':
-      return raw;
-    case 'AISIM_UNAVAILABLE':
-      return 'The AISimulators service is temporarily unreachable. This is usually a transient issue.';
-    case 'AISIM_NOT_CONFIGURED':
-      return 'The AISimulators service URL is not configured.';
-    case 'AISIM_INVALID_RESPONSE':
-      return 'The sizing engine returned an unexpected response format.';
-    case 'INVALID_REQUEST':
-      return 'Some input values are missing or invalid. Please check your model name and parameters.';
-    case 'NETWORK_ERROR':
-      return 'Could not reach a REST API service or it took too long to respond.';
-    default:
-      return raw;
-  }
-}
-
-function friendlyErrorHint(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'Try again, or try a smaller model or simpler configuration.';
-    case 'AISIM_NO_CONFIGURATION':
-      return 'Try a different GPU system or adjust the requested configuration.';
-    case 'AISIM_UNSUPPORTED':
-      return 'Change the input named in the message, or choose a model, GPU system, backend, or simulator that supports it.';
-    case 'AISIM_BUSY':
-      return 'Wait a few seconds and try again.';
-    case 'SIMULATOR_MISMATCH':
-      return 'The server did not confirm the requested simulator. The application will not substitute another simulator.';
-    case 'AISIM_UNAVAILABLE':
-      return 'Wait a moment and try again.';
-    case 'NETWORK_ERROR':
-      return 'Check your connection and try again.';
-    case 'INVALID_REQUEST':
-      return 'Make sure the model name is a valid Hugging Face ID (e.g. meta-llama/Llama-3.1-70B-Instruct).';
-    default:
-      return 'If this persists, try a different model or GPU combination.';
-  }
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -718,6 +654,16 @@ export default function Sizing() {
   const resultSystemId = params?.system ?? gpuSystem;
   const resultGpuLabel = allCatalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
     ?? (resultSystemId || currentGpuOption?.label || 'GPU system');
+
+  // The failure explains the request that was submitted, not whatever the form
+  // holds after the user edits it. Spell the submitted values for display, and
+  // resolve the GPU against the full catalog so a catalog switch cannot replace
+  // its name with a raw id.
+  const errorSubject = React.useMemo(() => ({
+    model: params?.model_path ?? null,
+    system: params?.system ? gpuSystemDisplayLabel(params.system, allCatalogGpus) : null,
+    backend: params?.backend ? backendDisplayLabel(params.backend) : null,
+  }), [params, allCatalogGpus]);
 
   React.useEffect(() => {
     if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
@@ -1368,7 +1314,21 @@ export default function Sizing() {
           <div style={{ marginTop: 14, maxWidth: 360 }}>
             {isDemand ? (
               <>
-                <label className={styles.fieldLabel} htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                <div className={styles.fieldLabel}>
+                  <label htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                  <FieldHelp
+                    label="Inter-node fabric"
+                    body={
+                      <>
+                        The interconnect used between disaggregated prefill and decode pools; it sets the
+                        bandwidth and latency for moving KV cache. Simulator default uses{' '}
+                        {defaultNetworkFabric || 'the fabric named by the simulator'}. None keeps the search
+                        aggregated only. A named fabric searches aggregated and disaggregated candidates over
+                        that fabric.
+                      </>
+                    }
+                  />
+                </div>
                 <FormSelect
                   id="recommend-network-fabric"
                   // The control carries the request's three meanings directly:
@@ -1381,7 +1341,6 @@ export default function Sizing() {
                         ? FABRIC_NONE
                         : networkFabric
                   }
-                  aria-label="Inter-node fabric"
                   isDisabled={availableNetworks.length === 0}
                   onChange={(_, value) => {
                     setNetworkFabric(
@@ -1394,21 +1353,15 @@ export default function Sizing() {
                     markInputsDirty();
                   }}
                 >
-                  <FormSelectOption value={FABRIC_SIMULATOR_DEFAULT} label="Simulator default" />
+                  <FormSelectOption
+                    value={FABRIC_SIMULATOR_DEFAULT}
+                    label={`Simulator default${defaultNetworkFabric ? ` (${defaultNetworkFabric})` : ''}`}
+                  />
                   <FormSelectOption value={FABRIC_NONE} label="None (aggregate candidates only)" />
                   {availableNetworks.map(network => (
                     <FormSelectOption key={network} value={network} label={network} />
                   ))}
                 </FormSelect>
-                <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                  {networkFabric === null
-                    ? defaultNetworkFabric
-                      ? `The service resolves ${defaultNetworkFabric} unless another fabric is chosen.`
-                      : 'The service resolves the fabric; the search covers the deployments the simulator supports.'
-                    : networkFabric === ''
-                      ? 'No fabric is sent; the search is aggregated only.'
-                      : `Aggregated and P/D candidates are searched over ${networkFabric}.`}
-                </div>
               </>
             ) : servingMode == null ? (
               // An unpinned mode sends no fabric, so naming one here would
@@ -1418,7 +1371,17 @@ export default function Sizing() {
               </div>
             ) : (
               <>
-                <label className={styles.fieldLabel} htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                <div className={styles.fieldLabel}>
+                  <label htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                  <FieldHelp
+                    label="Inter-node fabric"
+                    body={
+                      disaggregatedView
+                        ? `The interconnect used between prefill and decode pools. ${defaultNetworkFabric || 'The simulator default'} is the default fabric; choosing another searches aggregated and P/D candidates over that fabric, while None keeps the search aggregated.`
+                        : 'No fabric is sent; the search is aggregated only.'
+                    }
+                  />
+                </div>
                 <FormSelect
                   id="recommend-network-fabric"
                   // Show what the request will submit. An aggregated mode sends an
@@ -1426,7 +1389,6 @@ export default function Sizing() {
                   // displaying the remembered name would claim a topology the
                   // request does not use.
                   value={disaggregatedView ? selectedNetworkFabric : ''}
-                  aria-label="Inter-node fabric"
                   isDisabled={availableNetworks.length === 0}
                   onChange={(_, value) => {
                     setNetworkFabric(value);
@@ -1442,13 +1404,6 @@ export default function Sizing() {
                     <FormSelectOption key={network} value={network} label={network} />
                   ))}
                 </FormSelect>
-                <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                  {disaggregatedView
-                    ? networkFabric === null && defaultNetworkFabric
-                      ? `${defaultNetworkFabric} is the simulator default; choose another fabric or None.`
-                      : 'Aggregated and P/D candidates are searched.'
-                    : 'No fabric is sent; the search is aggregated only.'}
-                </div>
               </>
             )}
           </div>
@@ -1577,9 +1532,6 @@ export default function Sizing() {
         ) : isDemand ? (
           <>
             Based on your configuration — ISL: {isl}, OSL: {osl}, Demand: {demandRate} req/s
-            {demandRate === DEFAULT_DEMAND_RATE && (
-              <span style={{ color: 'var(--t2)' }}> (default — adjust)</span>
-            )}
             {' '}(≈ {Math.round(demandOutputTokPerSecond).toLocaleString()} output tok/s at OSL {osl}), no latency target.
           </>
         ) : requestLatency != null ? (
@@ -1688,35 +1640,32 @@ export default function Sizing() {
               <div>
                 <label className={styles.fieldLabel}>
                   {isCapacity
-                    ? <>Concurrent sequences <Term k="concurrent" /></>
+                    ? <>Concurrent sequences <Term k="concurrentSequences" /></>
                     : isDemand
-                      ? 'Demand (req/s)'
+                      ? <>Demand (req/s) <FieldHelp
+                          label="Demand (req/s)"
+                          body={`The request arrival rate the deployment must sustain. The default is ${DEFAULT_DEMAND_RATE} req/s; raise it for peak traffic or lower it for a smaller baseline. Demand sizing finds the fewest GPUs that meet this rate without applying a latency target.`}
+                        /></>
                       : <>Max TTFT (ms) <Term k="ttft" /></>}
                 </label>
                 {isCapacity ? (
-                  <>
-                    <input
-                      type="number"
-                      className={invalidConcurrency ? styles.paramInputInvalid : styles.paramInput}
-                      value={concurrencyInput}
-                      onChange={e => handleConcurrencyChange(e.target.value)}
-                      min={1}
-                    />
-                    <div className={styles.helperText}>Sequences held at full context at the same time.</div>
-                  </>
+                  <input
+                    type="number"
+                    className={invalidConcurrency ? styles.paramInputInvalid : styles.paramInput}
+                    value={concurrencyInput}
+                    onChange={e => handleConcurrencyChange(e.target.value)}
+                    min={1}
+                  />
                 ) : isDemand ? (
-                  <>
-                    <input
-                      type="number"
-                      className={invalidDemandRate ? styles.paramInputInvalid : styles.paramInput}
-                      value={demandRateInput}
-                      onChange={e => handleDemandRateChange(e.target.value)}
-                      min={0.1}
-                      step={0.1}
-                      placeholder="10"
-                    />
-                    <div className={styles.helperText}>Default 10 req/s — adjust for your workload.</div>
-                  </>
+                  <input
+                    type="number"
+                    className={invalidDemandRate ? styles.paramInputInvalid : styles.paramInput}
+                    value={demandRateInput}
+                    onChange={e => handleDemandRateChange(e.target.value)}
+                    min={0.1}
+                    step={0.1}
+                    placeholder="10"
+                  />
                 ) : (
                   <input
                     type="number"
@@ -1754,54 +1703,66 @@ export default function Sizing() {
             {isCapacity ? (
               <div className={styles.paramGrid} style={{ marginTop: 12, gridTemplateColumns: 'repeat(3, 1fr)' }}>
                 <div>
-                  <div className={styles.fieldLabel}>Context per sequence</div>
+                  <div className={styles.fieldLabel}>
+                    Context per sequence
+                    <FieldHelp
+                      label="Context per sequence"
+                      body={`Each sequence reserves ${maxSeqLen != null ? 'the max sequence length' : 'the peak prompt plus output length (ISL + OSL)'}${prefix > 0 ? `, including the requested shared prefix of ${prefix.toLocaleString()} tokens` : ', with no shared prefix'}.`}
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {capacityContextTokens.toLocaleString()} tokens
                   </div>
-                  <div className={styles.helperText}>
-                    {maxSeqLen != null ? 'Max sequence length' : 'ISL + OSL peak'}
-                    {prefix > 0
-                      ? ` · requested shared prefix ${prefix.toLocaleString()} tokens`
-                      : ' · no shared prefix'}
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Sequences to hold</div>
+                  <div className={styles.fieldLabel}>
+                    Sequences to hold
+                    <FieldHelp
+                      label="Sequences to hold"
+                      body="The number of concurrent sequences capacity sizing must keep resident. Model weights plus KV cache must hold all of them at once; this is a memory constraint, not a traffic rate."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {targetConcurrency.toLocaleString()}
                   </div>
-                  <div className={styles.helperText}>
-                    Weights plus KV cache must hold all of them concurrently.
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Latency targets</div>
+                  <div className={styles.fieldLabel}>
+                    Latency targets
+                    <FieldHelp
+                      label="Latency targets"
+                      body="Concurrency capacity sizes for memory residency only. Resulting latency and throughput are reported, not used as a pass/fail target."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     Not applied
-                  </div>
-                  <div className={styles.helperText}>
-                    Concurrency capacity sizes for memory residency only. Resulting latency and throughput are reported, not gated.
                   </div>
                 </div>
               </div>
             ) : isDemand ? (
               <div className={styles.paramGrid} style={{ marginTop: 12, gridTemplateColumns: 'repeat(2, 1fr)' }}>
                 <div>
-                  <div className={styles.fieldLabel}>Derived output throughput</div>
+                  <div className={styles.fieldLabel}>
+                    Derived output throughput
+                    <FieldHelp
+                      label="Derived output throughput"
+                      body={`The output token rate implied by demand: ${demandRate} req/s × ${osl} output tokens per request = ${Math.round(demandOutputTokPerSecond).toLocaleString()} tok/s.`}
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {Math.round(demandOutputTokPerSecond).toLocaleString()} tok/s
                   </div>
-                  <div className={styles.helperText}>
-                    {demandRate} req/s × {osl} output tokens per request
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Latency targets</div>
+                  <div className={styles.fieldLabel}>
+                    Latency targets
+                    <FieldHelp
+                      label="Latency targets"
+                      body="Throughput demand mode sizes for the arrival rate only. Switch to Latency SLO to enforce TTFT, TPOT, or end-to-end targets."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     Not applied
-                  </div>
-                  <div className={styles.helperText}>
-                    Throughput demand mode sizes for the arrival rate only. Switch to Latency SLO to enforce TTFT, TPOT, or end-to-end targets.
                   </div>
                 </div>
               </div>
@@ -1918,13 +1879,13 @@ export default function Sizing() {
 
       {/* ─── Error ─── */}
       {error && (
-        <div className={styles.errorWrap}>
-          <div className={styles.errorTitle}>
-            <ExclamationTriangleIcon /> {friendlyErrorTitle(errorCode)}
-          </div>
-          <div className={styles.errorMsg}>{friendlyErrorMessage(errorCode, error)}</div>
-          <div className={styles.errorHint}>{friendlyErrorHint(errorCode)}</div>
-        </div>
+        <ApiErrorAlert
+          code={errorCode}
+          message={error}
+          failureTitle="Sizing failed"
+          subject={errorSubject}
+          testId="recommend-error"
+        />
       )}
 
       <TestedPerformanceFeedback

@@ -52,6 +52,8 @@ interface ComboBoxProps {
   hfToken?: string
   helperText?: React.ReactNode
   label?: string
+  /** Optional help trigger rendered beside the label. */
+  labelHelp?: React.ReactNode
   portalMenu?: boolean
   preserveOrder?: boolean
   /** When set, prepend an option with an empty value that clears the filter. */
@@ -120,7 +122,7 @@ function RowMeta({ item }: { item: ComboBoxItem }) {
   )
 }
 
-export function ComboBox({ value, onChange, items, placeholder, id, allowCustom = false, supportedModels, onTestedOnlyChange, hfToken, helperText, label = 'Model — Hugging Face ID', portalMenu = false, preserveOrder = false, allLabel, isDisabled = false }: ComboBoxProps) {
+export function ComboBox({ value, onChange, items, placeholder, id, allowCustom = false, supportedModels, onTestedOnlyChange, hfToken, helperText, label = 'Model — Hugging Face ID', labelHelp, portalMenu = false, preserveOrder = false, allLabel, isDisabled = false }: ComboBoxProps) {
   const [open, setOpen] = React.useState(false)
   const [filter, setFilter] = React.useState('')
   // Show the field's text only once the user starts typing. Until then the
@@ -353,7 +355,10 @@ export function ComboBox({ value, onChange, items, placeholder, id, allowCustom 
   return (
     <div className={styles.wrapper}>
       <div className={styles.labelRow}>
-        <label className={styles.label} htmlFor={id}>{label}</label>
+        <span className={styles.labelGroup}>
+          <label className={styles.label} htmlFor={id}>{label}</label>
+          {labelHelp}
+        </span>
         {supportedModels && (
           <Switch
             id={id ? `${id}-validated-only` : 'validated-only'}

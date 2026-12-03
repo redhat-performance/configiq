@@ -10,6 +10,7 @@ import { savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import styles from './Settings.module.css';
 
 export function Settings() {
@@ -307,7 +308,19 @@ export function Settings() {
                 </select>
               </div>
               <div className={styles.versionField}>
-                <label className={styles.fieldLabel} htmlFor="settings-backend-version-toggle">Version</label>
+                <div className={styles.fieldLabel}>
+                  Version
+                  <FieldHelp
+                    label="Version"
+                    body={
+                      selectedVersions.length > 0
+                        ? support
+                          ? `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use the simulator's default${selectedBackend?.defaultVersion ? ` (${selectedBackend.defaultVersion})` : ''}; Benchmark comparison then uses the newest release measured for the selected backend and GPU.`
+                          : `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default; Benchmark comparison then uses the newest measured release.`
+                        : 'The selected backend reports no versions.'
+                    }
+                  />
+                </div>
                 <Select
                   id="settings-backend-version"
                   isOpen={versionOpen}
@@ -348,15 +361,9 @@ export function Settings() {
                 </Select>
               </div>
             </div>
-            {selectedBackend ? (
-              <div className={styles.helperText}>
-                {selectedVersions.length > 0
-                  ? support
-                    ? `Supported versions: ${selectedVersions.join(', ')}. Leave blank to use the simulator's default (${selectedBackend.defaultVersion ?? 'its own default'}); Benchmark comparison then uses the newest release measured for the selected backend and GPU.`
-                    : `Supported versions: ${selectedVersions.join(', ')}. Leave blank to use each system's default; Benchmark comparison then uses the newest measured release.`
-                  : 'No versions reported by the server'}
-              </div>
-            ) : support && !catalogLoading ? (
+            {selectedBackend && selectedVersions.length === 0 ? (
+              <div className={styles.helperText}>No versions reported by the server</div>
+            ) : !selectedBackend && support && !catalogLoading ? (
               <div className={styles.helperText}>
                 The server did not report backend support for this simulator. Predictions will be rejected.
               </div>

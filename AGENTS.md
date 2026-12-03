@@ -117,6 +117,13 @@ See each service's `README.md` for details.
 
 6. **Follow the design system** — see [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for typography, colors, spacing, components, and patterns. Don't invent new styles or components without checking the design system first.
 
+7. **Field explanations live in "?" popovers** — put defaults, ranges, formulas,
+   and computed-basis text in `FieldHelp` (or `Term` for glossary vocabulary)
+   beside the label, not in a persistent paragraph under the control. Keep
+   errors, empty/unavailable states, loading status, disabled reasons, and
+   section-level methodology notes visible. See
+   [docs/decisions/2026-12-03-field-help-popovers.md](docs/decisions/2026-12-03-field-help-popovers.md).
+
 ## Multi-simulator contracts
 
 ConfigIQ can use more than one simulator. Keep simulator identity separate from

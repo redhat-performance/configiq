@@ -23,12 +23,13 @@ import {
 } from '@patternfly/react-core'
 import { ComboBox } from '@/components/ModelComboBox/ModelComboBox'
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip'
+import { FieldHelp } from '@/components/ui/FieldHelp'
 import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
 import { HybridCostCard } from './HybridCostCard'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
-import { useHybridSizing } from './useHybridSizing'
+import { useHybridSizing, type SizingFailure } from './useHybridSizing'
 import { useSettings } from '@/contexts/SettingsContext'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
@@ -39,11 +40,14 @@ import { useSharedView } from '@/lib/deep-links/useSharedView'
 import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance'
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance'
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults'
-import { useCatalog } from '@/lib/hooks/useCatalog'
+import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog'
 import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
 import { validatedSystemIdsForModel } from '@/lib/tested-models/registry-types'
 import { getAppConfig } from '@/lib/app-config'
+import { backendDisplayLabel } from '@/lib/backend-labels'
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display'
+import { presentApiError } from '@/lib/utils/api-error'
 import { DEFAULT_WORKLOAD, type WorkloadPreset } from '@/lib/workload-presets'
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets'
 import {
@@ -262,6 +266,77 @@ function NumberField({
   )
 }
 
+/**
+ * Explain why individual GPU systems did not size, naming each system the way
+ * the catalogue does and keeping the backend diagnostics one click away.
+ */
+function SizingFailuresAlert({
+  failures,
+  gpuOptions,
+}: {
+  failures: SizingFailure[]
+  gpuOptions: GpuOption[]
+}) {
+  if (failures.length === 0) return null
+
+  const rows = failures.map(failure => {
+    const system = gpuSystemDisplayLabel(failure.systemId, gpuOptions)
+    return {
+      failure,
+      system,
+      presented: presentApiError(failure.code, failure.message, {
+        failureTitle: 'Sizing failed',
+        subject: {
+          model: failure.model || null,
+          backend: failure.backend ? backendDisplayLabel(failure.backend) : null,
+        },
+      }),
+    }
+  })
+  const variant = rows.some(row => row.presented.variant === 'danger') ? 'danger' : 'warning'
+
+  return (
+    <Alert
+      variant={variant}
+      isInline
+      title={rows.length === 1
+        ? 'One GPU system could not be sized'
+        : `${rows.length} GPU systems could not be sized`}
+    >
+      <ul style={{ margin: '0', paddingLeft: 20, lineHeight: 1.8 }}>
+        {rows.map(row => (
+          <li key={row.failure.systemId}>
+            <strong>{row.system}</strong>: {row.presented.summary}
+          </li>
+        ))}
+      </ul>
+      <ExpandableSection toggleText="Technical details">
+        {rows.map(row => (
+          <div key={row.failure.systemId} style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--gc-text-2)', marginBottom: 4 }}>
+              {row.system}{row.failure.code ? ` · ${row.failure.code}` : ''}
+            </div>
+            <pre style={{
+              margin: 0,
+              padding: '8px 10px',
+              background: '#f5f5f5',
+              borderRadius: 4,
+              fontFamily: 'var(--mono)',
+              fontSize: 12.5,
+              lineHeight: 1.45,
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              color: 'var(--gc-text-2)',
+            }}>
+              {row.failure.message}
+            </pre>
+          </div>
+        ))}
+      </ExpandableSection>
+    </Alert>
+  )
+}
+
 export default function HybridSavings() {
   const {
     hydrated,
@@ -357,7 +432,7 @@ export default function HybridSavings() {
   const [fixedCapture, setFixedCapture] = React.useState<FixedDeploymentCapture | null>(null)
   const [fixedNotice, setFixedNotice] = React.useState<string | null>(null)
   const [calculationDetailsOpen, setCalculationDetailsOpen] = React.useState(false)
-  const { candidates, resultSimulator, isSizing, progress, sizingError, failedSystems, lastSizingSignature, runSizing: sizeConfigurations, cancel } = useHybridSizing(infrastructure, preferredCloudProvider)
+  const { candidates, resultSimulator, isSizing, progress, sizingError, sizingFailures, failedSystems, lastSizingSignature, runSizing: sizeConfigurations, cancel } = useHybridSizing(infrastructure, preferredCloudProvider)
   const [modelConfig, setModelConfig] = React.useState<{ model: string; config: Record<string, unknown> } | null>(null)
   const [configLoading, setConfigLoading] = React.useState(false)
   const [configError, setConfigError] = React.useState<string | null>(null)
@@ -765,7 +840,7 @@ export default function HybridSavings() {
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
                   onTestedOnlyChange={setTestedOnly}
-                  helperText="Choose a model checkpoint to compare." />
+                  labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
@@ -885,7 +960,13 @@ export default function HybridSavings() {
               </Alert>
             )}
             {isStale && !isSizing && <Alert title="Inputs changed" variant="info" isInline>Refresh the forecast so AISimulators can size the updated workload.</Alert>}
-            {sizingError && <Alert title="Comparison unavailable" variant="danger" isInline>{sizingError}</Alert>}
+            {sizingFailures.length > 0 && (
+              <SizingFailuresAlert
+                failures={sizingFailures}
+                gpuOptions={allGpuOptions}
+              />
+            )}
+            {sizingError && sizingFailures.length === 0 && <Alert title="Comparison unavailable" variant="danger" isInline>{sizingError}</Alert>}
 
 
 

@@ -1098,6 +1098,15 @@ function makeError(requestId: string, code: string, message: string): RecommendE
  */
 function parseErrorDetail(body: unknown): { message: string; validation: boolean } | null {
   if (!isRecord(body)) return null
+  // A ConfigIQ gateway normalizes failures as { error: { code, message } };
+  // the AISimulators service itself sends FastAPI's { detail }. Read both so a
+  // forwarded response keeps the backend's explanation.
+  if (isRecord(body.error)) {
+    const message = body.error.message
+    if (typeof message === 'string' && message.length > 0) {
+      return { message, validation: false }
+    }
+  }
   const raw = body.detail
   if (typeof raw === 'string' && raw.length > 0) {
     return { message: raw, validation: false }
