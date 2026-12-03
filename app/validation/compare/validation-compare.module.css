@@ -145,9 +145,16 @@
   min-width: 0;
 }
 
-.field > label {
+.field > label,
+.fieldLabel {
   color: var(--gc-text);
   font: 500 13px var(--gc-font-sans);
+}
+
+.fieldLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .configurationField { grid-column: 1 / -1; }
@@ -279,6 +286,12 @@
 .assumptionLabel {
   color: var(--gc-text);
   font: 500 13px var(--gc-font-sans);
+}
+
+.assumptionLabelWithHelp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .servingModeRow {

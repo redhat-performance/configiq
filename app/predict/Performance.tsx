@@ -26,6 +26,7 @@ import type { GlossaryId } from '@/lib/help/glossary';
 import { fetchModelConfig, type HFModelConfig } from '@/lib/huggingface/fetch-config';
 import { fetchEstimateAsInferenceResult, EstimateError, isMoeConfig, type EstimateAdapterInput } from '@/lib/api/estimate-adapter';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { WarningPanel } from '@/components/ui/WarningPanel';
 import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
 import { backendDisplayLabel } from '@/lib/backend-labels';
@@ -1466,7 +1467,6 @@ export default function Performance() {
           label: 'MoE quantization',
           value: testMoeQuantMode,
           type: 'select' as const,
-          term: 'moeQuantization',
           options: MOE_QUANT_OPTIONS.map(({ value, label }) => ({ value, label })),
           onChange: (val: string) => {
             if (isMoeQuantChoice(val)) {
@@ -1479,7 +1479,6 @@ export default function Performance() {
         {
           label: 'GPU memory utilization',
           value: effectiveGpuMemoryUtilization != null ? `${(effectiveGpuMemoryUtilization * 100).toFixed(1)}%` : 'auto',
-          term: 'gpuUtil',
           readonly: !memoryOverride,
           type: memoryOverride ? 'range' as const : undefined,
           min: memoryOverride ? 10 : undefined,
@@ -1487,7 +1486,7 @@ export default function Performance() {
           step: memoryOverride ? 0.5 : undefined,
           rangeValue: memoryOverride && effectiveGpuMemoryUtilization != null ? effectiveGpuMemoryUtilization * 100 : undefined,
           onChange: memoryOverride ? (val: number) => { setGpuMemoryUtilization(val / 100); markInputsDirty(); } : undefined,
-          help: 'Range: 10–100%, in 0.5% steps. Leave on auto to use the backend-specific AISim default.',
+          help: 'Range: 10–100%, in 0.5% steps. Leave on auto to use the default reported by the selected simulator and backend.',
         },
       ],
       badge: memoryOverride ? 'Manual override' : 'Auto-computed',
@@ -2533,29 +2532,23 @@ export default function Performance() {
               return (
               <div key={f.label} className={styles.accField}>
                 <label className={styles.accFieldLabel}>
-                  {f.label}{f.term ? <Term k={f.term} /> : null}
+                  {f.label}
+                  {f.help ? <FieldHelp label={f.label} body={f.help} /> : f.term ? <Term k={f.term} /> : null}
                 </label>
                 {f.readonly ? (
                   <TextInput value={String(f.value)} aria-label={f.label} isDisabled />
                 ) : f.type === 'select' ? (
-                  <>
-                    <FormSelect
-                      value={String(f.value)}
-                      aria-label={f.label}
-                      onChange={(_, val) => f.onChange?.(val)}
-                    >
-                      {(f.options || [f.value]).map((o: any) => {
-                        const optValue = typeof o === 'string' ? o : o.value;
-                        const optLabel = typeof o === 'string' ? o : o.label;
-                        return <FormSelectOption key={optValue} value={optValue} label={optLabel} />;
-                      })}
-                    </FormSelect>
-                    {f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
-                  </>
+                  <FormSelect
+                    value={String(f.value)}
+                    aria-label={f.label}
+                    onChange={(_, val) => f.onChange?.(val)}
+                  >
+                    {(f.options || [f.value]).map((o: any) => {
+                      const optValue = typeof o === 'string' ? o : o.value;
+                      const optLabel = typeof o === 'string' ? o : o.label;
+                      return <FormSelectOption key={optValue} value={optValue} label={optLabel} />;
+                    })}
+                  </FormSelect>
                 ) : f.type === 'range' ? (
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
@@ -2591,25 +2584,14 @@ export default function Performance() {
                       >
                         {f.error}
                       </div>
-                    ) : f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
+                    ) : null}
                   </>
                 ) : (
-                  <>
-                    <TextInput
-                      value={String(f.value)}
-                      aria-label={f.label}
-                      onChange={(_, val) => f.onChange?.(val)}
-                    />
-                    {f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
-                  </>
+                  <TextInput
+                    value={String(f.value)}
+                    aria-label={f.label}
+                    onChange={(_, val) => f.onChange?.(val)}
+                  />
                 )}
               </div>
             );
@@ -2681,26 +2663,32 @@ export default function Performance() {
                     </div>
                     {sec.id === 'parallel' && servingMode === 'disagg' && fabricRequired && (
                       <div style={{ marginBottom: 12, maxWidth: 360 }}>
-                        <label className={styles.accFieldLabel} htmlFor="predict-network-fabric">Inter-node fabric</label>
+                        <div className={styles.accFieldLabel}>
+                          <label htmlFor="predict-network-fabric">Inter-node fabric</label>
+                          <FieldHelp
+                            label="Inter-node fabric"
+                            body={`The interconnect used between disaggregated prefill and decode pools. Simulator default uses ${defaultNetworkFabric || 'the fabric named by the simulator'}; choose another fabric if your cluster uses a different interconnect.`}
+                          />
+                        </div>
                         <FormSelect
                           id="predict-network-fabric"
-                          value={selectedNetworkFabric}
-                          aria-label="Inter-node fabric"
+                          value={networkFabric ?? ''}
                           isDisabled={availableNetworks.length === 0}
-                          onChange={(_, value) => { setNetworkFabric(value); setTestResult(null); setTestClassifierInput(null); setInputsDirty(false); }}
+                          onChange={(_, value) => { setNetworkFabric(value || null); setTestResult(null); setTestClassifierInput(null); setInputsDirty(false); }}
                         >
-                          <FormSelectOption value="" label="Select a fabric" isDisabled />
+                          <FormSelectOption
+                            value=""
+                            label={`Simulator default${defaultNetworkFabric ? ` (${defaultNetworkFabric})` : ''}`}
+                          />
                           {availableNetworks.map(network => (
                             <FormSelectOption key={network} value={network} label={network} />
                           ))}
                         </FormSelect>
-                        <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                          {availableNetworks.length === 0
-                            ? 'No network fabrics were returned by the simulator catalog.'
-                            : networkFabric === null && defaultNetworkFabric
-                              ? `${defaultNetworkFabric} is the simulator's default; change it if your cluster uses another fabric.`
-                              : 'The simulator uses this fabric to price prefill-to-decode KV transfer.'}
-                        </div>
+                        {availableNetworks.length === 0 && (
+                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                            No network fabrics were returned by the simulator catalog.
+                          </div>
+                        )}
                       </div>
                     )}
                     {sec.fields.length > 0 && (

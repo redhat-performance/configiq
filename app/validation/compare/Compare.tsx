@@ -22,6 +22,7 @@ import {
 } from '@patternfly/react-core'
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox'
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput'
+import { FieldHelp } from '@/components/ui/FieldHelp'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
 import { WarningPanel } from '@/components/ui/WarningPanel'
@@ -1000,12 +1001,12 @@ export default function BenchmarkComparisonPage() {
             <ComboBox
               id="benchmark-model"
               label="Model"
+              labelHelp={<FieldHelp label="Model" body="Models with benchmark measurements in this dataset." />}
               value={resolvedFilters?.model ?? selection.model}
               onChange={value => handleSelectionChange('model', value)}
               items={modelItems}
               isDisabled={isComparing}
               placeholder="Search measured models..."
-              helperText="Models with benchmark measurements in this dataset."
             />
             <GpuSystemInput
               id="benchmark-gpu"
@@ -1041,7 +1042,13 @@ export default function BenchmarkComparisonPage() {
               </div>
             ))}
             <div className={`${styles.field} ${styles.configurationField}`}>
-              <label htmlFor="benchmark-configuration">Measured runtime configuration</label>
+              <div className={styles.fieldLabel}>
+                Measured runtime configuration
+                <FieldHelp
+                  label="Measured runtime configuration"
+                  body="Keeps measurement source, precision, quantization, and serving settings from different runs separate."
+                />
+              </div>
               <div id="benchmark-configuration">
                 <Select
                   isOpen={configurationOpen && !isResolving && !isComparing && configurations.length > 0}
@@ -1089,16 +1096,19 @@ export default function BenchmarkComparisonPage() {
                   </SelectList>
                 </Select>
               </div>
-              <p className={styles.helperText}>
-                Keeps measurement source, precision, quantization, and serving settings from different runs separate.
-              </p>
             </div>
           </div>
         </fieldset>
 
         <div className={styles.settingsRow}>
           <div>
-            <span className={styles.settingsLabel}>Serving backend</span>
+            <span className={styles.settingsLabel}>
+              Serving backend
+              <FieldHelp
+                label="Serving backend"
+                body="The serving backend and version are shared by every tool and set in Settings. Each simulator receives the measured release only when its catalog lists that release for this GPU; otherwise the service resolves its own default."
+              />
+            </span>
             <span className={styles.settingsValue}>
               {backendDisplayLabel(inferenceBackend)}
               {' · '}
@@ -1110,11 +1120,6 @@ export default function BenchmarkComparisonPage() {
           </div>
           <Link href="/settings" className={styles.settingsLink}>Change in settings</Link>
         </div>
-        <p className={styles.helperText}>
-          The serving backend and version are shared by every tool and set in Settings. Each simulator receives the
-          measured release only when its catalog lists that release for this GPU; otherwise the service resolves its
-          own default.
-        </p>
 
         <Accordion asDefinitionList={false} className={styles.assumptionsCard}>
           <AccordionItem isExpanded={assumptionsOpen}>
@@ -1258,10 +1263,17 @@ export default function BenchmarkComparisonPage() {
 
                 {assumptions.servingMode === 'disagg' && fabricRequired && (
                   <div className={styles.assumptionField}>
-                    <label className={styles.assumptionLabel} htmlFor="benchmark-fabric">Inter-node fabric</label>
+                    <div className={`${styles.assumptionLabel} ${styles.assumptionLabelWithHelp}`}>
+                      Inter-node fabric
+                      <FieldHelp
+                        label="Inter-node fabric"
+                        body="Used for prefill-to-decode KV transfer. The simulator catalog names the available fabrics."
+                      />
+                    </div>
                     <FormSelect
                       id="benchmark-fabric"
                       value={assumptions.fabric}
+                      aria-label="Inter-node fabric"
                       isDisabled={!overrideAssumptions || fabricOptions.length === 0 || isComparing}
                       onChange={(_event, value) => setAssumption('fabric', String(value))}
                     >
@@ -1270,9 +1282,6 @@ export default function BenchmarkComparisonPage() {
                         <FormSelectOption key={fabric} value={fabric} label={fabric} />
                       ))}
                     </FormSelect>
-                    <p className={styles.assumptionNote}>
-                      Used for prefill-to-decode KV transfer. The simulator catalog names the available fabrics.
-                    </p>
                   </div>
                 )}
               </div>

@@ -470,9 +470,10 @@ export async function checkPredict(
     const named = expectedFabric(options, target)
     if (named) {
       await expect(
-        page.getByText(`${named} is the simulator's default; change it if your cluster uses another fabric.`),
-        'The page must name the fabric it will submit when the case leaves the choice to the catalog',
-      ).toBeVisible()
+        page.locator('#predict-network-fabric option', { hasText: `Simulator default (${named})` }),
+        'The default option must name the fabric the page will submit when the case leaves the choice to the catalog',
+      ).toHaveCount(1)
+      await expect(page.locator('#predict-network-fabric')).toHaveValue('')
     }
   }
 

@@ -23,6 +23,7 @@ import {
 } from '@patternfly/react-core'
 import { ComboBox } from '@/components/ModelComboBox/ModelComboBox'
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip'
+import { FieldHelp } from '@/components/ui/FieldHelp'
 import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
@@ -828,7 +829,7 @@ export default function HybridSavings() {
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
-                  helperText="Choose a model checkpoint to compare." />
+                  labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />

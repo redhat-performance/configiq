@@ -379,6 +379,31 @@ import { Term } from './helpers';
 
 Every technical term should have a popover explanation. Add new terms to `GLOSSARY` in helpers file.
 
+### Field Help Popovers
+
+Field-specific explanations — defaults, ranges, formulas, option semantics, or
+how a computed value was derived — belong in a "?" popover beside the label,
+not in a persistent paragraph below the control.
+
+```tsx
+import { FieldHelp } from '@/components/ui/FieldHelp';
+
+<label className={styles.fieldLabel}>
+  Demand (req/s)
+  <FieldHelp
+    label="Demand (req/s)"
+    body={`The default is ${DEFAULT_DEMAND_RATE} req/s; adjust it for your peak traffic.`}
+  />
+</label>
+```
+
+Use `Term` for reusable glossary vocabulary and `FieldHelp` for page-specific
+or dynamic help. Show resolved defaults directly in the control, for example
+`Simulator default (roce-200g)`. Keep validation errors, empty/unavailable
+states, loading status, disabled reasons, and section-level methodology notes
+visible. See
+[2026-12-03-field-help-popovers.md](decisions/2026-12-03-field-help-popovers.md).
+
 ## Animation & Transitions
 
 ### Count-Up Animation
