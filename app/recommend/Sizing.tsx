@@ -13,6 +13,8 @@ import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle
 import DollarSignIcon from '@patternfly/react-icons/dist/esm/icons/dollar-sign-icon';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
 import { WarningPanel } from '@/components/ui/WarningPanel';
+import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
+import { backendDisplayLabel } from '@/lib/backend-labels';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
 
@@ -26,6 +28,7 @@ import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
@@ -226,74 +229,6 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
   }, [target, duration]);
   const factor = Math.pow(10, decimals);
   return Math.round(val * factor) / factor;
-}
-
-// ─── Friendly error messages ────────────────────────────────────────────────
-
-function friendlyErrorTitle(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT': return 'Request timed out';
-    case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found';
-    case 'AISIM_UNSUPPORTED': return 'Request not supported';
-    case 'AISIM_BUSY': return 'Sizing service busy';
-    case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable';
-    case 'AISIM_NOT_CONFIGURED': return 'Service not configured';
-    case 'AISIM_INVALID_RESPONSE': return 'Unexpected response';
-    case 'SIMULATOR_MISMATCH': return 'Simulator mismatch';
-    case 'INVALID_REQUEST': return 'Invalid input';
-    case 'NETWORK_ERROR': return 'Connection error';
-    default: return 'Something went wrong';
-  }
-}
-
-function friendlyErrorMessage(code: string | null, raw: string): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'The AISimulators service took too long to respond. This can happen with complex configurations.';
-    case 'AISIM_NO_CONFIGURATION':
-      return raw || 'No valid GPU configuration found for this model and hardware combination.';
-    case 'AISIM_UNSUPPORTED':
-      return raw || 'The selected simulator cannot model this request.';
-    case 'AISIM_BUSY':
-      return raw || 'Another search is already running. Try again shortly.';
-    case 'SIMULATOR_MISMATCH':
-      return raw;
-    case 'AISIM_UNAVAILABLE':
-      return 'The AISimulators service is temporarily unreachable. This is usually a transient issue.';
-    case 'AISIM_NOT_CONFIGURED':
-      return 'The AISimulators service URL is not configured.';
-    case 'AISIM_INVALID_RESPONSE':
-      return 'The sizing engine returned an unexpected response format.';
-    case 'INVALID_REQUEST':
-      return 'Some input values are missing or invalid. Please check your model name and parameters.';
-    case 'NETWORK_ERROR':
-      return 'Could not reach a REST API service or it took too long to respond.';
-    default:
-      return raw;
-  }
-}
-
-function friendlyErrorHint(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'Try again, or try a smaller model or simpler configuration.';
-    case 'AISIM_NO_CONFIGURATION':
-      return 'Try a different GPU system or adjust the requested configuration.';
-    case 'AISIM_UNSUPPORTED':
-      return 'Change the input named in the message, or choose a model, GPU system, backend, or simulator that supports it.';
-    case 'AISIM_BUSY':
-      return 'Wait a few seconds and try again.';
-    case 'SIMULATOR_MISMATCH':
-      return 'The server did not confirm the requested simulator. The application will not substitute another simulator.';
-    case 'AISIM_UNAVAILABLE':
-      return 'Wait a moment and try again.';
-    case 'NETWORK_ERROR':
-      return 'Check your connection and try again.';
-    case 'INVALID_REQUEST':
-      return 'Make sure the model name is a valid Hugging Face ID (e.g. meta-llama/Llama-3.1-70B-Instruct).';
-    default:
-      return 'If this persists, try a different model or GPU combination.';
-  }
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -707,6 +642,16 @@ export default function Sizing() {
   // Fetch live pricing
 
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
+
+  // The failure explains the request that was submitted, not whatever the form
+  // holds after the user edits it. Spell the submitted values for display, and
+  // resolve the GPU against the full catalog so a catalog switch cannot replace
+  // its name with a raw id.
+  const errorSubject = React.useMemo(() => ({
+    model: params?.model_path ?? null,
+    system: params?.system ? gpuSystemDisplayLabel(params.system, allCatalogGpus) : null,
+    backend: params?.backend ? backendDisplayLabel(params.backend) : null,
+  }), [params, allCatalogGpus]);
 
   React.useEffect(() => {
     if (!gpuReady || selectableGpus.length === 0) return;
@@ -1901,13 +1846,13 @@ export default function Sizing() {
 
       {/* ─── Error ─── */}
       {error && (
-        <div className={styles.errorWrap}>
-          <div className={styles.errorTitle}>
-            <ExclamationTriangleIcon /> {friendlyErrorTitle(errorCode)}
-          </div>
-          <div className={styles.errorMsg}>{friendlyErrorMessage(errorCode, error)}</div>
-          <div className={styles.errorHint}>{friendlyErrorHint(errorCode)}</div>
-        </div>
+        <ApiErrorAlert
+          code={errorCode}
+          message={error}
+          failureTitle="Sizing failed"
+          subject={errorSubject}
+          testId="recommend-error"
+        />
       )}
 
       <TestedPerformanceFeedback
