@@ -86,7 +86,11 @@ classifier score or a simulator name:
 
 `drivers` names each dimension that missed, with the requested value and the
 measured bounds. A backend-version family has no ordering, so its driver has a
-null distance. `ranges` lists only ranges the bundle records.
+null ratio. `distance` is the largest relative overshoot above a measured
+maximum (0.5 means 50% above); it is 0 inside and null when no above-maximum
+overshoot was quantified. A below-minimum gap stays on the driver, because its
+ratio grows without bound as the request shrinks. `ranges` lists only ranges
+the bundle records.
 `exact_workload_measured` is true only when the request's ISL/OSL shape appears
 in `workloads`; null means the bundle did not record workloads. The classify
 request carries no turn count, so turn counts do not affect an exact match.

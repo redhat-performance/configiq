@@ -40,7 +40,11 @@ export interface SupportDriver {
 
 export interface MeasuredSupport {
   level: SupportLevel
-  /** Largest relative overshoot beyond a measured maximum; 0 inside, null unquantified. */
+  /**
+   * Largest relative overshoot above a measured maximum (0.5 = 50% above).
+   * 0 when inside, null when there is no above-maximum overshoot to quantify.
+   * A below-minimum gap is reported on the driver, not folded in here.
+   */
   distance: number | null
   drivers: SupportDriver[]
   /** Ranges actually recorded in coverage, never synthesized. */
@@ -206,14 +210,17 @@ export function assessSupport(
   const numeric = drivers.filter(
     (driver): driver is SupportDriver & { ratio: number } => driver.ratio !== null,
   )
-  const far = numeric.some(driver =>
+  const aboveMaximum = numeric.filter(driver =>
     typeof driver.requested === 'number'
     && driver.measuredMax !== null
-    && driver.requested > driver.measuredMax
-    && driver.ratio > FAR_EXTRAPOLATION_RATIO,
+    && driver.requested > driver.measuredMax,
   )
-  const distance = numeric.length > 0
-    ? Math.max(...numeric.map(driver => Math.max(driver.ratio - 1, 0)))
+  const far = aboveMaximum.some(driver => driver.ratio > FAR_EXTRAPOLATION_RATIO)
+  // Distance is the relative overshoot above a measured maximum. A
+  // below-minimum gap is not an overshoot, and its ratio grows without bound
+  // as the request shrinks, so it stays on the driver and out of this field.
+  const distance = aboveMaximum.length > 0
+    ? Math.max(...aboveMaximum.map(driver => Math.max(driver.ratio - 1, 0)))
     : null
 
   return {
