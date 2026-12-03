@@ -654,15 +654,15 @@ def test_reported_engine_version_is_the_selected_kinds_own_release():
     # which is not this kind's release; the build's per-kind report is.
     resolved = _resolved_for(BlisEngine(
         kind="sglang",
-        modeled_version="0.5.23",
+        modeled_version="1.0.0+c4af57ff93f3",
         modeled_commit=None,
-        build_version="0.5.23",
+        build_version="1.0.0+c4af57ff93f3",
         roles=("colocated",),
     ))
 
     version = blis_service._reported_engine_version(_kernel_result("0.31.0"), resolved)
 
-    assert version == "0.5.23"
+    assert version == "1.0.0+c4af57ff93f3"
 
 
 def test_reported_engine_version_falls_back_to_the_runs_disclosure():
@@ -1088,16 +1088,16 @@ def test_disagg_documents_reject_missing_fabric():
 #: The document `blis version --json` prints for the pinned build: the build's
 #: identity plus one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "0.20.1-0.20261202091837-58100f20d860",
-    "substrate": "0.20.1-0.20261202091837-58100f20d860",
+    "inference_sim": "0.21.1-0.20261203232447-0198bf8dc566",
+    "substrate": "0.21.1-0.20261203232447-0198bf8dc566",
     "engines": [
         {
             "kind": "sglang",
-            "version": "0.5.23",
-            "commit": "b1f2c3d4e5",
-            "kernel_behaviour_version": "0.5.23",
-            "kernel_behaviour_commit": "b1f2c3d4e5",
-            "roles": ["colocated", "prefill", "decode"],
+            "version": "1.0.0+c4af57ff93f3",
+            "commit": "c4af57ff93f3",
+            "kernel_behaviour_version": "1.0.0+c4af57ff93f3",
+            "kernel_behaviour_commit": "c4af57ff93f3",
+            "roles": ["colocated"],
         },
         {
             "kind": "vllm",
@@ -1270,7 +1270,7 @@ def test_disaggregated_request_is_refused_for_an_engine_without_pd_roles(monkeyp
         (
             BlisEngine(
                 kind="sglang",
-                modeled_version="0.5.23",
+                modeled_version="1.0.0+c4af57ff93f3",
                 modeled_commit=None,
                 build_version=None,
                 roles=("colocated",),

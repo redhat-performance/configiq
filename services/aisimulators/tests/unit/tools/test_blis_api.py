@@ -1036,9 +1036,9 @@ def test_backends_endpoint_reports_every_engine_kind_and_its_roles(monkeypatch):
         lambda: (
             BlisEngine(
                 kind="sglang",
-                modeled_version="0.5.23",
+                modeled_version="1.0.0+c4af57ff93f3",
                 modeled_commit=None,
-                build_version="0.5.23",
+                build_version="1.0.0+c4af57ff93f3",
                 roles=("colocated",),
             ),
             BlisEngine(
@@ -1058,7 +1058,7 @@ def test_backends_endpoint_reports_every_engine_kind_and_its_roles(monkeypatch):
     # An engine whose reported roles cover colocated serving only is not offered
     # a disaggregated topology by the client.
     assert by_id["sglang"]["version_support"] == {
-        "0.5.23": {"disaggregated": False, "max_model_len_auto": False},
+        "1.0.0+c4af57ff93f3": {"disaggregated": False, "max_model_len_auto": False},
     }
     assert by_id["vllm"]["version_support"] == {
         "0.31.0": {"disaggregated": True, "max_model_len_auto": False},
