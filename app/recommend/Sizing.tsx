@@ -716,7 +716,7 @@ export default function Sizing() {
   const selectedGpuIsSelectable = selectableGpus.some(gpu => gpu.systemId === gpuSystem);
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
   const resultSystemId = params?.system ?? gpuSystem;
-  const resultGpuLabel = catalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
+  const resultGpuLabel = allCatalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
     ?? (resultSystemId || currentGpuOption?.label || 'GPU system');
 
   React.useEffect(() => {
