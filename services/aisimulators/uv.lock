@@ -28,7 +28,7 @@ wheels = [
 [[package]]
 name = "aisim"
 version = "0.15.0"
-source = { url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B011fbc91/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl" }
+source = { url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B4116ef39/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl" }
 dependencies = [
     { name = "bokeh", version = "3.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "bokeh", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -62,7 +62,7 @@ dependencies = [
     { name = "tqdm" },
 ]
 wheels = [
-    { url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B011fbc91/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:5ff74dc0bdac7ea4659a09e0a4cb834fa9a309ac2f6133b53118d7dc8de76aa6" },
+    { url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B4116ef39/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:76c7a2312d1898cb508a476a68d7fe798525a46d495bc8a617378d438924c4e9" },
 ]
 
 [package.metadata]
@@ -150,7 +150,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aisim", url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B011fbc91/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl" },
+    { name = "aisim", url = "https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B4116ef39/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl" },
     { name = "configiq", editable = "../configiq-py" },
     { name = "configiq", extras = ["mcp"], marker = "extra == 'mcp'", editable = "../configiq-py" },
     { name = "configiq", extras = ["otel"], marker = "extra == 'otel'", editable = "../configiq-py" },
