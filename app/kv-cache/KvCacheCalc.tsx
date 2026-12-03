@@ -103,6 +103,10 @@ export default function KvCacheCalc() {
   // fallback replacements must not overwrite the cross-tool default.
   const modelTouched = React.useRef(false)
   const [system, setSystem] = React.useState('')
+  const currentSystemRef = React.useRef(system)
+  React.useEffect(() => {
+    currentSystemRef.current = system
+  }, [system])
   const [gpuReady, setGpuReady] = React.useState(false)
   const testedSystemsForModel = React.useMemo(
     () => new Set(validatedSystemIdsForModel(testedPairs, model)),
@@ -183,7 +187,13 @@ export default function KvCacheCalc() {
     if (!pending) return
     if (!selectableGpus.some(option => option.systemId === pending)) return
     pendingLinkedSystem.current = null
-    setSystem(pending)
+    if (currentSystemRef.current !== pending) {
+      setSystem(pending)
+      markInputsDirty()
+    }
+    // Keep restoration tied to catalog changes; a manual system change must
+    // not retrigger this effect and replace the user's choice with the pending link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectableGpus])
 
   const [debugRequest, setDebugRequest] = React.useState<Record<string, unknown> | Record<string, unknown>[] | null>(null)

@@ -715,8 +715,9 @@ export default function Sizing() {
 
   const selectedGpuIsSelectable = selectableGpus.some(gpu => gpu.systemId === gpuSystem);
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
-  const resultGpuLabel = catalogGpus.find(gpu => gpu.systemId === params?.system)?.label
-    ?? (params?.system || currentGpuOption?.label || gpuSystem || 'GPU system');
+  const resultSystemId = params?.system ?? gpuSystem;
+  const resultGpuLabel = catalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
+    ?? (resultSystemId || currentGpuOption?.label || 'GPU system');
 
   React.useEffect(() => {
     if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
@@ -1139,9 +1140,9 @@ export default function Sizing() {
     ? (result.concurrencyTarget ? result.concurrencyTarget.achieved : result.performance.concurrency)
     : null;
 
-  const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
+  const hwCost = costings.gpuHardwareCosts.get(resultSystemId)?.new_usd ?? null;
   const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(gpuSystem), preferredCloudProvider);
+  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(resultSystemId), preferredCloudProvider);
   const pricePerHour = resolvedCloudRate?.rate ?? amortizedHwPerHour ?? null;
   const rateBasis = resolvedCloudRate
     ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
@@ -2417,7 +2418,7 @@ export default function Sizing() {
         <CapacityOptionsPanel
           options={capacityOptions}
           selectedOptionId={selectedCapacityOption?.optionId ?? null}
-          gpuLabel={currentGpuOption?.label ?? gpuSystem}
+          gpuLabel={resultGpuLabel}
           onSelect={setSelectedCapacityOptionId}
         />
       )}
