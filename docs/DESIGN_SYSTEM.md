@@ -388,17 +388,20 @@ not in a persistent paragraph below the control.
 ```tsx
 import { FieldHelp } from '@/components/ui/FieldHelp';
 
-<label className={styles.fieldLabel}>
-  Demand (req/s)
+<div className={styles.fieldLabel}>
+  <label htmlFor="demand-rate">Demand (req/s)</label>
   <FieldHelp
     label="Demand (req/s)"
     body={`The default is ${DEFAULT_DEMAND_RATE} req/s; adjust it for your peak traffic.`}
   />
-</label>
+</div>
+<input id="demand-rate" type="number" … />
 ```
 
 Use `Term` for reusable glossary vocabulary and `FieldHelp` for page-specific
-or dynamic help. Show resolved defaults directly in the control, for example
+or dynamic help. The control's `id` belongs on the `<label htmlFor>`, and the
+`?` trigger sits beside it as a sibling, so the label names the input rather
+than the help button. Show resolved defaults directly in the control, for example
 `Simulator default (roce-200g)`. Keep validation errors, empty/unavailable
 states, loading status, disabled reasons, and section-level methodology notes
 visible. See
