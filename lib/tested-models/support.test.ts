@@ -98,13 +98,33 @@ describe('assessSupport', () => {
     const support = assessSupport(request({ concurrency: 1 }), coverage)
 
     expect(support.level).toBe('near_extrapolation')
-    expect(support.distance).toBe(3)
+    // The gap is quantified on the driver; `distance` is above-maximum only.
+    expect(support.distance).toBeNull()
     expect(support.drivers[0]).toMatchObject({
       dimension: 'concurrency',
       requested: 1,
       measuredMin: 4,
       ratio: 4,
     })
+  })
+
+  it('measures distance from above-maximum overshoots only', () => {
+    // Concurrency 1 is 128× below the minimum while sequence length is only
+    // 2× the maximum. Distance reports the overshoot (1), not 127, because
+    // below-minimum ratios grow without bound as the request shrinks.
+    const wideConcurrency: RegistryCoverage = {
+      ...coverage,
+      concurrencyLevels: [128, 256],
+      concurrencyLevelCount: 2,
+    }
+    const support = assessSupport(
+      request({ concurrency: 1, isl: 17000, osl: 1000 }),
+      wideConcurrency,
+    )
+
+    expect(support.level).toBe('far_extrapolation')
+    expect(support.distance).toBe(1)
+    expect(support.drivers.find(driver => driver.dimension === 'concurrency')?.ratio).toBe(128)
   })
 
   it('leaves a zero-length request unquantified instead of non-finite', () => {
