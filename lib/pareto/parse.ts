@@ -8,6 +8,7 @@ import type {
   DecisionFrontBasis,
   DecisionFrontCertification,
   DecisionFrontCoverage,
+  DecisionFrontDimension,
   DecisionFrontMembership,
   DecisionFrontPoint,
   DecisionFrontReport,
@@ -201,6 +202,22 @@ function parseDecisionFrontCertification(value: unknown): DecisionFrontCertifica
   }
 }
 
+const DECISION_FRONT_CLASSES: ReadonlySet<string> = new Set(['a', 'b', 'c'])
+
+function parseDecisionFrontDimension(value: unknown): DecisionFrontDimension | null {
+  if (!isRecord(value)) return null
+  if (typeof value.name !== 'string' || value.name.trim().length === 0) return null
+  const dimensionClass = value.class
+  if (typeof dimensionClass !== 'string' || !DECISION_FRONT_CLASSES.has(dimensionClass)) {
+    return null
+  }
+  return {
+    name: value.name,
+    class: dimensionClass as DecisionFrontDimension['class'],
+    note: typeof value.note === 'string' ? value.note : null,
+  }
+}
+
 function parseDecisionFrontArtifact(value: unknown): DecisionFrontArtifact | null {
   if (!isRecord(value)) return null
   const roleCounts: Record<string, number> = {}
@@ -238,12 +255,20 @@ export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
       points: [],
       certification: null,
       artifact: null,
+      extrapolated: false,
+      dimensions: [],
+      front_basis: null,
     }
   }
   if (typeof value.epsilon !== 'number' || !Number.isFinite(value.epsilon)) return null
   if (!Array.isArray(value.points)) return null
   const points = value.points.map(parseDecisionFrontPoint)
   if (points.some((point): point is null => point === null)) return null
+  const rawDimensions = value.dimensions
+  if (rawDimensions !== undefined && !Array.isArray(rawDimensions)) return null
+  const dimensions = (rawDimensions ?? []).map(parseDecisionFrontDimension)
+  if (dimensions.some((dimension): dimension is null => dimension === null)) return null
+  if (value.extrapolated !== undefined && typeof value.extrapolated !== 'boolean') return null
   return {
     available: true,
     reason,
@@ -251,6 +276,9 @@ export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
     points: points as DecisionFrontPoint[],
     certification: parseDecisionFrontCertification(value.certification),
     artifact: parseDecisionFrontArtifact(value.artifact),
+    extrapolated: value.extrapolated === true,
+    dimensions: dimensions as DecisionFrontDimension[],
+    front_basis: value.front_basis === 'simulator' ? 'simulator' : null,
   }
 }
 

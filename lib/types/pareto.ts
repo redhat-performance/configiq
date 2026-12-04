@@ -148,6 +148,18 @@ export interface DecisionFrontArtifact {
 }
 
 /**
+ * One dimension along which a case's points differ. `class` is the stage's
+ * training-support classification: `a` varied in training, `b` not varied but
+ * carried by the simulator's upstream model, `c` neither, so verdicts resting
+ * on it are extrapolated.
+ */
+export interface DecisionFrontDimension {
+  name: string
+  class: 'a' | 'b' | 'c'
+  note: string | null
+}
+
+/**
  * A simulator's decision-stage prediction over a sweep's own Results.
  *
  * This is separate from `CandidateViews.pareto_front`, which is the measured
@@ -161,6 +173,19 @@ export interface DecisionFrontReport {
   points: DecisionFrontPoint[]
   certification: DecisionFrontCertification | null
   artifact: DecisionFrontArtifact | null
+  /**
+   * True when the points differ along a dimension neither varied in training
+   * nor carried by the simulator's upstream model; the verdicts resting on it
+   * are extrapolated, not trained.
+   */
+  extrapolated: boolean
+  /** The differing dimensions and each one's training-support class. */
+  dimensions: DecisionFrontDimension[]
+  /**
+   * `simulator` when `points` is the simulator's own front and ordering rather
+   * than the fitted stage's. Null otherwise.
+   */
+  front_basis: 'simulator' | null
 }
 
 /** Run-control facts from the sweep that produced a frontier. */

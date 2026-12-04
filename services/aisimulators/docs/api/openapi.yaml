@@ -1541,6 +1541,47 @@ components:
           allOf:
             - $ref: '#/components/schemas/DecisionFrontArtifact'
           nullable: true
+        extrapolated:
+          type: boolean
+          description: |
+            True when the case's points differ along a dimension that was
+            neither varied in training nor carried by the simulator's upstream
+            code. The verdicts resting on that dimension are extrapolated, not
+            trained.
+        dimensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontDimension'
+          description: |
+            The dimensions along which the case's points differ, each with its
+            training-support class. Empty when the artifact records no training
+            support or every difference was class (a).
+        front_basis:
+          type: string
+          enum: [simulator]
+          nullable: true
+          description: |
+            `simulator` when every non-load difference is class (b), so `points`
+            carries the simulator's own front and ordering rather than the
+            fitted stage's. Null otherwise.
+
+    DecisionFrontDimension:
+      type: object
+      required: [name, class]
+      properties:
+        name:
+          type: string
+        class:
+          type: string
+          enum: [a, b, c]
+          description: |
+            (a) varied in training; (b) not varied but carried by the
+            simulator's upstream model; (c) neither, so verdicts resting on it
+            are extrapolated.
+        note:
+          type: string
+          nullable: true
+          description: The report's explanation of the class, when it states one.
 
     DecisionFrontPoint:
       type: object
