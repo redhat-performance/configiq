@@ -5333,6 +5333,9 @@ class TestSimulatorRevision:
         monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
         assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
+        # A commit build states a pseudo-version, so the release it descends
+        # from comes from the base tag.
+        monkeypatch.setenv("BLIS_VERSION", "0.20.1-0.20261202091837-58100f20d860")
         monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
         assert app_module.blis_release() == "v0.20.1"
 
