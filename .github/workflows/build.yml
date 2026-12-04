@@ -88,13 +88,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Every build lands under an immutable candidate tag. The moving tags are
-      # promoted only after this image passes its smoke test, so a bad build
-      # leaves a tag nothing auto-updates to and still names the commit for a
-      # rollback.
+      # Every build lands under a candidate tag unique to this run. The moving
+      # tags are promoted only after this image passes its smoke test, so a bad
+      # build leaves a tag nothing auto-updates to. The run id keeps two builds
+      # of one commit — a push to main and a release tag created on it — from
+      # overwriting each other's candidate before either promotes, which would
+      # let one run ship the other's image and labels.
       - name: Candidate tag
         id: candidate
-        run: echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+        run: echo "tag=sha-${GITHUB_SHA::12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Extract metadata
         id: meta
@@ -170,11 +172,16 @@ jobs:
           docker stop smoke-${{ matrix.name }} valkey-smoke 2>/dev/null || true
 
       # Promotion retags the exact manifest that was just smoke-tested; it does
-      # not rebuild, so the promoted digest is the candidate digest.
+      # not rebuild, so the promoted digest is the candidate digest. The
+      # commit tag is promoted alongside the moving tags so a rollback still
+      # names the commit; the Run's unique candidate stays published under its
+      # own tag for inspection.
       - name: Promote moving tags
         run: |
           set -euo pipefail
           candidate="${{ matrix.image }}:${{ steps.candidate.outputs.tag }}"
+          docker buildx imagetools create \
+            --tag "${{ matrix.image }}:sha-${GITHUB_SHA::12}" "$candidate"
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
             docker buildx imagetools create --tag "$tag" "$candidate"
