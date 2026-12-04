@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import tempfile
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -236,8 +237,8 @@ def _run_front(
     *,
     isl: int,
     osl: int,
-    timeout_seconds: float,
-) -> str:
+    deadline: float,
+) -> str | None:
     with tempfile.TemporaryDirectory(prefix="configiq-blis-front-") as directory:
         root = Path(directory)
         files: list[str] = []
@@ -251,10 +252,15 @@ def _run_front(
             files.append(str(path))
         context = root / "context.json"
         context.write_text(json.dumps(_context(isl, osl)), encoding="utf-8")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            # Serializing the Results is part of the prediction's cost. A budget
+            # that ran out while preparing must not launch the command.
+            return None
         return run_blis_command(
             [runtime.binary, "front", "--context", str(context), *files],
             operation="front",
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=remaining,
         )
 
 
@@ -279,13 +285,14 @@ def build_front(
         # The prediction is optional; it must never push the measured answer
         # past the caller's deadline.
         return _unavailable("No time remained in the Pareto budget to predict a front.")
+    deadline = time.monotonic() + timeout_seconds
     try:
         stdout = _run_front(
             runtime,
             collected,
             isl=isl,
             osl=osl,
-            timeout_seconds=timeout_seconds,
+            deadline=deadline,
         )
     except BlisExecutionError as exc:
         detail = str(exc).strip()
@@ -298,6 +305,8 @@ def build_front(
         if ".json: " in detail:
             detail = detail.split(".json: ", 1)[1]
         return _unavailable(f"BLIS front could not predict this case: {detail}")
+    if stdout is None:
+        return _unavailable("No time remained in the Pareto budget to prepare the front prediction.")
     try:
         document = json.loads(stdout)
     except json.JSONDecodeError:

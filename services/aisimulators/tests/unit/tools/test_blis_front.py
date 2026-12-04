@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -237,6 +238,34 @@ def test_build_front_spends_no_time_when_the_budget_is_gone(
         isl=128,
         osl=8,
         timeout_seconds=0,
+    )
+
+    assert report["available"] is False
+    assert "No time remained in the Pareto budget" in report["reason"]
+
+
+def test_build_front_spends_no_time_preparing_when_the_budget_runs_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The deadline is set, then serializing the Results consumes what was left.
+    timeline = iter([100.0, 101.0])
+    monkeypatch.setattr(
+        front_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(timeline)),
+    )
+
+    def must_not_run(*_args: Any, **_kwargs: Any) -> str:
+        raise AssertionError("front must not run once preparation used the budget")
+
+    monkeypatch.setattr(front_module, "run_blis_command", must_not_run)
+
+    report = build_front(
+        RUNTIME,
+        [("agg-tp8-c1", _result())],
+        isl=128,
+        osl=8,
+        timeout_seconds=0.05,
     )
 
     assert report["available"] is False
