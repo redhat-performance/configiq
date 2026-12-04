@@ -40,7 +40,7 @@ import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useCatalog, systemMemoryFraction, engineVersionSupport, type ModelSpec } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
-import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
@@ -258,18 +258,25 @@ export default function Performance() {
   // The catalog reports whether a P/D run needs a fabric, so the control
   // follows that capability instead of assuming a topology.
   const fabricRequired = engineBackend?.disaggregationRequiresFabric ?? false;
-  const { pairs: testedPairs, validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
+  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
 
   const [model, setModel] = React.useState('');
   const [gpu, setGpu] = React.useState('');
   const [gpuReady, setGpuReady] = React.useState(false);
+  const [testedOnly, setTestedOnly] = React.useState(false);
   const testedSystemsForModel = React.useMemo(
     () => new Set(testedPairs.filter(pair => pair.modelId === model).map(pair => pair.systemId)),
     [testedPairs, model],
   );
+  const validatedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    [testedPairs, model],
+  );
   const selectableGpus = React.useMemo(
-    () => testedSystemsFirst(catalogGpus, testedSystemsForModel),
-    [catalogGpus, testedSystemsForModel],
+    () => testedOnly
+      ? catalogGpus.filter(option => validatedSystemsForModel.has(option.systemId))
+      : testedSystemsFirst(catalogGpus, testedSystemsForModel),
+    [catalogGpus, testedSystemsForModel, testedOnly, validatedSystemsForModel],
   );
   const [prefillChecked, setPrefillChecked] = React.useState(false);
   const modelWasPrefilled = React.useRef(false);
@@ -368,33 +375,6 @@ export default function Performance() {
     setGpu(next);
     setGpuReady(true);
   }, [hydrated, prefillChecked, catalogLoading, gpuReady, gpu, settingsDefaultSystem, selectableGpus]);
-
-  React.useEffect(() => {
-    if (!gpuReady || selectableGpus.length === 0) return;
-    if (!selectableGpus.some(option => option.systemId === gpu)) {
-      setGpu(selectableGpus[0].systemId);
-    }
-  }, [gpuReady, gpu, selectableGpus]);
-
-  // Accepting a shared simulator narrows the catalog, and the effect above
-  // replaces a system that simulator does not offer. Put the linked system back
-  // once it is selectable; declare this after the replacement so it wins.
-  React.useEffect(() => {
-    const pending = pendingLinkedSystem.current;
-    if (!pending) return;
-    if (!selectableGpus.some(option => option.systemId === pending)) return;
-    pendingLinkedSystem.current = null;
-    setGpu(pending);
-    // Restoring the system changes the model/GPU pair, so the reset below runs
-    // and clears the reader's overrides. Park them again for the reset to carry
-    // out, exactly as a link's own overrides are parked.
-    const overrides = pendingLinkedOverrides.current;
-    pendingLinkedOverrides.current = null;
-    if (overrides) parkOverride(overrides);
-    markInputsDirty();
-    // The narrowing is what matters here, not a keystroke.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectableGpus]);
 
   const [expanded, setExpanded] = React.useState<string[]>(['perf']);
 
@@ -560,6 +540,37 @@ export default function Performance() {
   const markInputsDirty = () => {
     if (testResult || isCalculating) setInputsDirty(true);
   };
+
+  React.useEffect(() => {
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
+    const nextGpu = selectableGpus.some(option => option.systemId === gpu)
+      ? gpu
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextGpu !== gpu) {
+      setGpu(nextGpu);
+      if (testResult || isCalculating) setInputsDirty(true);
+    }
+  }, [gpuReady, gpu, selectableGpus, testedOnly, testResult, isCalculating]);
+
+  // Accepting a shared simulator narrows the catalog, and the effect above
+  // replaces a system that simulator does not offer. Put the linked system back
+  // once it is selectable; declare this after the replacement so it wins.
+  React.useEffect(() => {
+    const pending = pendingLinkedSystem.current;
+    if (!pending) return;
+    if (!selectableGpus.some(option => option.systemId === pending)) return;
+    pendingLinkedSystem.current = null;
+    setGpu(pending);
+    // Restoring the system changes the model/GPU pair, so the reset below runs
+    // and clears the reader's overrides. Park them again for the reset to carry
+    // out, exactly as a link's own overrides are parked.
+    const overrides = pendingLinkedOverrides.current;
+    pendingLinkedOverrides.current = null;
+    if (overrides) parkOverride(overrides);
+    markInputsDirty();
+    // The narrowing is what matters here, not a keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectableGpus]);
 
   const handleIslChange = (raw: string) => {
     const digits = raw.replace(/[^0-9]/g, '');
@@ -1735,12 +1746,13 @@ export default function Performance() {
               placeholder="Type model name or select from dropdown..."
               allowCustom
                supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+              onTestedOnlyChange={setTestedOnly}
               hfToken={hfToken}
             />
           </div>
 
           {/* Column 2: GPU target */}
-              <GpuSystemInput id="predict-performance-gpu" value={gpu} onChange={(value) => { setGpu(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} />
+              <GpuSystemInput id="predict-performance-gpu" value={gpu} onChange={(value) => { pendingLinkedSystem.current = null; pendingLinkedOverrides.current = null; setGpu(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} emptyLabel={testedOnly ? 'No tested GPU systems for this model.' : undefined} />
 
         </div>
 
@@ -2119,7 +2131,7 @@ export default function Performance() {
       </div>
       )}
 
-        {testResult && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
+        {testResult && !inputsDirty && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
           <div style={{
             border: '1px solid #d2d2d2', borderRadius: '6px', padding: '14px',
             fontSize: '13px', fontFamily: 'var(--font-mono)', color: '#54585c',
@@ -2130,7 +2142,7 @@ export default function Performance() {
           </div>
         )}
 
-        {testResult && costingsEnabled && gpuPricePerHour != null && (
+        {testResult && !inputsDirty && costingsEnabled && gpuPricePerHour != null && (
         <div className={styles.costTilesGrid}>
           <div data-testid="cloud-cost-tile">
             <FlipTile

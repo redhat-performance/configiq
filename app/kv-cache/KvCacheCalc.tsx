@@ -6,6 +6,7 @@ import { formatBytes } from '@/lib/utils/format'
 import { useCountUp } from '@/app/predict/performanceHelpers'
 import { hasDefaultMemoryFractionForVersion, systemMemoryFraction, useCatalog } from '@/lib/hooks/useCatalog'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
+import { validatedSystemIdsForModel } from '@/lib/tested-models/registry-types'
 import { useSettings } from '@/contexts/SettingsContext'
 import { backendDisplayLabel } from '@/lib/backend-labels'
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults'
@@ -80,7 +81,7 @@ export default function KvCacheCalc() {
   // estimates memory with whatever Settings resolves, and links it back there.
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, setDefaultSystem } = useSettings()
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog()
-  const { validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels()
+  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels()
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support. An
   // unavailable simulator has an explicit empty support entry, so this page
@@ -97,11 +98,24 @@ export default function KvCacheCalc() {
   const MODEL_OPTIONS = catalogModels
 
   const [model, setModel] = React.useState('')
+  const [testedOnly, setTestedOnly] = React.useState(false)
   // Persist the model only after a pick in this tool. Filter-driven and
   // fallback replacements must not overwrite the cross-tool default.
   const modelTouched = React.useRef(false)
   const [system, setSystem] = React.useState('')
+  const currentSystemRef = React.useRef(system)
+  React.useEffect(() => {
+    currentSystemRef.current = system
+  }, [system])
   const [gpuReady, setGpuReady] = React.useState(false)
+  const testedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    [testedPairs, model],
+  )
+  const selectableGpus = React.useMemo(
+    () => testedOnly ? catalogGpus.filter(gpu => testedSystemsForModel.has(gpu.systemId)) : catalogGpus,
+    [catalogGpus, testedSystemsForModel, testedOnly],
+  )
   // A shared simulator narrows the catalog, which can replace the linked
   // system. Keep it to put back once that simulator offers it again.
   const pendingLinkedSystem = React.useRef<string | null>(null)
@@ -119,30 +133,12 @@ export default function KvCacheCalc() {
   // replacing the stored preference.
   React.useEffect(() => {
     if (!hydrated || catalogLoading || gpuReady) return
-    const preferred = settingsDefaultSystem && catalogGpus.some(gpu => gpu.systemId === settingsDefaultSystem)
+    const preferred = settingsDefaultSystem && selectableGpus.some(gpu => gpu.systemId === settingsDefaultSystem)
       ? settingsDefaultSystem
-      : catalogGpus[0]?.systemId ?? ''
+      : selectableGpus[0]?.systemId ?? ''
     setSystem(preferred)
     setGpuReady(true)
-  }, [hydrated, catalogLoading, gpuReady, settingsDefaultSystem, catalogGpus])
-
-  React.useEffect(() => {
-    if (!gpuReady || catalogGpus.length === 0) return
-    if (!catalogGpus.some(gpu => gpu.systemId === system)) {
-      setSystem(catalogGpus[0].systemId)
-    }
-  }, [gpuReady, system, catalogGpus])
-
-  // Accepting a shared simulator narrows the catalog, and the effect above
-  // replaces a system that simulator does not offer. Put the linked system back
-  // once it is selectable; declare this after the replacement so it wins.
-  React.useEffect(() => {
-    const pending = pendingLinkedSystem.current
-    if (!pending) return
-    if (!catalogGpus.some(option => option.systemId === pending)) return
-    pendingLinkedSystem.current = null
-    setSystem(pending)
-  }, [catalogGpus])
+  }, [hydrated, catalogLoading, gpuReady, settingsDefaultSystem, selectableGpus])
 
   const defaultMaxNumTokens = DEFAULT_WORKLOAD.isl + DEFAULT_WORKLOAD.osl
   const [maxNumTokens, setMaxNumTokens] = React.useState(defaultMaxNumTokens)
@@ -171,6 +167,35 @@ export default function KvCacheCalc() {
   const markInputsDirty = () => {
     if (results.length > 0 || loading) setInputsDirty(true)
   }
+
+  React.useEffect(() => {
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return
+    const nextSystem = selectableGpus.some(gpu => gpu.systemId === system)
+      ? system
+      : selectableGpus[0]?.systemId ?? ''
+    if (nextSystem !== system) {
+      setSystem(nextSystem)
+      if (results.length > 0 || loading) setInputsDirty(true)
+    }
+  }, [gpuReady, system, selectableGpus, testedOnly, results.length, loading])
+
+  // Accepting a shared simulator narrows the catalog, and the effect above
+  // replaces a system that simulator does not offer. Put the linked system back
+  // once it is selectable; declare this after the replacement so it wins.
+  React.useEffect(() => {
+    const pending = pendingLinkedSystem.current
+    if (!pending) return
+    if (!selectableGpus.some(option => option.systemId === pending)) return
+    pendingLinkedSystem.current = null
+    if (currentSystemRef.current !== pending) {
+      setSystem(pending)
+      markInputsDirty()
+    }
+    // Keep restoration tied to catalog changes; a manual system change must
+    // not retrigger this effect and replace the user's choice with the pending link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectableGpus])
+
   const [debugRequest, setDebugRequest] = React.useState<Record<string, unknown> | Record<string, unknown>[] | null>(null)
   const [debugResponse, setDebugResponse] = React.useState<Record<string, unknown> | Record<string, unknown>[] | null>(null)
   const [debugStatus, setDebugStatus] = React.useState<number | null>(null)
@@ -649,10 +674,11 @@ export default function KvCacheCalc() {
               placeholder="Type model name or select from dropdown..."
               allowCustom
               supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+              onTestedOnlyChange={setTestedOnly}
             />
           </div>
 
-          <GpuSystemInput id="kv-gpu" value={system} onChange={(value) => { setSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={catalogGpus} />
+          <GpuSystemInput id="kv-gpu" value={system} onChange={(value) => { setSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} emptyLabel={testedOnly ? 'No tested GPU systems for this model.' : undefined} />
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }} data-tour="calculate">

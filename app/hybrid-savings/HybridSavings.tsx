@@ -43,6 +43,7 @@ import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults'
 import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog'
 import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
+import { validatedSystemIdsForModel } from '@/lib/tested-models/registry-types'
 import { getAppConfig } from '@/lib/app-config'
 import { backendDisplayLabel } from '@/lib/backend-labels'
 import { gpuSystemDisplayLabel } from '@/lib/tested-models/display'
@@ -347,7 +348,7 @@ export default function HybridSavings() {
     pricingSource,
     hfToken,
   } = useSettings()
-  const { validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels()
+  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels()
   const {
     gpuOptions: allGpuOptions,
     modelOptions: allModelOptions,
@@ -358,15 +359,25 @@ export default function HybridSavings() {
     isLoading: catalogLoading,
     error: catalogError,
   } = useCatalog()
+  const [model, setModel] = React.useState('')
+  const [testedOnly, setTestedOnly] = React.useState(false)
+  const testedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    [testedPairs, model],
+  )
   const support = simulatorSupport[simulator]
   const modelOptions = support?.models ?? allModelOptions
   const selectedBackend = (support?.backends ?? backendOptions).find(backend => backend.id === inferenceBackend)
-  const gpuOptions = React.useMemo(() => allGpuOptions.filter(gpu =>
-    (!support || support.systems.includes(gpu.systemId)) &&
-    (!backendVersion || (backendVersion === 'current' && selectedBackend?.defaultVersion === 'current'
-      ? !!selectedBackend.systems[gpu.systemId]?.length
-      : selectedBackend?.systems[gpu.systemId]?.includes(backendVersion)))),
-  [allGpuOptions, support, selectedBackend, backendVersion])
+  const gpuOptions = React.useMemo(() => {
+    const supportedSystems = allGpuOptions.filter(gpu =>
+      (!support || support.systems.includes(gpu.systemId)) &&
+      (!backendVersion || (backendVersion === 'current' && selectedBackend?.defaultVersion === 'current'
+        ? !!selectedBackend.systems[gpu.systemId]?.length
+        : selectedBackend?.systems[gpu.systemId]?.includes(backendVersion))))
+    return testedOnly
+      ? supportedSystems.filter(gpu => testedSystemsForModel.has(gpu.systemId))
+      : supportedSystems
+  }, [allGpuOptions, support, selectedBackend, backendVersion, testedOnly, testedSystemsForModel])
   const backendUnavailable = !!support && !selectedBackend
   const costings = useCostings(hydrated, pricingSource, 'models')
   const infrastructure = useInfrastructureOffers(hydrated)
@@ -385,7 +396,6 @@ export default function HybridSavings() {
       : infrastructureStates.some(source => source.state === 'unconfigured') ? 'Some collectors unconfigured · curated estimates may apply'
         : infrastructureStates.length === 0 ? 'Infrastructure source status unavailable' : 'No stale feed reported'
 
-  const [model, setModel] = React.useState('')
   // Only an explicit model pick should replace the saved default; the automatic
   // starting point must never overwrite it.
   const modelTouched = React.useRef(false)
@@ -829,11 +839,18 @@ export default function HybridSavings() {
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
+                  onTestedOnlyChange={setTestedOnly}
                   labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
             </div>
+            {testedOnly && model && !catalogLoading && gpuOptions.length === 0 && (
+              <Alert title="No tested GPU systems are available" variant="warning" isInline>
+                No tested GPU systems are available for this model with the selected simulator and backend. Change the model,
+                choose another simulator in Settings, or turn off Tested only.
+              </Alert>
+            )}
             <div className={styles.inputActions}>
               <div className={styles.workloadPresets} role="group" aria-label="Workload type" id="hybrid-profile" data-tour="workload-presets">
                 <span className={styles.workloadLabel}>Workload:</span>

@@ -679,6 +679,7 @@ describe('performance page disagg link fields', () => {
 
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&maxNumSeqs=64' +
+      '&chunkedPrefill=off&gpuMemUtil=0.75' +
       `&simulator=aisim&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
     );
 
@@ -709,6 +710,8 @@ describe('performance page disagg link fields', () => {
     const input = vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0];
     expect(input.system).toBe('h100_sxm');
     expect(input.max_num_seqs).toBe(64);
+    expect(input.enable_chunked_prefill).toBe(false);
+    expect(input.gpu_memory_utilization).toBe(0.75);
   });
 
   it('keeps a serving-policy override through the accepted-system restoration', async () => {
