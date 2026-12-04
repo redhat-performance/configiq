@@ -130,20 +130,21 @@ is an explicit unsupported response rather than a build-time import.
 ## Bumping BLIS
 
 BLIS normally comes from the upstream multi-arch release image
-`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Until a release
-carries the reports the adapter reads (`blis version --json` with each modelled
-engine release, each pool's memory on the run's Result, `blis catalog list`;
-inference-sim#2693, #2694, #2695), the Containerfile builds
-the binary from a pinned commit of the fork's `deploy/api` branch instead — the
-upstream `main` commit that tag names, plus those changes, tagged in the fork so
-a rewrite of the branch cannot orphan it. BLIS v0.19 embeds its catalog and
+`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Until a tagged
+release carries every report the adapter reads, the Containerfile builds the
+binary from a pinned commit of upstream `main` instead. The newest release,
+v0.21.0, has `blis version --json` (inference-sim#2693) and `blis catalog list`
+(#2695) but predates the per-pool memory on the run's Result (#2694), the chip
+board power (#2696), and the version and catalog document schemas (#2763,
+#2764). Those are merged on `main`; return to the release image at the first tag
+that contains them. BLIS v0.19 embeds its catalog and
 coefficient registry, so the Containerfile clones no data tree at all: the API
 reads the same facts from the binary with `blis catalog list --json`, and the
 image cannot pair a binary with a different build's catalog:
 
 | Argument | Upstream |
 |---|---|
-| `BLIS_REPOSITORY` | the fork holding the `deploy/api` branch, while the build is a source build |
+| `BLIS_REPOSITORY` | the upstream repository while the build is a source build |
 | `BLIS_COMMIT` | the commit the binary and `/simulators` revision report |
 | `BLIS_BASE_TAG` | the highest release the pinned commit descends from; the fetch reaches back to it so the toolchain can name the commit's pseudo-version, and naming an older release makes that version claim a pre-release of code the build already contains. It is also the `v`-prefixed release `/simulators` reports for a commit build |
 | `BLIS_FETCH_DEPTH` | how far back that fetch goes; it must reach `BLIS_BASE_TAG` |
@@ -156,7 +157,9 @@ pinned commit with the Go toolchain `BLIS_GO_VERSION` names and reads it the way
 the adapter does: `blis version --json` (pseudo-version, commit, each engine's
 modelled release and roles), `blis catalog list --json` (models, chips,
 fabrics, and chip board power), one catalog-backed prediction, and one
-disaggregated prediction that reports memory for both pools. Run it locally
+disaggregated prediction that reports memory for both pools. When the build
+publishes the catalog document schema, the gate also runs
+`blis schema validate catalog` on that report. Run it locally
 from `services/aisimulators` with `uv run python scripts/smoke_blis_pin.py`
 before opening a pin-bump pull request; `--binary` checks an already-built
 binary instead of compiling the pin again. The gate proves the pinned source

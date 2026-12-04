@@ -58,21 +58,23 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at a pinned commit of the fork's `deploy/api` branch
-that adds the reports this adapter reads. No release image carries them yet:
+BLIS is built from source at a pinned commit of upstream `main`. The newest
+release, v0.21.0, carries the decision stage and
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release),
+(`blis version --json` reporting each modelled engine release) and
+[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
+(`blis catalog list`), but it predates the reports this adapter also reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
 (each pool's memory in the run's Result),
-[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
-(`blis catalog list`) and
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
-(the chip board power that list reports) are open, and the image builds the
-commit the Containerfile pins (`natoscott/inference-sim@58100f20`, tagged
-`deploy-api-20261202-58100f20` so a rewrite of the branch cannot orphan it;
-the tag also carries the version and catalog-list document schema publications,
-#2763 and #2764).
-Once they land in a tagged release, the build stage returns to the published
+(the chip board power that list reports),
+[#2763](https://github.com/inference-sim/inference-sim/pull/2763)
+(the version document schema) and
+[#2764](https://github.com/inference-sim/inference-sim/pull/2764)
+(the catalog document schema). Those are merged on `main`, and the image builds
+the commit the Containerfile pins (`inference-sim/inference-sim@0198bf8d`) so
+the binary carries them.
+Once a tagged release contains them, the build stage returns to the published
 multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
@@ -82,7 +84,9 @@ build fails if the binary's pseudo-version differs from the one the image
 states. Every pull request builds that pin and reads it with
 `scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
 aggregated and disaggregated predictions before the adapter can be paired with
-a build it cannot read; see `docs/RELEASE_PROCESS.md` for what it covers.
+a build it cannot read; when the build publishes the catalog document schema,
+the gate also validates the catalog report against it. See
+`docs/RELEASE_PROCESS.md` for what it covers.
 
 BLIS v0.19 and later embed their catalog and coefficient registry in the binary
 and refuse the external clones earlier releases read, so a run takes neither
@@ -449,8 +453,10 @@ silently.
 
 `GET /backends`, `/models`, `/systems`, and `/networks` take `simulator` so a
 client can ask what the selected simulator supports. `/backends?simulator=...`
-reports `simulator_version` and `recommend_search` (`windowed` for AISim's
-service-owned GPU window ladder, `single` for BLIS's one bounded search). The BLIS
+reports `simulator_version`, `recommend_search` (`windowed` for AISim's
+service-owned GPU window ladder, `single` for BLIS's one bounded search), and
+`decision_front` (whether a Pareto answer carries a decision-stage prediction
+beside the measured frontier). The BLIS
 branch reports one entry per engine kind the pinned build models, with the
 release it models as that entry's version; a build that cannot report its
 engines lists no backends at all, and the client shows the catalogue as
@@ -936,13 +942,24 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier; BLIS has no native Pareto command, so the service enumerates topology
-and closed-loop concurrency combinations, runs each through BLIS, and computes
-the non-dominated set over throughput per user and throughput per GPU itself.
-The frontier is still BLIS's own measured output, and the response records
-`simulator="blis"` and `sweep.algorithm="enumerate"`. Neither simulator ever
-falls back to the other, because a frontier computed by another simulator would
-be misattributed.
+frontier. BLIS enumerates topology and closed-loop concurrency combinations,
+runs each through BLIS, and computes the measured non-dominated set over
+throughput per user and throughput per GPU from those Results. That measured
+frontier is authoritative, and the response records `simulator="blis"` and
+`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+because a frontier computed by another simulator would be misattributed.
+
+BLIS additionally carries its fitted decision stage over the same Results. When
+`/backends` reports `decision_front=true`, a Pareto response may include
+`front`: per-point membership and an uncalibrated `front_score` for each
+predicted front (XI, XT, IT, XIT), plus the artifact's certification coverage.
+The prediction is rendered beside the measured frontier and never replaces it.
+`blis front` reads existing Results rather than running or measuring
+candidates; a model or chip outside the artifact's case context, or a figure
+the stage cannot fill, makes the whole report unavailable. The service then
+returns `front.available=false` with the named reason rather than a substituted
+or fabricated prediction. A point the simulator did not simulate can still be
+placed by the artifact's fallback and is marked `estimated`.
 
 A sweep searches both aggregated and disaggregated deployments whenever the GPU
 window can hold more than one GPU. Both modes contribute candidates and frontier
@@ -985,6 +1002,12 @@ For a Pareto result:
   `pareto_front` is authoritative for the simulator's own objectives
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
+- `front` is the optional decision-stage prediction over the same Results
+  (`available`, `reason`, `points`, `certification`, `artifact`). Its
+  `front_score` ranks points within one report and is not a probability. Read
+  `basis` on each point before presenting a placement: `estimated` means the
+  artifact's fallback answered because the simulator did not. An unavailable
+  report is complete as sent: do not fill its points or scores locally.
 - `transfer_delay_modeled` is true only when a P/D transfer delay was actually
   modeled for that candidate. Under AISim, omitting
   `kv_transfer_bandwidth_gb_per_second` means no modeled transfer delay; it does
