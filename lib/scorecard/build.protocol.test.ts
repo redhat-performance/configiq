@@ -14,7 +14,7 @@ vi.mock('../api/catalog-server', () => ({
     ok: true,
     legacy: false,
     simulators: [{
-      id: 'blis', label: 'BLIS', version: 'v0.21.0', revision: 'abc', available: true,
+      id: 'blis', label: 'BLIS', version: 'v0.22.0', revision: 'abc', available: true,
       models: ['org/model'], modelsExhaustive: true,
       systems: [{ id: 'h200_sxm', name: 'NVIDIA H200' }],
       backends: [{

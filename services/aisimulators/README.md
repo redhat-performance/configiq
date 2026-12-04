@@ -59,17 +59,13 @@ deployment render gate needs:
 ```
 
 BLIS is built from source at the commit of the upstream release tag the
-Containerfile pins (`inference-sim/inference-sim@7eee6fd7`, `v0.21.0`), which
-carries `blis version --json`, `blis catalog list` and the benchmark protocols as
-workload presets. v0.21.0 does not yet carry two reports the adapter reads: the
-catalog's chip board power
-([#2696](https://github.com/inference-sim/inference-sim/pull/2696)) and the
-per-pool memory terms (`slack_bytes`, `data_parallel` and the engine name,
-[#2694](https://github.com/inference-sim/inference-sim/pull/2694)). Until a
-release carries them, `scripts/smoke_blis_pin.py` fails against this pin and a
-prediction that reads pool memory fails; the pin moves to the release that carries
-them before this change is ready. Once a release carries what the
-adapter reads and the published image can replace the source build, the build
+Containerfile pins (`inference-sim/inference-sim@3e95d7f8`, `v0.22.0`), which
+carries `blis version --json`, `blis catalog list` with each chip's board power
+([#2696](https://github.com/inference-sim/inference-sim/pull/2696)), the per-pool
+memory terms (`slack_bytes`, `data_parallel` and the engine name,
+[#2694](https://github.com/inference-sim/inference-sim/pull/2694)) and the
+benchmark protocols as workload presets. Once the published
+image can replace the source build, the build
 stage returns to the multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from

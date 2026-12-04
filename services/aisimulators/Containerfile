@@ -25,16 +25,15 @@
 # different build's catalog. See services/aisimulators/README.md.
 
 # --- BLIS build -------------------------------------------------------------------
-# Built from source at the commit of the upstream release tag v0.21.0
+# Built from source at the commit of the upstream release tag v0.22.0
 # (inference-sim/inference-sim). The release carries `blis version --json`,
-# `blis catalog list` and the benchmark protocols as workload presets. It does not
-# yet carry the chip board power (inference-sim#2696) or the per-pool memory terms
-# the adapter reads (#2694), so the pin gate fails until the pin moves to a release
-# that carries them.
+# `blis catalog list` with each chip's board power (inference-sim#2696), the
+# per-pool memory terms the adapter reads (#2694) and the benchmark protocols as
+# workload presets.
 # Pin the commit, not the tag name, so the image cannot drift. Replace this stage
 # with the release image once a release carries what the adapter reads.
 ARG BLIS_REPOSITORY=https://github.com/inference-sim/inference-sim.git
-ARG BLIS_COMMIT=7eee6fd75b21915a7cdd95634f66c175298409d1
+ARG BLIS_COMMIT=3e95d7f80876d332f933ba42283cbcecd4d77fd3
 # The highest release the pinned commit descends from (here the tag itself, so the
 # binary prints the release). For a commit past a tag, the toolchain derives a
 # commit's pseudo-version by describing it against the nearest tag, so the fetch
@@ -43,7 +42,7 @@ ARG BLIS_COMMIT=7eee6fd75b21915a7cdd95634f66c175298409d1
 # It has to be the *highest* such tag: naming an older release does not merely
 # lose precision, it claims a pre-release of a release the build already
 # contains, so the reported version sorts below code that is newer than it.
-ARG BLIS_BASE_TAG=v0.21.0
+ARG BLIS_BASE_TAG=v0.22.0
 ARG BLIS_FETCH_DEPTH=25
 # The Go version is inferred-sim's own: it is the `go` directive this commit
 # states, and a build with another toolchain is not the artifact the pin names.
@@ -100,13 +99,13 @@ LABEL org.opencontainers.image.licenses=Apache-2.0
 # `blis version` prints names that commit, not a release, and is too long for
 # the footer; a release build sets BLIS_VERSION to its tag without the `v`.
 # Keep in step with the build stage above.
-ARG BLIS_BASE_TAG=v0.21.0
+ARG BLIS_BASE_TAG=v0.22.0
 # The BLIS build fact proven at build time: what `blis version` prints for the
 # pinned commit (a release tag prints its version; a commit no tag contains prints
 # a Go pseudo-version). The build
 # fails unless the binary prints exactly this. Keep in step with BLIS_COMMIT
 # above.
-ARG BLIS_VERSION=0.21.0
+ARG BLIS_VERSION=0.22.0
 # The commit the binary was built from, reported alongside BLIS_VERSION. The
 # binary embeds no revision in that string, so the image states it; leave this
 # empty for the default BLIS_VERSION and runtime.py resolves the pinned commit.

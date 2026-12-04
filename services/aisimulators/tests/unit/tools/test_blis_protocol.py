@@ -253,7 +253,7 @@ def _prediction(protocol=None):
     return SimpleNamespace(
         summary={"ttft_ms": 80.0, "tpot_ms": 20.0, "ttft_p50_ms": 62.0, "tpot_p50_ms": 19.0, "e2e_p50_ms": 2500.0,
                  "e2e_latency_ms": 2640.0, "output_throughput_tok_s": 500.0, "num_total_gpus": 2.0, "power_w": None},
-        provenance={"simulator": "blis", "simulator_version": "0.21.0", "requested_model": "Qwen/Qwen3-32B",
+        provenance={"simulator": "blis", "simulator_version": "0.22.0", "requested_model": "Qwen/Qwen3-32B",
                     "resolved_model": "qwen3-32b", "model_source": "blis-catalog", "system": "h200_sxm",
                     "hardware": "h200", "engine_version": "0.31.0"},
         serving_config=None, warnings=[], memory_pools=(), protocol=protocol,
