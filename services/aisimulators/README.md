@@ -58,21 +58,23 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at a pinned commit of the fork's `deploy/api` branch
-that adds the reports this adapter reads. No release image carries them yet:
+BLIS is built from source at a pinned commit of upstream `main`. The newest
+release, v0.21.0, carries the decision stage and
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release),
+(`blis version --json` reporting each modelled engine release) and
+[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
+(`blis catalog list`), but it predates the reports this adapter also reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
 (each pool's memory in the run's Result),
-[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
-(`blis catalog list`) and
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
-(the chip board power that list reports) are open, and the image builds the
-commit the Containerfile pins (`natoscott/inference-sim@58100f20`, tagged
-`deploy-api-20261202-58100f20` so a rewrite of the branch cannot orphan it;
-the tag also carries the version and catalog-list document schema publications,
-#2763 and #2764).
-Once they land in a tagged release, the build stage returns to the published
+(the chip board power that list reports),
+[#2763](https://github.com/inference-sim/inference-sim/pull/2763)
+(the version document schema) and
+[#2764](https://github.com/inference-sim/inference-sim/pull/2764)
+(the catalog document schema). Those are merged on `main`, and the image builds
+the commit the Containerfile pins (`inference-sim/inference-sim@0198bf8d`) so
+the binary carries them.
+Once a tagged release contains them, the build stage returns to the published
 multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
@@ -82,7 +84,9 @@ build fails if the binary's pseudo-version differs from the one the image
 states. Every pull request builds that pin and reads it with
 `scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
 aggregated and disaggregated predictions before the adapter can be paired with
-a build it cannot read; see `docs/RELEASE_PROCESS.md` for what it covers.
+a build it cannot read; when the build publishes the catalog document schema,
+the gate also validates the catalog report against it. See
+`docs/RELEASE_PROCESS.md` for what it covers.
 
 BLIS v0.19 and later embed their catalog and coefficient registry in the binary
 and refuse the external clones earlier releases read, so a run takes neither
@@ -936,10 +940,12 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier; BLIS has no native Pareto command, so the service enumerates topology
-and closed-loop concurrency combinations, runs each through BLIS, and computes
-the non-dominated set over throughput per user and throughput per GPU itself.
-The frontier is still BLIS's own measured output, and the response records
+frontier. BLIS's `blis front` predicts which candidates of one decision case are
+likely to be on a front, but it reads existing Results rather than running or
+measuring candidates. The service therefore enumerates topology and closed-loop
+concurrency combinations, runs each through BLIS, and computes the non-dominated
+set over throughput per user and throughput per GPU from those measured Results.
+The frontier is BLIS's own measured output, and the response records
 `simulator="blis"` and `sweep.algorithm="enumerate"`. Neither simulator ever
 falls back to the other, because a frontier computed by another simulator would
 be misattributed.

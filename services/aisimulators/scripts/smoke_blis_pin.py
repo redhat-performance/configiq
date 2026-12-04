@@ -9,7 +9,8 @@ merges:
 * ``blis version --json`` names the pinned pseudo-version and commit, and lists
   the serving engines with the roles each one models;
 * ``blis catalog list --json`` carries the catalog's models, chips, and
-  fabrics, and a chip states its board power;
+  fabrics, and a chip states its board power; when the build publishes the
+  catalog document schema, the report also validates against it;
 * a catalog-backed prediction succeeds and reports the catalog's modelled
   engine release, its own provenance, and the pool memory the build states;
 * a disaggregated prediction reports memory for both its prefill and decode
@@ -273,6 +274,54 @@ def check_catalog(catalog_report: dict[str, Any]) -> None:
         )
 
 
+def check_catalog_schema(binary: Path, catalog_report: dict[str, Any], workdir: Path) -> None:
+    """Validate the catalog report against the schema the build publishes.
+
+    The document schema is optional: a build that predates its publication reads
+    and prices exactly the same catalog, so the gate reports that the build has
+    no schema to validate against rather than failing a pin the adapter can
+    still read. A build that publishes the schema must accept its own report.
+    """
+    try:
+        published = subprocess.run(
+            [str(binary), "schema", "catalog"],
+            capture_output=True,
+            text=True,
+            timeout=_REPORT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SmokeFailure(f"blis schema catalog timed out after {exc.timeout}s") from exc
+    if published.returncode != 0:
+        detail = (published.stderr or published.stdout).strip()[-600:]
+        if "no schema for document" in detail:
+            print("  schema: the build publishes no catalog document schema; skipped")
+            return
+        raise SmokeFailure(
+            f"blis schema catalog failed (exit {published.returncode}): {detail or 'no diagnostics'}"
+        )
+
+    document = workdir / "catalog.json"
+    document.write_text(json.dumps(catalog_report))
+    try:
+        validated = subprocess.run(
+            [str(binary), "schema", "validate", "catalog", str(document)],
+            capture_output=True,
+            text=True,
+            timeout=_REPORT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SmokeFailure(f"blis schema validate catalog timed out after {exc.timeout}s") from exc
+    if validated.returncode != 0:
+        detail = (validated.stderr or validated.stdout).strip()[-600:]
+        raise SmokeFailure(
+            "the build refused its own catalog report under the published schema: "
+            f"{detail or f'exit {validated.returncode}'}"
+        )
+    print("  schema: the catalog report validates against the published document schema")
+
+
 def _candidate_models() -> list[str]:
     catalog = load_catalog()
     listed = supported_model_ids(catalog)
@@ -427,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"  catalog: {len(catalog['models'])} models, "
                 f"{len(catalog['chips'])} chips, {len(catalog['fabrics'])} fabrics"
             )
+            check_catalog_schema(binary, catalog, workdir)
 
             model, system, tp = check_prediction(pin, releases)
             check_disaggregated_prediction(model, system, tp, catalog)
