@@ -30,6 +30,8 @@ export interface EstimateAdapterInput {
   decode_max_seq_len?: number
   batch_size: number
   requests_per_load_unit?: number
+  /** BLIS only: a benchmark client's protocol (workload preset and its open fields), in place of `requests_per_load_unit`. */
+  workload_protocol?: Record<string, unknown>
   tp_size: number
   pp_size?: number
   /** Attention data-parallel width; omitted means the service default. */
@@ -136,6 +138,7 @@ export function buildPredictRequestBody(input: EstimateAdapterInput): Record<str
 
   if (input.max_seq_len != null) body.max_seq_len = input.max_seq_len
   if (input.requests_per_load_unit != null) body.requests_per_load_unit = input.requests_per_load_unit
+  if (input.workload_protocol != null) body.workload_protocol = input.workload_protocol
   if (input.prefill_max_seq_len != null) body.prefill_max_seq_len = input.prefill_max_seq_len
   if (input.decode_max_seq_len != null) body.decode_max_seq_len = input.decode_max_seq_len
 

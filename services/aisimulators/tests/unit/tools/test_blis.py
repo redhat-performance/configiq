@@ -1088,8 +1088,8 @@ def test_disagg_documents_reject_missing_fabric():
 #: The document `blis version --json` prints for the pinned build: the build's
 #: identity plus one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "0.21.1-0.20261203232447-0198bf8dc566",
-    "substrate": "0.21.1-0.20261203232447-0198bf8dc566",
+    "inference_sim": "0.22.0",
+    "substrate": "0.22.0",
     "engines": [
         {
             "kind": "sglang",

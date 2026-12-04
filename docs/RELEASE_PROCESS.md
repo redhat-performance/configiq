@@ -130,14 +130,12 @@ is an explicit unsupported response rather than a build-time import.
 ## Bumping BLIS
 
 BLIS normally comes from the upstream multi-arch release image
-`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Until a tagged
-release carries every report the adapter reads, the Containerfile builds the
-binary from a pinned commit of upstream `main` instead. The newest release,
-v0.21.0, has `blis version --json` (inference-sim#2693) and `blis catalog list`
-(#2695) but predates the per-pool memory on the run's Result (#2694), the chip
-board power (#2696), and the version and catalog document schemas (#2763,
-#2764). Those are merged on `main`; return to the release image at the first tag
-that contains them. BLIS v0.19 embeds its catalog and
+`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Until that image is
+used here, the Containerfile builds the binary from the commit of the pinned
+release tag. The pinned release, v0.22.0, has `blis version --json`
+(inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
+run's Result (#2694), the chip board power (#2696), and the version and catalog
+document schemas (#2763, #2764). BLIS v0.19 embeds its catalog and
 coefficient registry, so the Containerfile clones no data tree at all: the API
 reads the same facts from the binary with `blis catalog list --json`, and the
 image cannot pair a binary with a different build's catalog:

@@ -36,6 +36,9 @@ class RunRequest:
     prefix_tokens: int = 0
     prefill_instances: int = 0
     decode_instances: int = 0
+    #: A workload specification file in the scenario directory. It replaces the
+    #: length, count and concurrency flags: the specification states them.
+    workload_spec: str | None = None
 
 
 def fresh_prompt_tokens(request: RunRequest) -> int:
@@ -68,6 +71,13 @@ def fresh_prompt_tokens(request: RunRequest) -> int:
 
 def build_run_command(runtime: BlisRuntime, request: RunRequest) -> list[str]:
     """Build argv only from resolved image paths and validated numeric inputs."""
+    if request.workload_spec is not None:
+        return [
+            runtime.binary, "run",
+            "--scenarios", request.scenario_directory,
+            "--scenario", request.scenario,
+            "--workload-spec", os.path.join(request.scenario_directory, request.workload_spec),
+        ]
     if (request.rate is None) == (request.concurrency is None):
         raise ValueError("BLIS runs require exactly one of a request rate or a concurrency")
     prompt_tokens = str(fresh_prompt_tokens(request))

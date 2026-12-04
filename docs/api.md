@@ -76,6 +76,16 @@ default, so its concurrent-users control adds load; clearing the field there is
 an explicit single-request run. `/recommend` accepts `prefix` but not
 `requests_per_load_unit`.
 
+With `simulator: "blis"`, `POST /predict` also accepts `workload_protocol`, in place of
+`requests_per_load_unit`: a BLIS workload preset (`guidellm-concurrent`,
+`vllm-bench-serve` or `inferencex-serving`) and the open fields a run states for it
+(`ramp_up_seconds`, `duration_seconds` or `num_requests`, `warmup_seconds` or
+`warmup_requests`). The preset keeps its own rules, so a field it fixes cannot be sent.
+A missing run length, a field the preset does not take, a disaggregated request and a
+different simulator each answer 422 naming the field. The response's `workload_protocol`
+states what the run followed. The scorecard uses it to simulate each measured run's
+client protocol; every value it fills in without a record is listed on the point.
+
 `POST /memory` requires `model_path` and `system`. The selected simulator
 answers it from its own memory model; a simulator that does not model memory
 rejects the request rather than returning an empty breakdown.

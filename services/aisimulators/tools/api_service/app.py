@@ -559,6 +559,23 @@ class RecommendRequest(BaseModel):
         return self
 
 
+class WorkloadProtocol(BaseModel):
+    """A benchmark client's protocol: a BLIS workload preset and the open fields the run states for it.
+
+    The preset owns its fixed rules (how users start, how the run ends, how lengths are drawn). A field
+    the preset does not take, or a run length the request leaves out, is refused by name.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    name: Literal["guidellm-concurrent", "vllm-bench-serve", "inferencex-serving"]
+    ramp_up_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    warmup_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    warmup_requests: int | None = Field(default=None, ge=0)
+    num_requests: int | None = Field(default=None, gt=0)
+
+
 class EstimateRequest(BaseModel):
     model_path: str = Field(examples=["Qwen/Qwen3-32B"], description="HuggingFace model path or SDK model key.")
     system: str = Field(examples=["h200_sxm"], description="GPU system identifier.")
@@ -605,6 +622,14 @@ class EstimateRequest(BaseModel):
         gt=0,
         allow_inf_nan=False,
         description="Optional simulated requests per concurrency slot. When omitted, stop after one total request.",
+    )
+    workload_protocol: WorkloadProtocol | None = Field(
+        default=None,
+        description=(
+            "The measuring client's protocol (BLIS only): a workload preset and its open fields, in place of "
+            "`requests_per_load_unit`. The response's `workload_protocol` states what the run followed. Any other "
+            "simulator, a disaggregated request, or a request that also sets `requests_per_load_unit` answers 422."
+        ),
     )
     database_mode: str = Field(default="HYBRID", description="Perf database mode.")
     gemm_quant_mode: str | None = Field(default=None)
@@ -1166,6 +1191,10 @@ class EstimateResponse(BaseModel):
     provenance: SimulatorProvenance | None = None
     memory_unavailable_reason: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    #: What the run followed when the request named a `workload_protocol`: the preset,
+    #: its source, the values it ran with, the measured window, and what it leaves
+    #: unmodelled. Null otherwise.
+    workload_protocol: dict[str, Any] | None = None
     #: Present only when the request asked for `include=debug`: the commands and
     #: input files that reproduce this estimate.
     debug: ReplayRecordResponse | None = None
@@ -6300,6 +6329,7 @@ def _blis_estimate(req: EstimateRequest):
         osl=req.osl,
         concurrency=req.batch_size,
         requests_per_load_unit=req.requests_per_load_unit,
+        workload=req.workload_protocol.model_dump() if req.workload_protocol else None,
         tp=req.tp_size,
         pp=req.pp_size,
         dp=req.attention_dp_size,
@@ -6420,6 +6450,11 @@ def post_predict(
     d_moe_tp = req.decode_moe_tp_size or req.moe_tp_size
     d_moe_ep = req.decode_moe_ep_size or req.moe_ep_size
 
+    if req.workload_protocol is not None and req.simulator != "blis":
+        raise HTTPException(
+            status_code=422,
+            detail=f"workload_protocol is a BLIS workload preset; {req.simulator} does not take one",
+        )
     if req.simulator == "aisim":
         # Resolve the width pair the API asks the simulator to use, so the
         # response reports exactly the layout that was evaluated.
@@ -6514,6 +6549,7 @@ def post_predict(
     )
 
     if req.simulator == "blis":
+        resp.workload_protocol = getattr(prediction, "protocol", None)
         if "config" in includes and getattr(prediction, "serving_config", None):
             resp.serving_config = ServingConfig.model_validate(prediction.serving_config)
         if is_disagg:

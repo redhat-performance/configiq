@@ -15,6 +15,7 @@ from typing import Any, Literal
 from aisimulate_core.sdk.perf_database import load_system_spec
 
 from ..replay.capture import active_recorder, capture_blis_run
+from . import protocol as workload_protocol
 from .catalog import (
     BlisCatalog,
     ModelResolution,
@@ -115,6 +116,9 @@ class EstimateInput:
     pp: int
     dp: int
     requests_per_load_unit: float | None = None
+    #: The measuring client's protocol (`WorkloadProtocol` as a dict), or None for the
+    #: fixed request count of `requests_per_load_unit`.
+    workload: dict[str, Any] | None = None
     moe_tp_size: int | None = None
     moe_ep_size: int | None = None
     max_seq_len: int | None = None
@@ -243,6 +247,9 @@ class BlisPrediction:
     #: The memory the run's own pools hold, one record per pool. Empty when the
     #: build reported none.
     memory_pools: tuple[PoolMemory, ...] = ()
+    #: What the run followed when it named a benchmark protocol (the Result's own
+    #: statement), else None.
+    protocol: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -896,10 +903,21 @@ def _run_scenario(
     rate: float | None = None,
     num_requests: int | None = None,
     candidate_id: str | None = None,
+    workload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="configiq-blis-") as scenario_directory:
         filename = write_scenario(scenario_directory, scenario, resolved.runtime)
+        workload_spec = None
+        if workload is not None:
+            workload_spec = "workload.yaml"
+            Path(scenario_directory, workload_spec).write_text(
+                workload_protocol.build_workload_spec(
+                    workload, isl=scenario.isl, osl=scenario.osl, concurrency=scenario.concurrency,
+                ),
+                encoding="utf-8",
+            )
         request = RunRequest(
+            workload_spec=workload_spec,
             scenario=filename,
             scenario_directory=scenario_directory,
             isl=scenario.isl,
@@ -948,7 +966,12 @@ def _capture_scenario(
             # A Pareto row copies its own candidate's command, so the candidate
             # id is the label that row can find again.
             label=candidate_id or request.scenario.removesuffix(".yaml"),
-            argv=build_run_command(resolved.runtime, request),
+            # A file the command names inside the scenario directory is recorded by its
+            # relative path, because the replay script runs from the directory it writes.
+            argv=[
+                arg.removeprefix(scenario_directory + os.sep) if arg.startswith(scenario_directory + os.sep) else arg
+                for arg in build_run_command(resolved.runtime, request)
+            ],
             files=_scenario_files(scenario_directory),
             binary=resolved.runtime.binary,
             scenario_directory=scenario_directory,
@@ -1167,6 +1190,14 @@ def estimate(request: EstimateInput) -> BlisPrediction:
     if request.unsupported_options:
         options = ", ".join(request.unsupported_options)
         raise BlisUnsupportedRequest(f"BLIS cannot represent these request options: {options}")
+    if request.workload is not None:
+        if request.requests_per_load_unit is not None:
+            raise BlisUnsupportedRequest(
+                "workload_protocol and requests_per_load_unit are exclusive: the protocol states the run length"
+            )
+        if request.mode == "disagg":
+            raise BlisUnsupportedRequest("workload_protocol is not available for a disaggregated prediction")
+        workload_protocol.validate(request.workload)
     if request.mode == "disagg":
         if request.decode_system and request.decode_system != request.system:
             raise BlisUnsupportedRequest(
@@ -1206,7 +1237,13 @@ def estimate(request: EstimateInput) -> BlisPrediction:
         prefix=request.prefix,
         timeout_seconds=float(os.environ.get("BLIS_RUN_TIMEOUT_SECONDS", _DEFAULT_RUN_TIMEOUT_SECONDS)),
         num_requests=_prediction_requests(request.concurrency, request.requests_per_load_unit),
+        workload=request.workload,
     )
+    protocol_report = workload_protocol.report(result) if request.workload is not None else None
+    if protocol_report is not None:
+        reason = workload_protocol.no_completion_reason(protocol_report, request.workload)
+        if reason is not None:
+            raise BlisUnsupportedRequest(reason)
     metrics = normalize_result(result)
     engine_version = _reported_engine_version(result, resolved)
     total_gpus = request.tp * request.pp * request.dp
@@ -1222,6 +1259,7 @@ def estimate(request: EstimateInput) -> BlisPrediction:
             else []
         ),
         memory_pools=pool_memory_from_result(result),
+        protocol=protocol_report,
     )
 
 

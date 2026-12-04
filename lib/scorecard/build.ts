@@ -32,12 +32,15 @@ import {
 } from './eligibility';
 import { isModelConfigRejection, predictPoint, type PredictOutcome, type PredictStatus } from './predict';
 import { percentile } from './metrics';
+import { planProtocol, type ProtocolPlan, type WorkloadProtocolBody } from './protocol';
 import {
   SCORECARD_SCHEMA_VERSION,
   type ScorecardChannel,
   type ScorecardMeasurement,
   type ScorecardPoint,
   type ScorecardPrediction,
+  type ScorecardProtocol,
+  type ScorecardProtocolReport,
   type ScorecardSource,
   type ScorecardSummary,
 } from './types';
@@ -59,6 +62,8 @@ export interface PredictionCacheEntry {
   reason: string | null;
   prediction: ScorecardPrediction | null;
   engineVersion: string | null;
+  /** What the gateway said the run followed; absent in entries cached before protocols. */
+  protocol?: ScorecardProtocolReport | null;
 }
 
 export interface PredictionCache {
@@ -241,10 +246,12 @@ interface WorkUnit {
   /** Revision of the simulator build; a new build is a new answer. */
   simulatorRevision: string | null;
   body: Record<string, unknown>;
+  /** The client protocol the body asks for and its substitutions; null for a simulator that takes none. */
+  protocol: ScorecardProtocol | null;
 }
 
 interface SkippedUnit {
-  base: Omit<WorkUnit, 'plan' | 'body' | 'simulatorVersion' | 'simulatorRevision' | 'releaseMatch'>;
+  base: Omit<WorkUnit, 'plan' | 'body' | 'protocol' | 'simulatorVersion' | 'simulatorRevision' | 'releaseMatch'>;
   simulator: string;
   status: 'ineligible' | 'unsupported';
   reason: string;
@@ -331,6 +338,8 @@ export function requestBody(
     topology: ReturnType<typeof measuredPoolTopology>;
     backend: string;
     settings: RecordedSettings;
+    /** The client protocol to follow, in place of the fixed request count. */
+    protocol?: WorkloadProtocolBody | null;
   },
   modelConfig: Record<string, unknown> | null,
 ): Record<string, unknown> {
@@ -340,7 +349,10 @@ export function requestBody(
     isl: run.isl,
     osl: run.osl,
     batch_size: run.concurrency,
-    requests_per_load_unit: comparisonRequestsPerLoadUnit(run.concurrency),
+    // A run that follows a client protocol states its own length; the two do not mix.
+    ...(run.protocol
+      ? { workload_protocol: { ...run.protocol } }
+      : { requests_per_load_unit: comparisonRequestsPerLoadUnit(run.concurrency) }),
     tp_size: run.tp,
     pp_size: 1,
     attention_dp_size: 1,
@@ -492,6 +504,7 @@ async function runPrediction(
         reason: hit.reason,
         prediction: hit.prediction,
         engineVersion: hit.engineVersion,
+        protocol: hit.protocol ?? null,
         simulator: unit.plan.simulator,
         httpStatus: null,
         durationMs: 0,
@@ -534,6 +547,7 @@ async function runPrediction(
         reason: `Could not read the model configuration for ${unit.model}.`,
         prediction: null,
         engineVersion: null,
+        protocol: null,
         simulator: unit.plan.simulator,
         httpStatus: null,
         durationMs: 0,
@@ -550,6 +564,7 @@ async function runPrediction(
       reason: reported.reason,
       prediction: reported.prediction,
       engineVersion: reported.engineVersion,
+      protocol: reported.protocol,
     };
   }
   return { outcome: reported, cached: false };
@@ -626,6 +641,7 @@ export async function scoreWorkUnits(
       measured: unit.measured,
       predicted: outcome.prediction,
       engineVersion: outcome.engineVersion,
+      ...(unit.protocol ? { protocol: { ...unit.protocol, reported: outcome.protocol } } : {}),
     } satisfies ScorecardPoint;
   });
 
@@ -827,10 +843,22 @@ export async function buildScorecard(options: BuildOptions): Promise<BuildResult
           continue;
         }
 
+        const protocolPlan: ProtocolPlan | null = decision.plan.simulator === 'blis'
+          ? planProtocol({
+            source,
+            servingMode,
+            concurrency: level.concurrency,
+            isl,
+            osl,
+            values: group.values,
+            levelRows: group.rows.filter(candidate => Number(candidate.concurrency) === level.concurrency),
+          })
+          : null;
         plan.push({
           kind: 'work',
           unit: {
             ...base,
+            protocol: protocolPlan?.protocol ?? null,
             releaseMatch: decision.plan.releaseMatch,
             plan: decision.plan,
             simulatorVersion: support.version,
@@ -846,6 +874,7 @@ export async function buildScorecard(options: BuildOptions): Promise<BuildResult
               topology,
               backend,
               settings: recordedSettings(group.values, servingMode, tp),
+              protocol: protocolPlan?.body ?? null,
             }, null),
           },
         });

@@ -58,30 +58,26 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at a pinned commit of upstream `main`. The newest
-release, v0.21.0, carries the decision stage and
-[inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release) and
+BLIS is built from source at the commit of the upstream release tag the
+Containerfile pins (`inference-sim/inference-sim@3e95d7f8`, `v0.22.0`). The
+release carries `blis version --json`
+([inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)),
 [#2695](https://github.com/inference-sim/inference-sim/pull/2695)
-(`blis catalog list`), but it predates the reports this adapter also reads:
+(`blis catalog list`) and the reports this adapter also reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
 (each pool's memory in the run's Result),
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
 (the chip board power that list reports),
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
-(the version document schema) and
+(the version document schema),
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). Those are merged on `main`, and the image builds
-the commit the Containerfile pins (`inference-sim/inference-sim@0198bf8d`) so
-the binary carries them.
-Once a tagged release contains them, the build stage returns to the published
-multi-arch image
+(the catalog document schema) and the benchmark protocols as workload presets.
+Once the published image can replace the source build, the build stage returns
+to the published multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. For the pinned commit build, the image reports the upstream release
-the commit descends from (with the leading `v`) beside the pinned commit; the
-build fails if the binary's pseudo-version differs from the one the image
-states. Every pull request builds that pin and reads it with
+this build. The build fails if the binary's version differs from the one the
+image states. Every pull request builds that pin and reads it with
 `scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
 aggregated and disaggregated predictions before the adapter can be paired with
 a build it cannot read; when the build publishes the catalog document schema,
@@ -531,6 +527,21 @@ disaggregates every request. Both modes accept `requests_per_load_unit` and
 simulate `max(1, round(batch_size x requests_per_load_unit))` total requests
 when it is specified, the same rule AISim uses. When omitted, both modes
 simulate one total request.
+
+An aggregated BLIS `/predict` may instead name the measuring client's protocol with
+`workload_protocol`: a BLIS workload preset (`guidellm-concurrent`, `vllm-bench-serve` or
+`inferencex-serving`) and the open fields the run states for it. `guidellm-concurrent`
+takes `ramp_up_seconds`, `warmup_seconds` or `warmup_requests`, and one of
+`duration_seconds` (the run ends by time; requests in flight are cancelled, as the client
+does) or `num_requests`; the other two presets take `num_requests`. The gateway writes a
+workload specification that names the preset and fills only those fields, so the
+preset's own rules (how users start, how lengths are drawn) stay BLIS's. It refuses, by
+field name and before BLIS runs, a run length that is missing, a field the preset does
+not take, a request that also sets `requests_per_load_unit`, and a disaggregated
+request; another simulator answers 422. The response's `workload_protocol` states what
+the run followed (the Result's protocol, window, request counts and unmodelled rules).
+A run that ends by time before any request is measured answers 422 saying so and naming
+the window, not the context window.
 
 Both modes also name the router configuration the run routed with, from the
 reference files the pinned build embeds (`blis router-configs --json`): the

@@ -159,6 +159,43 @@ export interface ScorecardPrediction {
 }
 
 /**
+ * One value of the simulated run that the record does not state. Nothing the
+ * sweep fills in without a record is silent: each is listed on its point.
+ */
+export interface ScorecardProtocolSubstitution {
+  field: string;
+  /** What the record states; null when it states nothing. */
+  recorded: string | number | null;
+  /** What was simulated; null when nothing could be chosen and the gateway refused. */
+  simulated: string | number | null;
+  basis: string;
+}
+
+/** What the gateway reported the run followed (BLIS's Result: window, requests, unmodelled rules). */
+export interface ScorecardProtocolReport {
+  source: string | null;
+  windowSeconds: number | null;
+  windowRequests: number | null;
+  generated: number | null;
+  completed: number | null;
+  inFlightAtEnd: number | null;
+  unmodelled: string[];
+}
+
+/** The client protocol a prediction was asked to follow, and every gap between it and the record. */
+export interface ScorecardProtocol {
+  /** The BLIS workload preset asked for; null when the point used the fixed request count. */
+  preset: string | null;
+  rampUpSeconds: number | null;
+  durationSeconds: number | null;
+  warmupSeconds: number | null;
+  numRequests: number | null;
+  substitutions: ScorecardProtocolSubstitution[];
+  /** The gateway's own statement of what ran; null when it gave none. */
+  reported: ScorecardProtocolReport | null;
+}
+
+/**
  * One (measured level, simulator) attempt.
  *
  * `identity` is stable across simulators: it names the measured point and the
@@ -189,6 +226,8 @@ export interface ScorecardPoint {
   predicted: ScorecardPrediction | null;
   /** Engine release the response reported, when it named one. */
   engineVersion: string | null;
+  /** The client protocol asked of the simulator; absent for a simulator that takes none. */
+  protocol?: ScorecardProtocol | null;
 }
 
 /** An aggregate over configurations, not over points. */
@@ -337,6 +376,29 @@ const measurementSchema = z.object({
   outputTokensPerSecond: z.number().nullable(),
 });
 
+const protocolSchema = z.object({
+  preset: z.string().nullable(),
+  rampUpSeconds: z.number().nullable(),
+  durationSeconds: z.number().nullable(),
+  warmupSeconds: z.number().nullable(),
+  numRequests: z.number().nullable(),
+  substitutions: z.array(z.object({
+    field: z.string(),
+    recorded: z.union([z.string(), z.number()]).nullable(),
+    simulated: z.union([z.string(), z.number()]).nullable(),
+    basis: z.string(),
+  })),
+  reported: z.object({
+    source: z.string().nullable(),
+    windowSeconds: z.number().nullable(),
+    windowRequests: z.number().nullable(),
+    generated: z.number().nullable(),
+    completed: z.number().nullable(),
+    inFlightAtEnd: z.number().nullable(),
+    unmodelled: z.array(z.string()),
+  }).nullable(),
+});
+
 const predictionSchema = z.object({
   ttftMs: z.number(),
   tpotMs: z.number(),
@@ -365,6 +427,7 @@ export const scorecardPointSchema = z.object({
   measured: measurementSchema.nullable(),
   predicted: predictionSchema.nullable(),
   engineVersion: z.string().nullable(),
+  protocol: protocolSchema.nullable().optional(),
 });
 
 export const scorecardCellSchema = z.object({
