@@ -1557,9 +1557,8 @@ components:
             training-support class. Empty when the artifact records no training
             support or every difference was class (a).
         front_basis:
-          type: string
-          enum: [simulator]
-          nullable: true
+          type: [string, "null"]
+          enum: [simulator, null]
           description: |
             `simulator` when every non-load difference is class (b), so `points`
             carries the simulator's own front and ordering rather than the
@@ -1579,8 +1578,7 @@ components:
             simulator's upstream model; (c) neither, so verdicts resting on it
             are extrapolated.
         note:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: The report's explanation of the class, when it states one.
 
     DecisionFrontPoint:
