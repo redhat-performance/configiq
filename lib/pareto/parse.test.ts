@@ -153,7 +153,43 @@ describe('parseDecisionFront', () => {
       points: [],
       certification: null,
       artifact: null,
+      extrapolated: false,
+      dimensions: [],
+      front_basis: null,
     });
+  });
+
+  it('keeps the training-support caveat and dimension classes the service reported', () => {
+    const front = parseDecisionFront(frontBody({
+      extrapolated: true,
+      dimensions: [
+        { name: 'instances', class: 'c', note: 'not varied in training', values: { a: '1' } },
+        { name: 'router', class: 'b' },
+      ],
+      front_basis: 'simulator',
+    }));
+
+    expect(front!.extrapolated).toBe(true);
+    expect(front!.dimensions).toEqual([
+      { name: 'instances', class: 'c', note: 'not varied in training' },
+      { name: 'router', class: 'b', note: null },
+    ]);
+    expect(front!.front_basis).toBe('simulator');
+  });
+
+  it('reports no caveat when the report states none', () => {
+    const front = parseDecisionFront(frontBody());
+
+    expect(front!.extrapolated).toBe(false);
+    expect(front!.dimensions).toEqual([]);
+    expect(front!.front_basis).toBeNull();
+  });
+
+  it('refuses a dimension class it cannot explain', () => {
+    expect(parseDecisionFront(frontBody({
+      dimensions: [{ name: 'instances', class: 'd' }],
+    }))).toBeNull();
+    expect(parseDecisionFront(frontBody({ extrapolated: 'yes' }))).toBeNull();
   });
 
   it('returns null when the service sent no decision-stage report', () => {

@@ -577,6 +577,8 @@ def test_sglang_documents_use_that_engines_own_setting_names():
     assert engine["kv_cache_dtype"] == "fp8_e4m3"
     # This engine states the opposite setting: whether the radix cache is off.
     assert engine["disable_radix_cache"] is False
+    # A colocated pool transfers nothing, so it names no transfer backend.
+    assert "disaggregation_transfer_backend" not in engine
     # Nothing from the other engine's vocabulary leaks into the block.
     for name in (
         "block_size",
@@ -613,6 +615,9 @@ def test_sglang_disagg_pools_use_that_engines_own_setting_names():
         engine = pool["engine"]
         assert "max_running_requests" in engine
         assert "context_length" in engine
+        # The engine defaults to a transfer backend the build does not model,
+        # so a disaggregated pool states the one it does.
+        assert engine["disaggregation_transfer_backend"] == "nixl"
         assert "max_num_seqs" not in engine
         assert "max_model_len" not in engine
 
@@ -1088,8 +1093,8 @@ def test_disagg_documents_reject_missing_fabric():
 #: The document `blis version --json` prints for the pinned build: the build's
 #: identity plus one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "0.21.1-0.20261203232447-0198bf8dc566",
-    "substrate": "0.21.1-0.20261203232447-0198bf8dc566",
+    "inference_sim": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
+    "substrate": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
     "engines": [
         {
             "kind": "sglang",
@@ -1097,7 +1102,7 @@ VERSION_DOCUMENT = {
             "commit": "c4af57ff93f3",
             "kernel_behaviour_version": "1.0.0+c4af57ff93f3",
             "kernel_behaviour_commit": "c4af57ff93f3",
-            "roles": ["colocated"],
+            "roles": ["colocated", "prefill", "decode"],
         },
         {
             "kind": "vllm",
@@ -1128,6 +1133,9 @@ def test_read_engines_asks_version_for_its_json_document(monkeypatch):
     # adapter reads them from that one document instead of a second command.
     assert captured["command"] == ["/opt/blis", "version", "--json"]
     assert [engine.kind for engine in engines] == ["sglang", "vllm"]
+    # The release models SGLang prefill and decode pools beside its colocated
+    # one, so the service can offer a disaggregated topology for it.
+    assert engines[0].roles == ("colocated", "prefill", "decode")
     vllm = engines[1]
     # The kernel-behaviour release is what a benchmark is comparable with; the
     # engine's own version is provenance beside it, not a substitute for it.

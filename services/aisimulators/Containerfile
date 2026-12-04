@@ -27,26 +27,22 @@
 # different build's catalog. See services/aisimulators/README.md.
 
 # --- BLIS build -------------------------------------------------------------------
-# Built from upstream inference-sim main at the commit pinned below. The newest
-# release, v0.21.0, already carries the decision stage and #2693
-# (blis version --json) and #2695 (blis catalog list), but it predates four
-# changes this adapter reads or validates:
-#   https://github.com/inference-sim/inference-sim/pull/2694  (pool memory in the Result)
-#   https://github.com/inference-sim/inference-sim/pull/2696  (chip board power)
-#   https://github.com/inference-sim/inference-sim/pull/2763  (version document schema)
-#   https://github.com/inference-sim/inference-sim/pull/2764  (catalog document schema)
-# Pin the commit, not the branch name, so the image cannot drift. Replace this
-# stage with the release image once a tagged release contains those changes.
+# Built from the upstream inference-sim v0.22.0 release commit pinned below.
+# That release contains the decision stage and the changes this adapter reads or
+# validates: `blis version --json` (inference-sim#2693), `blis catalog list`
+# (#2695), each pool's memory in the Result (#2694), chip board power (#2696),
+# the version document schema (#2763) and the catalog document schema (#2764).
+# Pin the commit the tag names, not the branch name, so the image cannot drift.
+# Upstream has not published its v0.22.0 container image yet; when it does,
+# replace this stage with that image, pinned by index digest.
 ARG BLIS_REPOSITORY=https://github.com/inference-sim/inference-sim.git
-ARG BLIS_COMMIT=0198bf8dc5660c386606e8c5919e20e38924276d
-# The highest release the pinned commit descends from. The toolchain derives a
-# commit's pseudo-version by describing it against the nearest tag, so the fetch
-# has to reach back to that tag: a depth-1 checkout carries none, and `blis
-# version` would report v0.0.0-... instead of the version this image states.
-# It has to be the *highest* such tag: naming an older release does not merely
-# lose precision, it claims a pre-release of a release the build already
-# contains, so the reported version sorts below code that is newer than it.
-ARG BLIS_BASE_TAG=v0.21.0
+ARG BLIS_COMMIT=3e95d7f80876d332f933ba42283cbcecd4d77fd3
+# The release tag the pinned commit is. The toolchain names a build from its
+# nearest tag, so the fetch has to carry that tag: a checkout that reaches none
+# would make `blis version` report v0.0.0-... instead of the version this image
+# states. It has to be the *highest* tag at or below the commit: naming an older
+# release claims a pre-release of a release the build already contains.
+ARG BLIS_BASE_TAG=v0.22.0
 ARG BLIS_FETCH_DEPTH=50
 # The Go version is inferred-sim's own: it is the `go` directive this commit
 # states, and a build with another toolchain is not the artifact the pin names.
@@ -98,21 +94,17 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.source=https://github.com/redhat-performance/configiq
 LABEL org.opencontainers.image.licenses=Apache-2.0
 
-# The upstream release the pinned BLIS commit descends from, reported by
-# GET /simulators with the build commit alongside. The Go pseudo-version
-# `blis version` prints names that commit, not a release, and is too long for
-# the footer; a release build sets BLIS_VERSION to its tag without the `v`.
-# Keep in step with the build stage above.
-ARG BLIS_BASE_TAG=v0.21.0
-# The BLIS build fact proven at build time: the Go pseudo-version `blis version`
-# prints for the pinned commit, because no release tag contains it. The build
-# fails unless the binary prints exactly this. Keep in step with BLIS_COMMIT
-# above.
-ARG BLIS_VERSION=0.21.1-0.20261203232447-0198bf8dc566
-# The commit the binary was built from, reported alongside BLIS_VERSION. The
-# binary embeds no revision in that string, so the image states it; leave this
-# empty for the default BLIS_VERSION and runtime.py resolves the pinned commit.
-ARG BLIS_COMMIT=""
+# The upstream release this BLIS build is, reported by GET /simulators with the
+# build commit alongside. A release build sets BLIS_VERSION to its tag without
+# the `v`. Keep in step with the build stage above.
+ARG BLIS_BASE_TAG=v0.22.0
+# The BLIS build fact proven at build time: `blis version --json` reports the
+# release tag for a release build. The build fails unless the binary prints
+# exactly this. Keep in step with BLIS_BASE_TAG above.
+ARG BLIS_VERSION=0.22.0
+# The commit the release tag points at, reported alongside BLIS_VERSION. The
+# binary embeds no revision in the version string, so the image states it.
+ARG BLIS_COMMIT=3e95d7f80876d332f933ba42283cbcecd4d77fd3
 
 # Link the GHCR package to this repo (configiq), not the SDK-wheels fork whose
 # name it shares. Set on package creation; add here so future publishes resolve

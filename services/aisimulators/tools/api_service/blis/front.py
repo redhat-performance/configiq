@@ -32,6 +32,11 @@ FRONT_SCHEMA_VERSION = 2
 
 _BASES = frozenset({"simulated", "estimated", "not_simulated"})
 
+#: The classes `blis front` gives a dimension the case's points differ along:
+#: (a) training varied it, (b) the simulator carries it with upstream code,
+#: (c) neither, so verdicts resting on it are extrapolated.
+_DIMENSION_CLASSES = frozenset({"a", "b", "c"})
+
 #: How long `blis front` may take. It reads Result documents and evaluates small
 #: trees, so this only bounds a wedged binary.
 FRONT_TIMEOUT_SECONDS = 60.0
@@ -62,6 +67,9 @@ def _unavailable(reason: str) -> dict[str, Any]:
         "points": [],
         "certification": None,
         "artifact": None,
+        "extrapolated": False,
+        "dimensions": [],
+        "front_basis": None,
     }
 
 
@@ -190,6 +198,36 @@ def _parse_artifact(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _parse_dimension(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    dimension_class = value.get("class")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    # (a) varied in training, (b) carried by the simulator's upstream model,
+    # (c) neither. A class outside that set cannot be explained to a client.
+    if not isinstance(dimension_class, str) or dimension_class not in _DIMENSION_CLASSES:
+        return None
+    note = value.get("note")
+    return {
+        "name": name,
+        "class": dimension_class,
+        "note": note if isinstance(note, str) else None,
+    }
+
+
+def _parse_dimensions(value: Any) -> list[dict[str, Any]] | None:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        return None
+    dimensions = [dimension for dimension in (_parse_dimension(raw) for raw in value) if dimension is not None]
+    if len(dimensions) != len(value):
+        return None
+    return dimensions
+
+
 def parse_front_report(document: Any) -> dict[str, Any] | None:
     """Parse one `blis front` report, or None when it is not a report this reads.
 
@@ -210,6 +248,15 @@ def parse_front_report(document: Any) -> dict[str, Any] | None:
     points = [point for point in (_parse_point(raw) for raw in raw_points) if point is not None]
     if len(points) != len(raw_points):
         return None
+    dimensions = _parse_dimensions(document.get("dimensions"))
+    if dimensions is None:
+        return None
+    extrapolated = document.get("extrapolated")
+    if extrapolated is not None and not isinstance(extrapolated, bool):
+        return None
+    # The one basis this generation states. Absent otherwise; an unknown value
+    # means the fronts are the stage's, so it is not claimed as the simulator's.
+    front_basis = "simulator" if document.get("front_basis") == "simulator" else None
     return {
         "available": True,
         "reason": None,
@@ -217,6 +264,9 @@ def parse_front_report(document: Any) -> dict[str, Any] | None:
         "points": points,
         "certification": _parse_certification(document.get("certification")),
         "artifact": _parse_artifact(document.get("artifact")),
+        "extrapolated": extrapolated is True,
+        "dimensions": dimensions,
+        "front_basis": front_basis,
     }
 
 

@@ -272,6 +272,36 @@ def test_build_front_spends_no_time_preparing_when_the_budget_runs_out(
     assert "No time remained in the Pareto budget" in report["reason"]
 
 
+def test_parse_front_report_reads_the_training_support_caveats() -> None:
+    report = parse_front_report(
+        _report(
+            extrapolated=True,
+            dimensions=[
+                {"name": "instances", "class": "c", "note": "not varied in training", "values": {"a": "1"}},
+                {"name": "router", "class": "b"},
+            ],
+            front_basis="simulator",
+        )
+    )
+
+    assert report is not None
+    assert report["extrapolated"] is True
+    assert report["dimensions"] == [
+        {"name": "instances", "class": "c", "note": "not varied in training"},
+        {"name": "router", "class": "b", "note": None},
+    ]
+    assert report["front_basis"] == "simulator"
+
+
+def test_parse_front_report_reports_no_caveat_when_the_case_is_trained() -> None:
+    report = parse_front_report(_report())
+
+    assert report is not None
+    assert report["extrapolated"] is False
+    assert report["dimensions"] == []
+    assert report["front_basis"] is None
+
+
 def test_parse_front_report_keeps_the_stated_basis_and_certification() -> None:
     report = parse_front_report(_report())
 
@@ -301,6 +331,9 @@ def test_parse_front_report_keeps_the_stated_basis_and_certification() -> None:
         {"points": [{"name": "", "basis": "simulated", "fronts": {}}]},
         {"points": [{"name": "point", "basis": "guessed", "fronts": {}}]},
         {"points": [{"name": "point", "basis": "simulated", "fronts": {"XI": {"answered": True}}}]},
+        {"dimensions": [{"name": "instances", "class": "d"}]},
+        {"dimensions": [{"name": "", "class": "c"}]},
+        {"extrapolated": "yes"},
     ],
 )
 def test_parse_front_report_refuses_a_report_outside_its_contract(

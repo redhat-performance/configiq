@@ -844,6 +844,19 @@ class DecisionFrontArtifact(BaseModel):
     features: int | None = None
 
 
+class DecisionFrontDimension(BaseModel):
+    """One dimension along which a case's points differ.
+
+    ``class`` is the stage's training-support classification: ``a`` varied in
+    training, ``b`` not varied but carried by the simulator's upstream model,
+    ``c`` neither, so a verdict that rests on it is extrapolated. ``note`` is
+    the report's own explanation when it states one.
+    """
+    name: str
+    class_: Literal["a", "b", "c"] = Field(alias="class", serialization_alias="class")
+    note: str | None = None
+
+
 class DecisionFrontReport(BaseModel):
     """BLIS's decision-stage prediction over a Pareto sweep's own Results.
 
@@ -859,6 +872,15 @@ class DecisionFrontReport(BaseModel):
     points: list[DecisionFrontPoint] = Field(default_factory=list)
     certification: DecisionFrontCertification | None = None
     artifact: DecisionFrontArtifact | None = None
+    #: True when a dimension the case's points differ along was neither varied
+    #: in training nor modelled by the simulator's upstream code, so verdicts
+    #: resting on it are extrapolated.
+    extrapolated: bool = False
+    #: The differing dimensions and each one's training-support class.
+    dimensions: list[DecisionFrontDimension] = Field(default_factory=list)
+    #: ``simulator`` when the fronts are the simulator's own prediction rather
+    #: than the fitted stage's. None otherwise.
+    front_basis: Literal["simulator"] | None = None
 
 
 class DemandOutcome(BaseModel):

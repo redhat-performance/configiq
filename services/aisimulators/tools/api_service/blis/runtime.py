@@ -10,20 +10,18 @@ from pathlib import Path
 
 from .errors import BlisCatalogError
 
-#: The upstream release the pinned BLIS commit descends from. The footer shows
-#: this release plus the pinned commit; the Go pseudo-version `blis version`
-#: prints names that commit, not a release, and is too long to read there.
-#: A commit build sets BLIS_BASE_TAG to its release; a release build sets
-#: BLIS_VERSION to its tag.
-DEFAULT_BLIS_RELEASE = "v0.21.0"
-#: The build fact the pinned binary reports: the pseudo-version `blis version`
-#: prints for the pinned commit because no release tag contains it. The image
-#: sets BLIS_VERSION to this and the build fails if the binary prints otherwise.
-DEFAULT_BLIS_VERSION = "0.21.1-0.20261203232447-0198bf8dc566"
+#: The upstream release this pinned BLIS build is. The footer shows this release
+#: plus the pinned commit. A release build sets BLIS_VERSION to its tag; a commit
+#: build sets BLIS_BASE_TAG to the release the commit descends from.
+DEFAULT_BLIS_RELEASE = "v0.22.0"
+#: The build fact the pinned binary reports: for a release build, the release tag
+#: without its leading `v`. The image sets BLIS_VERSION to this and the build
+#: fails if the binary prints otherwise.
+DEFAULT_BLIS_VERSION = "0.22.0"
 #: The commit the pinned BLIS binary was built from. The binary embeds no
 #: revision in the version string, so the image sets BLIS_COMMIT alongside
-#: BLIS_VERSION; the literal mirrors the commit a source checkout gets.
-DEFAULT_BLIS_COMMIT = "0198bf8dc5660c386606e8c5919e20e38924276d"
+#: BLIS_VERSION; the literal mirrors the commit the release tag points at.
+DEFAULT_BLIS_COMMIT = "3e95d7f80876d332f933ba42283cbcecd4d77fd3"
 
 #: A Go pseudo-version (`vX.Y.Z-0.<timestamp>-<commit>`) names a commit, not a
 #: release. It is build provenance; blis_release() reports the release the
@@ -52,10 +50,10 @@ class BlisRuntime:
 def blis_release() -> str:
     """Return the upstream release this image's BLIS build descends from.
 
-    A release build reports its tag (`v0.21.0`). For the pinned commit build it
-    is the release the commit descends from (`v0.21.0`), shown with the build's
-    commit in the footer. The pseudo-version `blis version` prints is build
-    provenance: it names a commit, not a release.
+    A release build reports its tag (`v0.22.0`). For a commit build it is the
+    release the commit descends from, shown with the build's commit in the
+    footer. A Go pseudo-version `blis version` prints is build provenance: it
+    names a commit, not a release, and is never reported here.
     """
     version = os.environ.get("BLIS_VERSION", "").strip()
     if version and not _PSEUDO_VERSION.fullmatch(version):

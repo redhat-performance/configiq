@@ -58,12 +58,12 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at a pinned commit of upstream `main`. The newest
-release, v0.21.0, carries the decision stage and
+BLIS is built from source at the v0.22.0 release commit. That release carries
+the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release) and
+(`blis version --json` reporting each modelled engine release and its roles),
 [#2695](https://github.com/inference-sim/inference-sim/pull/2695)
-(`blis catalog list`), but it predates the reports this adapter also reads:
+(`blis catalog list`), and the reports this adapter reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
 (each pool's memory in the run's Result),
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
@@ -71,17 +71,16 @@ release, v0.21.0, carries the decision stage and
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). Those are merged on `main`, and the image builds
-the commit the Containerfile pins (`inference-sim/inference-sim@0198bf8d`) so
-the binary carries them.
-Once a tagged release contains them, the build stage returns to the published
-multi-arch image
+(the catalog document schema). The image builds the commit the tag names
+(`inference-sim/inference-sim@3e95d7f8`), so the binary carries them.
+Upstream has not published its v0.22.0 container image yet. When it does, the
+build stage returns to that published multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. For the pinned commit build, the image reports the upstream release
-the commit descends from (with the leading `v`) beside the pinned commit; the
-build fails if the binary's pseudo-version differs from the one the image
-states. Every pull request builds that pin and reads it with
+this build. This release build reports `v0.22.0` (with the leading `v`) beside
+the pinned commit; the build fails if `blis version --json` reports a version
+other than the one the image states. Every pull request builds that pin and
+reads it with
 `scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
 aggregated and disaggregated predictions before the adapter can be paired with
 a build it cannot read; when the build publishes the catalog document schema,
@@ -523,9 +522,10 @@ positive suffix for BLIS to generate and is rejected with 422. `/predict`
 forwards the translated request to the simulator so the cached tokens reduce
 prefill, and `/recommend` also applies the capacity credit described below.
 
-BLIS `/predict` supports both colocated and prefill/decode-disaggregated vLLM
-scenarios. P/D requests require a `fabric` from `GET /networks`, the same GPU
-system for both pools, and `attention_dp_size=1`. The adapter generates separate
+BLIS `/predict` supports both colocated and prefill/decode-disaggregated
+scenarios for every engine kind whose build report names the `prefill` and
+`decode` roles. P/D requests require a `fabric` from `GET /networks`, the same
+GPU system for both pools, and `attention_dp_size=1`. The adapter generates separate
 role pools, a NIXL transfer connector, and a router configuration that
 disaggregates every request. Both modes accept `requests_per_load_unit` and
 simulate `max(1, round(batch_size x requests_per_load_unit))` total requests
@@ -961,6 +961,17 @@ returns `front.available=false` with the named reason rather than a substituted
 or fabricated prediction. A point the simulator did not simulate can still be
 placed by the artifact's fallback and is marked `estimated`.
 
+The v0.22.0 artifact records the configuration dimensions its training varied.
+`blis front` therefore classifies each dimension along which a case's points
+differ: (a) varied in training, (b) not varied but carried by the simulator's
+upstream router or scheduler model, or (c) neither, which marks the verdicts
+that rest on it `extrapolated`. The report names the differing dimensions and
+sets `extrapolated` when one is class (c); a case whose every difference is
+class (a) is reported as before. The service forwards `extrapolated` and the
+dimension names/classes so a client can say which prediction rests on untrained
+axes. When every non-load difference is class (b), the report's `fronts` are the
+simulator's own prediction and `front_basis` says `simulator`.
+
 A sweep searches both aggregated and disaggregated deployments whenever the GPU
 window can hold more than one GPU. Both modes contribute candidates and frontier
 points when they are feasible; a workload may have no feasible disaggregated
@@ -1003,11 +1014,16 @@ For a Pareto result:
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
 - `front` is the optional decision-stage prediction over the same Results
-  (`available`, `reason`, `points`, `certification`, `artifact`). Its
-  `front_score` ranks points within one report and is not a probability. Read
-  `basis` on each point before presenting a placement: `estimated` means the
-  artifact's fallback answered because the simulator did not. An unavailable
-  report is complete as sent: do not fill its points or scores locally.
+  (`available`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
+  `dimensions`, `front_basis`). Its `front_score` ranks points within one report
+  and is not a probability. Read `basis` on each point before presenting a
+  placement: `estimated` means the artifact's fallback answered because the
+  simulator did not. Read `extrapolated` and `dimensions` before presenting a
+  placement as trained: a class (c) dimension was not varied in training and the
+  simulator does not model it with upstream code, so the verdicts that rest on
+  it are extrapolated. `front_basis=simulator` means `fronts` is the simulator's
+  own prediction, not the fitted stage's. An unavailable report is complete as
+  sent: do not fill its points or scores locally.
 - `transfer_delay_modeled` is true only when a P/D transfer delay was actually
   modeled for that candidate. Under AISim, omitting
   `kv_transfer_bandwidth_gb_per_second` means no modeled transfer delay; it does

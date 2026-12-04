@@ -681,6 +681,7 @@ function DecisionFrontSection({
     const candidate = candidates.find(row => row.candidate_id === point.name)
     return candidate == null ? point.name : displayCandidateName(candidate)
   }
+  const untrained = front.dimensions.filter(dimension => dimension.class === 'c')
   const certification = front.certification
   const certifiedFronts = DECISION_FRONTS.flatMap(frontName => {
     const coverage = certification?.fronts[frontName]
@@ -707,6 +708,23 @@ function DecisionFrontSection({
           point is placed by the artifact&apos;s fallback because the simulator gave no value for an objective; it is
           never certified.
         </p>
+
+        {front.available && front.front_basis === 'simulator' && (
+          <p className={styles.decisionNote}>
+            These fronts are the simulator’s own prediction from the objectives it models, because the points
+            differ only along dimensions its upstream code carries.
+          </p>
+        )}
+
+        {front.available && front.extrapolated && (
+          <p className={styles.decisionNote}>
+            <strong>Extrapolated placement.</strong>{' '}
+            {untrained.length > 0
+              ? `This case differs along ${untrained.map(dimension => dimension.name).join(', ')}, which training did not vary and the simulator does not model with upstream code.`
+              : 'This case differs along a dimension training did not vary and the simulator does not model with upstream code.'}{' '}
+            The verdicts that rest on it are extrapolated, not trained.
+          </p>
+        )}
 
         {!front.available ? (
           <div className={styles.notice}>

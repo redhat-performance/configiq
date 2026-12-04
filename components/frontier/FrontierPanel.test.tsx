@@ -185,6 +185,9 @@ function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFr
       role_counts: { fit: 10 },
       features: 28,
     },
+    extrapolated: false,
+    dimensions: [],
+    front_basis: null,
     ...overrides,
   };
 }
@@ -444,6 +447,25 @@ describe('FrontierPanel decision-stage prediction', () => {
     expect(predicted.textContent).toContain('est.');
     expect(predicted.textContent).toContain('simulated');
     expect(predicted.textContent).toContain('estimated');
+  });
+
+  it('marks a placement that rests on an untrained dimension as extrapolated', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      extrapolated: true,
+      dimensions: [
+        { name: 'instances', class: 'c', note: 'not varied in training' },
+      ],
+    })));
+
+    expect(host.textContent).toContain('Extrapolated placement');
+    expect(host.textContent).toContain('instances');
+    expect(host.textContent).toContain('extrapolated, not trained');
+  });
+
+  it('says when the fronts are the simulator’s own prediction', async () => {
+    await render(readyWithFront([candidate()], decisionFront({ front_basis: 'simulator' })));
+
+    expect(host.textContent).toContain('simulator’s own prediction');
   });
 
   it('names the reason a prediction is unavailable instead of showing a substitute', async () => {
