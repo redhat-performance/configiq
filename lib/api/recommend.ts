@@ -2,7 +2,12 @@ import type { RecommendRequest } from './schemas'
 import { parseEngineSection, type EngineSection } from './engine'
 import { gatewayTimeoutSeconds } from './timeout'
 import { classifyUpstreamStatus } from './upstream-errors'
-import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierSweep,
+} from '../types/pareto'
 import { isRecord, parseFrontierBody } from '../pareto/parse'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
 
@@ -942,6 +947,8 @@ export interface ParetoResult {
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  /** The decision stage's prediction, when the service reported one. */
+  front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug?: DebugRecord | null
 }
@@ -1072,6 +1079,7 @@ export async function callPareto(
     candidates: parsed.candidates,
     views: parsed.views,
     sweep: parsed.sweep,
+    front: parsed.front,
     debug: parsed.debug,
   }
 }

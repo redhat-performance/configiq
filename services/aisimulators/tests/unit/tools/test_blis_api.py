@@ -721,6 +721,35 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
         },
         candidates=[candidate],
         views={"pareto_front": ["agg-tp1-c1"], "top_n": ["agg-tp1-c1"]},
+        front={
+            "available": True,
+            "reason": None,
+            "epsilon": 0.05,
+            "points": [{
+                "name": "agg-tp1-c1",
+                "basis": "simulated",
+                "fronts": {
+                    "XI": {
+                        "answered": True,
+                        "estimated": False,
+                        "on_front": True,
+                        "front_score": 1.0,
+                    },
+                },
+            }],
+            "certification": {
+                "available": True,
+                "alpha": 0.1,
+                "fronts": {},
+            },
+            "artifact": {
+                "dir": "the shipped artifact",
+                "training_data_hash": "sha256:abc",
+                "writer_commit": "519a9d96",
+                "role_counts": {"fit": 10},
+                "features": 28,
+            },
+        },
     )
     body = {
         "model_path": RECOMMEND_BODY["model_path"],
@@ -748,6 +777,10 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
     # BLIS reports its search modes in its own summary; the shared sweep facts
     # carry them too so a client reads one field for both simulators.
     assert payload["sweep"]["modes_searched"] == ["agg", "disagg"]
+    # The decision stage's prediction travels beside the measured frontier.
+    assert payload["front"]["available"] is True
+    assert payload["front"]["points"][0]["name"] == "agg-tp1-c1"
+    assert payload["front"]["certification"]["available"] is True
     assert payload["capacity"] is None
     run_blis.assert_called_once()
     run_aisimulate.assert_not_called()
@@ -1010,6 +1043,7 @@ def test_backends_endpoint_reports_the_engine_release_the_build_models(monkeypat
     assert body["simulator"] == "blis"
     assert body["simulator_version"] == "v0.19.0"
     assert body["recommend_search"] == "single"
+    assert body["decision_front"] is True
     assert set(body["objectives"]) == {
         "min_gpus", "throughput_demand", "pareto", "concurrency_capacity",
     }
@@ -1085,6 +1119,7 @@ def test_aisim_backends_reports_simulator_version_and_windowed_search():
     assert body["simulator"] == "aisim"
     assert body["simulator_version"]
     assert body["recommend_search"] == "windowed"
+    assert body["decision_front"] is False
     assert set(body["objectives"]) == {
         "min_gpus", "throughput_demand", "pareto", "concurrency_capacity",
     }
