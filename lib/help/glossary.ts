@@ -88,6 +88,11 @@ const ENTRIES = {
     body: 'How many requests are being processed at the same instant — not total daily traffic. Derived from requests/day, the peak multiplier, and how long each request runs. This sets the batch size the GPUs must hold in memory at once.',
     tags: ['concurrency', 'batch', 'traffic'],
   },
+  concurrentSequences: {
+    title: 'Concurrent sequences',
+    body: 'How many sequences the deployment must hold in memory at the same time. In concurrency capacity sizing, each sequence is reserved at its full context, so model weights plus KV cache must hold all of them together. Latency and throughput are reported, not used as a pass/fail target.',
+    tags: ['concurrency', 'capacity', 'batch', 'memory'],
+  },
   concurrentUsers: {
     title: 'Concurrent users',
     body: 'How many users send requests at the same time. Each user occupies one in-flight request slot, so this is also the batch size the engine processes at once. Total simulated requests = concurrent users × requests per user.',

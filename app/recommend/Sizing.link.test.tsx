@@ -458,6 +458,7 @@ function readyFrontier(): FrontierState {
     candidates: [row],
     views: null,
     sweep: null,
+    front: null,
   };
 }
 
@@ -600,7 +601,7 @@ describe('recommend sizing shared views', () => {
 
   it('asks for a selection before saving from an empty sweep', async () => {
     await finishPareto({
-      frontier: { status: 'ready', candidates: [], views: null, sweep: null },
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null, front: null },
     });
 
     expect(saveControl.disabledReason).toContain('Select a candidate in the table');
@@ -620,7 +621,7 @@ describe('recommend sizing shared views', () => {
     settings.deploymentEnabled = true;
 
     await finishPareto({
-      frontier: { status: 'ready', candidates: [], views: null, sweep: null },
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null, front: null },
     });
 
     expect(deployControl.disabledReason).toContain('Select a candidate in the table');

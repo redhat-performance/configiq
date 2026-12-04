@@ -4,6 +4,13 @@ import type {
   CandidateStatus,
   CandidateTopology,
   CandidateViews,
+  DecisionFrontArtifact,
+  DecisionFrontBasis,
+  DecisionFrontCertification,
+  DecisionFrontCoverage,
+  DecisionFrontMembership,
+  DecisionFrontPoint,
+  DecisionFrontReport,
   FrontierSweep,
 } from '../types/pareto'
 import { parseEngineSection } from '../api/engine'
@@ -103,6 +110,150 @@ export function parseViews(value: unknown): CandidateViews | null {
   }
 }
 
+const DECISION_FRONT_BASES: ReadonlySet<string> = new Set([
+  'simulated',
+  'estimated',
+  'not_simulated',
+])
+
+function parseDecisionFrontMembership(value: unknown): DecisionFrontMembership | null {
+  if (!isRecord(value)) return null
+  if (typeof value.answered !== 'boolean' || typeof value.on_front !== 'boolean') return null
+  if (typeof value.front_score !== 'number' || !Number.isFinite(value.front_score)) return null
+  return {
+    answered: value.answered,
+    estimated: value.estimated === true,
+    on_front: value.on_front,
+    front_score: value.front_score,
+  }
+}
+
+function parseDecisionFrontPoint(value: unknown): DecisionFrontPoint | null {
+  if (!isRecord(value)) return null
+  if (typeof value.name !== 'string' || value.name.trim().length === 0) return null
+  const basis = value.basis
+  if (typeof basis !== 'string' || !DECISION_FRONT_BASES.has(basis)) return null
+  const fronts: Record<string, DecisionFrontMembership> = {}
+  if (isRecord(value.fronts)) {
+    for (const [front, raw] of Object.entries(value.fronts)) {
+      const membership = parseDecisionFrontMembership(raw)
+      if (membership !== null) fronts[front] = membership
+    }
+  }
+  return {
+    name: value.name,
+    basis: basis as DecisionFrontBasis,
+    estimated_because: typeof value.estimated_because === 'string'
+      ? value.estimated_because
+      : null,
+    excluded: typeof value.excluded === 'string' ? value.excluded : null,
+    fronts,
+  }
+}
+
+function parseDecisionFrontCoverage(value: unknown): DecisionFrontCoverage | null {
+  if (!isRecord(value)) return null
+  const integer = (raw: unknown): number | null =>
+    typeof raw === 'number' && Number.isInteger(raw) ? raw : null
+  const bound = value.bound
+  const trainingPairs = integer(value.training_pairs)
+  const pairs = integer(value.pairs)
+  const certified = integer(value.certified)
+  const dominancePairs = integer(value.dominance_pairs)
+  const certifiedDominance = integer(value.certified_dominance)
+  if (
+    trainingPairs === null
+    || pairs === null
+    || certified === null
+    || dominancePairs === null
+    || certifiedDominance === null
+    || typeof value.coverage !== 'number'
+    || !Number.isFinite(value.coverage)
+    || (bound !== null && bound !== undefined && (typeof bound !== 'number' || !Number.isFinite(bound)))
+  ) {
+    return null
+  }
+  return {
+    bound: typeof bound === 'number' && Number.isFinite(bound) ? bound : null,
+    training_pairs: trainingPairs,
+    pairs,
+    certified,
+    coverage: value.coverage,
+    dominance_pairs: dominancePairs,
+    certified_dominance: certifiedDominance,
+  }
+}
+
+function parseDecisionFrontCertification(value: unknown): DecisionFrontCertification | null {
+  if (!isRecord(value) || typeof value.available !== 'boolean') return null
+  const fronts: Record<string, DecisionFrontCoverage> = {}
+  if (isRecord(value.fronts)) {
+    for (const [front, raw] of Object.entries(value.fronts)) {
+      const coverage = parseDecisionFrontCoverage(raw)
+      if (coverage !== null) fronts[front] = coverage
+    }
+  }
+  const alpha = value.alpha
+  return {
+    available: value.available,
+    alpha: typeof alpha === 'number' && Number.isFinite(alpha) ? alpha : null,
+    fronts,
+  }
+}
+
+function parseDecisionFrontArtifact(value: unknown): DecisionFrontArtifact | null {
+  if (!isRecord(value)) return null
+  const roleCounts: Record<string, number> = {}
+  if (isRecord(value.role_counts)) {
+    for (const [role, raw] of Object.entries(value.role_counts)) {
+      if (typeof raw === 'number' && Number.isInteger(raw)) roleCounts[role] = raw
+    }
+  }
+  const features = value.features
+  return {
+    dir: typeof value.dir === 'string' ? value.dir : null,
+    training_data_hash: typeof value.training_data_hash === 'string'
+      ? value.training_data_hash
+      : null,
+    writer_commit: typeof value.writer_commit === 'string' ? value.writer_commit : null,
+    role_counts: roleCounts,
+    features: typeof features === 'number' && Number.isInteger(features) ? features : null,
+  }
+}
+
+/**
+ * Parse the optional decision-stage report. Its prediction is separate from the
+ * measured frontier; a malformed or absent report yields null rather than a
+ * repaired one, and an unavailable report keeps the service's reason.
+ */
+export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
+  if (value === null || value === undefined) return null
+  if (!isRecord(value) || typeof value.available !== 'boolean') return null
+  const reason = typeof value.reason === 'string' ? value.reason : null
+  if (!value.available) {
+    return {
+      available: false,
+      reason,
+      epsilon: null,
+      points: [],
+      certification: null,
+      artifact: null,
+    }
+  }
+  if (typeof value.epsilon !== 'number' || !Number.isFinite(value.epsilon)) return null
+  if (!Array.isArray(value.points)) return null
+  const points = value.points.map(parseDecisionFrontPoint)
+  if (points.some((point): point is null => point === null)) return null
+  return {
+    available: true,
+    reason,
+    epsilon: value.epsilon,
+    points: points as DecisionFrontPoint[],
+    certification: parseDecisionFrontCertification(value.certification),
+    artifact: parseDecisionFrontArtifact(value.artifact),
+  }
+}
+
 export function parseSweep(value: unknown): FrontierSweep | null {
   if (!isRecord(value)) return null
   const number = (raw: unknown): number | null => (typeof raw === 'number' ? raw : null)
@@ -137,6 +288,7 @@ export function parseFrontierBody(
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  front: DecisionFrontReport | null
   debug: DebugRecord | null
 } | null {
   if (!isRecord(value)) return null
@@ -153,6 +305,7 @@ export function parseFrontierBody(
       : [],
     views: parseViews(value.views),
     sweep: parseSweep(value.sweep),
+    front: parseDecisionFront(value.front),
     debug: parseDebugRecord(value.debug),
   }
 }

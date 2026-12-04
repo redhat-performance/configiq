@@ -26,7 +26,12 @@ import type { GlossaryId } from '@/lib/help/glossary';
 import { fetchModelConfig, type HFModelConfig } from '@/lib/huggingface/fetch-config';
 import { fetchEstimateAsInferenceResult, EstimateError, isMoeConfig, type EstimateAdapterInput } from '@/lib/api/estimate-adapter';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { WarningPanel } from '@/components/ui/WarningPanel';
+import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
+import { backendDisplayLabel } from '@/lib/backend-labels';
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
+import type { ApiErrorSubject } from '@/lib/utils/api-error';
 import { ModelInput, type ModelStatus } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
@@ -398,6 +403,9 @@ export default function Performance() {
   const [testClassifierInput, setTestClassifierInput] = React.useState<CanonicalClassifierInput | null>(null);
   const [testError, setTestError] = React.useState<string | null>(null);
   const [testErrorCode, setTestErrorCode] = React.useState<string | null>(null);
+  // Snapshot of the submitted request, so the explanation keeps naming what
+  // failed even if the form is edited afterwards.
+  const [testErrorSubject, setTestErrorSubject] = React.useState<ApiErrorSubject | null>(null);
 
   // Debug panel
   const [debugOpen, setDebugOpen] = React.useState(false);
@@ -907,6 +915,8 @@ export default function Performance() {
         setHfConfig(result.config);
         setHfConfigModel(model);
         setTestError(null);
+        setTestErrorCode(null);
+        setTestErrorSubject(null);
         setIsUsingFallback(false);
         console.log('✅ Fetched HF config:', result.config);
       } else {
@@ -1049,6 +1059,7 @@ export default function Performance() {
           setTestClassifierInput(submittedClassifierInput);
           setTestError(null);
           setTestErrorCode(null);
+          setTestErrorSubject(null);
           if ('debugRequest' in response) {
             setDebugRequest(response.debugRequest);
             setDebugResponse(response.debugResponse);
@@ -1058,6 +1069,13 @@ export default function Performance() {
         }
       } catch (error) {
         if (!isStale()) {
+          // Snapshot the submitted request for the explanation. These are the
+          // same values the request above carried, even if the form changes.
+          setTestErrorSubject({
+            model,
+            system: gpuSystemDisplayLabel(systemId, selectableGpus),
+            backend: inferenceBackend ? backendDisplayLabel(inferenceBackend) : null,
+          })
           if (error instanceof EstimateError) {
             setTestErrorCode(error.code)
             setTestError(error.message)
@@ -1449,7 +1467,6 @@ export default function Performance() {
           label: 'MoE quantization',
           value: testMoeQuantMode,
           type: 'select' as const,
-          term: 'moeQuantization',
           options: MOE_QUANT_OPTIONS.map(({ value, label }) => ({ value, label })),
           onChange: (val: string) => {
             if (isMoeQuantChoice(val)) {
@@ -1462,7 +1479,6 @@ export default function Performance() {
         {
           label: 'GPU memory utilization',
           value: effectiveGpuMemoryUtilization != null ? `${(effectiveGpuMemoryUtilization * 100).toFixed(1)}%` : 'auto',
-          term: 'gpuUtil',
           readonly: !memoryOverride,
           type: memoryOverride ? 'range' as const : undefined,
           min: memoryOverride ? 10 : undefined,
@@ -1470,7 +1486,7 @@ export default function Performance() {
           step: memoryOverride ? 0.5 : undefined,
           rangeValue: memoryOverride && effectiveGpuMemoryUtilization != null ? effectiveGpuMemoryUtilization * 100 : undefined,
           onChange: memoryOverride ? (val: number) => { setGpuMemoryUtilization(val / 100); markInputsDirty(); } : undefined,
-          help: 'Range: 10–100%, in 0.5% steps. Leave on auto to use the backend-specific AISim default.',
+          help: 'Range: 10–100%, in 0.5% steps. Leave on auto to use the default reported by the selected simulator and backend.',
         },
       ],
       badge: memoryOverride ? 'Manual override' : 'Auto-computed',
@@ -1745,7 +1761,7 @@ export default function Performance() {
         <div data-tour="calculate" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 16 }}>
           <Button
             variant="primary"
-            onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setCalcTrigger(t => t + 1); }}
+            onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setTestErrorSubject(null); setCalcTrigger(t => t + 1); }}
             isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpu || !model || modelUnsupported || catalogLoading || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
           >
             {isCalculating ? 'Calculating...' : 'Calculate'}
@@ -1851,78 +1867,41 @@ export default function Performance() {
 
       {/* ---------- error display ---------- */}
       {testError && (
-        <div style={{
-          padding: '16px 20px',
-          marginBottom: '20px',
-          background: '#fff3cd',
-          border: '2px solid #ffc107',
-          borderRadius: '8px',
-          display: 'flex',
-          gap: '12px',
-          alignItems: 'flex-start'
-        }}>
-          <span style={{ fontSize: '24px', flexShrink: 0 }}>⚠️</span>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: '600', color: '#856404', marginBottom: '8px', fontSize: '16px' }}>
-               {testErrorCode === 'OOM' ? 'Not enough GPU memory'
-                 : testErrorCode === 'AUTH_REQUIRED' ? 'Authentication required'
-                 : testErrorCode === 'MODEL_NOT_FOUND' ? 'Model not found'
-                 : testErrorCode === 'SIMULATOR_MISMATCH' ? 'Simulator mismatch'
-                  : testErrorCode === 'AISIM_NO_CONFIGURATION' ? 'No valid configuration found'
-                  : testErrorCode === 'AISIM_UNSUPPORTED' ? 'Request not supported'
-                  : testErrorCode === 'AISIM_BUSY' ? 'Sizing service busy'
-                  : testErrorCode === 'AISIM_TIMEOUT' ? 'Request timed out'
-                : testErrorCode === 'AISIM_UNAVAILABLE' ? 'Sizing service unavailable'
-                : 'Estimate failed'}
+        <ApiErrorAlert
+          code={testErrorCode}
+          message={testError}
+          failureTitle="Estimate failed"
+          subject={testErrorSubject ?? undefined}
+          testId="predict-error"
+        >
+          {testErrorCode === 'OOM' ? (
+            <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
+              <p style={{ margin: '8px 0 6px' }}>Try one of:</p>
+              <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
+                <li><strong>Increase tensor parallel size</strong> in the options above — double it and try again</li>
+                <li><strong>Use a quantized variant</strong> — look for FP8 or INT4 versions of this model on HuggingFace</li>
+                <li><strong>Select a larger GPU system</strong> — switch to a system with more VRAM per GPU</li>
+              </ul>
             </div>
-
-            {testErrorCode === 'OOM' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                <p style={{ margin: '0 0 10px' }}>This model requires more GPU memory than available with the current tensor parallel size. Try one of:</p>
-                <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
-                  <li><strong>Increase tensor parallel size</strong> in the options above — double it and try again</li>
-                  <li><strong>Use a quantized variant</strong> — look for FP8 or INT4 versions of this model on HuggingFace</li>
-                  <li><strong>Select a larger GPU system</strong> — switch to a system with more VRAM per GPU</li>
-                </ul>
-              </div>
-            ) : testErrorCode === 'AUTH_REQUIRED' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                <p style={{ margin: '0 0 10px' }}>This model is gated and requires a HuggingFace token:</p>
-                <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
-                  <li>Add your token in the <strong>HuggingFace token</strong> field above</li>
-                  <li>Get a token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style={{ color: '#0066cc' }}>huggingface.co/settings/tokens</a></li>
-                  <li>Accept the model&apos;s license on HuggingFace first</li>
-                </ul>
-              </div>
-            ) : testErrorCode === 'AISIM_TIMEOUT' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                The sizing engine took too long to respond. Try again, or use a smaller model or simpler configuration.
-              </div>
-            ) : testErrorCode === 'AISIM_UNSUPPORTED' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                <p style={{ margin: '0 0 10px' }}>{testError}</p>
-                <p style={{ margin: '0' }}>Change the input named above, or choose a model, GPU system, backend, or simulator that supports it.</p>
-              </div>
-            ) : testErrorCode === 'AISIM_BUSY' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                Another search is already running. Wait a few seconds and try again.
-              </div>
-            ) : testErrorCode === 'MODEL_NOT_FOUND' ? (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                <p style={{ margin: '0 0 10px' }}>This model wasn&apos;t found in the catalog. Check that:</p>
-                <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
-                  <li>The HuggingFace ID is correct and case-sensitive (e.g. <code>meta-llama/Llama-3.1-8B</code>)</li>
-                  <li>It&apos;s not a GGUF repo — use the base model instead</li>
-                  <li>Popular supported models: {modelSuggestions()}</li>
-                </ul>
-              </div>
-            ) : (
-              <div style={{ fontSize: '14px', color: '#664d03', lineHeight: '1.6' }}>
-                {testError}
-              </div>
-            )}
-          </div>
-        </div>
+          ) : testErrorCode === 'AUTH_REQUIRED' ? (
+            <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
+              <ul style={{ margin: '8px 0 0', paddingLeft: '20px', lineHeight: '1.8' }}>
+                <li>Add your token in the <strong>HuggingFace token</strong> field above</li>
+                <li>Get a token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style={{ color: 'var(--gc-link)' }}>huggingface.co/settings/tokens</a></li>
+                <li>Accept the model&apos;s license on HuggingFace first</li>
+              </ul>
+            </div>
+          ) : testErrorCode === 'MODEL_NOT_FOUND' ? (
+            <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
+              <p style={{ margin: '8px 0 6px' }}>Check that:</p>
+              <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
+                <li>The HuggingFace ID is correct and case-sensitive (e.g. <code>meta-llama/Llama-3.1-8B</code>)</li>
+                <li>It&apos;s not a GGUF repo — use the base model instead</li>
+                <li>Popular supported models: {modelSuggestions()}</li>
+              </ul>
+            </div>
+          ) : null}
+        </ApiErrorAlert>
       )}
 
       <TestedPerformanceFeedback
@@ -2553,29 +2532,23 @@ export default function Performance() {
               return (
               <div key={f.label} className={styles.accField}>
                 <label className={styles.accFieldLabel}>
-                  {f.label}{f.term ? <Term k={f.term} /> : null}
+                  {f.label}
+                  {f.help ? <FieldHelp label={f.label} body={f.help} /> : f.term ? <Term k={f.term} /> : null}
                 </label>
                 {f.readonly ? (
                   <TextInput value={String(f.value)} aria-label={f.label} isDisabled />
                 ) : f.type === 'select' ? (
-                  <>
-                    <FormSelect
-                      value={String(f.value)}
-                      aria-label={f.label}
-                      onChange={(_, val) => f.onChange?.(val)}
-                    >
-                      {(f.options || [f.value]).map((o: any) => {
-                        const optValue = typeof o === 'string' ? o : o.value;
-                        const optLabel = typeof o === 'string' ? o : o.label;
-                        return <FormSelectOption key={optValue} value={optValue} label={optLabel} />;
-                      })}
-                    </FormSelect>
-                    {f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
-                  </>
+                  <FormSelect
+                    value={String(f.value)}
+                    aria-label={f.label}
+                    onChange={(_, val) => f.onChange?.(val)}
+                  >
+                    {(f.options || [f.value]).map((o: any) => {
+                      const optValue = typeof o === 'string' ? o : o.value;
+                      const optLabel = typeof o === 'string' ? o : o.label;
+                      return <FormSelectOption key={optValue} value={optValue} label={optLabel} />;
+                    })}
+                  </FormSelect>
                 ) : f.type === 'range' ? (
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
@@ -2611,25 +2584,14 @@ export default function Performance() {
                       >
                         {f.error}
                       </div>
-                    ) : f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
+                    ) : null}
                   </>
                 ) : (
-                  <>
-                    <TextInput
-                      value={String(f.value)}
-                      aria-label={f.label}
-                      onChange={(_, val) => f.onChange?.(val)}
-                    />
-                    {f.help && (
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '4px', lineHeight: '1.5' }}>
-                        {f.help}
-                      </div>
-                    )}
-                  </>
+                  <TextInput
+                    value={String(f.value)}
+                    aria-label={f.label}
+                    onChange={(_, val) => f.onChange?.(val)}
+                  />
                 )}
               </div>
             );
@@ -2701,26 +2663,32 @@ export default function Performance() {
                     </div>
                     {sec.id === 'parallel' && servingMode === 'disagg' && fabricRequired && (
                       <div style={{ marginBottom: 12, maxWidth: 360 }}>
-                        <label className={styles.accFieldLabel} htmlFor="predict-network-fabric">Inter-node fabric</label>
+                        <div className={styles.accFieldLabel}>
+                          <label htmlFor="predict-network-fabric">Inter-node fabric</label>
+                          <FieldHelp
+                            label="Inter-node fabric"
+                            body={`The interconnect used between disaggregated prefill and decode pools. Simulator default uses ${defaultNetworkFabric || 'the fabric named by the simulator'}; choose another fabric if your cluster uses a different interconnect.`}
+                          />
+                        </div>
                         <FormSelect
                           id="predict-network-fabric"
-                          value={selectedNetworkFabric}
-                          aria-label="Inter-node fabric"
+                          value={networkFabric ?? ''}
                           isDisabled={availableNetworks.length === 0}
-                          onChange={(_, value) => { setNetworkFabric(value); setTestResult(null); setTestClassifierInput(null); setInputsDirty(false); }}
+                          onChange={(_, value) => { setNetworkFabric(value || null); setTestResult(null); setTestClassifierInput(null); setInputsDirty(false); }}
                         >
-                          <FormSelectOption value="" label="Select a fabric" isDisabled />
+                          <FormSelectOption
+                            value=""
+                            label={`Simulator default${defaultNetworkFabric ? ` (${defaultNetworkFabric})` : ''}`}
+                          />
                           {availableNetworks.map(network => (
                             <FormSelectOption key={network} value={network} label={network} />
                           ))}
                         </FormSelect>
-                        <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                          {availableNetworks.length === 0
-                            ? 'No network fabrics were returned by the simulator catalog.'
-                            : networkFabric === null && defaultNetworkFabric
-                              ? `${defaultNetworkFabric} is the simulator's default; change it if your cluster uses another fabric.`
-                              : 'The simulator uses this fabric to price prefill-to-decode KV transfer.'}
-                        </div>
+                        {availableNetworks.length === 0 && (
+                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                            No network fabrics were returned by the simulator catalog.
+                          </div>
+                        )}
                       </div>
                     )}
                     {sec.fields.length > 0 && (

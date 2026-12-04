@@ -1,0 +1,25 @@
+.trigger {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--gc-text-3, #54585c);
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.trigger:hover {
+  color: var(--gc-link, #0066cc);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--gc-link, #0066cc);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.icon {
+  width: 13px;
+  height: 13px;
+}

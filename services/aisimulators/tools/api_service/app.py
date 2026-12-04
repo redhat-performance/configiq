@@ -183,6 +183,10 @@ _SIMULATORS: tuple[dict[str, Any], ...] = (
         # Whether this simulator sizes a KV-cache memory breakdown. A
         # simulator that does not must refuse /memory, not borrow the answer.
         "memory": True,
+        # Whether a Pareto answer carries a decision-stage prediction beside
+        # the measured frontier. A client renders the report when present and
+        # does not infer its shape from the simulator's name.
+        "decision_front": False,
         # AISim's P/D search takes no inter-node fabric, so a caller needs
         # no topology input before asking for one. This same flag tells a client
         # whether it must collect a fabric and tells request validation whether
@@ -203,6 +207,9 @@ _SIMULATORS: tuple[dict[str, Any], ...] = (
         "recommend_search": "single",
         "networks": True,
         "memory": True,
+        # BLIS carries the fitted decision stage; its Pareto answers predict a
+        # front beside the measured one.
+        "decision_front": True,
         # A P/D run transfers KV between pools, and BLIS prices that transfer
         # through a named fabric, so a P/D search without one has no topology to
         # model.
@@ -817,6 +824,68 @@ class CandidateViews(BaseModel):
     top_n: list[str] = Field(default_factory=list)
 
 
+class DecisionFrontMembership(BaseModel):
+    """One point's placement on one predicted front."""
+    answered: bool
+    #: The artifact's fallback placed the point because the simulator gave no
+    #: value for an objective of this front.
+    estimated: bool = False
+    on_front: bool
+    #: A ranking score within this report only, not a probability.
+    front_score: float
+
+
+class DecisionFrontPoint(BaseModel):
+    name: str
+    basis: Literal["simulated", "estimated", "not_simulated"]
+    estimated_because: str | None = None
+    excluded: str | None = None
+    fronts: dict[str, DecisionFrontMembership] = Field(default_factory=dict)
+
+
+class DecisionFrontCoverage(BaseModel):
+    """Certification coverage for one front, as the artifact reports it."""
+    bound: float | None = None
+    training_pairs: int
+    pairs: int
+    certified: int
+    coverage: float
+    dominance_pairs: int
+    certified_dominance: int
+
+
+class DecisionFrontCertification(BaseModel):
+    available: bool
+    alpha: float | None = None
+    fronts: dict[str, DecisionFrontCoverage] = Field(default_factory=dict)
+
+
+class DecisionFrontArtifact(BaseModel):
+    """The decision-stage artifact that produced the prediction."""
+    dir: str | None = None
+    training_data_hash: str | None = None
+    writer_commit: str | None = None
+    role_counts: dict[str, int] = Field(default_factory=dict)
+    features: int | None = None
+
+
+class DecisionFrontReport(BaseModel):
+    """BLIS's decision-stage prediction over a Pareto sweep's own Results.
+
+    This is separate from the measured frontier in ``views.pareto_front``. It
+    predicts placement from a fitted artifact; its scores are uncalibrated and
+    its pairs are certified only where the artifact's bound is exceeded. When
+    the build or the artifact cannot answer, ``available`` is false and
+    ``reason`` says why.
+    """
+    available: bool
+    reason: str | None = None
+    epsilon: float | None = None
+    points: list[DecisionFrontPoint] = Field(default_factory=list)
+    certification: DecisionFrontCertification | None = None
+    artifact: DecisionFrontArtifact | None = None
+
+
 class DemandOutcome(BaseModel):
     """Measured outcome of a throughput-demand sizing run.
 
@@ -1066,6 +1135,9 @@ class RecommendResponse(BaseModel):
     search_summary: dict[str, Any] | None = None
     candidates: list[CandidateResponse] = Field(default_factory=list)
     views: CandidateViews | None = None
+    #: The decision stage's prediction over the same Pareto Results, when the
+    #: selected simulator reports one. The measured frontier stays authoritative.
+    front: DecisionFrontReport | None = None
     demand: DemandOutcome | None = None
     capacity: CapacityOutcome | None = None
     capacity_options: list[CapacityOption] = Field(default_factory=list)
@@ -5221,9 +5293,13 @@ def _memory_breakdown_gb(breakdown: MemoryBreakdown | None) -> float | None:
 
 
 #: Version rejections the engine runner wraps as RuntimeError("ValueError: ..."),
-#: so they arrive by text rather than by exception type.
+#: so they arrive by text rather than by exception type. An unsupported
+#: model/backend/GPU combination is likewise a client-actionable rejection, not
+#: a service failure, and SDK wording varies in case.
 _UNSERVABLE_MESSAGE = re.compile(
     r"is not a queryable version|no queryable versions defined|no timing data for"
+    r"|unsupported model/backend/gpu",
+    re.IGNORECASE,
 )
 
 #: A replay that reaches a compute shape the selected performance data never
@@ -5610,6 +5686,9 @@ def _blis_backends() -> dict[str, Any]:
         # How a client asks for a recommendation: BLIS returns one bounded
         # search result rather than a stream of windowed candidates.
         "recommend_search": _simulator_entry("blis")["recommend_search"],
+        # Whether a Pareto answer carries the decision stage's prediction
+        # beside the measured frontier.
+        "decision_front": _simulator_entry("blis")["decision_front"],
         # The sizing goals this simulator can answer. A client gates its goal
         # selector on this list instead of on the simulator's name.
         "objectives": ["min_gpus", "throughput_demand", "pareto", "concurrency_capacity"],
@@ -5700,6 +5779,9 @@ def get_backends(
         # AISim answers a recommendation with a stream of progressively
         # larger GPU windows, which the client renders as it arrives.
         "recommend_search": _simulator_entry("aisim")["recommend_search"],
+        # Whether a Pareto answer carries a decision-stage prediction beside
+        # the measured frontier.
+        "decision_front": _simulator_entry("aisim")["decision_front"],
         # The sizing goals this simulator can answer. A client gates its goal
         # selector on this list instead of on the simulator's name.
         "objectives": ["min_gpus", "throughput_demand", "pareto", "concurrency_capacity"],
@@ -5825,6 +5907,7 @@ def post_recommend(
                         f"{len(views.get('pareto_front') or [])} on the frontier"
                     ),
                 )
+                front = getattr(outcome, "front", None)
                 return RecommendResponse(
                     configs=configs,
                     chosen_mode=configs[0].mode if configs else "agg",
@@ -5832,6 +5915,11 @@ def post_recommend(
                     search_summary=outcome.search_summary,
                     candidates=candidates,
                     views=CandidateViews.model_validate(views),
+                    front=(
+                        DecisionFrontReport.model_validate(front)
+                        if isinstance(front, dict)
+                        else None
+                    ),
                     sweep=sweep,
                     debug=_replay_record(recorder),
                 )

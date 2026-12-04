@@ -654,15 +654,15 @@ def test_reported_engine_version_is_the_selected_kinds_own_release():
     # which is not this kind's release; the build's per-kind report is.
     resolved = _resolved_for(BlisEngine(
         kind="sglang",
-        modeled_version="0.5.23",
+        modeled_version="1.0.0+c4af57ff93f3",
         modeled_commit=None,
-        build_version="0.5.23",
+        build_version="1.0.0+c4af57ff93f3",
         roles=("colocated",),
     ))
 
     version = blis_service._reported_engine_version(_kernel_result("0.31.0"), resolved)
 
-    assert version == "0.5.23"
+    assert version == "1.0.0+c4af57ff93f3"
 
 
 def test_reported_engine_version_falls_back_to_the_runs_disclosure():
@@ -1093,11 +1093,11 @@ VERSION_DOCUMENT = {
     "engines": [
         {
             "kind": "sglang",
-            "version": "0.5.23",
-            "commit": "b1f2c3d4e5",
-            "kernel_behaviour_version": "0.5.23",
-            "kernel_behaviour_commit": "b1f2c3d4e5",
-            "roles": ["colocated", "prefill", "decode"],
+            "version": "1.0.0+c4af57ff93f3",
+            "commit": "c4af57ff93f3",
+            "kernel_behaviour_version": "1.0.0+c4af57ff93f3",
+            "kernel_behaviour_commit": "c4af57ff93f3",
+            "roles": ["colocated"],
         },
         {
             "kind": "vllm",
@@ -1270,7 +1270,7 @@ def test_disaggregated_request_is_refused_for_an_engine_without_pd_roles(monkeyp
         (
             BlisEngine(
                 kind="sglang",
-                modeled_version="0.5.23",
+                modeled_version="1.0.0+c4af57ff93f3",
                 modeled_commit=None,
                 build_version=None,
                 roles=("colocated",),
@@ -2852,6 +2852,88 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
     assert set(result.views["pareto_front"]) == {"agg-tp1-c8", "agg-tp2-c8"}
     assert len(result.configs) == 4
     assert all(config["simulator"] == "blis" for config in result.configs)
+
+
+def test_recommend_pareto_folds_the_decision_front_into_its_response(
+    monkeypatch, catalog
+):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 2}},
+    )
+    monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: [1])
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda _runtime, _run_request, *, timeout_seconds: _result(
+            completed=1, tok_s=100, ttft=50.0, itl=10.0
+        ),
+    )
+    captured: dict = {}
+
+    def fake_front(_runtime, results, *, isl, osl, timeout_seconds):
+        captured["results"] = list(results)
+        captured["isl"] = isl
+        captured["osl"] = osl
+        captured["timeout_seconds"] = timeout_seconds
+        return {
+            "available": True,
+            "reason": None,
+            "epsilon": 0.05,
+            "points": [
+                {
+                    "name": name,
+                    "basis": "simulated",
+                    "estimated_because": None,
+                    "excluded": None,
+                    "fronts": {
+                        "XI": {
+                            "answered": True,
+                            "estimated": False,
+                            "on_front": True,
+                            "front_score": 1.0,
+                        },
+                    },
+                }
+                for name, _result_document in results
+            ],
+            "certification": None,
+            "artifact": None,
+        }
+
+    monkeypatch.setattr(blis_service, "build_front", fake_front)
+
+    outcome = blis_service.recommend(_capacity_input(
+        capacity=False,
+        concurrency=None,
+        max_candidate_gpus=2,
+        pareto=True,
+        ttft=1000.0,
+        tpot=30.0,
+        strict_sla=True,
+    ))
+
+    # The stage reads the sweep's own Results, named as the ledger names them,
+    # with the request's full workload lengths.
+    assert {name for name, _document in captured["results"]} == {
+        "agg-tp1-c1",
+        "agg-tp2-c1",
+    }
+    assert captured["isl"] == 2048
+    assert captured["osl"] == 128
+    # The optional prediction may only spend what remains of the search
+    # budget, so it cannot push the measured answer past the caller's deadline.
+    assert 0 < captured["timeout_seconds"] <= 60
+    assert outcome.front is not None
+    assert outcome.front["available"] is True
+    assert {point["name"] for point in outcome.front["points"]} == {
+        "agg-tp1-c1",
+        "agg-tp2-c1",
+    }
 
 
 def test_recommend_pareto_names_the_fabric_in_pd_configs(monkeypatch, catalog):

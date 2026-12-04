@@ -23,6 +23,7 @@ from .catalog import (
 )
 from .engines import BlisEngine, cached_engines
 from .errors import BlisUnsupportedRequest
+from .front import build_front
 from .memory import PoolMemory, pool_memory_from_result
 from .router import router_config
 from .runner import (
@@ -309,6 +310,10 @@ class BlisRecommendation:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     #: Candidate-ID lists for the simulator-computed Pareto views.
     views: dict[str, list[str]] | None = None
+    #: The decision stage's prediction over the same Pareto Results, when the
+    #: build carries it. It is separate from the measured frontier above and
+    #: never replaces it.
+    front: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -2212,6 +2217,11 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     total_budget_seconds = min(max(request.search_budget_seconds, 1), int(_MAX_RECOMMEND_BUDGET_SECONDS))
     started = time.monotonic()
     ledger: list[dict[str, Any]] = []
+    # The decision stage reads the same Results the measured frontier was built
+    # from. Keep each one under the candidate id every ledger row already uses,
+    # and let the optional prediction fail to unavailable without touching the
+    # measured answer.
+    front_results: list[tuple[str, dict[str, Any]]] = []
     evaluated: list[_RecommendCandidate] = []
     timed_out = False
     stop = False
@@ -2245,6 +2255,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     num_requests=concurrency,
                     candidate_id=candidate_id,
                 )
+                front_results.append((candidate_id, result))
                 raw = normalize_result(result)
                 pools = pool_memory_from_result(result) if request.include_memory else ()
                 if engine_version is None:
@@ -2411,6 +2422,17 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     summary["candidate_configurations"] = len(candidates) * len(levels)
     summary["max_candidates"] = summary["candidate_configurations"]
     summary["evaluated_configurations"] = len(ledger)
+    # The prediction is optional, so it may only spend what remains of the
+    # search budget. Spending its own default timeout after the search would
+    # push a completed measured frontier past the caller's deadline.
+    front_budget_seconds = total_budget_seconds - (time.monotonic() - started)
+    front = build_front(
+        resolved.runtime,
+        front_results,
+        isl=request.isl,
+        osl=request.osl,
+        timeout_seconds=max(0.0, front_budget_seconds),
+    )
     return BlisRecommendation(
         configs=[row["config"] for row in top_rows if row["config"] is not None],
         search_summary=summary,
@@ -2424,6 +2446,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             ],
             "top_n": [row["candidate"]["candidate_id"] for row in top_rows],
         },
+        front=front,
     )
 
 

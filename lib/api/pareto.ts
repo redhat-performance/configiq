@@ -1,4 +1,9 @@
-import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierSweep,
+} from '../types/pareto'
 import type { DebugRecord } from '../debug/types'
 import { formatApiError, parseFrontierBody } from '../pareto/parse'
 
@@ -6,6 +11,8 @@ export interface FrontierResponse {
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  /** The decision stage's prediction, when the service reported one. */
+  front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug: DebugRecord | null
 }

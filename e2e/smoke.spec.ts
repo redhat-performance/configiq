@@ -679,7 +679,12 @@ test('Predict shows a service error when the estimate request fails', async ({ p
   await responsePromise
 
   expect(api.posts['/api/predict']).toMatchObject({ model_path: 'smoke/model', system: 'smoke-gpu' })
-  await expect(page.getByText('Sizing service unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Sizing service unavailable' })).toBeVisible()
+  await expect(page.getByText(
+    'The sizing service failed while sizing smoke/model on Smoke GPU — 80 GB with vLLM.',
+    { exact: true },
+  )).toBeVisible()
+  await page.getByText('Technical details', { exact: true }).click()
   await expect(page.getByText('Mock prediction service unavailable', { exact: true })).toBeVisible()
   await expect(page.getByTestId('predict-ttft')).toHaveCount(0)
 })
@@ -711,11 +716,13 @@ test('Recommend shows a service error when sizing fails', async ({ page }) => {
     system: 'smoke-gpu',
     objective: 'min_gpus',
   })
-  await expect(page.getByText('Sizing service unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Sizing service unavailable' })).toBeVisible()
   await expect(page.getByText(
-    'The AISimulators service is temporarily unreachable. This is usually a transient issue.',
+    'The sizing service failed while sizing smoke/model on Smoke GPU — 80 GB with vLLM.',
     { exact: true },
   )).toBeVisible()
+  await page.getByText('Technical details', { exact: true }).click()
+  await expect(page.getByText('Mock recommendation service unavailable', { exact: true })).toBeVisible()
   await expect(page.getByTestId('recommend-gpus')).toHaveCount(0)
 })
 

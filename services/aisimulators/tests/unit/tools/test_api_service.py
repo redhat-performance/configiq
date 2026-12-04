@@ -586,6 +586,19 @@ class TestRecommend:
         assert resp.status_code == 422
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_wrapped_unsupported_combination_returns_422(self, mock_recommend):
+        # The engine runner wraps the SDK's ValueError. A combination the
+        # simulator cannot model is the caller's to fix, so it must not be
+        # reported as a service failure.
+        mock_recommend.side_effect = RuntimeError(
+            "ValueError: unsupported model/backend/GPU for KV-cache estimation: "
+            "model=Qwen/Qwen3-32B, backend=vllm, gpu_sku=h200_sxm"
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert "unsupported model/backend/GPU" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_no_viable_parallel_config_exception_returns_422(self, mock_recommend):
         class NoViableParallelConfig(Exception):
             pass
@@ -3710,7 +3723,9 @@ class TestMemory:
         mock_kv.side_effect = ValueError("unsupported model/backend/GPU for KV-cache estimation")
         resp = client.post("/memory", json=VALID_MEMORY_BODY)
         assert resp.status_code == 422
-        assert "No performance data" in resp.json()["detail"]
+        # The client-actionable diagnostic is kept rather than replaced with a
+        # generic "no performance data" sentence.
+        assert resp.json()["detail"] == "unsupported model/backend/GPU for KV-cache estimation"
 
     @patch("tools.api_service.app.estimate_kv_cache")
     def test_unexpected_error_returns_500(self, mock_kv):

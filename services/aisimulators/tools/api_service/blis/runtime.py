@@ -52,8 +52,8 @@ class BlisRuntime:
 def blis_release() -> str:
     """Return the upstream release this image's BLIS build descends from.
 
-    A release build reports its tag (`v0.20.0`). For the pinned commit build it
-    is the release the commit descends from (`v0.20.0`), shown with the build's
+    A release build reports its tag (`v0.22.0`). For the pinned commit build it
+    is the release the commit descends from (`v0.22.0`), shown with the build's
     commit in the footer. The pseudo-version `blis version` prints is build
     provenance: it names a commit, not a release.
     """
