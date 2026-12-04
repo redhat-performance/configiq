@@ -251,7 +251,7 @@ export function Settings() {
             {simulatorSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
           </div>
           <div className={styles.fieldWrap}>
-            <div className={styles.backendField}>
+            <div className={`${styles.backendField} ${styles.simulatorField}`}>
               <label className={styles.fieldLabel} htmlFor="settings-simulator">Simulator</label>
               <select
                 id="settings-simulator"
