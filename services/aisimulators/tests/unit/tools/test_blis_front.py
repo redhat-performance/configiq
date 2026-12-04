@@ -155,6 +155,94 @@ def test_a_malformed_or_newer_report_is_not_read_as_a_prediction(
     assert "cannot read" in report["reason"]
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"epsilon": float("inf")},
+        {"epsilon": float("nan")},
+        {"epsilon": 10**400},
+        {
+            "points": [
+                {
+                    "name": "point",
+                    "basis": "simulated",
+                    "fronts": {
+                        "XI": {
+                            "answered": True,
+                            "on_front": True,
+                            "front_score": float("inf"),
+                        },
+                    },
+                },
+            ],
+        },
+    ],
+)
+def test_parse_front_report_refuses_non_finite_numbers(
+    overrides: dict[str, Any],
+) -> None:
+    # json.loads turns an out-of-range literal into infinity; a report that
+    # states one is not a prediction this adapter can carry.
+    assert parse_front_report(_report(**overrides)) is None
+
+
+def test_parse_front_report_refuses_non_finite_certification_coverage() -> None:
+    report = parse_front_report(
+        _report(
+            certification={
+                "available": True,
+                "alpha": 0.1,
+                "fronts": {
+                    "XI": {
+                        "bound": 0.9,
+                        "training_pairs": 10,
+                        "pairs": 2,
+                        "certified": 1,
+                        "coverage": float("nan"),
+                        "dominance_pairs": 1,
+                        "certified_dominance": 1,
+                    },
+                },
+            }
+        )
+    )
+
+    # The prediction stays usable; the coverage that states a non-finite value
+    # is not presented as a certification.
+    assert report is not None
+    assert report["available"] is True
+    assert report["certification"] is None
+
+
+@pytest.mark.parametrize("basis", [[], {}, 3, None])
+def test_parse_front_report_refuses_a_non_string_basis_without_raising(
+    basis: Any,
+) -> None:
+    report = _report(points=[{"name": "point", "basis": basis, "fronts": {}}])
+
+    assert parse_front_report(report) is None
+
+
+def test_build_front_spends_no_time_when_the_budget_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def must_not_run(*_args: Any, **_kwargs: Any) -> str:
+        raise AssertionError("front must not run when no budget remains")
+
+    monkeypatch.setattr(front_module, "run_blis_command", must_not_run)
+
+    report = build_front(
+        RUNTIME,
+        [("agg-tp8-c1", _result())],
+        isl=128,
+        osl=8,
+        timeout_seconds=0,
+    )
+
+    assert report["available"] is False
+    assert "No time remained in the Pareto budget" in report["reason"]
+
+
 def test_parse_front_report_keeps_the_stated_basis_and_certification() -> None:
     report = parse_front_report(_report())
 

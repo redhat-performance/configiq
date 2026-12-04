@@ -37,7 +37,20 @@ FRONT_TIMEOUT_SECONDS = 60.0
 
 
 def _number(value: Any) -> float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    """A finite JSON number, or None for anything else.
+
+    ``json.loads`` accepts an out-of-range literal such as ``1e400`` and
+    returns infinity. A report that states a non-finite figure is outside this
+    adapter's contract, so it is refused here rather than passed to a client as
+    a measurement or a score.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _unavailable(reason: str) -> dict[str, Any]:
@@ -72,7 +85,9 @@ def _parse_point(value: Any) -> dict[str, Any] | None:
         return None
     name = value.get("name")
     basis = value.get("basis")
-    if not isinstance(name, str) or not name.strip() or basis not in _BASES:
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if not isinstance(basis, str) or basis not in _BASES:
         return None
     raw_fronts = value.get("fronts")
     fronts: dict[str, dict[str, Any]] = {}
@@ -260,6 +275,10 @@ def build_front(
     collected = [(name, result) for name, result in results if name and isinstance(result, dict)]
     if not collected:
         return _unavailable("BLIS did not simulate any candidate to predict a front from.")
+    if timeout_seconds <= 0:
+        # The prediction is optional; it must never push the measured answer
+        # past the caller's deadline.
+        return _unavailable("No time remained in the Pareto budget to predict a front.")
     try:
         stdout = _run_front(
             runtime,

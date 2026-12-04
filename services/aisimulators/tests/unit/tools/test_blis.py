@@ -2875,10 +2875,11 @@ def test_recommend_pareto_folds_the_decision_front_into_its_response(
     )
     captured: dict = {}
 
-    def fake_front(_runtime, results, *, isl, osl):
+    def fake_front(_runtime, results, *, isl, osl, timeout_seconds):
         captured["results"] = list(results)
         captured["isl"] = isl
         captured["osl"] = osl
+        captured["timeout_seconds"] = timeout_seconds
         return {
             "available": True,
             "reason": None,
@@ -2924,6 +2925,9 @@ def test_recommend_pareto_folds_the_decision_front_into_its_response(
     }
     assert captured["isl"] == 2048
     assert captured["osl"] == 128
+    # The optional prediction may only spend what remains of the search
+    # budget, so it cannot push the measured answer past the caller's deadline.
+    assert 0 < captured["timeout_seconds"] <= 60
     assert outcome.front is not None
     assert outcome.front["available"] is True
     assert {point["name"] for point in outcome.front["points"]} == {
