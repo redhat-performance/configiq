@@ -106,7 +106,10 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--gc-text-2);
-  display: block;
+  /* Keep the "?" help trigger off the label text instead of flush against it. */
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ── Model input with in-line catalog chip ── */
@@ -185,6 +188,9 @@
 /* ── Backend + version side-by-side ── */
 .backendRow  { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
 .backendField { display: flex; flex-direction: column; gap: 6px; }
+/* A lone select sits in a column flex parent, which would stretch it across the
+   card. Keep it at its intrinsic width, like the selects inside backendRow. */
+.simulatorField { align-self: flex-start; }
 .versionField { display: flex; flex-direction: column; gap: 6px; }
 .versionToggle {
   min-width: 160px;
