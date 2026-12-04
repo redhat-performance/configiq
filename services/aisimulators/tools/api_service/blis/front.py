@@ -1,0 +1,289 @@
+"""Run BLIS's decision stage (`blis front`) over a sweep's own Results.
+
+`blis front` predicts, from the Result documents of one decision case, which
+candidates are likely to sit on each Pareto front, how strongly it ranks them,
+and whether its artifact can certify a pairwise dominance judgement. It reads
+existing Results; it runs and measures nothing. The sweep's measured frontier
+stays authoritative, so this report is carried beside it and never replaces it.
+
+The stage is fitted on a fixed case context. A model or chip that context does
+not hold cannot be given figures, and a figure this command cannot fill is an
+error rather than a guessed value. That error is reported as an unavailable
+front with its reason, so a caller sees why no prediction exists instead of a
+fabricated one.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from .runner import BlisExecutionError, run_blis_command
+from .runtime import BlisRuntime
+
+#: The report generation this module reads. A newer report may add fields, but
+#: a different generation can change what `fronts` and `front_score` mean.
+FRONT_SCHEMA_VERSION = 2
+
+_BASES = frozenset({"simulated", "estimated", "not_simulated"})
+
+#: How long `blis front` may take. It reads Result documents and evaluates small
+#: trees, so this only bounds a wedged binary.
+FRONT_TIMEOUT_SECONDS = 60.0
+
+
+def _number(value: Any) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "available": False,
+        "reason": reason,
+        "epsilon": None,
+        "points": [],
+        "certification": None,
+        "artifact": None,
+    }
+
+
+def _parse_membership(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    if not isinstance(value.get("answered"), bool) or not isinstance(value.get("on_front"), bool):
+        return None
+    score = _number(value.get("front_score"))
+    if score is None:
+        return None
+    return {
+        "answered": value["answered"],
+        "estimated": value.get("estimated") is True,
+        "on_front": value["on_front"],
+        "front_score": score,
+    }
+
+
+def _parse_point(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    basis = value.get("basis")
+    if not isinstance(name, str) or not name.strip() or basis not in _BASES:
+        return None
+    raw_fronts = value.get("fronts")
+    fronts: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_fronts, dict):
+        for front, membership in raw_fronts.items():
+            if not isinstance(front, str):
+                continue
+            parsed = _parse_membership(membership)
+            # A membership this reads is stated in full, or the report is not
+            # one this adapter can read. Drop nothing and score nothing.
+            if parsed is None:
+                return None
+            fronts[front] = parsed
+    return {
+        "name": name,
+        "basis": basis,
+        "estimated_because": (
+            value.get("estimated_because") if isinstance(value.get("estimated_because"), str) else None
+        ),
+        "excluded": value.get("excluded") if isinstance(value.get("excluded"), str) else None,
+        "fronts": fronts,
+    }
+
+
+def _parse_coverage(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    integer_fields = (
+        "training_pairs",
+        "pairs",
+        "certified",
+        "dominance_pairs",
+        "certified_dominance",
+    )
+    parsed: dict[str, Any] = {}
+    for field in integer_fields:
+        raw = value.get(field)
+        if not isinstance(raw, int) or isinstance(raw, bool):
+            return None
+        parsed[field] = raw
+    coverage = _number(value.get("coverage"))
+    if coverage is None:
+        return None
+    bound = value.get("bound")
+    if bound is not None and _number(bound) is None:
+        return None
+    parsed["coverage"] = coverage
+    parsed["bound"] = _number(bound)
+    return parsed
+
+
+def _parse_certification(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    available = value.get("available")
+    if not isinstance(available, bool):
+        return None
+    raw_fronts = value.get("fronts")
+    fronts: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_fronts, dict):
+        for front, coverage in raw_fronts.items():
+            if not isinstance(front, str):
+                continue
+            parsed = _parse_coverage(coverage)
+            if parsed is None:
+                return None
+            fronts[front] = parsed
+    alpha = value.get("alpha")
+    if alpha is not None and _number(alpha) is None:
+        alpha = None
+    return {
+        "available": available,
+        "alpha": _number(alpha),
+        "fronts": fronts,
+    }
+
+
+def _parse_artifact(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    role_counts = value.get("role_counts")
+    parsed_counts: dict[str, int] = {}
+    if isinstance(role_counts, dict):
+        for role, count in role_counts.items():
+            if isinstance(role, str) and isinstance(count, int) and not isinstance(count, bool):
+                parsed_counts[role] = count
+    return {
+        "dir": value.get("dir") if isinstance(value.get("dir"), str) else None,
+        "training_data_hash": (
+            value.get("training_data_hash") if isinstance(value.get("training_data_hash"), str) else None
+        ),
+        "writer_commit": (value.get("writer_commit") if isinstance(value.get("writer_commit"), str) else None),
+        "role_counts": parsed_counts,
+        "features": (
+            value.get("features")
+            if isinstance(value.get("features"), int) and not isinstance(value.get("features"), bool)
+            else None
+        ),
+    }
+
+
+def parse_front_report(document: Any) -> dict[str, Any] | None:
+    """Parse one `blis front` report, or None when it is not a report this reads.
+
+    Unknown fields are ignored, but a field this module reads must have the
+    type the report generation states. A malformed report is not repaired: the
+    caller reports the front as unavailable.
+    """
+    if not isinstance(document, dict):
+        return None
+    if document.get("kind") != "FrontReport":
+        return None
+    if document.get("schema_version") != FRONT_SCHEMA_VERSION:
+        return None
+    epsilon = _number(document.get("epsilon"))
+    raw_points = document.get("points")
+    if epsilon is None or not isinstance(raw_points, list):
+        return None
+    points = [point for point in (_parse_point(raw) for raw in raw_points) if point is not None]
+    if len(points) != len(raw_points):
+        return None
+    return {
+        "available": True,
+        "reason": None,
+        "epsilon": epsilon,
+        "points": points,
+        "certification": _parse_certification(document.get("certification")),
+        "artifact": _parse_artifact(document.get("artifact")),
+    }
+
+
+def _context(isl: int, osl: int) -> dict[str, dict[str, float]]:
+    """The case figures every point of this sweep shares.
+
+    The workload lengths are the request's full ISL and OSL, in logs as the
+    stage's training rows state them. The Result's own prompt length is the
+    fresh suffix when prefix caching is on, so it is not the case's input
+    length; supplying the full length keeps every candidate in one case.
+    """
+    return {"*": {"lisl": math.log(isl), "losl": math.log(osl)}}
+
+
+def _run_front(
+    runtime: BlisRuntime,
+    results: Iterable[tuple[str, dict[str, Any]]],
+    *,
+    isl: int,
+    osl: int,
+    timeout_seconds: float,
+) -> str:
+    with tempfile.TemporaryDirectory(prefix="configiq-blis-front-") as directory:
+        root = Path(directory)
+        files: list[str] = []
+        for index, (name, result) in enumerate(results):
+            # `blis front` names a point by the Result's own `name`; the sweep's
+            # candidate id is the label every row in this response already uses.
+            document = dict(result)
+            document["name"] = name
+            path = root / f"result-{index}.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            files.append(str(path))
+        context = root / "context.json"
+        context.write_text(json.dumps(_context(isl, osl)), encoding="utf-8")
+        return run_blis_command(
+            [runtime.binary, "front", "--context", str(context), *files],
+            operation="front",
+            timeout_seconds=timeout_seconds,
+        )
+
+
+def build_front(
+    runtime: BlisRuntime,
+    results: Iterable[tuple[str, dict[str, Any]]],
+    *,
+    isl: int,
+    osl: int,
+    timeout_seconds: float = FRONT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Predict the decision-stage fronts for a sweep's own Results.
+
+    The report is optional. A build without the decision stage, a case the
+    artifact does not cover, or a malformed report yields `available: false`
+    with the reason, never a substitute prediction.
+    """
+    collected = [(name, result) for name, result in results if name and isinstance(result, dict)]
+    if not collected:
+        return _unavailable("BLIS did not simulate any candidate to predict a front from.")
+    try:
+        stdout = _run_front(
+            runtime,
+            collected,
+            isl=isl,
+            osl=osl,
+            timeout_seconds=timeout_seconds,
+        )
+    except BlisExecutionError as exc:
+        detail = str(exc).strip()
+        marker = "front: "
+        index = detail.find(marker)
+        if index >= 0:
+            detail = detail[index + len(marker) :]
+        # The command names the temporary Result file the point came from; the
+        # point and its case, not this process's scratch path, are the reason.
+        if ".json: " in detail:
+            detail = detail.split(".json: ", 1)[1]
+        return _unavailable(f"BLIS front could not predict this case: {detail}")
+    try:
+        document = json.loads(stdout)
+    except json.JSONDecodeError:
+        return _unavailable("BLIS front printed a report that was not JSON.")
+    parsed = parse_front_report(document)
+    if parsed is None:
+        return _unavailable("BLIS front printed a report this adapter cannot read.")
+    return parsed

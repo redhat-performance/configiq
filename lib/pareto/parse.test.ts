@@ -1,5 +1,47 @@
 import { describe, expect, it } from 'vitest';
-import { parseCandidate, parseSweep } from './parse';
+import { parseCandidate, parseDecisionFront, parseSweep } from './parse';
+
+function frontBody(overrides: Record<string, unknown> = {}) {
+  return {
+    available: true,
+    reason: null,
+    epsilon: 0.05,
+    points: [
+      {
+        name: 'candidate-000001',
+        basis: 'simulated',
+        estimated_because: null,
+        excluded: null,
+        fronts: {
+          XI: { answered: true, estimated: false, on_front: true, front_score: 1 },
+        },
+      },
+    ],
+    certification: {
+      available: true,
+      alpha: 0.1,
+      fronts: {
+        XI: {
+          bound: 0.9,
+          training_pairs: 195,
+          pairs: 2,
+          certified: 1,
+          coverage: 0.5,
+          dominance_pairs: 1,
+          certified_dominance: 1,
+        },
+      },
+    },
+    artifact: {
+      dir: 'the shipped artifact',
+      training_data_hash: 'sha256:abc',
+      writer_commit: '519a9d96',
+      role_counts: { fit: 10 },
+      features: 28,
+    },
+    ...overrides,
+  };
+}
 
 const ENGINE = {
   model: 'Qwen/Qwen3-32B',
@@ -71,5 +113,83 @@ describe('parseSweep', () => {
 
   it('returns no sweep facts when the service sent none', () => {
     expect(parseSweep(null)).toBeNull();
+  });
+});
+
+describe('parseDecisionFront', () => {
+  it('keeps the points, scores, certification, and artifact the service reported', () => {
+    const front = parseDecisionFront(frontBody());
+
+    expect(front).not.toBeNull();
+    expect(front!.available).toBe(true);
+    expect(front!.epsilon).toBe(0.05);
+    expect(front!.points[0].name).toBe('candidate-000001');
+    expect(front!.points[0].basis).toBe('simulated');
+    expect(front!.points[0].fronts.XI).toEqual({
+      answered: true,
+      estimated: false,
+      on_front: true,
+      front_score: 1,
+    });
+    expect(front!.certification?.fronts.XI).toMatchObject({
+      pairs: 2,
+      certified: 1,
+      coverage: 0.5,
+      certified_dominance: 1,
+    });
+    expect(front!.artifact?.writer_commit).toBe('519a9d96');
+  });
+
+  it('keeps an unavailable report and the reason instead of inventing a prediction', () => {
+    const front = parseDecisionFront({
+      available: false,
+      reason: 'The chip is not in the artifact’s case context.',
+    });
+
+    expect(front).toEqual({
+      available: false,
+      reason: 'The chip is not in the artifact’s case context.',
+      epsilon: null,
+      points: [],
+      certification: null,
+      artifact: null,
+    });
+  });
+
+  it('returns null when the service sent no decision-stage report', () => {
+    expect(parseDecisionFront(null)).toBeNull();
+    expect(parseDecisionFront(undefined)).toBeNull();
+  });
+
+  it('refuses a report outside the contract instead of repairing it', () => {
+    expect(parseDecisionFront({ available: true })).toBeNull();
+    expect(parseDecisionFront(frontBody({ epsilon: '0.05' }))).toBeNull();
+    expect(parseDecisionFront(frontBody({ points: 'many' }))).toBeNull();
+    expect(parseDecisionFront(frontBody({
+      points: [{
+        name: '',
+        basis: 'simulated',
+        fronts: {},
+      }],
+    }))).toBeNull();
+    expect(parseDecisionFront(frontBody({
+      points: [{
+        name: 'candidate-000001',
+        basis: 'guessed',
+        fronts: {},
+      }],
+    }))).toBeNull();
+  });
+
+  it('drops a membership that does not state a score rather than scoring it', () => {
+    const front = parseDecisionFront(frontBody({
+      points: [{
+        name: 'candidate-000001',
+        basis: 'simulated',
+        fronts: { XI: { answered: true, on_front: true } },
+      }],
+    }));
+
+    expect(front!.points[0].fronts).toEqual({});
   });
 });

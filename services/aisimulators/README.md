@@ -453,8 +453,10 @@ silently.
 
 `GET /backends`, `/models`, `/systems`, and `/networks` take `simulator` so a
 client can ask what the selected simulator supports. `/backends?simulator=...`
-reports `simulator_version` and `recommend_search` (`windowed` for AISim's
-service-owned GPU window ladder, `single` for BLIS's one bounded search). The BLIS
+reports `simulator_version`, `recommend_search` (`windowed` for AISim's
+service-owned GPU window ladder, `single` for BLIS's one bounded search), and
+`decision_front` (whether a Pareto answer carries a decision-stage prediction
+beside the measured frontier). The BLIS
 branch reports one entry per engine kind the pinned build models, with the
 release it models as that entry's version; a build that cannot report its
 engines lists no backends at all, and the client shows the catalogue as
@@ -940,15 +942,24 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier. BLIS's `blis front` predicts which candidates of one decision case are
-likely to be on a front, but it reads existing Results rather than running or
-measuring candidates. The service therefore enumerates topology and closed-loop
-concurrency combinations, runs each through BLIS, and computes the non-dominated
-set over throughput per user and throughput per GPU from those measured Results.
-The frontier is BLIS's own measured output, and the response records
-`simulator="blis"` and `sweep.algorithm="enumerate"`. Neither simulator ever
-falls back to the other, because a frontier computed by another simulator would
-be misattributed.
+frontier. BLIS enumerates topology and closed-loop concurrency combinations,
+runs each through BLIS, and computes the measured non-dominated set over
+throughput per user and throughput per GPU from those Results. That measured
+frontier is authoritative, and the response records `simulator="blis"` and
+`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+because a frontier computed by another simulator would be misattributed.
+
+BLIS additionally carries its fitted decision stage over the same Results. When
+`/backends` reports `decision_front=true`, a Pareto response may include
+`front`: per-point membership and an uncalibrated `front_score` for each
+predicted front (XI, XT, IT, XIT), plus the artifact's certification coverage.
+The prediction is rendered beside the measured frontier and never replaces it.
+`blis front` reads existing Results rather than running or measuring
+candidates; a model or chip outside the artifact's case context, or a figure
+the stage cannot fill, makes the whole report unavailable. The service then
+returns `front.available=false` with the named reason rather than a substituted
+or fabricated prediction. A point the simulator did not simulate can still be
+placed by the artifact's fallback and is marked `estimated`.
 
 A sweep searches both aggregated and disaggregated deployments whenever the GPU
 window can hold more than one GPU. Both modes contribute candidates and frontier
@@ -991,6 +1002,12 @@ For a Pareto result:
   `pareto_front` is authoritative for the simulator's own objectives
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
+- `front` is the optional decision-stage prediction over the same Results
+  (`available`, `reason`, `points`, `certification`, `artifact`). Its
+  `front_score` ranks points within one report and is not a probability. Read
+  `basis` on each point before presenting a placement: `estimated` means the
+  artifact's fallback answered because the simulator did not. An unavailable
+  report is complete as sent: do not fill its points or scores locally.
 - `transfer_delay_modeled` is true only when a P/D transfer delay was actually
   modeled for that candidate. Under AISim, omitting
   `kv_transfer_bandwidth_gb_per_second` means no modeled transfer delay; it does

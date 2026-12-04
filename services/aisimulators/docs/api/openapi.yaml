@@ -1150,6 +1150,16 @@ components:
             objective=pareto. `pareto_front` is authoritative for the
             simulator's own objectives; clients must not substitute a locally
             computed frontier for it.
+        front:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontReport'
+          nullable: true
+          description: |
+            The decision stage's prediction over the same Pareto Results, when
+            the selected simulator reports one. It is separate from
+            `views.pareto_front`, which stays authoritative. A stage that
+            cannot answer returns `available=false` with a reason; it never
+            substitutes a prediction.
 
         debug:
           nullable: true
@@ -1499,6 +1509,128 @@ components:
         top_n:
           type: array
           items: { type: string }
+
+    DecisionFrontReport:
+      type: object
+      required: [available]
+      description: |
+        A decision stage's prediction over one Pareto sweep's own Results. The
+        prediction is reported separately from the measured frontier and never
+        replaces it.
+      properties:
+        available:
+          type: boolean
+          description: Whether the stage produced a prediction for this sweep.
+        reason:
+          type: string
+          nullable: true
+          description: Why no prediction exists, when `available` is false.
+        epsilon:
+          type: number
+          nullable: true
+          description: The stage's front tolerance.
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontPoint'
+        certification:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontCertification'
+          nullable: true
+        artifact:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontArtifact'
+          nullable: true
+
+    DecisionFrontPoint:
+      type: object
+      required: [name, basis, fronts]
+      properties:
+        name:
+          type: string
+          description: The candidate ID the sweep uses for this Result.
+        basis:
+          type: string
+          enum: [simulated, estimated, not_simulated]
+          description: |
+            Whether the simulator supplied the point's objectives, the
+            artifact's fallback estimated them, or neither answered.
+        estimated_because:
+          type: string
+          nullable: true
+          description: Why the fallback placed an estimated point.
+        excluded:
+          type: string
+          nullable: true
+          description: Why the stage excluded the point, when it did.
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontMembership'
+
+    DecisionFrontMembership:
+      type: object
+      required: [answered, on_front, front_score]
+      properties:
+        answered:
+          type: boolean
+          description: Whether the stage answered this front for the point.
+        estimated:
+          type: boolean
+          description: Whether the artifact's fallback answered instead of the simulator.
+        on_front:
+          type: boolean
+        front_score:
+          type: number
+          description: |
+            A ranking score within this report only. It is not a probability
+            and is not comparable across reports.
+
+    DecisionFrontCoverage:
+      type: object
+      required: [training_pairs, pairs, certified, coverage, dominance_pairs, certified_dominance]
+      properties:
+        bound:
+          type: number
+          nullable: true
+        training_pairs: { type: integer }
+        pairs: { type: integer }
+        certified: { type: integer }
+        coverage: { type: number }
+        dominance_pairs: { type: integer }
+        certified_dominance: { type: integer }
+
+    DecisionFrontCertification:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean }
+        alpha:
+          type: number
+          nullable: true
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontCoverage'
+
+    DecisionFrontArtifact:
+      type: object
+      properties:
+        dir:
+          type: string
+          nullable: true
+        training_data_hash:
+          type: string
+          nullable: true
+        writer_commit:
+          type: string
+          nullable: true
+        role_counts:
+          type: object
+          additionalProperties: { type: integer }
+        features:
+          type: integer
+          nullable: true
 
     RecommendConfig:
       type: object
@@ -2941,7 +3073,7 @@ components:
 
     BackendListResponse:
       type: object
-      required: [simulator, simulator_version, recommend_search, objectives, backends]
+      required: [simulator, simulator_version, recommend_search, decision_front, objectives, backends]
       properties:
         simulator:
           type: string
@@ -2956,6 +3088,12 @@ components:
             Shape of the service's recommendation search. `windowed` means the
             service walks a GPU window ladder; `single` means one bounded
             search per action. Both are one client request.
+        decision_front:
+          type: boolean
+          description: |
+            Whether a Pareto answer carries a decision-stage prediction beside
+            the measured frontier. Clients render `front` when present and do
+            not infer its shape from the simulator name.
         objectives:
           type: array
           description: |
