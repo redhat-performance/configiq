@@ -2384,11 +2384,16 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     summary["candidate_configurations"] = len(candidates) * len(levels)
     summary["max_candidates"] = summary["candidate_configurations"]
     summary["evaluated_configurations"] = len(ledger)
+    # The prediction is optional, so it may only spend what remains of the
+    # search budget. Spending its own default timeout after the search would
+    # push a completed measured frontier past the caller's deadline.
+    front_budget_seconds = total_budget_seconds - (time.monotonic() - started)
     front = build_front(
         resolved.runtime,
         front_results,
         isl=request.isl,
         osl=request.osl,
+        timeout_seconds=max(0.0, front_budget_seconds),
     )
     return BlisRecommendation(
         configs=[row["config"] for row in top_rows if row["config"] is not None],
