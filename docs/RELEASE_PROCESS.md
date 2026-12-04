@@ -66,11 +66,14 @@ When the five images are released together, they carry the same tag set:
 - **`latest`** - Most recent tagged release (release-tracking; the `configiq.io` host follows this)
 - **`dev`** - Latest commit from `main` (commit-tracking; the `.dev` host follows this)
 - **`X.Y.Z`** - Specific version tags
-- **`sha-<12>`** - Immutable candidate for every build, published before any of
-  the tags above. The build starts that image and polls its health path; only a
-  healthy container is promoted, so a broken image never moves `latest`, `dev`,
-  or a version tag. A failed candidate stays published under its `sha-` tag for
-  inspection or a manual rollback.
+- **`sha-<12>`** - The tested image for that commit, promoted after the build
+  starts its candidate and polls its health path. Only a healthy container is
+  promoted, so a broken image never moves `latest`, `dev`, or a version tag.
+- **`sha-<12>-<run>-<attempt>`** - This run's candidate, built and tested before
+  any tag above moves. The run id keeps two builds of one commit, such as the
+  push to `main` and the release tag created on it, from replacing each other's
+  candidate before promotion. A failed candidate stays published for inspection
+  or a manual rollback.
 
 The Triton image workflow is path-filtered for `services/tritonserver/**`. The
 image starts from the standard `nvcr.io/nvidia/tritonserver:26.09-py3` image so
@@ -260,5 +263,8 @@ they stay in the version lockstep they shipped in):
 podman pull ghcr.io/redhat-performance/configiq:X.Y.Z
 ```
 
-An immutable `sha-<12>` tag also exists for every build, which is the one to
-use when the previous good image was a `main` commit rather than a release.
+A `sha-<12>` tag names the tested image for each commit, which is the one to
+use when the previous good image was a `main` commit rather than a release. It
+points at the last build of that commit to pass its smoke test, so a rebuild of
+the same commit replaces it; this run's own tested image stays under
+`sha-<12>-<run>-<attempt>`.
