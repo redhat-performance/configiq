@@ -120,6 +120,11 @@ class MockCandidate:
         "tpot_ms": 28.118,
         "output_throughput_tok_s": 1678.925,
         "output_throughput_tok_s_per_gpu": 839.462,
+        # A default target-concurrency request must be measurable: Little's law
+        # at 16 req/s over a 2 s end-to-end latency is the 32 users the body
+        # asks for.
+        "mean_e2e_latency_ms": 2000.0,
+        "request_throughput_rps": 16.0,
     })
     prediction_config: dict = field(default_factory=lambda: {
         "engine": {
@@ -318,6 +323,34 @@ class TestRecommend:
         assert cfg["system"] == "h200_sxm"
         assert cfg["backend"] == "vllm"
         assert cfg["backend_version"] == "0.32.0"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_response_reports_the_concurrency_the_replay_filled(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        # Configured target 32; the mocked replay measures 16 req/s x 2 s.
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": 32,
+            "met": True,
+        }
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_unmeasured_concurrency_is_not_reported_as_met(self, mock_recommend):
+        candidate = MockCandidate(metrics={"ttft_ms": 471.378, "tpot_ms": 28.118})
+        mock_recommend.return_value = make_mock_recommendation_result([candidate])
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": None,
+            "met": None,
+        }
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_response_derives_compatibility_metrics_from_engine_report(self, mock_recommend):
@@ -551,6 +584,19 @@ class TestRecommend:
         )
         resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
         assert resp.status_code == 422
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_wrapped_unsupported_combination_returns_422(self, mock_recommend):
+        # The engine runner wraps the SDK's ValueError. A combination the
+        # simulator cannot model is the caller's to fix, so it must not be
+        # reported as a service failure.
+        mock_recommend.side_effect = RuntimeError(
+            "ValueError: unsupported model/backend/GPU for KV-cache estimation: "
+            "model=Qwen/Qwen3-32B, backend=vllm, gpu_sku=h200_sxm"
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert "unsupported model/backend/GPU" in resp.json()["detail"]
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_no_viable_parallel_config_exception_returns_422(self, mock_recommend):
@@ -1730,16 +1776,141 @@ class TestMinGpusTrialBudget:
         assert app_module._recommendation_trial_budget("min_gpus", 16) == (12, 3, 7)
 
 
+class TestClosedLoopRequestSlice:
+    """The replayed request slice grows with the concurrency it must fill."""
+
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_stop_requests_cover_several_waves(self, monkeypatch):
+        monkeypatch.delenv("CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT", raising=False)
+        monkeypatch.delenv("CLOSED_LOOP_MAX_REQUESTS", raising=False)
+
+        assert app_module._closed_loop_stop_requests(32) == 192
+        assert app_module._closed_loop_stop_requests(1) == 6
+
+    def test_stop_requests_grow_with_the_target(self):
+        # The old fixed ceiling of 32 requests could not fill a slot above ~30.
+        for target in (40, 64, 128, 512):
+            assert app_module._closed_loop_stop_requests(target) >= target
+
+    def test_stop_requests_are_bounded(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        assert app_module._closed_loop_stop_requests(512) == 100
+
+    def test_replay_factor_shrinks_the_trial_budget_without_erasing_it(self):
+        request = self._request(target_concurrency=64)
+        factor = app_module._closed_loop_replay_factor(request)
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 64, replay_factor=factor
+        )
+        baseline, _, _ = app_module._recommendation_trial_budget("min_gpus", 64)
+
+        assert factor > 1
+        assert trials < baseline
+        assert trials >= app_module._MIN_GPUS_MIN_TRIALS
+
+    def test_replay_factor_does_not_raise_an_explicit_trial_cap(self, monkeypatch):
+        monkeypatch.setenv("MIN_GPUS_MAX_TRIALS", "4")
+        request = self._request(target_concurrency=32)
+        factor = app_module._closed_loop_replay_factor(request)
+
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 16, replay_factor=factor
+        )
+
+        assert factor > 1
+        # Eight trials is a floor for a truncated budget, not a licence to
+        # exceed a budget the deployment set lower.
+        assert trials == 4
+
+
+class TestClosedLoopConcurrencyTarget:
+    """A closed-loop answer must hold the concurrency it was asked to size."""
+
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_open_loop_requests_have_no_closed_loop_target(self):
+        body = {**VALID_RECOMMEND_BODY, "target_concurrency": None, "target_request_rate": 10.0}
+
+        assert app_module._concurrency_target(
+            app_module.RecommendRequest.model_validate(body)
+        ) is None
+        assert app_module._concurrency_target(self._request()) == 32
+
+    def test_measured_concurrency_never_echoes_the_target(self):
+        request = self._request(target_concurrency=32)
+        metrics = {"request_throughput_rps": 2.0, "mean_e2e_latency_ms": 4000.0}
+
+        assert app_module._measured_concurrency(metrics) == 8
+        # No measurement is None, not the requested 32: an unmeasured run must
+        # not look like one that filled every slot.
+        assert app_module._recommendation_concurrency({}, request) is None
+
+    def test_allowance_covers_the_final_wave_only(self):
+        allowance = app_module._concurrency_allowance(32)
+
+        assert 1 <= allowance <= 3
+        assert app_module._meets_concurrency_target(32, 32 - allowance)
+        assert not app_module._meets_concurrency_target(32, 32 - allowance - 1)
+
+    def test_a_replay_that_cannot_fill_the_target_is_never_met(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+        target = 200
+
+        # The cap cannot generate the requested concurrency, so even a
+        # measurement at the cap is not evidence that the target was filled.
+        assert app_module._closed_loop_stop_requests(target) == 100
+        assert not app_module._meets_concurrency_target(target, 100)
+
+    def test_a_target_above_the_replay_cap_is_rejected_before_searching(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("the search must not start for an unmeasurable target")
+
+        monkeypatch.setattr(app_module, "_discover_fit_floor", unexpected)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request(target_concurrency=200))
+
+        assert raised.value.status_code == 422
+        assert "CLOSED_LOOP_MAX_REQUESTS" in raised.value.detail
+        assert "200" in raised.value.detail
+
+    def test_only_candidates_that_filled_the_target_are_qualified(self):
+        result = types.SimpleNamespace(
+            selected_candidates=[types.SimpleNamespace(used_gpus=2, metrics={})],
+            feasible_candidates=[
+                types.SimpleNamespace(
+                    used_gpus=2,
+                    metrics={"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0},
+                ),
+                types.SimpleNamespace(
+                    used_gpus=4,
+                    metrics={"request_throughput_rps": 8.0, "mean_e2e_latency_ms": 4000.0},
+                ),
+            ],
+        )
+
+        qualified = app_module._concurrency_qualified_candidates(result, self._request())
+
+        assert [candidate.used_gpus for candidate in qualified] == [4]
+
+
 class TestRunMinGpusWindows:
     def _request(self):
         return app_module.RecommendRequest.model_validate(VALID_RECOMMEND_BODY)
 
-    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",)):
+    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",), metrics: dict | None = None):
         return MockLedgerRecommendationResult(
             candidates=[
                 MockLedgerCandidate(
                     candidate_id=f"g{used_gpus}-{mode}",
                     used_gpus=used_gpus,
+                    metrics=metrics or {},
                     provenance=MockLedgerProvenance(
                         topology={
                             "deployment_mode": mode,
@@ -2003,6 +2174,25 @@ class TestRunMinGpusWindows:
 
         assert raised.value.status_code == 422
         assert "between 4 and 8 GPUs" in raised.value.detail
+
+    def test_a_cluster_that_cannot_fill_the_target_is_an_explicit_error(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "16")
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
+        # One measured in-flight request at a target of 32: the smallest shape
+        # cannot admit the requested concurrency, and no larger one was found.
+        below_target = {"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0}
+
+        def fake(request, *, window=None, **kwargs):
+            return self._result(8, metrics=below_target)
+
+        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request())
+
+        assert raised.value.status_code == 422
+        assert "sustained 32 concurrent users" in raised.value.detail
+        assert "filled 1 in flight" in raised.value.detail
 
     def test_wall_clock_budget_sets_budget_exhausted(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
@@ -3533,7 +3723,9 @@ class TestMemory:
         mock_kv.side_effect = ValueError("unsupported model/backend/GPU for KV-cache estimation")
         resp = client.post("/memory", json=VALID_MEMORY_BODY)
         assert resp.status_code == 422
-        assert "No performance data" in resp.json()["detail"]
+        # The client-actionable diagnostic is kept rather than replaced with a
+        # generic "no performance data" sentence.
+        assert resp.json()["detail"] == "unsupported model/backend/GPU for KV-cache estimation"
 
     @patch("tools.api_service.app.estimate_kv_cache")
     def test_unexpected_error_returns_500(self, mock_kv):
@@ -4391,6 +4583,28 @@ class TestEstimate:
         assert parallel.moe_tensor == 1
         assert parallel.moe_expert == 4
 
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("gemm_quant_mode", "mxfp4"),
+            ("moe_quant_mode", "mxfp4"),
+            ("kvcache_quant_mode", "int4"),
+        ],
+    )
+    def test_prediction_config_refuses_a_quant_mode_the_sdk_does_not_name(self, field, value):
+        body = {**VALID_ESTIMATE_BODY, field: value}
+        request = app_module.EstimateRequest.model_validate(body)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._aisimulate_prediction_config(request)
+
+        assert raised.value.status_code == 422
+        detail = raised.value.detail
+        # The setting is named, with the values the SDK takes, rather than the
+        # shared KeyError branch blaming the model_config.
+        assert field in detail
+        assert "model_config" not in detail
+
     def test_prediction_config_resolves_each_disagg_pool_width(self):
         body = {
             **VALID_ESTIMATE_BODY,
@@ -5119,6 +5333,9 @@ class TestSimulatorRevision:
         monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
         assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
+        # A commit build states a pseudo-version, so the release it descends
+        # from comes from the base tag.
+        monkeypatch.setenv("BLIS_VERSION", "0.20.1-0.20261202091837-58100f20d860")
         monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
         assert app_module.blis_release() == "v0.20.1"
 

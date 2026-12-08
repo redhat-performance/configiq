@@ -61,9 +61,17 @@ function engine(): EngineSection {
       enable_chunked_prefill: evaluated(true),
       kv_cache_dtype: evaluated('fp8'),
       quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
     },
     prefill: null,
     decode: null,
+    router: {
+      policy: 'llm-d-optimized-baseline',
+      path: 'guides/optimized-baseline.yaml',
+      sha256: 'a'.repeat(64),
+      version: 'v1.0.0-blis.6',
+    },
   };
 }
 
@@ -185,6 +193,10 @@ describe('DeployArtifactButton', () => {
     expect(document.body.textContent).toContain('Render gate passed for llm-d');
     expect(document.body.textContent).toContain('kustomize-build');
     expect(document.body.textContent).toContain('2 files');
+    // The router the run evaluated is stated up front, not inferred from the
+    // artifact, so the reader can see which configuration was priced.
+    expect(document.body.textContent).toContain('llm-d-optimized-baseline');
+    expect(document.body.textContent).toContain('aaaaaaaaaaaa');
   });
 
   it('downloads the archive only after the user asks for it', async () => {
@@ -206,6 +218,62 @@ describe('DeployArtifactButton', () => {
       blob: expect.any(Blob),
       fileName: 'configiq-llm-d-agg.zip',
     });
+  });
+
+  it('offers the render action again only after an option changes', async () => {
+    vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+
+    // The artifact on screen is the render that action would repeat, so the
+    // action is gone and focus lands on the next step.
+    expect(buttons().some(candidate => candidate.textContent?.includes('Render artifact'))).toBe(false);
+    expect(document.activeElement).toBe(buttonNamed('Download .zip'));
+
+    const namespace = document.querySelector<HTMLInputElement>('#deploy-namespace')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        namespace,
+        'team-a',
+      );
+      namespace.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // Editing clears the artifact, which brings the render action back.
+    expect(document.body.textContent).not.toContain('Render gate passed');
+    await act(async () => buttonNamed('Render artifact').click());
+
+    expect(renderDeployArtifact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ namespace: 'team-a' }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('leaves focus alone when the reader moved to another control during a render', async () => {
+    let resolveRender: (value: DeployArtifact) => void = () => {};
+    vi.mocked(renderDeployArtifact).mockReturnValue(
+      new Promise<DeployArtifact>(resolve => {
+        resolveRender = resolve;
+      }),
+    );
+    await renderButton();
+    await openDialog();
+
+    await act(async () => buttonNamed('Render artifact').click());
+    const namespace = document.querySelector<HTMLInputElement>('#deploy-namespace')!;
+    await act(async () => namespace.focus());
+
+    await act(async () => {
+      resolveRender(artifact());
+    });
+    await act(async () => {});
+
+    // The render finished while the reader was in another field; their focus
+    // must not jump to the footer.
+    expect(document.body.textContent).toContain('Render gate passed for llm-d');
+    expect(document.activeElement).toBe(namespace);
   });
 
   it('shows a refusal with the reason the service gave', async () => {

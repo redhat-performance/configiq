@@ -1,4 +1,5 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
+import { test } from './live-build'
 import appConfig from '../public/config.json'
 import { DEFAULT_WORKLOAD } from '../lib/workload-presets'
 import { readAlternateCatalogs } from './live-catalog'

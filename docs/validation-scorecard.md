@@ -24,14 +24,25 @@ configuration:
 | Model, GPU, input length, output length, tensor parallel size, concurrency | Measured row (sent as-is) |
 | Serving backend and engine release | Measured row, when the catalogue lists that release |
 | Pipeline parallel (`pp`), data parallel (`dp`) | Fixed at 1 — the dataset does not record them |
-| Expert parallel and expert tensor widths | Resolved by the simulator |
+| Weight precision | Measured row's weight quantisation, else its precision, when it names a format |
+| KV cache precision | Measured row's KV quantisation, when it names a mode the API takes |
+| Expert parallel width | Measured row's width, else the `EP` of an InferenceX topology, for an aggregated run and when above one and dividing the tensor width |
+| Expert tensor width | Resolved by the simulator |
 
-Two things the measured row records are deliberately **not** sent, because the
-request contract does not express them: precision or weight quantisation, and
-speculative decoding or prefix caching. A run measured with those enabled is
-therefore compared against a prediction made with the service's own defaults.
-That mismatch shows up as bias rather than as a wrong measurement, and it is
-largest on prefill-heavy workloads where precision moves compute time most.
+A setting a simulator cannot honour comes back as a 422 and the point is
+`unsupported`, with the simulator's reason. Nothing is dropped. A precision equal
+to the model checkpoint's own format is not an override and is not applied twice.
+
+What the measured row records and the scorecard still does **not** send:
+
+- Speculative decoding. `/predict` has no field for it.
+- Prefix caching, data-parallel attention, `max_num_seqs`, `max_num_batched_tokens`
+  and the GPU memory fraction. `/predict` accepts some of these and the sweep does
+  not send them yet.
+
+A run measured with those set is compared against a prediction made with the
+service's own defaults. That mismatch shows up as bias rather than as a wrong
+measurement.
 
 The parallelism defaults make the number a statement about **agreement under
 these inputs**, not an absolute accuracy claim. A reader's own parallelism and
@@ -57,6 +68,39 @@ scoring**. Both slices are published:
 
 Both are shown because neither alone is honest: the first can cover very little
 of the measured population, and the second mixes two different questions.
+
+## What is predicted
+
+The measured TTFT and TPOT are medians over each run's requests, so the
+prediction is the simulator's median where it reports one: `/predict` returns
+`ttft_p50`, `tpot_p50` and `request_latency_p50` beside the means. A simulator
+that reports no median pair is scored on its mean and marked `mean (no median
+reported)` in the published artifact and in its totals, so it stays on the
+scorecard and the reader sees what its error contains. The fallback is formed
+from the mean latency and mean TTFT in the source's definition below; the
+response's own `tpot` mean is a different quantity and is not substituted. A
+median TTFT with no median latency is not paired with a mean: the pair is
+all-or-nothing, so one statistic describes the whole prediction. The statistic
+is part of the prediction cache key.
+
+An artifact written before a prediction recorded its statistic keeps its
+numbers, but its totals carry no label: the label is not inferred from what the
+snapshot no longer says.
+
+The two measured sources do not define TPOT alike, so the predicted TPOT is
+formed from the simulator's median latency and median TTFT in the source's
+definition (and, on the mean fallback, from the mean latency and mean TTFT):
+
+| Source | Measured TPOT | Predicted from medians |
+| --- | --- | --- |
+| Red Hat (GuideLLM) | time per output token, first token included | request latency / output length |
+| InferenceX (vLLM bench) | (latency − TTFT) / (output length − 1) | the same |
+
+GuideLLM's definition is `time_per_output_token_ms` in `request_stats.py`
+(guidellm 0.8.1); on the published rows `tpot_median × osl` equals
+`request_latency_median`. vLLM bench's is `calculate_metrics` in
+`vllm/benchmarks/serve.py`. For a run of variable length, the output length is the
+profile's mean, so the Red Hat figure is approximate.
 
 ## Statistics
 

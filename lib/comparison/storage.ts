@@ -54,6 +54,18 @@ const engineRoleSchema = z.object({
   enable_chunked_prefill: engineFieldSchema,
   kv_cache_dtype: engineFieldSchema,
   quantization: engineFieldSchema,
+  // Absent from a snapshot saved before these were reported. Defaulting, rather
+  // than requiring them, keeps that snapshot renderable: an empty list and an
+  // empty map say "the caller added nothing", which is what it recorded.
+  extra_args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+})
+
+const engineRouterSchema = z.object({
+  policy: z.string().min(1),
+  path: z.string().min(1),
+  sha256: z.string().min(1),
+  version: z.string().nullable(),
 })
 
 const engineSectionSchema = z.object({
@@ -64,6 +76,8 @@ const engineSectionSchema = z.object({
   agg: engineRoleSchema.nullable(),
   prefill: engineRoleSchema.nullable(),
   decode: engineRoleSchema.nullable(),
+  // Also absent from an older snapshot, for the same reason.
+  router: engineRouterSchema.nullable().default(null),
 })
 
 const deploymentSchema = z.object({

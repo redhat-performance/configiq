@@ -58,32 +58,37 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at a pinned commit of the fork's `deploy/api` branch
-that adds the reports this adapter reads. No release image carries them yet:
+BLIS is built from source at the v0.22.0 release commit. That release carries
+the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release),
+(`blis version --json` reporting each modelled engine release and its roles),
+[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
+(`blis catalog list`), and the reports this adapter reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
 (each pool's memory in the run's Result),
-[#2695](https://github.com/inference-sim/inference-sim/pull/2695)
-(`blis catalog list`) and
 [#2696](https://github.com/inference-sim/inference-sim/pull/2696)
-(the chip board power that list reports) are open, and the image builds the
-commit the Containerfile pins (`natoscott/inference-sim@694802f5`, tagged
-`deploy-api-20261127-694802f5` so a rewrite of the branch cannot orphan it).
-Once they land in a tagged release, the build stage returns to the published
-multi-arch image
+(the chip board power that list reports),
+[#2763](https://github.com/inference-sim/inference-sim/pull/2763)
+(the version document schema) and
+[#2764](https://github.com/inference-sim/inference-sim/pull/2764)
+(the catalog document schema). The image builds the commit the tag names
+(`inference-sim/inference-sim@3e95d7f8`), so the binary carries them.
+Upstream has not published its v0.22.0 container image yet. When it does, the
+build stage returns to that published multi-arch image
 (`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
 binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. For the pinned commit build, the image reports the upstream release
-the commit descends from (with the leading `v`) beside the pinned commit; the
-build fails if the binary's pseudo-version differs from the one the image
-states. Every pull request builds that pin and reads it with
+this build. This release build reports `v0.22.0` (with the leading `v`) beside
+the pinned commit; the build fails if `blis version --json` reports a version
+other than the one the image states. Every pull request builds that pin and
+reads it with
 `scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
 aggregated and disaggregated predictions before the adapter can be paired with
-a build it cannot read; see `docs/RELEASE_PROCESS.md` for what it covers.
+a build it cannot read; when the build publishes the catalog document schema,
+the gate also validates the catalog report against it. See
+`docs/RELEASE_PROCESS.md` for what it covers.
 
-BLIS v0.19 embeds its catalog and coefficient registry in the binary and
-refuses the external clones earlier releases read, so a run takes neither
+BLIS v0.19 and later embed their catalog and coefficient registry in the binary
+and refuse the external clones earlier releases read, so a run takes neither
 `--catalog` nor `--registry`. The API reads the same facts from the binary with
 `blis catalog list --json`, so the image carries no data directory and cannot
 pair a binary with a different build's catalog.
@@ -128,6 +133,11 @@ or settings return an explicit client error. A BLIS failure is never retried
 through AISim, and an unknown `simulator` value is a 422 rather than a
 fall-through to another branch.
 
+`gemm_quant_mode`, `moe_quant_mode` and `kvcache_quant_mode` are passed to the
+selected simulator. A value that simulator's SDK does not name is a 422 whose
+message names the field and the values it accepts; it is not reported as an
+incomplete model config.
+
 `POST /memory` answers from the selected simulator. AISim uses its SDK memory
 model. BLIS reads the block its own run attaches to a Result, using the build's
 memory kernel, so the endpoint and a `/predict` run describe the same pool:
@@ -150,6 +160,26 @@ memory kernel, so the endpoint and a `/predict` run describe the same pool:
 - BLIS sizes from a fraction of device memory, so `memory_fraction_kind=of_free`
   and the options it does not model (`fmha_quant_mode`, `comm_quant_mode`,
   `tolerance_fraction`) return 422 rather than being mapped onto another setting.
+
+`POST /predict` returns each statistic twice: `ttft`, `tpot` and `request_latency`
+are means, and `ttft_p50`, `tpot_p50` and `request_latency_p50` are the medians
+over requests. A benchmark report states medians, so a comparison with one uses
+these. A simulator that states no median returns null for them. BLIS reads its
+Result's `ttft_p50_ms`, `tpot_p50_ms` and `e2e_p50_ms`; AISim's summary names the
+same statistics `median_ttft_ms`, `median_itl_ms` and `median_e2e_latency_ms`.
+
+`kvcache_quant_mode` takes `bf16`, `fp16`, `half`, `fp8`, `fp8_e4m3`,
+`fp8_e5m2` and `nvfp4`; any other value is a 422. The adapter writes it under
+the engine key each kind takes, so a run that states a KV precision evaluates
+that precision instead of failing at start-up. SGLang names a smaller set of
+values than vLLM; a value it cannot name is refused for that engine.
+
+`gemm_quant_mode` takes `bf16`, `fp16`, `half`, `fp8`, `int8`, `int4`, `mxfp4` and
+`nvfp4`, and reads AISim's `int8_wo` and `int4_wo` as `int8` and `int4`; any other
+value is a 422. A value equal to the model's own checkpoint format (the catalog's
+`weight_dtype`, for example `int4` for `kimi-k2.5`) is not an override and is left
+out of the scenario, because the engine already prices the checkpoint in that
+format; only a different format is applied.
 
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
@@ -279,6 +309,7 @@ directory and checked before the response is written:
 | `images` | The model-server image is the pinned one, and a P/D layout also pins the routing sidecar. |
 | `placeholders` | No upstream `REPLACE_*` placeholder survives. |
 | `install-references` | Every file `install.sh` passes to Helm with `-f` is in the bundle (Kustomize targets only). |
+| `router-config` | The router values the bundle installs embed the configuration text the evaluated run routed with. |
 
 A failed check is a 500 naming the check, not a bundle that breaks on apply.
 
@@ -367,7 +398,12 @@ cannot serve it, `/predict`, `/estimate`, and `/recommend` return 422 and name
 the versions the SDK ships for that system, so the caller can retry or omit the
 field. The same 422 class covers a compute shape the selected data never
 measured (`EmpiricalNotImplementedError` inside the replay engine), which
-previously surfaced as a generic 500.
+previously surfaced as a generic 500. A model/backend/GPU combination the
+simulator cannot model is also a 422 — on `/predict`, `/estimate`, `/recommend`,
+and `/memory` — including when the engine runner wraps the SDK's `ValueError` in
+a `RuntimeError`; it is a client-actionable rejection, not a service failure.
+Those endpoints keep the SDK's diagnostic as the detail rather than replacing it
+with a generic sentence.
 
 ### MoE / FFN width resolution
 
@@ -416,8 +452,10 @@ silently.
 
 `GET /backends`, `/models`, `/systems`, and `/networks` take `simulator` so a
 client can ask what the selected simulator supports. `/backends?simulator=...`
-reports `simulator_version` and `recommend_search` (`windowed` for AISim's
-service-owned GPU window ladder, `single` for BLIS's one bounded search). The BLIS
+reports `simulator_version`, `recommend_search` (`windowed` for AISim's
+service-owned GPU window ladder, `single` for BLIS's one bounded search), and
+`decision_front` (whether a Pareto answer carries a decision-stage prediction
+beside the measured frontier). The BLIS
 branch reports one entry per engine kind the pinned build models, with the
 release it models as that entry's version; a build that cannot report its
 engines lists no backends at all, and the client shows the catalogue as
@@ -484,14 +522,25 @@ positive suffix for BLIS to generate and is rejected with 422. `/predict`
 forwards the translated request to the simulator so the cached tokens reduce
 prefill, and `/recommend` also applies the capacity credit described below.
 
-BLIS `/predict` supports both colocated and prefill/decode-disaggregated vLLM
-scenarios. P/D requests require a `fabric` from `GET /networks`, the same GPU
-system for both pools, and `attention_dp_size=1`. The adapter generates separate
+BLIS `/predict` supports both colocated and prefill/decode-disaggregated
+scenarios for every engine kind whose build report names the `prefill` and
+`decode` roles. P/D requests require a `fabric` from `GET /networks`, the same
+GPU system for both pools, and `attention_dp_size=1`. The adapter generates separate
 role pools, a NIXL transfer connector, and a router configuration that
 disaggregates every request. Both modes accept `requests_per_load_unit` and
 simulate `max(1, round(batch_size x requests_per_load_unit))` total requests
 when it is specified, the same rule AISim uses. When omitted, both modes
 simulate one total request.
+
+Both modes also name the router configuration the run routed with, from the
+reference files the pinned build embeds (`blis router-configs --json`): the
+colocated guide for an aggregated scenario and the P/D guide for a
+disaggregated one. The adapter writes the file verbatim beside the scenario and
+verifies its digest against the build's report, so the run and the artifact
+that describes it name the same bytes rather than two copies that can drift. A
+build that ships no file for the layout, or ships bytes that do not match its
+own digest, is refused instead of falling back to a configuration this service
+composes.
 
 The run also pins the prompt and output token distributions to the requested
 ISL/OSL (`min = max = requested`, stdev 0), so a prompt longer than BLIS's
@@ -629,6 +678,52 @@ Each window draws its trial budget from that window's own upper bound
 (`MIN_GPUS_MAX_TRIALS`, default 32, `MIN_GPUS_PARALLELISM`, default 4,
 `MIN_GPUS_CANDIDATE_TIMEOUT_S`, default 30), and the same parallelism is passed
 to the SDK so the budget and the config cannot disagree.
+
+#### Closed-loop concurrency is sized, not assumed
+
+A `min_gpus` request with `target_concurrency` asks for the fewest GPUs that
+hold that many in-flight requests within the latency SLA. The trial must actually
+fill every slot, so its request count scales with the target up to the cap
+instead of stopping at a fixed ceiling:
+
+`min(max(1, target_concurrency x CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT), CLOSED_LOOP_MAX_REQUESTS)`
+
+`CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT` defaults to 6 (waves per trial) and
+`CLOSED_LOOP_MAX_REQUESTS` to 4096 (one trial's hard ceiling). A target above
+that cap cannot be generated by one replay, so the service rejects it with 422
+instead of reporting `met` for a concurrency it never exercised. The old fixed
+ceiling of 32 requests meant a target above ~30 could never fill its slots, so
+every larger target returned the same cluster. A longer replay costs wall-clock
+time per candidate, so the window's trial budget is divided by how much longer
+the replay got, down to a floor of eight trials (`_MIN_GPUS_MIN_TRIALS`) and
+never above the budget the window started with. A spent budget stays visible in
+`sweep.max_trials` and `sweep.evaluated`.
+
+The answer reports a `concurrency_target` block:
+
+- `requested` — the target the caller stated.
+- `achieved` — mean in-flight requests the winning replay measured, from the
+  replay's own concurrency field or Little's law
+  (`request_throughput_rps x mean_e2e_latency_ms / 1000`). It is never filled
+  from the request.
+- `met` — `achieved` at or above `requested` minus a ramp/drain allowance
+  (`ceil(target / (2 x waves))`), because a closed-loop run that fills every
+  slot still averages slightly below the cap while the final wave drains.
+  `null` when the simulator reported no measurement, which is "could not
+  verify", not a shortfall. A replay that cannot generate `requested` requests
+  never reports `met: true`; such a target is rejected before the search.
+
+A measured candidate below that bound is not a valid minimum, so the ladder
+grows past it. When no configuration qualifies and an evaluated candidate
+measured a shortfall, the request returns 422 whose detail names the requested
+concurrency and the best in-flight count. A search that produced no measurement
+at all keeps the existing no-configuration or time-budget error. The service
+does not return an undersized cluster with a warning.
+
+BLIS sizes the same request with `blis run --concurrency <target>` and one full
+wave (`--num-requests <target>`), so every virtual user is admitted at once; it
+does not publish a separate measured in-flight count, so a BLIS answer omits
+`concurrency_target`.
 
 `AISIMULATORS_MAX_CANDIDATE_GPUS` (default 1024) is a soft ceiling. When the
 fit floor is at or above it, the effective ceiling is `max(configured,
@@ -847,13 +942,35 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier; BLIS has no native Pareto command, so the service enumerates topology
-and closed-loop concurrency combinations, runs each through BLIS, and computes
-the non-dominated set over throughput per user and throughput per GPU itself.
-The frontier is still BLIS's own measured output, and the response records
-`simulator="blis"` and `sweep.algorithm="enumerate"`. Neither simulator ever
-falls back to the other, because a frontier computed by another simulator would
-be misattributed.
+frontier. BLIS enumerates topology and closed-loop concurrency combinations,
+runs each through BLIS, and computes the measured non-dominated set over
+throughput per user and throughput per GPU from those Results. That measured
+frontier is authoritative, and the response records `simulator="blis"` and
+`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+because a frontier computed by another simulator would be misattributed.
+
+BLIS additionally carries its fitted decision stage over the same Results. When
+`/backends` reports `decision_front=true`, a Pareto response may include
+`front`: per-point membership and an uncalibrated `front_score` for each
+predicted front (XI, XT, IT, XIT), plus the artifact's certification coverage.
+The prediction is rendered beside the measured frontier and never replaces it.
+`blis front` reads existing Results rather than running or measuring
+candidates; a model or chip outside the artifact's case context, or a figure
+the stage cannot fill, makes the whole report unavailable. The service then
+returns `front.available=false` with the named reason rather than a substituted
+or fabricated prediction. A point the simulator did not simulate can still be
+placed by the artifact's fallback and is marked `estimated`.
+
+The v0.22.0 artifact records the configuration dimensions its training varied.
+`blis front` therefore classifies each dimension along which a case's points
+differ: (a) varied in training, (b) not varied but carried by the simulator's
+upstream router or scheduler model, or (c) neither, which marks the verdicts
+that rest on it `extrapolated`. The report names the differing dimensions and
+sets `extrapolated` when one is class (c); a case whose every difference is
+class (a) is reported as before. The service forwards `extrapolated` and the
+dimension names/classes so a client can say which prediction rests on untrained
+axes. When every non-load difference is class (b), the report's `fronts` are the
+simulator's own prediction and `front_basis` says `simulator`.
 
 A sweep searches both aggregated and disaggregated deployments whenever the GPU
 window can hold more than one GPU. Both modes contribute candidates and frontier
@@ -896,6 +1013,17 @@ For a Pareto result:
   `pareto_front` is authoritative for the simulator's own objectives
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
+- `front` is the optional decision-stage prediction over the same Results
+  (`available`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
+  `dimensions`, `front_basis`). Its `front_score` ranks points within one report
+  and is not a probability. Read `basis` on each point before presenting a
+  placement: `estimated` means the artifact's fallback answered because the
+  simulator did not. Read `extrapolated` and `dimensions` before presenting a
+  placement as trained: a class (c) dimension was not varied in training and the
+  simulator does not model it with upstream code, so the verdicts that rest on
+  it are extrapolated. `front_basis=simulator` means `fronts` is the simulator's
+  own prediction, not the fitted stage's. An unavailable report is complete as
+  sent: do not fill its points or scores locally.
 - `transfer_delay_modeled` is true only when a P/D transfer delay was actually
   modeled for that candidate. Under AISim, omitting
   `kv_transfer_bandwidth_gb_per_second` means no modeled transfer delay; it does

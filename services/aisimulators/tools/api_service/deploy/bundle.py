@@ -94,6 +94,45 @@ def _role_table(engine: EngineSection) -> str:
     return "\n".join(rows)
 
 
+def _evaluated_section(engine: EngineSection) -> dict[str, object]:
+    """The engine section as recorded, minus settings the simulator did not evaluate.
+
+    ``extra_args`` and ``env`` are caller input, not evaluated values, so they
+    are recorded by name in their own section instead of being presented as part
+    of the configuration the prediction depended on.
+    """
+    section = engine.model_dump(mode="json")
+    for name in ("agg", "prefill", "decode"):
+        role = section.get(name)
+        if isinstance(role, dict):
+            role.pop("extra_args", None)
+            role.pop("env", None)
+    return section
+
+
+def _passthrough_table(engine: EngineSection) -> str:
+    """Every passthrough setting by role and name, with all values omitted.
+
+    A token that does not start with ``--`` is a value for the flag before it, so
+    it is not a setting and is never recorded. Values are caller input and may
+    be sensitive: the artifact still carries them, this summary does not.
+    """
+    rows = [
+        f"| {role_name} | `{kind}` | `{value}` |"
+        for role_name in ("agg", "prefill", "decode")
+        if (role := getattr(engine, role_name)) is not None
+        for kind, value in (
+            [
+                ("extra_args", token.split("=", 1)[0])
+                for token in role.extra_args
+                if token.startswith("--")
+            ]
+            + [("env", variable) for variable in role.env]
+        )
+    ]
+    return "\n".join(rows) if rows else "| - | - | - |"
+
+
 def _provenance(
     request: DeployRequest,
     target: DeployTarget,
@@ -117,12 +156,14 @@ def _provenance(
     warning_block = (
         "\n".join(f"- {warning}" for warning in warnings) if warnings else "- None."
     )
+    evaluated = json.dumps(_evaluated_section(engine), indent=2, sort_keys=True)
+    passthrough_table = _passthrough_table(engine)
     return f"""# Provenance
 
-This artifact was rendered by ConfigIQ's AISimulators service. Every value below
-is either a release pin or a limit the simulator evaluated. Nothing here was
-re-derived at render time: the model server is started with exactly the limits
-the reported prediction depended on.
+This artifact was rendered by ConfigIQ's AISimulators service. Every value in
+"Evaluated configuration" is either a release pin or a limit the simulator
+evaluated. Nothing there was re-derived at render time: the model server is
+started with exactly the limits the reported prediction depended on.
 
 ## Pins
 
@@ -145,8 +186,23 @@ the reported prediction depended on.
 | model config | `{model_config}` |
 
 ```json
-{json.dumps(engine.model_dump(mode="json"), indent=2, sort_keys=True)}
+{evaluated}
 ```
+
+The artifact schema number versions the artifact envelope (`files`, `checks`,
+`warnings`, `pins`), not the contents of this document: a block added here does
+not change it.
+
+## Not evaluated
+
+These settings are appended to the role's model server verbatim. The simulator
+did not evaluate them, so nothing in the reported prediction depends on them.
+Only their names are recorded here; values are caller input and may be
+sensitive.
+
+| Role | Kind | Setting |
+| --- | --- | --- |
+{passthrough_table}
 
 ## Render gate
 

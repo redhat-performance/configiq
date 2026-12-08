@@ -110,6 +110,16 @@ describe('selectTotals', () => {
     });
   });
 
+  it('carries the statistic of the predictions behind the totals', () => {
+    const artifact = summary({
+      totals: [total({ statistic: 'mape', value: 0.1, predictedStatistic: 'mean (no median reported)' })],
+    });
+
+    expect(selectTotals(artifact.totals, {
+      simulator: 'aisim', source: 'all', metric: 'ttft', releaseMatch: 'any',
+    })?.predictedStatistic).toBe('mean (no median reported)');
+  });
+
   it('returns null when the slice has no evidence', () => {
     expect(selectTotals(summary().totals, {
       simulator: 'aisim', source: 'all', metric: 'ttft', releaseMatch: 'any',

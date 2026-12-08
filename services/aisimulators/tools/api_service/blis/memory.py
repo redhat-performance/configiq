@@ -1,15 +1,18 @@
 """Read the memory each BLIS pool holds, from the build's own run.
 
 A run's Result states the record per pool under
-``reports.engine.<role>.memory``: the device and the budget the pool sizes
-against, the static reservation taken out of it, the kernel's
-request-independent occupancy decomposed, and the KV pool the remainder was cut
-into. This module reads that one shape and computes no memory figure of its own,
-so the endpoint and a prediction cannot disagree about a pool.
+``reports.kernel.<role>.memory``: the engine that sized the pool, the device
+and the budget the pool sizes against, the split of one GPU (``per_gpu``) and
+of one replica (``per_replica``), and the KV pool the remainder was cut into.
+This module reads that one shape and re-sizes nothing: every figure it serves is
+either the block's own or an exact conversion of its block count and token
+width, so the endpoint and a prediction cannot disagree about a pool. The block
+is an untyped kernel component report, so treat its shape as provisional and
+re-check it against each pinned build (the pin smoke gate does).
 
-Every figure is per rank (per GPU) except the ``aggregate_*`` terms, which are
-what one instance holds. A page that labels a number "per GPU" reads the
-per-rank term.
+The record is the engine's own. Every figure is per rank (per GPU) except the
+``aggregate_*`` terms, which are what one instance holds. A page that labels a
+number "per GPU" reads the per-rank term.
 """
 
 from __future__ import annotations
@@ -98,6 +101,13 @@ def _integer(source: dict[str, Any], key: str, where: str) -> int:
     return value
 
 
+def _optional_integer(source: dict[str, Any], key: str, where: str) -> int:
+    """A term the build leaves out when its engine states none, read as zero."""
+    if key not in source:
+        return 0
+    return _integer(source, key, where)
+
+
 def _text(source: dict[str, Any], key: str, where: str) -> str:
     value = source.get(key)
     if not isinstance(value, str) or not value:
@@ -105,37 +115,67 @@ def _text(source: dict[str, Any], key: str, where: str) -> str:
     return value
 
 
-def _pool_memory(entry: dict[str, Any], where: str) -> PoolMemory:
-    fixed = _mapping(entry, "fixed", where)
-    kv = _mapping(entry, "kv", where)
+def _pool_memory(role: str, entry: dict[str, Any], where: str) -> PoolMemory:
+    """Project one ``reports.kernel.<role>.memory`` block into the API record.
+
+    The build states the split of one GPU; the record this service serves keeps
+    the same per-rank terms and fills the ``aggregate_*`` ones from the block
+    count and data-parallel width the build also states. No figure is sized
+    here: every term is either read from the block or an exact conversion of the
+    block terms the build reported.
+    """
+    per_gpu = _mapping(entry, "per_gpu", where)
+    weights = _integer(per_gpu, "weights_bytes", f"{where}.per_gpu")
+    activation_peak = _integer(per_gpu, "activation_peak_bytes", f"{where}.per_gpu")
+    cuda_graph = _integer(per_gpu, "cuda_graph_bytes", f"{where}.per_gpu")
+    eplb_redundant = _integer(per_gpu, "eplb_redundant_bytes", f"{where}.per_gpu")
+    comm_buffers = _integer(per_gpu, "comm_buffers_bytes", f"{where}.per_gpu")
+    non_torch = _integer(per_gpu, "non_torch_in_budget_bytes", f"{where}.per_gpu")
+    engine_buffers = _integer(per_gpu, "engine_buffers_bytes", f"{where}.per_gpu")
+    kv_pool = _integer(per_gpu, "kv_pool_bytes", f"{where}.per_gpu")
+    slack = _integer(per_gpu, "slack_bytes", f"{where}.per_gpu")
+
+    block_tokens = _integer(entry, "block_size_tokens", where)
+    block_bytes = _optional_integer(entry, "kv_bytes_per_block", where)
+    blocks_per_rank = _optional_integer(entry, "kv_blocks", where)
+    aggregate_blocks = _optional_integer(entry, "aggregate_blocks", where)
+    data_parallel = _integer(entry, "data_parallel", where)
+
     return PoolMemory(
-        role=_text(entry, "role", where),
+        role=role,
         engine=_text(entry, "engine", where),
-        device_bytes=_integer(entry, "device_bytes", where),
-        budget_bytes=_integer(entry, "budget_bytes", where),
-        reserved_bytes=_integer(entry, "reserved_bytes", where),
+        device_bytes=_integer(per_gpu, "device_total_bytes", f"{where}.per_gpu"),
+        budget_bytes=_integer(per_gpu, "budget_bytes", f"{where}.per_gpu"),
+        # The static reservation the engine gives up before it sizes the KV
+        # pool, stated apart from the occupancy terms.
+        reserved_bytes=_integer(per_gpu, "lora_reserved_bytes", f"{where}.per_gpu"),
         fixed=FixedMemory(
-            total=_integer(fixed, "total", f"{where}.fixed"),
-            weights=_integer(fixed, "weights", f"{where}.fixed"),
-            activation_peak=_integer(fixed, "activation_peak", f"{where}.fixed"),
-            cuda_graph=_integer(fixed, "cuda_graph", f"{where}.fixed"),
-            eplb_redundant=_integer(fixed, "eplb_redundant", f"{where}.fixed"),
-            comm_buffers=_integer(fixed, "comm_buffers", f"{where}.fixed"),
-            non_torch=_integer(fixed, "non_torch", f"{where}.fixed"),
-            engine_buffers=_integer(fixed, "engine_buffers", f"{where}.fixed"),
+            total=(
+                weights + activation_peak + cuda_graph + eplb_redundant
+                + comm_buffers + non_torch + engine_buffers
+            ),
+            weights=weights,
+            activation_peak=activation_peak,
+            cuda_graph=cuda_graph,
+            eplb_redundant=eplb_redundant,
+            comm_buffers=comm_buffers,
+            non_torch=non_torch,
+            engine_buffers=engine_buffers,
         ),
-        allocatable_bytes=_integer(entry, "allocatable_bytes", where),
+        # What the budget leaves once the fixed occupancy and reservation are
+        # charged: the KV pool plus any slack no term claims.
+        allocatable_bytes=kv_pool + slack,
         kv=KvPoolMemory(
-            block_tokens=_integer(kv, "block_tokens", f"{where}.kv"),
-            block_bytes=_integer(kv, "block_bytes", f"{where}.kv"),
-            per_token_bytes=_integer(kv, "per_token_bytes", f"{where}.kv"),
-            blocks_per_rank=_integer(kv, "blocks_per_rank", f"{where}.kv"),
-            tokens_per_rank=_integer(kv, "tokens_per_rank", f"{where}.kv"),
-            bytes_per_rank=_integer(kv, "bytes_per_rank", f"{where}.kv"),
-            data_parallel=_integer(kv, "data_parallel", f"{where}.kv"),
-            aggregate_blocks=_integer(kv, "aggregate_blocks", f"{where}.kv"),
-            aggregate_tokens=_integer(kv, "aggregate_tokens", f"{where}.kv"),
-            aggregate_bytes=_integer(kv, "aggregate_bytes", f"{where}.kv"),
+            block_tokens=block_tokens,
+            block_bytes=block_bytes,
+            per_token_bytes=block_bytes // block_tokens if block_tokens else 0,
+            blocks_per_rank=blocks_per_rank,
+            tokens_per_rank=blocks_per_rank * block_tokens,
+            bytes_per_rank=kv_pool,
+            data_parallel=data_parallel,
+            aggregate_blocks=aggregate_blocks,
+            aggregate_tokens=aggregate_blocks * block_tokens,
+            aggregate_bytes=kv_pool * data_parallel,
         ),
     )
 
@@ -143,21 +183,21 @@ def _pool_memory(entry: dict[str, Any], where: str) -> PoolMemory:
 def pool_memory_from_result(result: dict[str, Any]) -> tuple[PoolMemory, ...]:
     """Read the pool memory a run's Result already carries.
 
-    Result reports one engine section per pool, keyed by role, and one
+    Result reports one kernel section per pool, keyed by role, and one
     ``cluster`` section that holds no memory. A record that is absent or not an
     object is skipped: a build that does not report memory leaves the prediction
     without a breakdown rather than with an invented one.
     """
     reports = result.get("reports")
-    engine = reports.get("engine") if isinstance(reports, dict) else None
-    if not isinstance(engine, dict):
+    kernel = reports.get("kernel") if isinstance(reports, dict) else None
+    if not isinstance(kernel, dict):
         return ()
     records: list[PoolMemory] = []
-    for role, section in engine.items():
+    for role, section in kernel.items():
         if not isinstance(section, dict):
             continue
         memory = section.get("memory")
         if not isinstance(memory, dict):
             continue
-        records.append(_pool_memory(memory, f"reports.engine.{role}.memory"))
+        records.append(_pool_memory(role, memory, f"reports.kernel.{role}.memory"))
     return tuple(records)

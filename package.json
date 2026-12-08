@@ -1,6 +1,6 @@
 {
   "name": "configiq",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
@@ -15,13 +15,13 @@
     "pretest:watch": "npm run docs:build",
     "test:watch": "vitest",
     "pretype-check": "npm run docs:build",
-    "test:e2e:live": "playwright test e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
+    "test:e2e:live": "playwright test e2e/tested-models-dashboards.spec.ts e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
     "test:e2e:smoke": "playwright test --config=playwright.smoke.config.ts",
     "test:e2e:smoke:report": "playwright show-report playwright-report/smoke",
-    "test:e2e:sanity": "playwright test e2e/release-sanity.spec.ts",
-    "test:e2e:scheduled:full": "PLAYWRIGHT_MATRIX_MODE=scheduled playwright test e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
-    "test:e2e:scheduled:sample": "PLAYWRIGHT_MATRIX_SAMPLE=1 PLAYWRIGHT_MATRIX_MODE=scheduled playwright test e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
-    "test:e2e:dev-full": "PLAYWRIGHT_MATRIX_SAMPLE=1 playwright test e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
+    "test:e2e:sanity": "playwright test e2e/tested-models-dashboards.spec.ts e2e/release-sanity.spec.ts",
+    "test:e2e:scheduled:full": "PLAYWRIGHT_MATRIX_MODE=scheduled playwright test e2e/tested-models-dashboards.spec.ts e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
+    "test:e2e:scheduled:sample": "PLAYWRIGHT_MATRIX_SAMPLE=1 PLAYWRIGHT_MATRIX_MODE=scheduled playwright test e2e/tested-models-dashboards.spec.ts e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
+    "test:e2e:dev-full": "PLAYWRIGHT_MATRIX_SAMPLE=1 playwright test e2e/tested-models-dashboards.spec.ts e2e/tested-models.spec.ts e2e/recommend-real.spec.ts e2e/alternate-simulators.spec.ts",
     "type-check": "tsc --noEmit",
     "prepare": "husky",
     "docs:build": "node scripts/build-docs.mjs",
@@ -74,7 +74,7 @@
     "node": "^24.0.0 || >=26.0.0"
   },
   "overrides": {
-    "glob": "^14.0.3",
+    "glob": "^14.0.7",
     "js-yaml": "^4.3.2",
     "postcss": "^8.5.18",
     "@typescript-eslint/typescript-estree": {

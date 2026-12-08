@@ -22,6 +22,7 @@ import {
 } from '@patternfly/react-core'
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox'
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput'
+import { FieldHelp } from '@/components/ui/FieldHelp'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
 import { WarningPanel } from '@/components/ui/WarningPanel'
@@ -41,9 +42,12 @@ import type { InferenceConfigResult } from '@/lib/gpu-math/inference-config/type
 import { backendDisplayLabel } from '@/lib/backend-labels'
 import {
   comparisonRequestsPerLoadUnit,
+  gemmQuantMode,
+  kvcacheQuantMode,
   measuredPoolTopology,
   perPoolBatch,
   predictionFabric,
+  quantLabel,
   type ServingMode,
 } from '@/lib/validation/benchmark-predictions'
 import {
@@ -292,38 +296,6 @@ async function mapWithLimit<T, R>(
   })
   await Promise.all(workers)
   return results
-}
-
-function quantLabel(value: string | null | undefined): string {
-  if (!value) return ''
-  const token = value.toLocaleLowerCase().replace(/[\s_-]/g, '')
-  if (token.includes('nvfp4')) return 'NVFP4'
-  if (token.includes('mxfp4')) return 'MXFP4'
-  if (token.includes('fp8')) return 'FP8'
-  if (token.includes('int8')) return 'INT8'
-  if (token.includes('int4')) return 'INT4'
-  if (token.includes('fp4')) return 'NVFP4'
-  if (token.includes('fp16') || token.includes('bf16')) return 'FP16'
-  return ''
-}
-
-function gemmQuantMode(label: string): string | undefined {
-  switch (label) {
-    case 'FP8': return 'fp8'
-    case 'INT8': return 'int8_wo'
-    case 'INT4': return 'int4_wo'
-    case 'MXFP4': return 'mxfp4'
-    case 'NVFP4': return 'nvfp4'
-    default: return undefined
-  }
-}
-
-function kvcacheQuantMode(label: string): string | undefined {
-  switch (label) {
-    case 'FP8': return 'fp8'
-    case 'NVFP4': return 'nvfp4'
-    default: return undefined
-  }
 }
 
 function measuredServingMode(configuration: ConfigurationOption | undefined): ServingMode {
@@ -1155,12 +1127,12 @@ export default function BenchmarkComparisonPage() {
             <ComboBox
               id="benchmark-model"
               label="Model"
+              labelHelp={<FieldHelp label="Model" body="Models with benchmark measurements in this dataset." />}
               value={selection.model}
               onChange={value => handleSelectionChange('model', value)}
               items={modelItems}
               isDisabled={isComparing}
               placeholder="Search measured models..."
-              helperText="Models with benchmark measurements in this dataset."
             />
             <GpuSystemInput
               id="benchmark-gpu"
@@ -1189,7 +1161,13 @@ export default function BenchmarkComparisonPage() {
               />
             ))}
             <div className={`${styles.field} ${styles.configurationField}`}>
-              <label htmlFor="benchmark-configuration">Measured runtime configuration</label>
+              <div className={styles.fieldLabel}>
+                Measured runtime configuration
+                <FieldHelp
+                  label="Measured runtime configuration"
+                  body="Keeps measurement source, precision, quantization, and serving settings from different runs separate."
+                />
+              </div>
               <div id="benchmark-configuration">
                 <Select
                   isOpen={configurationOpen && !isComparing && configurations.length > 0}
@@ -1238,16 +1216,19 @@ export default function BenchmarkComparisonPage() {
                   </SelectList>
                 </Select>
               </div>
-              <p className={styles.helperText}>
-                Keeps measurement source, precision, quantization, and serving settings from different runs separate.
-              </p>
             </div>
           </div>
         </fieldset>
 
         <div className={styles.settingsRow}>
           <div>
-            <span className={styles.settingsLabel}>Serving backend</span>
+            <span className={styles.settingsLabel}>
+              Serving backend
+              <FieldHelp
+                label="Serving backend"
+                body="The serving backend and version are shared by every tool and set in Settings. Each simulator receives the measured release only when its catalog lists that release for this GPU; otherwise the service resolves its own default."
+              />
+            </span>
             <span className={styles.settingsValue}>
               {backendDisplayLabel(inferenceBackend)}
               {' · '}
@@ -1259,11 +1240,6 @@ export default function BenchmarkComparisonPage() {
           </div>
           <Link href="/settings" className={styles.settingsLink}>Change in settings</Link>
         </div>
-        <p className={styles.helperText}>
-          The serving backend and version are shared by every tool and set in Settings. Each simulator receives the
-          measured release only when its catalog lists that release for this GPU; otherwise the service resolves its
-          own default.
-        </p>
 
         <Accordion asDefinitionList={false} className={styles.assumptionsCard}>
           <AccordionItem isExpanded={assumptionsOpen}>
@@ -1407,10 +1383,17 @@ export default function BenchmarkComparisonPage() {
 
                 {assumptions.servingMode === 'disagg' && fabricRequired && (
                   <div className={styles.assumptionField}>
-                    <label className={styles.assumptionLabel} htmlFor="benchmark-fabric">Inter-node fabric</label>
+                    <div className={`${styles.assumptionLabel} ${styles.assumptionLabelWithHelp}`}>
+                      Inter-node fabric
+                      <FieldHelp
+                        label="Inter-node fabric"
+                        body="Used for prefill-to-decode KV transfer. The simulator catalog names the available fabrics."
+                      />
+                    </div>
                     <FormSelect
                       id="benchmark-fabric"
                       value={assumptions.fabric}
+                      aria-label="Inter-node fabric"
                       isDisabled={!overrideAssumptions || fabricOptions.length === 0 || isComparing}
                       onChange={(_event, value) => setAssumption('fabric', String(value))}
                     >
@@ -1419,9 +1402,6 @@ export default function BenchmarkComparisonPage() {
                         <FormSelectOption key={fabric} value={fabric} label={fabric} />
                       ))}
                     </FormSelect>
-                    <p className={styles.assumptionNote}>
-                      Used for prefill-to-decode KV transfer. The simulator catalog names the available fabrics.
-                    </p>
                   </div>
                 )}
               </div>

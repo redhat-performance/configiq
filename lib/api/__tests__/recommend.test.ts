@@ -667,6 +667,38 @@ describe('callRecommend', () => {
     })
   })
 
+  it('reads the concurrency the service measured against the target', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 126, met: true },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('completed')
+    expect((result as RecommendResult).concurrencyTarget).toEqual({
+      requested: 128,
+      achieved: 126,
+      met: true,
+    })
+  })
+
+  it('rejects a response whose replay did not fill the requested concurrency', async () => {
+    // The service rejects this shape itself; a response that still carries it
+    // must not be rendered as a sizing answer for the stated target.
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 64, met: false },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      error: { code: 'AISIM_NO_CONFIGURATION' },
+    })
+  })
+
   it('calls /recommend at the configured API URL', async () => {
     const mockFetch = mockFetchOk(EXTERNAL_RESPONSE)
     vi.stubGlobal('fetch', mockFetch)
@@ -1167,6 +1199,24 @@ describe('callRecommend', () => {
     // The service explained a constraint; it did not report an empty search.
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
     expect((result as RecommendErrorResponse).error.message).toBe(detail)
+  })
+
+  it('reads a normalized error.message body', async () => {
+    const message = 'ValueError: unsupported model/backend/GPU for KV-cache estimation: gpu_sku=h200_sxm'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: { code: 'AISIM_UNSUPPORTED', message },
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.message).toBe(message)
+    expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
   })
 
   it('maps a Pydantic validation detail on 422 to INVALID_REQUEST', async () => {

@@ -152,4 +152,14 @@ describe('help search', () => {
     expect(results.some((result) => result.id === 'glossary/requestsPerUser')).toBe(true);
     expect(results.some((result) => result.id === 'control/predict-requests-per-user')).toBe(true);
   });
+
+  it('answers what a concurrent user is and where to set it', () => {
+    // `/predict` composes users with a per-user request count, so its own entry
+    // is titled for the field rather than for the request-level meaning.
+    const index = buildHelpIndex(docs);
+    const results = searchHelp('concurrent users', index, '/predict');
+
+    expect(results.some((result) => result.id === 'glossary/concurrentUsers')).toBe(true);
+    expect(results.some((result) => result.id === 'control/predict-concurrent-users')).toBe(true);
+  });
 });

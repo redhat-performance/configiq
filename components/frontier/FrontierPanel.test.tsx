@@ -40,7 +40,12 @@ vi.mock('@patternfly/react-charts/victory', async () => {
 import { FrontierPanel } from './FrontierPanel';
 import type { EngineSection } from '@/lib/api/engine';
 import type { ComparisonEntry } from '@/lib/comparison/types';
-import type { Candidate, CandidateViews, FrontierState } from '@/lib/types/pareto';
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierState,
+} from '@/lib/types/pareto';
 
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
@@ -113,6 +118,77 @@ function ready(
     candidates,
     views,
     sweep: null,
+    front: null,
+  };
+}
+
+function readyWithFront(
+  candidates: Candidate[],
+  front: DecisionFrontReport,
+): FrontierState {
+  return {
+    status: 'ready',
+    candidates,
+    views: null,
+    sweep: null,
+    front,
+  };
+}
+
+function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFrontReport {
+  return {
+    available: true,
+    reason: null,
+    epsilon: 0.05,
+    points: [
+      {
+        name: 'candidate-000001',
+        basis: 'simulated',
+        estimated_because: null,
+        excluded: null,
+        fronts: {
+          XI: { answered: true, estimated: false, on_front: true, front_score: 0.82 },
+          XT: { answered: true, estimated: false, on_front: false, front_score: 0.2 },
+          IT: { answered: true, estimated: false, on_front: true, front_score: 0.91 },
+          XIT: { answered: true, estimated: false, on_front: false, front_score: 0.4 },
+        },
+      },
+      {
+        name: 'candidate-000002',
+        basis: 'estimated',
+        estimated_because: 'The simulator reported no interactivity for this point.',
+        excluded: null,
+        fronts: {
+          XI: { answered: true, estimated: true, on_front: true, front_score: 0.7 },
+        },
+      },
+    ],
+    certification: {
+      available: true,
+      alpha: 0.1,
+      fronts: {
+        XI: {
+          bound: 0.9,
+          training_pairs: 195,
+          pairs: 2,
+          certified: 1,
+          coverage: 0.5,
+          dominance_pairs: 1,
+          certified_dominance: 1,
+        },
+      },
+    },
+    artifact: {
+      dir: 'the shipped artifact',
+      training_data_hash: 'sha256:abc',
+      writer_commit: '519a9d96',
+      role_counts: { fit: 10 },
+      features: 28,
+    },
+    extrapolated: false,
+    dimensions: [],
+    front_basis: null,
+    ...overrides,
   };
 }
 
@@ -215,6 +291,7 @@ const ENGINE: EngineSection = {
   agg: null,
   prefill: null,
   decode: null,
+  router: null,
 };
 
 describe('FrontierPanel per-row save', () => {
@@ -347,6 +424,84 @@ describe('FrontierPanel per-row deploy', () => {
     expect(buttons[0].disabled).toBe(true);
     const labelled = host.querySelector('[aria-label^="Deploy unavailable"]');
     expect(labelled?.getAttribute('aria-label')).toContain('A calculation is running');
+  });
+});
+
+describe('FrontierPanel decision-stage prediction', () => {
+  it('renders the predicted front beside the measured one, with its scores', async () => {
+    await render(readyWithFront(
+      [candidate(), candidate({ candidate_id: 'candidate-000002' })],
+      decisionFront(),
+    ));
+
+    expect(host.textContent).toContain('Predicted frontier');
+    expect(host.textContent).toContain('The decision stage predicts these placements');
+    // The measured frontier is still present and is not replaced.
+    expect(host.textContent).toContain('Pareto frontier');
+
+    const predicted = host.querySelector('#decision-front-heading')?.closest('section')
+      ?? host;
+    expect(predicted.textContent).toContain('candidate-001');
+    expect(predicted.textContent).toContain('candidate-002');
+    expect(predicted.textContent).toContain('0.82');
+    expect(predicted.textContent).toContain('est.');
+    expect(predicted.textContent).toContain('simulated');
+    expect(predicted.textContent).toContain('estimated');
+  });
+
+  it('marks a placement that rests on an untrained dimension as extrapolated', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      extrapolated: true,
+      dimensions: [
+        { name: 'instances', class: 'c', note: 'not varied in training' },
+      ],
+    })));
+
+    expect(host.textContent).toContain('Extrapolated placement');
+    expect(host.textContent).toContain('instances');
+    expect(host.textContent).toContain('extrapolated, not trained');
+  });
+
+  it('says when the fronts are the simulator’s own prediction', async () => {
+    await render(readyWithFront([candidate()], decisionFront({ front_basis: 'simulator' })));
+
+    expect(host.textContent).toContain('simulator’s own prediction');
+  });
+
+  it('names the reason a prediction is unavailable instead of showing a substitute', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      available: false,
+      reason: 'The chip is not in the artifact’s case context.',
+      points: [],
+      certification: null,
+      artifact: null,
+    })));
+
+    expect(host.textContent).toContain('Predicted frontier unavailable');
+    expect(host.textContent).toContain('The chip is not in the artifact’s case context.');
+    expect(host.textContent).not.toContain('Certification');
+  });
+
+  it('reports the certification coverage the artifact states', async () => {
+    await render(readyWithFront([candidate()], decisionFront()));
+
+    expect(host.textContent).toContain('Certification');
+    expect(host.textContent).toContain('XI: 1 of 2 pairs certified (50.0%).');
+    expect(host.textContent).toContain('1 of 1 dominance decisions certified.');
+  });
+
+  it('says when the artifact states no certification bound', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      certification: { available: false, alpha: null, fronts: {} },
+    })));
+
+    expect(host.textContent).toContain('no certification bound');
+  });
+
+  it('renders no predicted section when the service sent no report', async () => {
+    await render(ready([candidate()]));
+
+    expect(host.textContent).not.toContain('Predicted frontier');
   });
 });
 

@@ -22,7 +22,9 @@ from .catalog import (
 )
 from .engines import BlisEngine, cached_engines
 from .errors import BlisUnsupportedRequest
+from .front import build_front
 from .memory import PoolMemory, pool_memory_from_result
+from .router import router_config
 from .runner import (
     BlisExecutionError,
     BlisTimeoutError,
@@ -36,6 +38,7 @@ from .scenario import (
     ScenarioPoolRequest,
     ScenarioRequest,
     build_documents,
+    scenario_layout,
     write_scenario,
 )
 
@@ -300,6 +303,10 @@ class BlisRecommendation:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     #: Candidate-ID lists for the simulator-computed Pareto views.
     views: dict[str, list[str]] | None = None
+    #: The decision stage's prediction over the same Pareto Results, when the
+    #: build carries it. It is separate from the measured frontier above and
+    #: never replaces it.
+    front: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -532,19 +539,46 @@ def _model_warnings(resolved: _ResolvedRequest, *, model_config_provided: bool =
     return warnings
 
 
-def _weight_quantization(gemm: str | None, moe: str | None) -> tuple[str | None, str | None]:
+#: AISim's spellings of weight formats BLIS names differently. The API takes one
+#: vocabulary for every simulator, so these are read as the BLIS names.
+_WEIGHT_FORMAT_ALIASES = {"int8_wo": "int8", "int4_wo": "int4"}
+
+
+def _weight_quantization(
+    gemm: str | None,
+    moe: str | None,
+    native: str | None = None,
+) -> tuple[str | None, str | None]:
+    """The weight quantization a scenario states, or None where the request states none.
+
+    ``native`` is the format the model's checkpoint is stored in. A request for
+    that format is not an override: the engine already prices the checkpoint in
+    it when the setting is left out, so it is left out, rather than asking the
+    engine to quantize a model that is already in that format.
+    """
     normalized_gemm = gemm.strip().lower() if gemm else None
     normalized_moe = moe.strip().lower() if moe else None
+    normalized_gemm = _WEIGHT_FORMAT_ALIASES.get(normalized_gemm, normalized_gemm)
+    normalized_moe = _WEIGHT_FORMAT_ALIASES.get(normalized_moe, normalized_moe)
     # The UI's W4A16 option names the MXFP4 weight format; scenario engines
     # accept the weight format, not the serving kernel implementation.
     if normalized_moe == "w4a16_mxfp4":
         normalized_moe = "mxfp4"
-    elif normalized_moe and normalized_moe not in {"fp16", "bf16", "half", "mxfp4", "nvfp4", "fp8"}:
+    elif (
+        normalized_moe
+        # The checkpoint's own format is no override, so it needs no kernel to run it.
+        and not (native and normalized_moe == native)
+        and normalized_moe not in {"fp16", "bf16", "half", "mxfp4", "nvfp4", "fp8"}
+    ):
         raise BlisUnsupportedRequest(
             f"BLIS cannot represent the requested MoE kernel quantization {moe!r}"
         )
     if normalized_moe and normalized_gemm != normalized_moe:
         raise BlisUnsupportedRequest("BLIS cannot represent separate GEMM and MoE quantization settings")
+    if native and normalized_gemm == native:
+        normalized_gemm = None
+    if native and normalized_moe == native:
+        normalized_moe = None
     return normalized_gemm, normalized_moe
 
 
@@ -570,7 +604,9 @@ def _scenario_request(
     prefix_caching: bool | None = None,
     enable_chunked_prefill: bool | None = None,
 ) -> ScenarioRequest:
-    gemm_quant_mode, moe_quant_mode = _weight_quantization(gemm_quant_mode, moe_quant_mode)
+    gemm_quant_mode, moe_quant_mode = _weight_quantization(
+        gemm_quant_mode, moe_quant_mode, resolved.model.weight_dtype,
+    )
     _require_roles(resolved, ("colocated",), topology="aggregated")
     return ScenarioRequest(
         engine_kind=resolved.engine_kind,
@@ -695,6 +731,9 @@ def _metrics_summary(
     summary = {
         "ttft_ms": number("ttft_mean_ms"),
         "tpot_ms": number("itl_mean_ms"),
+        "ttft_p50_ms": number("ttft_p50_ms"),
+        "tpot_p50_ms": number("tpot_p50_ms"),
+        "e2e_p50_ms": number("e2e_p50_ms"),
         "e2e_latency_ms": number("e2e_mean_ms"),
         "output_throughput_tok_s": number("tokens_per_sec"),
         "num_total_gpus": float(total_gpus),
@@ -859,7 +898,7 @@ def _run_scenario(
     candidate_id: str | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="configiq-blis-") as scenario_directory:
-        filename = write_scenario(scenario_directory, scenario)
+        filename = write_scenario(scenario_directory, scenario, resolved.runtime)
         request = RunRequest(
             scenario=filename,
             scenario_directory=scenario_directory,
@@ -932,7 +971,9 @@ def _estimate_disagg(request: EstimateInput, resolved: _ResolvedRequest) -> Blis
         raise BlisUnsupportedRequest("BLIS disaggregated predictions currently require attention_dp_size=1")
     if request.prefix > 0 and request.prefix_caching is False:
         raise BlisUnsupportedRequest("a shared prefix requires prefix caching to be enabled in BLIS")
-    gemm_quant_mode, moe_quant_mode = _weight_quantization(request.gemm_quant_mode, request.moe_quant_mode)
+    gemm_quant_mode, moe_quant_mode = _weight_quantization(
+        request.gemm_quant_mode, request.moe_quant_mode, resolved.model.weight_dtype,
+    )
 
     def make_pool(role: str) -> ScenarioPoolRequest:
         is_prefill = role == "prefill"
@@ -1428,7 +1469,7 @@ _ENGINE_DOCUMENT_FIELDS: dict[str, dict[str, tuple[str, bool] | None]] = {
         "block_size": ("block_size", False),
         "gpu_memory_utilization": ("gpu_memory_utilization", False),
         "enable_prefix_caching": ("enable_prefix_caching", False),
-        "kv_cache_dtype": ("cache_dtype", False),
+        "kv_cache_dtype": ("kv_cache_dtype", False),
         "quantization": ("quantization", False),
     },
     "sglang": {
@@ -1512,6 +1553,21 @@ def _engine_role_payload(
     }
 
 
+def _router_payload(resolved: _ResolvedRequest, scenario: ScenarioRequest) -> dict[str, Any]:
+    """The router configuration this run routes with, as the deploy contract states it.
+
+    The same resolution the scenario writer used, so the reported digest is the
+    digest of the file the run read.
+    """
+    config = router_config(resolved.runtime, scenario_layout(scenario))
+    return {
+        "policy": config.policy,
+        "path": config.path,
+        "sha256": config.sha256,
+        "version": config.router_version or None,
+    }
+
+
 def _engine_section_payload(
     request: RecommendInput,
     resolved: _ResolvedRequest,
@@ -1541,6 +1597,7 @@ def _engine_section_payload(
         "model": request.model_path,
         "backend": resolved.engine_kind,
         "backend_version": engine_version,
+        "router": _router_payload(resolved, scenario),
     }
     if scenario.prefill_pool is not None and scenario.decode_pool is not None:
         return {
@@ -2122,6 +2179,11 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     total_budget_seconds = min(max(request.search_budget_seconds, 1), int(_MAX_RECOMMEND_BUDGET_SECONDS))
     started = time.monotonic()
     ledger: list[dict[str, Any]] = []
+    # The decision stage reads the same Results the measured frontier was built
+    # from. Keep each one under the candidate id every ledger row already uses,
+    # and let the optional prediction fail to unavailable without touching the
+    # measured answer.
+    front_results: list[tuple[str, dict[str, Any]]] = []
     evaluated: list[_RecommendCandidate] = []
     timed_out = False
     stop = False
@@ -2155,6 +2217,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     num_requests=concurrency,
                     candidate_id=candidate_id,
                 )
+                front_results.append((candidate_id, result))
                 raw = normalize_result(result)
                 pools = pool_memory_from_result(result) if request.include_memory else ()
                 if engine_version is None:
@@ -2321,6 +2384,17 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     summary["candidate_configurations"] = len(candidates) * len(levels)
     summary["max_candidates"] = summary["candidate_configurations"]
     summary["evaluated_configurations"] = len(ledger)
+    # The prediction is optional, so it may only spend what remains of the
+    # search budget. Spending its own default timeout after the search would
+    # push a completed measured frontier past the caller's deadline.
+    front_budget_seconds = total_budget_seconds - (time.monotonic() - started)
+    front = build_front(
+        resolved.runtime,
+        front_results,
+        isl=request.isl,
+        osl=request.osl,
+        timeout_seconds=max(0.0, front_budget_seconds),
+    )
     return BlisRecommendation(
         configs=[row["config"] for row in top_rows if row["config"] is not None],
         search_summary=summary,
@@ -2334,6 +2408,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             ],
             "top_n": [row["candidate"]["candidate_id"] for row in top_rows],
         },
+        front=front,
     )
 
 

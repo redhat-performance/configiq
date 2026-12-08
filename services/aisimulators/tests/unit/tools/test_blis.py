@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -8,7 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.unit.tools.blis_router_fixtures import (
+    ROUTER_FILES,
+    ROUTER_POLICIES,
+    router_report,
+    router_runtime,
+)
 from tools.api_service.blis import engines as blis_engines
+from tools.api_service.blis import router as blis_router
 from tools.api_service.blis import service as blis_service
 from tools.api_service.blis.catalog import (
     BlisCatalog,
@@ -16,6 +24,7 @@ from tools.api_service.blis.catalog import (
     CatalogModel,
     ModelResolution,
     parse_catalog,
+    parse_model,
     read_catalog,
 )
 from tools.api_service.blis.engines import BlisEngine
@@ -35,6 +44,7 @@ from tools.api_service.blis.scenario import (
     build_documents,
     write_scenario,
 )
+from tools.api_service.engine_models import EngineSection
 from tools.api_service.replay.capture import ReplayRecorder, capture_into
 
 
@@ -478,7 +488,7 @@ def test_generated_documents_use_catalog_id_and_requested_deployment():
         "tp": 2, "pp": 1, "dp": 1, "enable_expert_parallel": False,
     }
     assert pool["engine"]["quantization"] == "nvfp4"
-    assert pool["engine"]["cache_dtype"] == "fp8"
+    assert pool["engine"]["kv_cache_dtype"] == "fp8"
     assert pool["engine"]["compilation_config"] == {"cudagraph_mode": "PIECEWISE"}
     assert "cudagraph_mode" not in pool["engine"]
     assert pool["engine"]["enable_prefix_caching"] is True
@@ -531,7 +541,7 @@ def test_colocated_scenario_keeps_the_default_block_without_a_kernel_rule():
 
 
 def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
-    filename = write_scenario(tmp_path, _scenario_request())
+    filename = write_scenario(tmp_path, _scenario_request(), router_runtime(tmp_path))
     docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
 
     assert filename.endswith(".yaml")
@@ -539,8 +549,13 @@ def test_generated_scenario_is_two_yaml_documents(tmp_path: Path):
 
 
 def test_different_engine_settings_get_distinct_scenario_files(tmp_path: Path):
-    first = write_scenario(tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9))
-    second = write_scenario(tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92))
+    runtime = router_runtime(tmp_path)
+    first = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP8", gpu_memory_utilization=0.9), runtime
+    )
+    second = write_scenario(
+        tmp_path, _scenario_request(cache_dtype="FP16", gpu_memory_utilization=0.92), runtime
+    )
 
     assert first != second
     assert len(list(tmp_path.glob("*.yaml"))) == 2
@@ -562,6 +577,8 @@ def test_sglang_documents_use_that_engines_own_setting_names():
     assert engine["kv_cache_dtype"] == "fp8_e4m3"
     # This engine states the opposite setting: whether the radix cache is off.
     assert engine["disable_radix_cache"] is False
+    # A colocated pool transfers nothing, so it names no transfer backend.
+    assert "disaggregation_transfer_backend" not in engine
     # Nothing from the other engine's vocabulary leaks into the block.
     for name in (
         "block_size",
@@ -598,6 +615,9 @@ def test_sglang_disagg_pools_use_that_engines_own_setting_names():
         engine = pool["engine"]
         assert "max_running_requests" in engine
         assert "context_length" in engine
+        # The engine defaults to a transfer backend the build does not model,
+        # so a disaggregated pool states the one it does.
+        assert engine["disaggregation_transfer_backend"] == "nixl"
         assert "max_num_seqs" not in engine
         assert "max_model_len" not in engine
 
@@ -639,15 +659,15 @@ def test_reported_engine_version_is_the_selected_kinds_own_release():
     # which is not this kind's release; the build's per-kind report is.
     resolved = _resolved_for(BlisEngine(
         kind="sglang",
-        modeled_version="0.5.23",
+        modeled_version="1.0.0+c4af57ff93f3",
         modeled_commit=None,
-        build_version="0.5.23",
+        build_version="1.0.0+c4af57ff93f3",
         roles=("colocated",),
     ))
 
     version = blis_service._reported_engine_version(_kernel_result("0.31.0"), resolved)
 
-    assert version == "0.5.23"
+    assert version == "1.0.0+c4af57ff93f3"
 
 
 def test_reported_engine_version_falls_back_to_the_runs_disclosure():
@@ -729,7 +749,7 @@ def test_serving_config_is_absent_when_the_result_has_no_deployment():
 def test_half_cache_dtype_leaves_the_blis_model_default_unmodified():
     _scenario, deployment = build_documents(_scenario_request(cache_dtype="half"))
 
-    assert "cache_dtype" not in deployment["pools"][0]["engine"]
+    assert "kv_cache_dtype" not in deployment["pools"][0]["engine"]
 
 
 @pytest.mark.parametrize(
@@ -747,13 +767,35 @@ def test_cache_dtype_is_emitted_under_the_name_the_engine_accepts(requested, emi
     """The API's aliases are resolved here; the engine names the format its own way.
 
     `bfloat16`/`float16` are the values the rules pack accepts for
-    `engine.cache_dtype`, so `bf16`/`fp16` must not reach the deployment document.
+    `engine.kv_cache_dtype`, so `bf16`/`fp16` must not reach the deployment document.
     `nvfp4` is a cache format the pack accepts, so the adapter forwards it instead
     of refusing a value the engine supports.
     """
     _scenario, deployment = build_documents(_scenario_request(cache_dtype=requested))
 
-    assert deployment["pools"][0]["engine"]["cache_dtype"] == emitted
+    assert deployment["pools"][0]["engine"]["kv_cache_dtype"] == emitted
+
+
+def test_vllm_cache_dtype_is_emitted_as_kv_cache_dtype():
+    """The vLLM engine block takes `kv_cache_dtype`; `cache_dtype` is refused.
+
+    A document that wrote the older name failed at run start-up, so a KV
+    precision the caller stated cost the whole prediction.
+    """
+    _scenario, deployment = build_documents(_scenario_request(cache_dtype="FP8"))
+
+    engine = deployment["pools"][0]["engine"]
+    assert engine["kv_cache_dtype"] == "fp8"
+    assert "cache_dtype" not in engine
+
+
+def test_engine_payload_reads_a_stated_kv_dtype_from_the_vllm_pool():
+    _scenario, deployment = build_documents(_scenario_request(cache_dtype="FP8"))
+    pool = deployment["pools"][0]
+
+    engine = blis_service._engine_role_payload(pool, engine_kind="vllm", replicas=1)
+
+    assert engine["kv_cache_dtype"] == {"value": "fp8", "source": "evaluated"}
 
 
 def test_scenario_rejects_cross_node_and_unrepresentable_parallelism():
@@ -846,16 +888,16 @@ def test_unservable_guidance_names_only_the_limiting_pool():
     assert "decode_max_seq_len" not in detail
 
 
-def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
+def test_disagg_documents_define_two_pools_and_name_the_pd_router_config(tmp_path: Path):
     request = _scenario_request(
         fabric="ib-400g",
         prefill_pool=_pool_request("prefill", nodes=2),
         decode_pool=_pool_request("decode", nodes=1),
     )
 
-    scenario, deployment = build_documents(request)
-    filename = write_scenario(tmp_path, request)
-    router_config = yaml.safe_load((tmp_path / "router/pd-always.yaml").read_text())
+    filename = write_scenario(tmp_path, request, router_runtime(tmp_path))
+    docs = list(yaml.safe_load_all((tmp_path / filename).read_text()))
+    scenario, deployment = docs
 
     assert scenario["cluster"] == {
         "hardware": "h100",
@@ -865,17 +907,130 @@ def test_disagg_documents_define_two_pools_transfer_and_router(tmp_path: Path):
     }
     assert [pool["role"] for pool in deployment["pools"]] == ["prefill", "decode"]
     assert [pool["engine"]["block_size"] for pool in deployment["pools"]] == [64, 64]
-    assert [pool["engine"]["cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
+    assert [pool["engine"]["kv_cache_dtype"] for pool in deployment["pools"]] == ["fp8", "fp8"]
     assert deployment["pd_transfer"] == {"connector": "NixlConnector"}
-    assert deployment["router"]["endpoint_picker_config"] == "router/pd-always.yaml"
-    assert router_config["kind"] == "EndpointPickerConfig"
-    assert {plugin["type"] for plugin in router_config["plugins"]} >= {
-        "always-disagg-pd-decider",
-        "disagg-profile-handler",
-        "prefill-filter",
-        "decode-filter",
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/pd-disaggregation.yaml"
+    )
+    # The build's bytes, not a document this service authored or re-serialized.
+    assert (tmp_path / "router/guides/pd-disaggregation.yaml").read_text() == (
+        ROUTER_FILES["guides/pd-disaggregation.yaml"]
+    )
+
+
+def test_aggregated_documents_name_the_colocated_router_config(tmp_path: Path):
+    filename = write_scenario(tmp_path, _scenario_request(), router_runtime(tmp_path))
+    _scenario, deployment = yaml.safe_load_all((tmp_path / filename).read_text())
+
+    assert deployment["router"]["endpoint_picker_config"] == (
+        "router/guides/optimized-baseline.yaml"
+    )
+    assert (tmp_path / "router/guides/optimized-baseline.yaml").read_text() == (
+        ROUTER_FILES["guides/optimized-baseline.yaml"]
+    )
+
+
+def _resolved_engine(tmp_path: Path, catalog: BlisCatalog, request: ScenarioRequest):
+    return blis_service._ResolvedRequest(
+        catalog=catalog,
+        runtime=router_runtime(tmp_path),
+        model=request.model,
+        hardware=request.hardware,
+        gpus_per_node=request.gpus_per_node,
+        engine_kind=request.engine_kind,
+        engine=None,
+    )
+
+
+def test_engine_section_reports_the_router_the_run_evaluated(tmp_path: Path, catalog):
+    request = _scenario_request()
+
+    engine = blis_service._engine_section_payload(
+        replace(_demand_recommend_input(), include_engine=True),
+        _resolved_engine(tmp_path, catalog, request),
+        request,
+        "0.31.0",
+    )
+
+    assert engine["router"] == {
+        "policy": "llm-d-optimized-baseline",
+        "path": "guides/optimized-baseline.yaml",
+        "sha256": hashlib.sha256(
+            ROUTER_FILES["guides/optimized-baseline.yaml"].encode("utf-8")
+        ).hexdigest(),
+        "version": "v1.0.0-blis.6",
     }
-    assert filename.endswith(".yaml")
+
+
+def test_engine_section_reports_the_pd_router_for_a_disaggregated_run(tmp_path: Path, catalog):
+    request = _scenario_request(
+        fabric="ib-400g",
+        prefill_pool=_pool_request("prefill", nodes=2),
+        decode_pool=_pool_request("decode", nodes=1),
+    )
+
+    engine = blis_service._engine_section_payload(
+        replace(_demand_recommend_input(), include_engine=True),
+        _resolved_engine(tmp_path, catalog, request),
+        request,
+        "0.31.0",
+    )
+
+    assert engine["router"]["policy"] == "llm-d-pd-disaggregation"
+    assert engine["router"]["path"] == "guides/pd-disaggregation.yaml"
+    assert engine["router"]["sha256"] == hashlib.sha256(
+        ROUTER_FILES["guides/pd-disaggregation.yaml"].encode("utf-8")
+    ).hexdigest()
+    # The payload is what `/recommend` serializes, so it has to validate as the
+    # contract the deployment renderer reads.
+    assert EngineSection.model_validate(engine).router is not None
+
+
+def test_router_config_refuses_a_policy_the_build_does_not_ship(tmp_path: Path):
+    runtime = router_runtime(tmp_path, router_report(policies=ROUTER_POLICIES[:1]))
+
+    with pytest.raises(BlisUnsupportedRequest, match="no 'llm-d-pd-disaggregation' policy"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_policy_that_does_not_name_the_layout(tmp_path: Path):
+    # The selected policy exists but applies to the other layout only.
+    policies = [
+        {
+            "name": "llm-d-pd-disaggregation",
+            "files": {"colocated": "guides/pd-disaggregation.yaml", "pd": None},
+        }
+    ]
+    runtime = router_runtime(tmp_path, router_report(policies=policies))
+
+    with pytest.raises(BlisUnsupportedRequest, match="does not apply to 'pd'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_file_the_index_names_but_the_build_lacks(tmp_path: Path):
+    runtime = router_runtime(
+        tmp_path, router_report(files={"guides/optimized-baseline.yaml": "plugins: []\n"})
+    )
+
+    with pytest.raises(BlisExecutionError, match="names 'guides/pd-disaggregation.yaml'"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_content_that_does_not_match_its_digest(tmp_path: Path):
+    runtime = router_runtime(
+        tmp_path,
+        router_report(digests={"guides/pd-disaggregation.yaml": "0" * 64}),
+    )
+
+    with pytest.raises(BlisExecutionError, match="does not match the digest"):
+        blis_router.router_config(runtime, "disagg")
+
+
+def test_router_config_refuses_a_layout_it_has_no_policy_for(tmp_path: Path):
+    runtime = router_runtime(tmp_path)
+
+    with pytest.raises(BlisUnsupportedRequest, match="no reference router configuration"):
+        blis_router.router_config(runtime, "serving")
 
 
 def test_disagg_pools_use_the_model_kernel_block_multiple():
@@ -938,26 +1093,27 @@ def test_disagg_documents_reject_missing_fabric():
 #: The document `blis version --json` prints for the pinned build: the build's
 #: identity plus one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "0.19.2-0.20261127005804-694802f59d85",
-    "substrate": "4f9c2a0e1b",
+    "inference_sim": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
+    "substrate": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
     "engines": [
         {
             "kind": "sglang",
-            "modeled_version": "0.5.23",
-            "modeled_commit": "b1f2c3d4e5",
-            "build_version": "0.5.23",
-            "build_commit": "b1f2c3d4e5",
+            "version": "1.0.0+c4af57ff93f3",
+            "commit": "c4af57ff93f3",
+            "kernel_behaviour_version": "1.0.0+c4af57ff93f3",
+            "kernel_behaviour_commit": "c4af57ff93f3",
             "roles": ["colocated", "prefill", "decode"],
         },
         {
             "kind": "vllm",
-            "modeled_version": "0.31.0",
-            "modeled_commit": "0a1b2c3d4e",
-            "build_version": "0.34.0+0fda86a35419",
-            "build_commit": "0fda86a35419",
+            "version": "0.34.0+0fda86a35419",
+            "commit": "0fda86a35419",
+            "kernel_behaviour_version": "0.31.0",
+            "kernel_behaviour_commit": "0a1b2c3d4e",
             "roles": ["colocated", "prefill", "decode"],
         },
     ],
+    "llm_d": {"version": "1.0.0", "commit": "b9393d1a9f1d5a72ecd86f8d2b643ab54c2a9b92", "router_fork": "v1.0.0-blis.6"},
 }
 
 
@@ -977,9 +1133,12 @@ def test_read_engines_asks_version_for_its_json_document(monkeypatch):
     # adapter reads them from that one document instead of a second command.
     assert captured["command"] == ["/opt/blis", "version", "--json"]
     assert [engine.kind for engine in engines] == ["sglang", "vllm"]
+    # The release models SGLang prefill and decode pools beside its colocated
+    # one, so the service can offer a disaggregated topology for it.
+    assert engines[0].roles == ("colocated", "prefill", "decode")
     vllm = engines[1]
-    # The modelled release is what a benchmark is comparable with; the build's
-    # own snapshot is provenance beside it, not a substitute for it.
+    # The kernel-behaviour release is what a benchmark is comparable with; the
+    # engine's own version is provenance beside it, not a substitute for it.
     assert (vllm.modeled_version, vllm.modeled_commit) == ("0.31.0", "0a1b2c3d4e")
     assert vllm.build_version == "0.34.0+0fda86a35419"
     assert vllm.roles == ("colocated", "prefill", "decode")
@@ -1119,7 +1278,7 @@ def test_disaggregated_request_is_refused_for_an_engine_without_pd_roles(monkeyp
         (
             BlisEngine(
                 kind="sglang",
-                modeled_version="0.5.23",
+                modeled_version="1.0.0+c4af57ff93f3",
                 modeled_commit=None,
                 build_version=None,
                 roles=("colocated",),
@@ -1603,6 +1762,98 @@ def test_normalize_result_maps_metrics_requests_and_window():
     assert metrics["completed_requests"] == 8
     assert metrics["dropped_unservable"] == 1
     assert metrics["vllm_estimated_duration_s"] == 3.2
+
+
+def test_weight_quantization_reads_aisim_spellings_as_blis_names():
+    assert blis_service._weight_quantization("int4_wo", None) == ("int4", None)
+    assert blis_service._weight_quantization("int8_wo", None) == ("int8", None)
+    assert blis_service._weight_quantization("nvfp4", None) == ("nvfp4", None)
+
+
+def test_weight_quantization_omits_the_checkpoints_own_format():
+    # A checkpoint stored in INT4 is priced in INT4 when nothing is stated, so a
+    # request for INT4 asks for nothing different and must not be refused or applied twice.
+    assert blis_service._weight_quantization("int4_wo", None, "int4") == (None, None)
+    assert blis_service._weight_quantization("fp8", None, "fp8") == (None, None)
+    assert blis_service._weight_quantization("fp8", "fp8", "fp8") == (None, None)
+
+
+def test_weight_quantization_omits_a_native_format_stated_for_the_moe_too():
+    # INT4 and INT8 are not formats a MoE kernel quantization is accepted in, but a checkpoint
+    # that is already INT4 or INT8 needs no kernel to run it: both statements are left out.
+    assert blis_service._weight_quantization("int4_wo", "int4_wo", "int4") == (None, None)
+    assert blis_service._weight_quantization("int8_wo", "int8_wo", "int8") == (None, None)
+
+
+def test_weight_quantization_still_refuses_a_moe_format_that_is_not_native():
+    with pytest.raises(BlisUnsupportedRequest, match="MoE kernel quantization"):
+        blis_service._weight_quantization("int4_wo", "int4_wo", "fp8")
+    with pytest.raises(BlisUnsupportedRequest, match="MoE kernel quantization"):
+        blis_service._weight_quantization("int4_wo", "int4_wo", None)
+
+
+def test_weight_quantization_still_refuses_separate_gemm_and_moe_formats_when_one_is_native():
+    with pytest.raises(BlisUnsupportedRequest, match="separate GEMM and MoE"):
+        blis_service._weight_quantization("fp8", "int4_wo", "int4")
+
+
+def test_weight_quantization_keeps_a_format_that_differs_from_the_checkpoints():
+    assert blis_service._weight_quantization("nvfp4", None, "int4") == ("nvfp4", None)
+    assert blis_service._weight_quantization("fp8", None, "bf16") == ("fp8", None)
+    assert blis_service._weight_quantization("nvfp4", None, None) == ("nvfp4", None)
+
+
+def test_weight_quantization_still_refuses_what_blis_has_no_name_for():
+    with pytest.raises(BlisUnsupportedRequest):
+        blis_service._weight_quantization("int4_wo", "mxfp4", "int4")
+
+
+def test_a_resolved_model_carries_its_checkpoints_weight_format():
+    kimi = replace(_catalog_model("kimi-k2.5", "moonshotai/Kimi-K2.5"), weight_dtype="int4")
+    catalog = BlisCatalog(models={"kimi-k2.5": kimi}, chips={}, fabrics=())
+
+    resolved = catalog.resolve_model("moonshotai/Kimi-K2.5")
+
+    assert resolved.weight_dtype == "int4"
+    # What a request for INT4 then states: nothing, because the checkpoint is INT4.
+    assert blis_service._weight_quantization("int4_wo", None, resolved.weight_dtype) == (None, None)
+
+
+def test_parse_model_reads_the_checkpoints_weight_format():
+    model = parse_model({"name": "kimi-k2.5", "weight_dtype": "int4"})
+
+    assert model is not None and model.weight_dtype == "int4"
+    assert parse_model({"name": "m"}).weight_dtype is None
+
+
+def test_normalize_result_exposes_the_medians_beside_the_means():
+    result = {
+        "schema_version": 4,
+        "metrics": {
+            "ttft_mean_ms": _metric(90.0),
+            "ttft_p50_ms": _metric(70.0),
+            "itl_mean_ms": _metric(21.0),
+            "tpot_p50_ms": _metric(19.0),
+            "e2e_p50_ms": _metric(2600.0),
+        },
+    }
+
+    metrics = normalize_result(result)
+
+    # The means keep their keys and values; the medians are added, not swapped in.
+    assert metrics["ttft_mean_ms"] == 90.0
+    assert metrics["itl_mean_ms"] == 21.0
+    assert metrics["ttft_p50_ms"] == 70.0
+    assert metrics["tpot_p50_ms"] == 19.0
+    assert metrics["e2e_p50_ms"] == 2600.0
+
+
+def test_normalize_result_reports_no_median_the_run_did_not_state():
+    metrics = normalize_result({"schema_version": 4, "metrics": {"ttft_mean_ms": _metric(80.0)}})
+
+    assert metrics["ttft_p50_ms"] is None
+    assert metrics["tpot_p50_ms"] is None
+    assert metrics["e2e_p50_ms"] is None
 
 
 def test_normalize_result_reads_whole_run_rates_when_a_metric_is_absent():
@@ -2611,6 +2862,88 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
     assert all(config["simulator"] == "blis" for config in result.configs)
 
 
+def test_recommend_pareto_folds_the_decision_front_into_its_response(
+    monkeypatch, catalog
+):
+    runtime = BlisRuntime("/opt/blis")
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: runtime)
+    monkeypatch.setattr(
+        blis_service,
+        "load_system_spec",
+        lambda _system: {"node": {"num_gpus_per_node": 2}},
+    )
+    monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: [1])
+    monkeypatch.setattr(
+        blis_service,
+        "run_blis",
+        lambda _runtime, _run_request, *, timeout_seconds: _result(
+            completed=1, tok_s=100, ttft=50.0, itl=10.0
+        ),
+    )
+    captured: dict = {}
+
+    def fake_front(_runtime, results, *, isl, osl, timeout_seconds):
+        captured["results"] = list(results)
+        captured["isl"] = isl
+        captured["osl"] = osl
+        captured["timeout_seconds"] = timeout_seconds
+        return {
+            "available": True,
+            "reason": None,
+            "epsilon": 0.05,
+            "points": [
+                {
+                    "name": name,
+                    "basis": "simulated",
+                    "estimated_because": None,
+                    "excluded": None,
+                    "fronts": {
+                        "XI": {
+                            "answered": True,
+                            "estimated": False,
+                            "on_front": True,
+                            "front_score": 1.0,
+                        },
+                    },
+                }
+                for name, _result_document in results
+            ],
+            "certification": None,
+            "artifact": None,
+        }
+
+    monkeypatch.setattr(blis_service, "build_front", fake_front)
+
+    outcome = blis_service.recommend(_capacity_input(
+        capacity=False,
+        concurrency=None,
+        max_candidate_gpus=2,
+        pareto=True,
+        ttft=1000.0,
+        tpot=30.0,
+        strict_sla=True,
+    ))
+
+    # The stage reads the sweep's own Results, named as the ledger names them,
+    # with the request's full workload lengths.
+    assert {name for name, _document in captured["results"]} == {
+        "agg-tp1-c1",
+        "agg-tp2-c1",
+    }
+    assert captured["isl"] == 2048
+    assert captured["osl"] == 128
+    # The optional prediction may only spend what remains of the search
+    # budget, so it cannot push the measured answer past the caller's deadline.
+    assert 0 < captured["timeout_seconds"] <= 60
+    assert outcome.front is not None
+    assert outcome.front["available"] is True
+    assert {point["name"] for point in outcome.front["points"]} == {
+        "agg-tp1-c1",
+        "agg-tp2-c1",
+    }
+
+
 def test_recommend_pareto_names_the_fabric_in_pd_configs(monkeypatch, catalog):
     runtime = BlisRuntime("/opt/blis")
     monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
@@ -2714,7 +3047,9 @@ def test_disagg_estimate_rejects_heterogeneous_systems_before_runtime_load():
 
 
 #: One pool's memory as a run's Result reports it, with the figures verified
-#: against a real build. Every figure is per rank except `kv.aggregate_*`.
+#: against a real build. Every figure is per rank except the derived
+#: `kv.aggregate_*` terms. The `role` is the key the Result files the block
+#: under, not part of the block itself.
 def _memory_block(
     *,
     role: str = "colocated",
@@ -2722,35 +3057,33 @@ def _memory_block(
     kv_bytes_per_rank: int = 58_869_153_792,
     kv_tokens_per_rank: int = 449_136,
 ) -> dict:
+    block_tokens = 16
+    blocks = kv_tokens_per_rank // block_tokens
     return {
         "role": role,
         "engine": engine,
-        "device_bytes": 85_029_158_917,
-        "budget_bytes": 76_526_243_026,
-        "reserved_bytes": 0,
-        "fixed": {
-            "total": 17_656_971_264,
-            "weights": 16_059_990_016,
-            "activation_peak": 738_197_504,
-            "cuda_graph": 858_783_744,
-            "eplb_redundant": 0,
-            "comm_buffers": 0,
-            "non_torch": 0,
-            "engine_buffers": 0,
+        "per_gpu": {
+            "device_total_bytes": 85_029_158_917,
+            "budget_bytes": 76_526_243_026,
+            "weights_bytes": 16_059_990_016,
+            "activation_peak_bytes": 738_197_504,
+            "cuda_graph_bytes": 858_783_744,
+            "eplb_redundant_bytes": 0,
+            "comm_buffers_bytes": 0,
+            "non_torch_in_budget_bytes": 0,
+            "engine_buffers_bytes": 0,
+            "lora_reserved_bytes": 0,
+            "kv_pool_bytes": kv_bytes_per_rank,
+            "slack_bytes": 117_970,
         },
-        "allocatable_bytes": 58_869_271_762,
-        "kv": {
-            "block_tokens": 16,
-            "block_bytes": 2_097_152,
-            "per_token_bytes": 131_072,
-            "blocks_per_rank": 28_071,
-            "tokens_per_rank": kv_tokens_per_rank,
-            "bytes_per_rank": kv_bytes_per_rank,
-            "data_parallel": 1,
-            "aggregate_blocks": 28_071,
-            "aggregate_tokens": kv_tokens_per_rank,
-            "aggregate_bytes": kv_bytes_per_rank,
-        },
+        "cuda_graph_in_budget": True,
+        "gpus_per_replica": 1,
+        "data_parallel": 1,
+        "block_size_tokens": block_tokens,
+        "kv_bytes_per_block": 2_097_152,
+        "num_gpu_blocks": blocks + 1,
+        "kv_blocks": blocks,
+        "aggregate_blocks": blocks,
     }
 
 
@@ -2760,48 +3093,54 @@ def _memory_block(
 SGLANG_MEMORY_BLOCK = {
     "role": "colocated",
     "engine": "sglang",
-    "device_bytes": 85_520_809_984,
-    "budget_bytes": 81_603_922_498,
-    "reserved_bytes": 0,
-    "fixed": {
-        "total": 17_957_912_576,
-        "weights": 16_059_990_016,
-        "activation_peak": 738_197_504,
-        "cuda_graph": 1_159_725_056,
-        "eplb_redundant": 0,
-        "comm_buffers": 0,
-        "non_torch": 0,
-        "engine_buffers": 0,
+    "per_gpu": {
+        "device_total_bytes": 85_520_809_984,
+        "budget_bytes": 81_603_922_498,
+        "weights_bytes": 16_059_990_016,
+        "activation_peak_bytes": 738_197_504,
+        "cuda_graph_bytes": 1_159_725_056,
+        "eplb_redundant_bytes": 0,
+        "comm_buffers_bytes": 0,
+        "non_torch_in_budget_bytes": 0,
+        "engine_buffers_bytes": 0,
+        "lora_reserved_bytes": 0,
+        "kv_pool_bytes": 52_160_888_832,
+        # The flat memory-fraction slack SGLang leaves; the real build states a
+        # figure this size too, so the fixture has to carry it for the budget
+        # equation to balance.
+        "slack_bytes": 11_485_121_090,
     },
-    "allocatable_bytes": 52_160_889_192,
-    "kv": {
-        "block_tokens": 1,
-        "block_bytes": 131_072,
-        "per_token_bytes": 131_072,
-        "blocks_per_rank": 397_956,
-        "tokens_per_rank": 397_956,
-        "bytes_per_rank": 52_160_888_832,
-        "data_parallel": 1,
-        "aggregate_blocks": 397_956,
-        "aggregate_tokens": 397_956,
-        "aggregate_bytes": 52_160_888_832,
-    },
+    "cuda_graph_in_budget": True,
+    "gpus_per_replica": 1,
+    "data_parallel": 1,
+    "block_size_tokens": 1,
+    "kv_bytes_per_block": 131_072,
+    "num_gpu_blocks": 397_956,
+    "kv_blocks": 397_956,
+    "aggregate_blocks": 397_956,
 }
 
 
 def _memory_result(*, pools: list[dict] | None = None) -> dict:
-    """A Result carrying each pool's memory under its role's engine section."""
+    """A Result carrying each pool's memory under its role's kernel section."""
     blocks = pools if pools is not None else [_memory_block()]
     return {
         "reports": {
-            "engine": {block["role"]: {"memory": block} for block in blocks}
+            "kernel": {
+                block["role"]: {
+                    "memory": {key: value for key, value in block.items() if key != "role"}
+                }
+                for block in blocks
+            }
         }
     }
 
 
 def _with_pool_memory(result: dict, *, pools: list[dict] | None = None) -> dict:
     """Attach each pool's memory to an existing Result document."""
-    result["reports"]["engine"].update(_memory_result(pools=pools)["reports"]["engine"])
+    kernel = result.setdefault("reports", {}).setdefault("kernel", {})
+    for role, section in _memory_result(pools=pools)["reports"]["kernel"].items():
+        kernel.setdefault(role, {}).update(section)
     return result
 
 
@@ -2828,6 +3167,9 @@ def test_memory_report_reads_every_term_blis_states():
         pool.weights_bytes + pool.activations_bytes
         + pool.runtime_overhead_bytes + pool.comm_overhead_bytes
     ) == pool.fixed.total
+    # The fixed occupancy, the reservation and the allocatable remainder are
+    # the whole budget, so no charged term is missing from the record.
+    assert pool.fixed.total + pool.reserved_bytes + pool.allocatable_bytes == pool.budget_bytes
 
 
 def test_memory_report_reads_the_other_engines_numbers_too():
@@ -2839,18 +3181,23 @@ def test_memory_report_reads_the_other_engines_numbers_too():
     # default carried over from another kind.
     assert pool.kv.block_tokens == 1
     assert pool.runtime_overhead_bytes == 1_159_725_056
+    # SGLang leaves a flat memory-fraction slack; allocatable is the KV pool
+    # plus that slack, and the three charged parts still fill the budget.
+    assert pool.allocatable_bytes == pool.kv.bytes_per_rank + 11_485_121_090
+    assert pool.fixed.total + pool.reserved_bytes + pool.allocatable_bytes == pool.budget_bytes
 
 
 def test_memory_report_refuses_a_block_outside_its_contract():
     block = _memory_block()
     broken = {
-        "reports": {"engine": {"colocated": {"memory": {
-            **block, "kv": {**block["kv"], "bytes_per_rank": "big"},
+        "reports": {"kernel": {"colocated": {"memory": {
+            **block,
+            "per_gpu": {**block["per_gpu"], "kv_pool_bytes": "big"},
         }}}},
     }
     with pytest.raises(
         BlisExecutionError,
-        match=r"no integer at reports\.engine\.colocated\.memory\.kv\.bytes_per_rank",
+        match=r"no integer at reports\.kernel\.colocated\.memory\.per_gpu\.kv_pool_bytes",
     ):
         pool_memory_from_result(broken)
 
@@ -2858,7 +3205,7 @@ def test_memory_report_refuses_a_block_outside_its_contract():
 def test_pool_memory_from_result_skips_the_cluster_section_and_empty_pools():
     result = {
         "reports": {
-            "engine": {
+            "kernel": {
                 "colocated": {"memory": _memory_block()},
                 # The cluster section carries run-wide figures and no pool
                 # memory; a role without a memory block has none either.
@@ -2875,7 +3222,7 @@ def test_pool_memory_from_result_skips_the_cluster_section_and_empty_pools():
 
 def test_pool_memory_from_result_is_empty_when_the_build_reports_none():
     assert pool_memory_from_result({}) == ()
-    assert pool_memory_from_result({"reports": {"engine": {"cluster": {}}}}) == ()
+    assert pool_memory_from_result({"reports": {"kernel": {"cluster": {}}}}) == ()
 
 
 def _memory_input(**overrides) -> blis_service.MemoryInput:
@@ -3038,9 +3385,13 @@ def test_memory_captures_the_command_that_produced_the_report(monkeypatch, catal
     assert "run" in invocation.command
     assert "memory" not in invocation.command
     assert "$BLIS_BINARY" in invocation.command
-    assert len(invocation.files) == 1
-    assert invocation.files[0].path.startswith("configiq-")
-    assert invocation.files[0].path.endswith(".yaml")
+    # The run reads the scenario and the router configuration that scenario
+    # names, so both are captured beside the command that read them.
+    paths = [file.path for file in invocation.files]
+    assert len(paths) == 2, paths
+    scenario_path = next(path for path in paths if path.startswith("configiq-"))
+    assert scenario_path.endswith(".yaml")
+    assert "router/guides/optimized-baseline.yaml" in paths
 
 
 # ─── recommend memory ────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 #: How a value in :class:`EngineField` is known.
 EngineSource = Literal["evaluated", "requested", "backend-default", "not-modeled"]
@@ -67,6 +67,56 @@ class EngineRole(BaseModel):
     enable_chunked_prefill: EngineField
     kv_cache_dtype: EngineField
     quantization: EngineField
+    extra_args: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Model-server arguments a validated recipe needs beyond the limits above, "
+            "appended verbatim to the role's argv. The simulator did not evaluate "
+            "them. A flag the limits or the target already render is refused."
+        ),
+    )
+    env: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Environment variables set verbatim on the role's model-server container, "
+            "after the target's own, so they take precedence. The simulator did not "
+            "evaluate them."
+        ),
+    )
+
+
+class RouterInput(BaseModel):
+    """The router configuration the evaluated run routed with.
+
+    A scenario that names no router configuration runs the router's built-in
+    default, and a recipe that needs a policy of its own names a reference file.
+    ``sha256`` is the digest of that file's text as the simulator read it, so a
+    deployment can assert that the file it installs is the one the prediction
+    depended on instead of comparing policy names.
+    """
+
+    policy: str = Field(
+        description=(
+            "The reference policy the simulator selected, as its router build names it. "
+            "It identifies the file for a reader; the digest is what a deployment verifies."
+        )
+    )
+    path: str = Field(
+        description=(
+            "The configuration file inside the simulator's pinned router build, relative "
+            "to that build's reference-configs root."
+        )
+    )
+    sha256: str = Field(
+        description=(
+            "The digest of the configuration text the run evaluated. An artifact whose "
+            "own router values carry different text deploys a different router."
+        )
+    )
+    version: str | None = Field(
+        default=None,
+        description="The router module version the simulator build embeds, when it reports one.",
+    )
 
 
 class EngineSection(BaseModel):
@@ -84,3 +134,10 @@ class EngineSection(BaseModel):
     agg: EngineRole | None = None
     prefill: EngineRole | None = None
     decode: EngineRole | None = None
+    router: RouterInput | None = Field(
+        default=None,
+        description=(
+            "The router configuration the run routed with. Null when the simulator does "
+            "not report one, which is a capability it either lacks or does not model."
+        ),
+    )

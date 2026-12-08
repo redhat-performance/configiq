@@ -154,6 +154,72 @@ describe('buildCells', () => {
   });
 });
 
+describe('buildTotals predicted statistic', () => {
+  const predicted = (statistic?: 'median' | 'mean (no median reported)') => ({
+    ttftMs: 110, tpotMs: 9, requestLatencyMs: null, outputTokensPerSecond: null, ...(statistic ? { statistic } : {}),
+  });
+  const statisticOf = (points: ReturnType<typeof point>[], simulator = 'blis') => {
+    const totals = buildTotals(points).filter(total => total.simulator === simulator && total.source === 'all');
+    expect(totals.length).toBeGreaterThan(0);
+    return new Set(totals.map(total => total.predictedStatistic));
+  };
+
+  it('says median when every prediction behind a total is a median', () => {
+    const points = [point({ simulator: 'blis', predicted: predicted('median') })];
+    expect(statisticOf(points)).toEqual(new Set(['median']));
+  });
+
+  it('labels a simulator that reports no median, in its total, without hiding it', () => {
+    const points = [point({ simulator: 'aisim', predicted: predicted('mean (no median reported)') })];
+    expect(statisticOf(points, 'aisim')).toEqual(new Set(['mean (no median reported)']));
+  });
+
+  it('publishes no label for a prediction that predates the statistic', () => {
+    expect(statisticOf([point({ simulator: 'blis', predicted: predicted() })])).toEqual(new Set([undefined]));
+  });
+
+  it('publishes no label when any counted point did not record its statistic', () => {
+    // The total contains a contribution whose statistic is unknown, so it
+    // cannot claim the one the other points recorded.
+    const points = [
+      point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),
+      point({ identity: 'b', simulator: 'blis', predicted: predicted() }),
+    ];
+    expect(statisticOf(points)).toEqual(new Set([undefined]));
+  });
+
+  it('does not let a point the scoring path drops decide the label', () => {
+    // The mean-fallback point measures 0.01 ms TPOT, below the floor, so it is
+    // not in the TPOT numbers and must not turn their label into "mixed". Its
+    // TTFT is scored, so the TTFT total really is mixed.
+    const points = [
+      point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),
+      point({
+        identity: 'b',
+        simulator: 'blis',
+        measured: { ttftMs: 100, tpotMs: 0.01, outputTokensPerSecond: 100 },
+        predicted: predicted('mean (no median reported)'),
+      }),
+    ];
+    const label = (metric: 'ttft' | 'tpot') => new Set(
+      buildTotals(points)
+        .filter(total => total.simulator === 'blis' && total.source === 'all' && total.metric === metric)
+        .map(total => total.predictedStatistic),
+    );
+
+    expect(label('tpot')).toEqual(new Set(['median']));
+    expect(label('ttft')).toEqual(new Set(['mixed']));
+  });
+
+  it('says mixed when a total spans both', () => {
+    const points = [
+      point({ identity: 'a', simulator: 'blis', predicted: predicted('median') }),
+      point({ identity: 'b', simulator: 'blis', predicted: predicted('mean (no median reported)') }),
+    ];
+    expect(statisticOf(points)).toEqual(new Set(['mixed']));
+  });
+});
+
 describe('buildTotals', () => {
   it('publishes a combined entry beside each per-source entry', () => {
     const totals = buildTotals([

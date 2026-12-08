@@ -51,13 +51,30 @@ objectives have their own requirements, described in the OpenAPI spec. See
 [Throughput demand sizing](demand-sizing.md) for what `demand.met`, the
 arrival-window rate, and the search coverage fields mean.
 
+When a `min_gpus` request states `target_concurrency`, a measured answer must
+sustain that many in-flight requests within the latency SLA. An unmeasured
+candidate can still be returned, and its target is unverified. The response then
+carries `concurrency_target: {requested, achieved, met}`; `achieved` is the mean
+in-flight count the winning replay measured, never the requested number echoed
+back, and `met` is `null` when the simulator reported no measurement. If no
+measured configuration sustains the target and no eligible candidate is
+unmeasured, the API returns 422 naming the requested concurrency and the best
+count any candidate reached, instead of returning an undersized cluster. A
+target larger than one replay can generate is also rejected with 422 rather than
+reported as met. `achieved` counts a small
+ramp/drain shortfall as a pass because a closed-loop run that fills every slot
+still averages slightly below the cap. The service README documents the request
+slice, its cap, and the environment knobs.
+
 `POST /predict` requires a model, a GPU system, and explicit parallelism. It
 does not search: it evaluates the configuration you give it. It also accepts
 `prefix`, the leading tokens of `isl` shared by every request, and
 `requests_per_load_unit`, the simulated requests per concurrency slot. Omitting
 the request count simulates one request in total; setting it simulates
-`max(1, round(batch_size × value))` requests. `/recommend` accepts `prefix` but
-not `requests_per_load_unit`.
+`max(1, round(batch_size × value))` requests. The Performance page sends `1` by
+default, so its concurrent-users control adds load; clearing the field there is
+an explicit single-request run. `/recommend` accepts `prefix` but not
+`requests_per_load_unit`.
 
 `POST /memory` requires `model_path` and `system`. The selected simulator
 answers it from its own memory model; a simulator that does not model memory
@@ -148,6 +165,28 @@ warns that no evaluated value backs it. A successful render returns the files,
 the render-gate checks that verified them, and any accepted departure (such as a
 deliberate engine release mismatch). Add `?format=zip` for the same bundle as an
 archive with the scripts' executable bit preserved.
+
+A validated recipe often needs settings no engine limit names: an attention
+backend, a tool-call parser, an environment variable. Each role's `extra_args`
+and `env` carry them, and the artifact appends them verbatim to that role's
+model server. The render gate checks they arrive as given, and the bundle warns
+that the simulator did not evaluate them. To keep one source for every setting,
+a flag that names a limit the role states, a value the engine section already
+names (`--model`, `--served-model-name`), or one the target already renders is
+refused, as is a short alias such as `-tp`; to pass such a limit as a flag,
+leave its field's value null. Model identity is refused on every target, whether
+the target spells it as a flag or as a positional argument. A variable in `env`
+takes precedence over one the target sets, except one the target fills from a
+secret, which is refused. Only the names of these settings are recorded in
+`PROVENANCE.md`; values are omitted there because they are caller input.
+
+An `engine` section also reports the router configuration the run routed with
+(`router`: the policy, its file in the simulator's pinned build, and the digest
+of the text). When it is present, the render gate compares that digest with the
+configuration text the artifact's own router values embed. If they differ the
+render fails: the artifact would deploy a router the prediction never priced. A
+section that reports no router, or a target that installs none, skips the check
+with the reason instead of pretending the artifact matches.
 
 The browser never assembles manifests and the UI toggle only hides the deploy
 action; the REST and MCP endpoints are always available.

@@ -9,6 +9,7 @@ catalog report the gate would reject is rejected with the fact that was wrong.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -108,21 +109,93 @@ def test_a_report_that_hangs_fails_instead_of_waiting(monkeypatch: pytest.Monkey
         gate._blis_json(Path("/bin/true"), "version")
 
 
+def _completed(command: list[str], returncode: int = 0, stdout: str = "", stderr: str = "") -> Any:
+    return gate.subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+
+def _catalog_with_tdp() -> dict[str, Any]:
+    return {
+        "models": [{"name": "yi-34b"}],
+        "chips": [{"name": "h100", "tdp_watts": 700}],
+        "fabrics": [{"name": "roce-200g"}],
+    }
+
+
+def test_the_catalog_schema_is_skipped_when_the_build_publishes_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        return _completed(command, 2, stderr='no schema for document "catalog"')
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+    assert not (tmp_path / "catalog.json").exists()
+
+
+def test_the_catalog_schema_validates_the_report_the_build_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> Any:
+        calls.append(command)
+        return _completed(command, 0, "catalog contract ok" if command[2] == "validate" else "{}")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+    document = tmp_path / "catalog.json"
+    assert calls == [
+        ["/opt/blis", "schema", "catalog"],
+        ["/opt/blis", "schema", "validate", "catalog", str(document)],
+    ]
+    assert json.loads(document.read_text()) == _catalog_with_tdp()
+
+
+def test_a_catalog_report_the_build_refuses_fails_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        if command[2] == "validate":
+            return _completed(command, 1, stderr="catalog: models[0] names no model")
+        return _completed(command, 0, "{}")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(gate.SmokeFailure, match="refused its own catalog report"):
+        gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+
+def test_a_broken_schema_command_is_not_mistaken_for_a_missing_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        return _completed(command, 2, stderr="panic: embedded schema unreadable")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(gate.SmokeFailure, match="blis schema catalog failed"):
+        gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+
 def _version_report(inference_sim: str, engines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "inference_sim": inference_sim,
         "engines": engines
         if engines is not None
-        else [{"kind": "vllm", "modeled_version": "0.31.0", "roles": ["colocated", "prefill", "decode"]}],
+        else [{"kind": "vllm", "kernel_behaviour_version": "0.31.0", "roles": ["colocated", "prefill", "decode"]}],
     }
 
 
 def test_a_release_build_reports_its_tag_without_a_commit():
     # A release build reports its own tag, not a base tag it descends from.
-    pin = _pin("0.20.0", base_tag="v0.19.1")
+    pin = _pin("0.21.0", base_tag="v0.20.0")
 
-    assert pin.release == "v0.20.0"
-    releases = gate.check_version(_version_report("v0.20.0"), pin)
+    assert pin.release == "v0.21.0"
+    releases = gate.check_version(_version_report("v0.21.0"), pin)
 
     assert releases == {"vllm": "0.31.0"}
 
@@ -138,7 +211,7 @@ def test_the_pinned_pseudo_version_with_its_commit_is_accepted():
 
 @pytest.mark.parametrize("roles", [[None], ["colocated", ""], ["colocated", 1]])
 def test_a_serving_role_that_is_not_a_name_is_rejected(roles: list[Any]):
-    engine = {"kind": "vllm", "modeled_version": "0.31.0", "roles": roles}
+    engine = {"kind": "vllm", "kernel_behaviour_version": "0.31.0", "roles": roles}
 
     with pytest.raises(gate.SmokeFailure, match="serving role"):
         gate.check_version(_version_report("v0.19.1", [engine]), _pin())

@@ -15,7 +15,7 @@ vi.mock('@/lib/api/pareto', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/api/pareto')>()
   return {
     ...actual,
-    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, debug: null }),
+    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, front: null, debug: null }),
   }
 })
 
@@ -152,6 +152,29 @@ describe('RecommendContext request construction', () => {
     const fetchMock = vi.mocked(fetch)
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body).not.toHaveProperty('fabric')
+  })
+
+  it('does not invent a concurrency the caller omitted', async () => {
+    await render()
+
+    await act(async () => {
+      startSizing({
+        model_path: 'org/model',
+        system: 'h200_sxm',
+        isl: 2048,
+        osl: 128,
+        sla_mode: 'enforce',
+        ttft: 1000,
+        simulator: 'aisim',
+      })
+      await Promise.resolve()
+    })
+
+    const fetchMock = vi.mocked(fetch)
+    const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
+    // The API requires exactly one load target; a browser default would be a
+    // request the caller never made.
+    expect(body).not.toHaveProperty('target_concurrency')
   })
 
   it('builds a throughput-demand request without latency bounds', async () => {
@@ -313,6 +336,7 @@ describe('RecommendContext action modes', () => {
       }],
       views: { pareto_front: ['candidate-000001'], top_n: ['candidate-000001'] },
       sweep: null,
+      front: null,
       debug: null,
     })
     await render()
@@ -353,6 +377,7 @@ describe('RecommendContext action modes', () => {
       candidates: [],
       views: null,
       sweep: null,
+      front: null,
       debug,
     })
     await render()

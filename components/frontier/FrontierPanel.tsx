@@ -34,7 +34,13 @@ import { candidateSaveBlock } from '@/lib/pareto/save-target';
 import { RECOMMENDED_CANDIDATE_ID, isSizingProjection, resolveSelection, sweepCandidates } from '@/lib/pareto/recommendation';
 import { describeFrontierDeployments, describeSweepCoverage } from '@/lib/pareto/sweep-caption';
 import { topologySummary, xpydLabel } from '@/lib/pareto/recipe';
-import type { Candidate, FrontierState } from '@/lib/types/pareto';
+import type {
+  Candidate,
+  DecisionFrontMembership,
+  DecisionFrontPoint,
+  DecisionFrontReport,
+  FrontierState,
+} from '@/lib/types/pareto';
 
 import styles from './FrontierPanel.module.css';
 
@@ -621,6 +627,188 @@ function CandidateDetail({ candidate }: { candidate: Candidate | null }) {
   );
 }
 
+const DECISION_FRONTS = ['XI', 'XT', 'IT', 'XIT'] as const
+
+const FRONT_MEANINGS: Record<(typeof DECISION_FRONTS)[number], string> = {
+  XI: 'Throughput per GPU × interactivity',
+  XT: 'Throughput per GPU × P90 TTFT',
+  IT: 'Interactivity × P90 TTFT',
+  XIT: 'Throughput per GPU × interactivity × P90 TTFT',
+}
+
+function basisLabel(basis: DecisionFrontPoint['basis']): {
+  text: string
+  color: 'green' | 'orange' | 'grey'
+} {
+  if (basis === 'simulated') return { text: 'simulated', color: 'green' }
+  if (basis === 'estimated') return { text: 'estimated', color: 'orange' }
+  return { text: 'not simulated', color: 'grey' }
+}
+
+function DecisionFrontCell({ membership }: { membership: DecisionFrontMembership | undefined }) {
+  if (membership == null) return <span className={styles.decisionMuted}>—</span>
+  if (!membership.answered && !membership.estimated) {
+    return (
+      <span className={styles.decisionMuted} title="The simulator reported no value for an objective of this front.">
+        n/a
+      </span>
+    )
+  }
+  if (!membership.on_front) return <span className={styles.decisionMuted}>off</span>
+  return (
+    <span
+      className={styles.decisionOnFront}
+      title={membership.estimated
+        ? 'The artifact’s fallback placed this point because the simulator gave no value for an objective of this front.'
+        : 'Predicted to be on this front. The score ranks points within this report only.'}
+    >
+      {membership.estimated && <span className={styles.decisionEstimated}>est.</span>}
+      {membership.front_score.toFixed(2)}
+    </span>
+  )
+}
+
+function DecisionFrontSection({
+  front,
+  candidates,
+  gpuLabel,
+}: {
+  front: DecisionFrontReport
+  candidates: Candidate[]
+  gpuLabel: string
+}) {
+  const nameFor = (point: DecisionFrontPoint): string => {
+    const candidate = candidates.find(row => row.candidate_id === point.name)
+    return candidate == null ? point.name : displayCandidateName(candidate)
+  }
+  const untrained = front.dimensions.filter(dimension => dimension.class === 'c')
+  const certification = front.certification
+  const certifiedFronts = DECISION_FRONTS.flatMap(frontName => {
+    const coverage = certification?.fronts[frontName]
+    if (coverage == null || coverage.pairs === 0) return []
+    const percent = (coverage.coverage * 100).toFixed(1)
+    const dominance = coverage.dominance_pairs > 0
+      ? ` ${coverage.certified_dominance} of ${coverage.dominance_pairs} dominance decisions certified.`
+      : ''
+    return [`${frontName}: ${coverage.certified} of ${coverage.pairs} pairs certified (${percent}%).${dominance}`]
+  })
+
+  return (
+    <Card className={styles.decisionCard}>
+      <CardTitle>
+        <div className={styles.titleRow}>
+          <h3 id="decision-front-heading" className={styles.title}>Predicted frontier</h3>
+          <span className={styles.subtitle}>Decision stage</span>
+        </div>
+      </CardTitle>
+      <CardBody>
+        <p className={styles.decisionNote}>
+          The decision stage predicts these placements from its fitted artifact, separately from the measured
+          frontier above. Front scores rank the points of this report only and are not probabilities. An estimated
+          point is placed by the artifact&apos;s fallback because the simulator gave no value for an objective; it is
+          never certified.
+        </p>
+
+        {front.available && front.front_basis === 'simulator' && (
+          <p className={styles.decisionNote}>
+            These fronts are the simulator’s own prediction from the objectives it models, because the points
+            differ only along dimensions its upstream code carries.
+          </p>
+        )}
+
+        {front.available && front.extrapolated && (
+          <p className={styles.decisionNote}>
+            <strong>Extrapolated placement.</strong>{' '}
+            {untrained.length > 0
+              ? `This case differs along ${untrained.map(dimension => dimension.name).join(', ')}, which training did not vary and the simulator does not model with upstream code.`
+              : 'This case differs along a dimension training did not vary and the simulator does not model with upstream code.'}{' '}
+            The verdicts that rest on it are extrapolated, not trained.
+          </p>
+        )}
+
+        {!front.available ? (
+          <div className={styles.notice}>
+            <ExclamationTriangleIcon className={styles.noticeIcon} />
+            <div>
+              <div className={styles.noticeTitle}>Predicted frontier unavailable</div>
+              <div className={styles.noticeBody}>
+                {front.reason ?? 'The service reported no reason for the missing prediction.'}
+              </div>
+            </div>
+          </div>
+        ) : front.points.length === 0 ? (
+          <EmptyState>
+            <EmptyStateBody>The decision stage reported no points for this sweep.</EmptyStateBody>
+          </EmptyState>
+        ) : (
+          <>
+            <div className={styles.tableScroll}>
+              <table className={`${styles.table} ${styles.decisionTable}`}>
+                <caption className={styles.tableCaption}>
+                  Predicted placement for {gpuLabel}. A score is shown only for a point the stage places on that
+                  front.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Candidate</th>
+                    <th scope="col">Basis</th>
+                    {DECISION_FRONTS.map(frontName => (
+                      <th
+                        key={frontName}
+                        scope="col"
+                        className={styles.numeric}
+                        title={FRONT_MEANINGS[frontName]}
+                      >
+                        {frontName}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {front.points.map(point => {
+                    const basis = basisLabel(point.basis)
+                    const detail = point.estimated_because ?? point.excluded
+                    return (
+                      <tr key={point.name}>
+                        <td>{nameFor(point)}</td>
+                        <td>
+                          <span title={detail ?? undefined}>
+                            <Label isCompact color={basis.color}>{basis.text}</Label>
+                          </span>
+                        </td>
+                        {DECISION_FRONTS.map(frontName => (
+                          <td key={frontName} className={styles.numeric}>
+                            <DecisionFrontCell membership={point.fronts[frontName]} />
+                          </td>
+                        ))}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className={styles.decisionCertification}>
+              {certification == null || !certification.available ? (
+                <span>The artifact reports no certification bound for this prediction.</span>
+              ) : certifiedFronts.length === 0 ? (
+                <span>The artifact reported no pairs to certify in this prediction.</span>
+              ) : (
+                <>
+                  <span className={styles.decisionCertificationTitle}>Certification</span>
+                  {certifiedFronts.map(line => (
+                    <span key={line}>{line}</span>
+                  ))}
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </CardBody>
+    </Card>
+  )
+}
+
 export function FrontierPanel({
   state,
   gpuLabel,
@@ -872,6 +1060,14 @@ export function FrontierPanel({
           {state.status === 'ready' && candidates.length > 0 && feasible.length === 0 && failuresDisclosure}
         </CardBody>
       </Card>
+
+      {state.status === 'ready' && state.front != null && (
+        <DecisionFrontSection
+          front={state.front}
+          candidates={state.candidates}
+          gpuLabel={gpuLabel}
+        />
+      )}
     </section>
   );
 }

@@ -19,24 +19,33 @@ export interface EngineField {
 }
 
 /** Limits for one serving role (an aggregated deployment, or one P/D pool). */
-export interface EngineRole {
-  replicas: EngineField
-  tensor_parallel_size: EngineField
-  pipeline_parallel_size: EngineField
-  data_parallel_size: EngineField
-  context_parallel_size: EngineField
-  decode_context_parallel_size: EngineField
-  moe_tensor_parallel_size: EngineField
-  moe_expert_parallel_size: EngineField
-  max_model_len: EngineField
-  max_num_seqs: EngineField
-  max_num_batched_tokens: EngineField
-  block_size: EngineField
-  gpu_memory_utilization: EngineField
-  enable_prefix_caching: EngineField
-  enable_chunked_prefill: EngineField
-  kv_cache_dtype: EngineField
-  quantization: EngineField
+export type EngineRole = {
+  [K in (typeof LIMIT_FIELDS)[number]]: EngineField
+} & {
+  /** Model-server arguments the recipe needs beyond the limits. Opaque here. */
+  extra_args: string[]
+  /** Environment variables set on the role's model-server container. */
+  env: Record<string, string>
+  /**
+   * A limit this build does not name is still carried to the renderer, so a
+   * field added by the service is not silently dropped on the way to `/deploy`.
+   */
+  [field: string]: EngineRoleValue
+}
+
+/** A value the renderer forwards untouched, rather than a resolved limit. */
+type EngineRoleValue = EngineField | string[] | Record<string, string>
+
+/** The router configuration the evaluated run routed with. */
+export interface EngineRouter {
+  /** The reference policy, as the simulator's router build names it. */
+  policy: string
+  /** The configuration file inside that build. */
+  path: string
+  /** The digest of the configuration text the run evaluated. */
+  sha256: string
+  /** The router module version the simulator embeds, when it reports one. */
+  version: string | null
 }
 
 /** The exact engine limits one answer evaluated. */
@@ -48,6 +57,8 @@ export interface EngineSection {
   agg: EngineRole | null
   prefill: EngineRole | null
   decode: EngineRole | null
+  /** Null when the simulator reports no router configuration. */
+  router: EngineRouter | null
 }
 
 const SOURCES = new Set<EngineSource>([
@@ -57,7 +68,15 @@ const SOURCES = new Set<EngineSource>([
   'not-modeled',
 ])
 
-const ROLE_FIELDS = [
+/**
+ * The limits every role must state.
+ *
+ * A role that omits one is still reported with `not-modeled` for it, so a
+ * renderer reads the same shape whether the simulator answered or not. Keys
+ * outside this list are carried too: the parser is field-driven, so a limit
+ * added by the service is not dropped here while this list catches up.
+ */
+const LIMIT_FIELDS = [
   'replicas',
   'tensor_parallel_size',
   'pipeline_parallel_size',
@@ -75,7 +94,7 @@ const ROLE_FIELDS = [
   'enable_chunked_prefill',
   'kv_cache_dtype',
   'quantization',
-] as const satisfies readonly (keyof EngineRole)[]
+] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -104,11 +123,48 @@ function parseEngineField(value: unknown): EngineField {
 
 function parseEngineRole(value: unknown): EngineRole | null {
   if (!isRecord(value)) return null
-  const role = {} as EngineRole
-  for (const field of ROLE_FIELDS) {
+  const role: Record<string, EngineRoleValue> = {}
+  for (const field of LIMIT_FIELDS) {
     role[field] = parseEngineField(value[field])
   }
-  return role
+  // Everything else is carried as sent, so a value the renderer understands
+  // but this file does not name still reaches it.
+  for (const [name, raw] of Object.entries(value)) {
+    if (name in role) continue
+    const parsed = parseEngineRoleValue(raw)
+    if (parsed !== undefined) role[name] = parsed
+  }
+  role.extra_args ??= []
+  role.env ??= {}
+  return role as EngineRole
+}
+
+/** A value the renderer forwards untouched, or undefined if it is not one. */
+function parseEngineRoleValue(value: unknown): EngineRoleValue | undefined {
+  if (Array.isArray(value)) {
+    return value.every((item) => typeof item === 'string') ? [...value] : undefined
+  }
+  if (!isRecord(value)) return undefined
+  if ('source' in value) return parseEngineField(value)
+  const entries = Object.entries(value)
+  return entries.every(([, item]) => typeof item === 'string')
+    ? (Object.fromEntries(entries) as Record<string, string>)
+    : undefined
+}
+
+/** A router the section reports, or null when it reports none. */
+function parseEngineRouter(value: unknown): EngineRouter | null {
+  if (!isRecord(value)) return null
+  const { policy, path, sha256, version } = value
+  if (typeof policy !== 'string' || policy.length === 0) return null
+  if (typeof path !== 'string' || path.length === 0) return null
+  if (typeof sha256 !== 'string' || sha256.length === 0) return null
+  return {
+    policy,
+    path,
+    sha256,
+    version: typeof version === 'string' && version.length > 0 ? version : null,
+  }
 }
 
 /**
@@ -133,6 +189,7 @@ export function parseEngineSection(value: unknown): EngineSection | null {
     agg: parseEngineRole(value.agg),
     prefill: parseEngineRole(value.prefill),
     decode: parseEngineRole(value.decode),
+    router: parseEngineRouter(value.router),
   }
 }
 

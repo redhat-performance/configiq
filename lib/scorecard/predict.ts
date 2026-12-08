@@ -1,4 +1,10 @@
-import type { ScorecardPrediction } from './types';
+import { predictedTpotMs } from './definitions';
+import {
+  PREDICTED_MEAN_FALLBACK,
+  PREDICTED_MEDIAN,
+  type ScorecardPrediction,
+  type ScorecardSource,
+} from './types';
 
 /**
  * One direct call to the AISimulators `/predict` endpoint.
@@ -70,7 +76,62 @@ export function isModelConfigRejection(detail: string | null): boolean {
   return /model_config|missing key|config\.json|incomplete model/i.test(detail);
 }
 
-export interface PredictOptions {
+/**
+ * The prediction a response carries, in the statistic the measurements are.
+ *
+ * The measured TTFT and TPOT are medians over the run's requests
+ * (`aggregateBenchmarkRows`), so a simulator that reports medians is scored on
+ * them, with TPOT in the definition of the source compared with
+ * (`predictedTpotMs`).
+ *
+ * The fallback is in that same definition, formed from the mean latency and
+ * mean TTFT. The response's own `tpot` mean is not used: it is the service's
+ * definition of TPOT (inter-token latency), not the source's, so falling back
+ * to it would change the quantity while claiming only to change the statistic.
+ * The response's `tpot_p50` is not used either, for the same reason: every
+ * point is formed from the latency/TTFT the source's definition names, so the
+ * median and mean paths differ only in the statistic of those inputs.
+ *
+ * A simulator that reports no median pair is scored on its mean and labelled,
+ * not left out: its error then mixes the simulator's gap with the gap between a
+ * mean and a median, and the label says so. The pair is all-or-nothing: a
+ * median TTFT with no median latency is not paired with a mean latency, because
+ * the difference of two medians is not the median of two differences and mixing
+ * the two statistics in one TPOT would not describe either.
+ */
+function readPrediction(
+  record: Record<string, unknown>,
+  shape: PredictShape,
+): ScorecardPrediction | null {
+  const ttftP50 = finiteNumber(record.ttft_p50);
+  const latencyP50 = finiteNumber(record.request_latency_p50);
+  const tpotP50 = ttftP50 !== null && latencyP50 !== null
+    ? predictedTpotMs(shape.source, { ttftMs: ttftP50, requestLatencyMs: latencyP50 }, shape.osl)
+    : null;
+  const median = ttftP50 !== null && tpotP50 !== null;
+  const ttftMs = median ? ttftP50 : finiteNumber(record.ttft);
+  const latencyMean = finiteNumber(record.request_latency);
+  const tpotMean = !median && ttftMs !== null && latencyMean !== null
+    ? predictedTpotMs(shape.source, { ttftMs, requestLatencyMs: latencyMean }, shape.osl)
+    : null;
+  const tpotMs = median ? tpotP50 : tpotMean;
+  if (ttftMs === null || tpotMs === null) return null;
+  return {
+    ttftMs,
+    tpotMs,
+    requestLatencyMs: finiteNumber(record.request_latency),
+    outputTokensPerSecond: finiteNumber(record.tokens_per_second),
+    statistic: median ? PREDICTED_MEDIAN : PREDICTED_MEAN_FALLBACK,
+  };
+}
+
+/** What the measured TPOT is defined over: the source's definition and the run's output length. */
+export interface PredictShape {
+  source: ScorecardSource;
+  osl: number;
+}
+
+export interface PredictOptions extends PredictShape {
   timeoutSeconds: number;
   expectedSimulator: string;
 }
@@ -162,9 +223,8 @@ export async function predictPoint(
   }
 
   const record = data as Record<string, unknown>;
-  const ttftMs = finiteNumber(record.ttft);
-  const tpotMs = finiteNumber(record.tpot);
-  if (ttftMs === null || tpotMs === null) {
+  const prediction = readPrediction(record, options);
+  if (prediction === null) {
     return {
       status: 'inconclusive',
       reason: 'The response did not include finite TTFT and TPOT values.',
@@ -179,12 +239,7 @@ export async function predictPoint(
   return {
     status: 'supported',
     reason: null,
-    prediction: {
-      ttftMs,
-      tpotMs,
-      requestLatencyMs: finiteNumber(record.request_latency),
-      outputTokensPerSecond: finiteNumber(record.tokens_per_second),
-    },
+    prediction,
     engineVersion: reportedEngineVersion(data),
     simulator,
     httpStatus: response.status,

@@ -74,42 +74,48 @@ def _catalog() -> BlisCatalog:
 
 
 #: One pool's memory as a run's Result reports it, with the figures verified
-#: against a real build. Every figure is per rank except `kv.aggregate_*`.
+#: against a real build. Every figure is per rank except the derived
+#: `kv.aggregate_*` terms. The `role` is the key the Result files the block
+#: under, not part of the block itself.
 MEMORY_POOL = {
     "role": "colocated",
     "engine": "vllm",
-    "device_bytes": 85_029_158_917,
-    "budget_bytes": 76_526_243_026,
-    "reserved_bytes": 0,
-    "fixed": {
-        "total": 17_656_971_264,
-        "weights": 16_059_990_016,
-        "activation_peak": 738_197_504,
-        "cuda_graph": 858_783_744,
-        "eplb_redundant": 0,
-        "comm_buffers": 0,
-        "non_torch": 0,
-        "engine_buffers": 0,
+    "per_gpu": {
+        "device_total_bytes": 85_029_158_917,
+        "budget_bytes": 76_526_243_026,
+        "weights_bytes": 16_059_990_016,
+        "activation_peak_bytes": 738_197_504,
+        "cuda_graph_bytes": 858_783_744,
+        "eplb_redundant_bytes": 0,
+        "comm_buffers_bytes": 0,
+        "non_torch_in_budget_bytes": 0,
+        "engine_buffers_bytes": 0,
+        "lora_reserved_bytes": 0,
+        "kv_pool_bytes": 58_869_153_792,
+        "slack_bytes": 117_970,
     },
-    "allocatable_bytes": 58_869_271_762,
-    "kv": {
-        "block_tokens": 16,
-        "block_bytes": 2_097_152,
-        "per_token_bytes": 131_072,
-        "blocks_per_rank": 28_071,
-        "tokens_per_rank": 449_136,
-        "bytes_per_rank": 58_869_153_792,
-        "data_parallel": 1,
-        "aggregate_blocks": 28_071,
-        "aggregate_tokens": 449_136,
-        "aggregate_bytes": 58_869_153_792,
-    },
+    "cuda_graph_in_budget": True,
+    "gpus_per_replica": 1,
+    "data_parallel": 1,
+    "block_size_tokens": 16,
+    "kv_bytes_per_block": 2_097_152,
+    "num_gpu_blocks": 28_072,
+    "kv_blocks": 28_071,
+    "aggregate_blocks": 28_071,
 }
 
 
 def _pool_memory(pool=None):
     block = pool or MEMORY_POOL
-    result = {"reports": {"engine": {block["role"]: {"memory": block}}}}
+    result = {
+        "reports": {
+            "kernel": {
+                block["role"]: {
+                    "memory": {key: value for key, value in block.items() if key != "role"}
+                }
+            }
+        }
+    }
     return pool_memory_from_result(result)[0]
 
 
@@ -126,6 +132,9 @@ def _prediction():
         summary={
             "ttft_ms": 80.0,
             "tpot_ms": 20.0,
+            "ttft_p50_ms": 62.0,
+            "tpot_p50_ms": 19.0,
+            "e2e_p50_ms": 2500.0,
             "e2e_latency_ms": 2640.0,
             "output_throughput_tok_s": 500.0,
             "num_total_gpus": 2.0,
@@ -215,6 +224,48 @@ def test_blis_predict_returns_selected_simulator_and_provenance_without_memory_f
     run_aisimulate.assert_not_called()
 
 
+def test_blis_predict_returns_the_median_beside_the_mean():
+    with patch("tools.api_service.app._blis_estimate", return_value=_prediction()):
+        body = client.post("/predict", json={**ESTIMATE_BODY, "simulator": "blis"}).json()
+
+    # `ttft` and `tpot` stay the means the Predict page shows; the medians ride along.
+    assert (body["ttft"], body["tpot"]) == (80.0, 20.0)
+    assert (body["ttft_p50"], body["tpot_p50"], body["request_latency_p50"]) == (62.0, 19.0, 2500.0)
+
+
+def test_blis_predict_keeps_the_median_tpot_in_the_definition_of_the_mean():
+    # inclusive_tpot puts the mean TPOT in GuideLLM's definition, first token included;
+    # the median is then the median latency over the output length, not the raw median.
+    body = {**ESTIMATE_BODY, "simulator": "blis", "inclusive_tpot": True}
+    with patch("tools.api_service.app._blis_estimate", return_value=_prediction()):
+        inclusive = client.post("/predict", json=body).json()
+        raw = client.post("/predict", json={**body, "inclusive_tpot": False}).json()
+
+    assert inclusive["tpot_p50"] == pytest.approx(2500.0 / ESTIMATE_BODY["osl"])
+    assert inclusive["tpot"] == pytest.approx((80.0 + 20.0 * (ESTIMATE_BODY["osl"] - 1)) / ESTIMATE_BODY["osl"])
+    assert raw["tpot_p50"] == 19.0
+
+
+def test_blis_predict_has_no_inclusive_median_without_a_median_latency():
+    prediction = _prediction()
+    prediction.summary.pop("e2e_p50_ms")
+    with patch("tools.api_service.app._blis_estimate", return_value=prediction):
+        body = client.post("/predict", json={**ESTIMATE_BODY, "simulator": "blis", "inclusive_tpot": True}).json()
+
+    assert body["tpot_p50"] is None
+
+
+def test_blis_predict_leaves_the_median_null_when_the_run_stated_none():
+    prediction = _prediction()
+    prediction.summary.pop("ttft_p50_ms")
+    prediction.summary.pop("tpot_p50_ms")
+    prediction.summary.pop("e2e_p50_ms")
+    with patch("tools.api_service.app._blis_estimate", return_value=prediction):
+        body = client.post("/predict", json={**ESTIMATE_BODY, "simulator": "blis"}).json()
+
+    assert body["ttft_p50"] is None and body["tpot_p50"] is None and body["request_latency_p50"] is None
+
+
 def test_blis_predict_forwards_the_full_prompt_and_shared_prefix():
     with patch("tools.api_service.app._blis_estimate", return_value=_prediction()) as run_blis:
         response = client.post(
@@ -281,11 +332,12 @@ def test_blis_disagg_predict_puts_each_pools_memory_on_its_worker():
     decode_pool = _pool_memory({
         **MEMORY_POOL,
         "role": "decode",
-        "kv": {
-            **MEMORY_POOL["kv"],
-            "bytes_per_rank": 30_000_000_000,
-            "tokens_per_rank": 228_882,
+        "per_gpu": {
+            **MEMORY_POOL["per_gpu"],
+            "kv_pool_bytes": 30_000_000_000,
         },
+        "kv_blocks": 14_305,
+        "aggregate_blocks": 14_305,
     })
     prediction = SimpleNamespace(
         **_prediction().__dict__,
@@ -669,6 +721,35 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
         },
         candidates=[candidate],
         views={"pareto_front": ["agg-tp1-c1"], "top_n": ["agg-tp1-c1"]},
+        front={
+            "available": True,
+            "reason": None,
+            "epsilon": 0.05,
+            "points": [{
+                "name": "agg-tp1-c1",
+                "basis": "simulated",
+                "fronts": {
+                    "XI": {
+                        "answered": True,
+                        "estimated": False,
+                        "on_front": True,
+                        "front_score": 1.0,
+                    },
+                },
+            }],
+            "certification": {
+                "available": True,
+                "alpha": 0.1,
+                "fronts": {},
+            },
+            "artifact": {
+                "dir": "the shipped artifact",
+                "training_data_hash": "sha256:abc",
+                "writer_commit": "519a9d96",
+                "role_counts": {"fit": 10},
+                "features": 28,
+            },
+        },
     )
     body = {
         "model_path": RECOMMEND_BODY["model_path"],
@@ -696,6 +777,10 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
     # BLIS reports its search modes in its own summary; the shared sweep facts
     # carry them too so a client reads one field for both simulators.
     assert payload["sweep"]["modes_searched"] == ["agg", "disagg"]
+    # The decision stage's prediction travels beside the measured frontier.
+    assert payload["front"]["available"] is True
+    assert payload["front"]["points"][0]["name"] == "agg-tp1-c1"
+    assert payload["front"]["certification"]["available"] is True
     assert payload["capacity"] is None
     run_blis.assert_called_once()
     run_aisimulate.assert_not_called()
@@ -958,6 +1043,7 @@ def test_backends_endpoint_reports_the_engine_release_the_build_models(monkeypat
     assert body["simulator"] == "blis"
     assert body["simulator_version"] == "v0.19.0"
     assert body["recommend_search"] == "single"
+    assert body["decision_front"] is True
     assert set(body["objectives"]) == {
         "min_gpus", "throughput_demand", "pareto", "concurrency_capacity",
     }
@@ -984,9 +1070,9 @@ def test_backends_endpoint_reports_every_engine_kind_and_its_roles(monkeypatch):
         lambda: (
             BlisEngine(
                 kind="sglang",
-                modeled_version="0.5.23",
+                modeled_version="1.0.0+c4af57ff93f3",
                 modeled_commit=None,
-                build_version="0.5.23",
+                build_version="1.0.0+c4af57ff93f3",
                 roles=("colocated",),
             ),
             BlisEngine(
@@ -1006,7 +1092,7 @@ def test_backends_endpoint_reports_every_engine_kind_and_its_roles(monkeypatch):
     # An engine whose reported roles cover colocated serving only is not offered
     # a disaggregated topology by the client.
     assert by_id["sglang"]["version_support"] == {
-        "0.5.23": {"disaggregated": False, "max_model_len_auto": False},
+        "1.0.0+c4af57ff93f3": {"disaggregated": False, "max_model_len_auto": False},
     }
     assert by_id["vllm"]["version_support"] == {
         "0.31.0": {"disaggregated": True, "max_model_len_auto": False},
@@ -1033,6 +1119,7 @@ def test_aisim_backends_reports_simulator_version_and_windowed_search():
     assert body["simulator"] == "aisim"
     assert body["simulator_version"]
     assert body["recommend_search"] == "windowed"
+    assert body["decision_front"] is False
     assert set(body["objectives"]) == {
         "min_gpus", "throughput_demand", "pareto", "concurrency_capacity",
     }

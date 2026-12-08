@@ -123,9 +123,12 @@ function engine(): EngineSection {
       enable_chunked_prefill: evaluated(true),
       kv_cache_dtype: evaluated('fp16'),
       quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
     },
     prefill: null,
     decode: null,
+    router: null,
   }
 }
 

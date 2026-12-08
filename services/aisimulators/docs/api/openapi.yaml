@@ -221,7 +221,9 @@ paths:
         and prefill/decode disaggregated predictions are supported; P/D requests
         require an explicit `fabric` from `GET /networks`, matching GPU systems
         for both pools, and DP=1. The BLIS path creates dedicated prefill and
-        decode pools, NIXL transfer, and an always-disaggregate router profile.
+        decode pools, a NIXL transfer connector, and names the pinned build's
+        reference router configuration for the layout, written verbatim beside
+        the scenario.
         Unsupported settings return an error instead of falling back to
         AISim. With `include=memory`, BLIS answers with the pool memory its own
         kernel sized for the run: one record per pool, which is also copied onto
@@ -670,7 +672,11 @@ paths:
         - for every target, it asserts that the rendered argv and replica
           counts carry the evaluated limits, that the model-server (and, for a
           P/D layout, the routing sidecar) images are pinned, and that no
-          upstream placeholder image survives.
+          upstream placeholder image survives;
+        - when the engine section reports a router, it asserts that the router
+          values the artifact installs embed the same configuration text the run
+          routed with: a different file is a different router, and the artifact
+          would not reproduce the measured routing.
 
         A gate that fails is an error, not a bundle the caller discovers is
         broken after applying it.
@@ -1144,6 +1150,16 @@ components:
             objective=pareto. `pareto_front` is authoritative for the
             simulator's own objectives; clients must not substitute a locally
             computed frontier for it.
+        front:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontReport'
+          nullable: true
+          description: |
+            The decision stage's prediction over the same Pareto Results, when
+            the selected simulator reports one. It is separate from
+            `views.pareto_front`, which stays authoritative. A stage that
+            cannot answer returns `available=false` with a reason; it never
+            substitutes a prediction.
 
         debug:
           nullable: true
@@ -1494,6 +1510,167 @@ components:
           type: array
           items: { type: string }
 
+    DecisionFrontReport:
+      type: object
+      required: [available]
+      description: |
+        A decision stage's prediction over one Pareto sweep's own Results. The
+        prediction is reported separately from the measured frontier and never
+        replaces it.
+      properties:
+        available:
+          type: boolean
+          description: Whether the stage produced a prediction for this sweep.
+        reason:
+          type: string
+          nullable: true
+          description: Why no prediction exists, when `available` is false.
+        epsilon:
+          type: number
+          nullable: true
+          description: The stage's front tolerance.
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontPoint'
+        certification:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontCertification'
+          nullable: true
+        artifact:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontArtifact'
+          nullable: true
+        extrapolated:
+          type: boolean
+          description: |
+            True when the case's points differ along a dimension that was
+            neither varied in training nor carried by the simulator's upstream
+            code. The verdicts resting on that dimension are extrapolated, not
+            trained.
+        dimensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontDimension'
+          description: |
+            The dimensions along which the case's points differ, each with its
+            training-support class. Empty when the artifact records no training
+            support or every difference was class (a).
+        front_basis:
+          type: [string, "null"]
+          enum: [simulator, null]
+          description: |
+            `simulator` when every non-load difference is class (b), so `points`
+            carries the simulator's own front and ordering rather than the
+            fitted stage's. Null otherwise.
+
+    DecisionFrontDimension:
+      type: object
+      required: [name, class]
+      properties:
+        name:
+          type: string
+        class:
+          type: string
+          enum: [a, b, c]
+          description: |
+            (a) varied in training; (b) not varied but carried by the
+            simulator's upstream model; (c) neither, so verdicts resting on it
+            are extrapolated.
+        note:
+          type: [string, "null"]
+          description: The report's explanation of the class, when it states one.
+
+    DecisionFrontPoint:
+      type: object
+      required: [name, basis, fronts]
+      properties:
+        name:
+          type: string
+          description: The candidate ID the sweep uses for this Result.
+        basis:
+          type: string
+          enum: [simulated, estimated, not_simulated]
+          description: |
+            Whether the simulator supplied the point's objectives, the
+            artifact's fallback estimated them, or neither answered.
+        estimated_because:
+          type: string
+          nullable: true
+          description: Why the fallback placed an estimated point.
+        excluded:
+          type: string
+          nullable: true
+          description: Why the stage excluded the point, when it did.
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontMembership'
+
+    DecisionFrontMembership:
+      type: object
+      required: [answered, on_front, front_score]
+      properties:
+        answered:
+          type: boolean
+          description: Whether the stage answered this front for the point.
+        estimated:
+          type: boolean
+          description: Whether the artifact's fallback answered instead of the simulator.
+        on_front:
+          type: boolean
+        front_score:
+          type: number
+          description: |
+            A ranking score within this report only. It is not a probability
+            and is not comparable across reports.
+
+    DecisionFrontCoverage:
+      type: object
+      required: [training_pairs, pairs, certified, coverage, dominance_pairs, certified_dominance]
+      properties:
+        bound:
+          type: number
+          nullable: true
+        training_pairs: { type: integer }
+        pairs: { type: integer }
+        certified: { type: integer }
+        coverage: { type: number }
+        dominance_pairs: { type: integer }
+        certified_dominance: { type: integer }
+
+    DecisionFrontCertification:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean }
+        alpha:
+          type: number
+          nullable: true
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontCoverage'
+
+    DecisionFrontArtifact:
+      type: object
+      properties:
+        dir:
+          type: string
+          nullable: true
+        training_data_hash:
+          type: string
+          nullable: true
+        writer_commit:
+          type: string
+          nullable: true
+        role_counts:
+          type: object
+          additionalProperties: { type: integer }
+        features:
+          type: integer
+          nullable: true
+
     RecommendConfig:
       type: object
       properties:
@@ -1825,6 +2002,71 @@ components:
           $ref: '#/components/schemas/EngineField'
         quantization:
           $ref: '#/components/schemas/EngineField'
+        extra_args:
+          type: array
+          items:
+            type: string
+          default: []
+          description: |
+            Model-server arguments a validated recipe needs beyond the limits
+            above (an attention backend, a parser, a tokenizer mode). `POST
+            /deploy` appends them verbatim to the role's argv, and the render
+            gate checks that they appear there in order. The simulator did not
+            evaluate them, so a deployment that carries any returns a warning.
+            A flag naming a limit this role states, a value the engine section
+            already names (`--model`, `--served-model-name`), one the target
+            already renders, or a short alias such as `-tp` is refused with
+            422: leave the limit's value null to pass it here instead. Model
+            identity is refused on every target, whether the target spells it
+            as a flag or as a positional argument. Only the names of these
+            arguments are recorded in `PROVENANCE.md`; values are omitted.
+        env:
+          type: object
+          additionalProperties:
+            type: string
+          default: {}
+          description: |
+            Environment variables `POST /deploy` sets verbatim on the role's
+            model-server container, after the target's own so they take
+            precedence. A variable the target fills from a secret or other
+            reference cannot be replaced and is refused with 422. The render
+            gate checks each one's deployed value. Only the names of these
+            variables are recorded in `PROVENANCE.md`; values are omitted.
+
+    EngineRouter:
+      type: object
+      required: [policy, path, sha256]
+      description: |
+        The router configuration the evaluated run routed with. A run that
+        names no router block routes with the router's built-in default; a
+        recipe that needs a policy of its own names one of the reference files
+        its pinned router build embeds. Reported so a deployment can install the
+        same file instead of a similar-looking one.
+      properties:
+        policy:
+          type: string
+          description: |
+            The reference policy the simulator selected, as its router build
+            names it. It identifies the file for a reader; `sha256` is what a
+            deployment verifies.
+          example: llm-d-optimized-baseline
+        path:
+          type: string
+          description: |
+            The configuration file inside the simulator's pinned router build,
+            relative to that build's reference-configs root.
+          example: guides/optimized-baseline.yaml
+        sha256:
+          type: string
+          description: |
+            Digest of the configuration text the run evaluated. An artifact
+            whose own router values carry different text deploys a different
+            router, and `POST /deploy` refuses it.
+        version:
+          type: string
+          nullable: true
+          description: Router module version the simulator build embeds, when it reports one.
+          example: v1.0.0-blis.6
 
     EngineSection:
       type: object
@@ -1879,6 +2121,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/EngineRole'
           nullable: true
+        router:
+          allOf:
+            - $ref: '#/components/schemas/EngineRouter'
+          nullable: true
+          description: |
+            The router configuration the run routed with. Null when the
+            simulator reports none, which is a capability it either lacks or
+            does not model; a deployment target that installs its own router
+            then cannot reproduce the run's routing.
 
     # ── Estimate ───────────────────────────────────────────────────────────
 
@@ -2125,6 +2376,26 @@ components:
         tpot:
           type: number
           description: Predicted TPOT (ms).
+        ttft_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TTFT over requests (ms), beside the mean in `ttft`.
+            A benchmark reports the median of its requests, so a comparison
+            with one uses this field. Null when the simulator states no median.
+        tpot_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TPOT over requests (ms), beside the mean in `tpot`.
+            Null when the simulator states no median.
+        request_latency_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted end-to-end request latency over requests (ms),
+            beside the mean in `request_latency`. Null when the simulator
+            states no median.
         request_latency:
           type: number
           nullable: true
@@ -2507,12 +2778,12 @@ components:
           description: The part of the device this pool may use (bytes).
         reserved_bytes:
           type: integer
-          description: Memory reserved before the pool is sized (bytes).
+          description: Static reservation (for example LoRA adapters) the engine gives up before sizing the KV pool (bytes).
         fixed:
           $ref: '#/components/schemas/MemoryPoolFixed'
         allocatable_bytes:
           type: integer
-          description: Bytes left for the KV pool after the fixed occupancy (bytes).
+          description: Bytes the budget leaves for the KV pool and unclaimed slack after the fixed occupancy and reservation (bytes).
         kv:
           $ref: '#/components/schemas/MemoryPoolKv'
 
@@ -2795,12 +3066,19 @@ components:
       properties:
         id:
           type: string
-          enum: [kustomize-build, resources, engine-limits, images, placeholders, install-references]
+          enum: [kustomize-build, resources, engine-limits, passthrough, images, placeholders, install-references, router-config]
         status:
           type: string
           enum: [passed, skipped, failed]
         detail:
           type: string
+          description: |
+            `router-config` compares the digest the engine section reports with
+            the configuration text the artifact's own router values embed. A
+            mismatch is `failed` and refuses the render: the artifact would
+            deploy a router the prediction did not price. A section that
+            reports no router, or a target that installs none, is `skipped`
+            with the reason.
 
     DeployArtifact:
       type: object
@@ -2834,7 +3112,7 @@ components:
 
     BackendListResponse:
       type: object
-      required: [simulator, simulator_version, recommend_search, objectives, backends]
+      required: [simulator, simulator_version, recommend_search, decision_front, objectives, backends]
       properties:
         simulator:
           type: string
@@ -2849,6 +3127,12 @@ components:
             Shape of the service's recommendation search. `windowed` means the
             service walks a GPU window ladder; `single` means one bounded
             search per action. Both are one client request.
+        decision_front:
+          type: boolean
+          description: |
+            Whether a Pareto answer carries a decision-stage prediction beside
+            the measured frontier. Clients render `front` when present and do
+            not infer its shape from the simulator name.
         objectives:
           type: array
           description: |

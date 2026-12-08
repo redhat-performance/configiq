@@ -23,6 +23,8 @@ import yaml
 
 from .catalog import ModelResolution
 from .errors import BlisUnsupportedRequest
+from .router import router_config
+from .runtime import BlisRuntime
 
 #: Coefficient sets one run applies. v0.19 splits fabric and offload-tier pricing
 #: out of the pre-0.19 sets, so a scenario must name all of them; a set fitted for
@@ -47,7 +49,7 @@ _WEIGHT_QUANTIZATION = {
     "mxfp4": "mxfp4",
     "nvfp4": "nvfp4",
 }
-#: The API's KV-cache spellings, mapped to the names ``engine.cache_dtype``
+#: The API's KV-cache spellings, mapped to the names ``engine.kv_cache_dtype``
 #: accepts. ``bf16`` and ``fp16`` are aliases the API accepts; the engine names
 #: the formats ``bfloat16`` and ``float16``, and a document that says otherwise is
 #: refused, so the alias is resolved here rather than forwarded.
@@ -207,7 +209,7 @@ def _vllm_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None) 
     if weight_quant:
         engine["quantization"] = weight_quant
     if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
+        engine["kv_cache_dtype"] = cache_dtype
     if pool.prefix_caching is not None:
         engine["enable_prefix_caching"] = pool.prefix_caching
     return engine
@@ -240,6 +242,10 @@ def _sglang_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None
         engine["kv_cache_dtype"] = cache_dtype
     if pool.prefix_caching is not None:
         engine["disable_radix_cache"] = not pool.prefix_caching
+    if pool.role in {"prefill", "decode"}:
+        # The engine's default transfer backend is not the one the build
+        # simulates, so every disaggregated pool names the modelled backend.
+        engine["disaggregation_transfer_backend"] = "nixl"
     return engine
 
 
@@ -278,7 +284,7 @@ def _vllm_colocated_engine(request: ScenarioRequest, max_model_len: int) -> dict
     if quantization:
         engine["quantization"] = quantization
     if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
+        engine["kv_cache_dtype"] = cache_dtype
     # Only settings the request actually asked for are stated; the engine's own
     # defaults apply to the rest and the build reports back what it resolved.
     if request.gpu_memory_utilization is not None:
@@ -416,14 +422,23 @@ def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], d
         "name": name,
         "pools": pools,
         "pd_transfer": {"connector": "NixlConnector"},
-        "router": {"endpoint_picker_config": "router/pd-always.yaml"},
     }
     return scenario, deployment
 
 
+def _is_disaggregated(request: ScenarioRequest) -> bool:
+    """Whether the request models separate prefill and decode pools."""
+    return request.prefill_pool is not None or request.decode_pool is not None
+
+
+def scenario_layout(request: ScenarioRequest) -> str:
+    """The deployment layout, named as the router index names it."""
+    return "disagg" if _is_disaggregated(request) else "agg"
+
+
 def build_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return validated-shape Scenario and Deployment documents for the requested topology."""
-    if request.prefill_pool is not None or request.decode_pool is not None:
+    if _is_disaggregated(request):
         if request.gpus_per_node < 1:
             raise BlisUnsupportedRequest(f"BLIS has no valid node layout for system {request.system!r}")
         if request.enable_chunked_prefill is not None:
@@ -501,12 +516,27 @@ def build_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str,
     return scenario, deployment
 
 
-def write_scenario(directory: str | Path, request: ScenarioRequest) -> str:
-    """Write a uniquely named two-document YAML scenario and return its filename."""
+def write_scenario(
+    directory: str | Path, request: ScenarioRequest, runtime: BlisRuntime
+) -> str:
+    """Write a uniquely named two-document YAML scenario and return its filename.
+
+    The router configuration is written beside it, byte for byte as the pinned
+    build ships it, so the run and the artifact that reports it name the same
+    file rather than two copies that can drift.
+    """
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
     scenario, deployment = build_documents(request)
+    config = router_config(runtime, scenario_layout(request))
+    router_path = Path("router") / config.path
+    deployment["router"] = {"endpoint_picker_config": router_path.as_posix()}
     filename = f"{scenario['name']}.yaml"
+    # Write the configuration the scenario names before the scenario itself, so
+    # the file that is read last never points at something not yet on disk.
+    router_target = target_dir / router_path
+    router_target.parent.mkdir(parents=True, exist_ok=True)
+    router_target.write_text(config.content)
     target = target_dir / filename
     target.write_text(
         yaml.safe_dump_all(
@@ -516,38 +546,4 @@ def write_scenario(directory: str | Path, request: ScenarioRequest) -> str:
             allow_unicode=False,
         )
     )
-    if request.prefill_pool is not None or request.decode_pool is not None:
-        router_directory = target_dir / "router"
-        router_directory.mkdir(parents=True, exist_ok=True)
-        router_config = {
-            "apiVersion": "llm-d.ai/v1",
-            "kind": "EndpointPickerConfig",
-            "plugins": [
-                {"type": "approx-prefix-cache-producer", "parameters": {"maxPrefixTokensToMatch": 16384, "lruCapacityPerServer": 31250}},
-                {"type": "prefix-cache-scorer"},
-                {"type": "queue-scorer"},
-                {"type": "prefill-filter"},
-                {"type": "decode-filter"},
-                {"type": "max-score-picker"},
-                {"type": "always-disagg-pd-decider"},
-                {"type": "disagg-profile-handler", "parameters": {"deciders": {"prefill": "always-disagg-pd-decider"}}},
-            ],
-            "schedulingProfiles": [
-                {"name": "prefill", "plugins": [
-                    {"pluginRef": "prefill-filter"},
-                    {"pluginRef": "max-score-picker"},
-                    {"pluginRef": "prefix-cache-scorer", "weight": 2},
-                    {"pluginRef": "queue-scorer", "weight": 1},
-                ]},
-                {"name": "decode", "plugins": [
-                    {"pluginRef": "decode-filter"},
-                    {"pluginRef": "max-score-picker"},
-                    {"pluginRef": "prefix-cache-scorer", "weight": 2},
-                    {"pluginRef": "queue-scorer", "weight": 1},
-                ]},
-            ],
-        }
-        (router_directory / "pd-always.yaml").write_text(
-            yaml.safe_dump(router_config, sort_keys=False, allow_unicode=False)
-        )
     return filename

@@ -88,6 +88,16 @@ const ENTRIES = {
     body: 'How many requests are being processed at the same instant — not total daily traffic. Derived from requests/day, the peak multiplier, and how long each request runs. This sets the batch size the GPUs must hold in memory at once.',
     tags: ['concurrency', 'batch', 'traffic'],
   },
+  concurrentSequences: {
+    title: 'Concurrent sequences',
+    body: 'How many sequences the deployment must hold in memory at the same time. In concurrency capacity sizing, each sequence is reserved at its full context, so model weights plus KV cache must hold all of them together. Latency and throughput are reported, not used as a pass/fail target.',
+    tags: ['concurrency', 'capacity', 'batch', 'memory'],
+  },
+  concurrentUsers: {
+    title: 'Concurrent users',
+    body: 'How many users send requests at the same time. Each user occupies one in-flight request slot, so this is also the batch size the engine processes at once. Total simulated requests = concurrent users × requests per user.',
+    tags: ['concurrency', 'users', 'batch', 'traffic'],
+  },
   maxNumSeqs: {
     title: 'max_num_seqs',
     body: 'The vLLM scheduler limit on how many sequences run in a batch together. If concurrent requests exceed it, requests queue and latency rises.',
@@ -160,7 +170,7 @@ const ENTRIES = {
   },
   requestsPerUser: {
     title: 'Requests per user',
-    body: 'How many requests each concurrent user sends during the run. Total simulated requests are concurrent users × this value, and requests after the first can reuse the shared prefix when one is set. Leave it empty to simulate a single request in total — not one per user.',
+    body: 'How many requests each concurrent user sends during the run. Total simulated requests are concurrent users × this value, and requests after the first can reuse the shared prefix when one is set. The default is 1 request per user. Leave it empty to simulate a single request in total — not one per user; concurrency then does not change the simulated load.',
     tags: ['requests', 'per user', 'reuse', 'load unit'],
   },
   prefixCache: {

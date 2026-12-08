@@ -96,6 +96,11 @@ export interface ClassifierPrediction {
   reasons: string[]
   /** Canonical link to the measured graph for this pair, when one exists. */
   dashboard_href?: string | null
+  /**
+   * Whether the pair's measured dashboard can actually be drawn. The feedback
+   * banner must not promise a graph when the artifact is missing or stale.
+   */
+  dashboard_available?: boolean
   /** Canonical link to the measured boundary section. */
   boundary_href?: string | null
 }

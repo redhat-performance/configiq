@@ -53,6 +53,8 @@ export type DeployCheckId =
   | 'engine-limits'
   | 'images'
   | 'placeholders'
+  | 'install-references'
+  | 'router-config'
 
 export interface DeployCheck {
   id: DeployCheckId | string

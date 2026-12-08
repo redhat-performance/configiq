@@ -136,7 +136,10 @@ function requestBodyFor(p: RecommendParams): Record<string, unknown> {
       if (p.tpot != null) body.tpot = p.tpot;
     }
     if (p.target_request_rate != null) body.target_request_rate = p.target_request_rate;
-    else body.target_concurrency = p.target_concurrency ?? 32;
+    // Send the concurrency the form chose. The service requires exactly one
+    // load target, so an omitted one is the caller's error to see, not a
+    // number this layer invents.
+    else if (p.target_concurrency != null) body.target_concurrency = p.target_concurrency;
   }
 
   if (p.max_seq_len != null) body.max_seq_len = p.max_seq_len;
@@ -334,6 +337,7 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
           candidates: response.candidates,
           views: response.views,
           sweep: response.sweep,
+          front: response.front,
         });
         // Keep the debug record with the payload the panel reads, so the Debug
         // panel can show the commands behind the sweep.
@@ -341,6 +345,7 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
           candidates: response.candidates,
           views: response.views,
           sweep: response.sweep,
+          front: response.front,
           debug: response.debug,
         };
       })

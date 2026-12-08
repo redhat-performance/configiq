@@ -12,6 +12,7 @@ const ENGINE: EngineSection = {
   agg: null,
   prefill: null,
   decode: null,
+  router: null,
 }
 
 const PARAMS = {
