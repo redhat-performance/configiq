@@ -45,8 +45,9 @@ function requestFor(row: DatasetRow): NextRequest {
   return new NextRequest(`https://configiq.dev/api/validation/benchmark?${params}`)
 }
 
-function resolveRequest(overrides: Partial<BenchmarkFilters>): NextRequest {
+function resolveRequest(overrides: Partial<BenchmarkFilters>, workloadField?: 'isl' | 'osl' | 'tp'): NextRequest {
   const params = new URLSearchParams({ mode: 'resolve', ...filters, ...overrides })
+  if (workloadField) params.set('workloadField', workloadField)
   return new NextRequest(`https://configiq.dev/api/validation/benchmark?${params}`)
 }
 
@@ -67,6 +68,86 @@ beforeEach(() => {
 })
 
 describe('GET /api/validation/benchmark', () => {
+  it('lists the models without enumerating every configuration for the unfiltered root request', async () => {
+    const request = new NextRequest('https://configiq.dev/api/validation/benchmark?mode=resolve')
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.filters.model).toBe('')
+    expect(body.options.model).toEqual(['example/model'])
+    // A configuration key runs to hundreds of characters, so the root request
+    // must not serialise the whole unfiltered list.
+    expect(body.configurations).toEqual([])
+  })
+
+  it('starts with blank workload fields, then narrows options for any first choice', async () => {
+    const model = 'google/gemma-4-31B-it'
+    const workloadRows: DatasetRow[] = [
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 50, osl: 300 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 500, osl: 4000 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 1000, osl: 8000 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 15000, osl: 500 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 2, isl: 2048, osl: 4096 },
+    ]
+    vi.mocked(dataset.getBenchmarkDataset).mockResolvedValue({
+      rows: workloadRows,
+      source: {
+        id: 'internal', url: 'https://example.com/bench', revision: null,
+        lastModified: null, loadedAt: '2026-10-20', rowCount: workloadRows.length,
+      },
+      expiresAt: Infinity,
+    })
+    vi.mocked(dataset.getInferenceXDataset).mockResolvedValue({
+      rows: [],
+      source: { url: 'https://inferencex.semianalysis.com/api', retrievedAt: '2026-10-20', rowCount: 0 },
+      expiresAt: Infinity,
+    })
+
+    const filtersForModel: Partial<BenchmarkFilters> = {
+      model,
+      backendVersion: '0.31.0',
+      isl: '',
+      osl: '',
+      tp: '',
+    }
+    const optionsResponse = await GET(resolveRequest(filtersForModel))
+    const optionsBody = await optionsResponse.json()
+
+    expect(optionsBody.filters).toMatchObject({ isl: '', osl: '', tp: '' })
+    expect(optionsBody.options.isl).toEqual(['50', '500', '1000', '2048', '15000'])
+    expect(optionsBody.options.osl).toEqual(['300', '500', '4000', '4096', '8000'])
+    expect(optionsBody.options.tp).toEqual(['1', '2'])
+    expect(optionsBody.configurations).toEqual([])
+
+    const islFirst = await GET(resolveRequest({ ...filtersForModel, isl: '15000' }, 'isl'))
+    const islBody = await islFirst.json()
+    expect(islBody.filters).toMatchObject({ isl: '15000', osl: '', tp: '' })
+    expect(islBody.options.osl).toEqual(['500'])
+    expect(islBody.options.tp).toEqual(['1'])
+
+    const oslFirst = await GET(resolveRequest({ ...filtersForModel, osl: '500' }, 'osl'))
+    const oslBody = await oslFirst.json()
+    expect(oslBody.filters).toMatchObject({ isl: '', osl: '500', tp: '' })
+    expect(oslBody.options.isl).toEqual(['15000'])
+    expect(oslBody.options.tp).toEqual(['1'])
+
+    const tpResponse = await GET(resolveRequest({ ...filtersForModel, tp: '2' }, 'tp'))
+    const tpBody = await tpResponse.json()
+    expect(tpBody.filters).toMatchObject({ tp: '2', isl: '', osl: '' })
+    expect(tpBody.options.isl).toEqual(['2048'])
+    expect(tpBody.options.osl).toEqual(['4096'])
+
+    const complete = await GET(resolveRequest({
+      ...filtersForModel,
+      isl: '15000',
+      osl: '500',
+      tp: '1',
+    }))
+    const completeBody = await complete.json()
+    expect(completeBody.configurations).toHaveLength(1)
+  })
+
   it('returns only Red Hat measurements for a Red Hat configuration', async () => {
     const response = await GET(requestFor(internal))
     const body = await response.json()

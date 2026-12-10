@@ -70,13 +70,20 @@ export async function GET(request: NextRequest) {
     const requestedFilters = parseBenchmarkFilters(searchParams)
 
     if (mode === 'resolve' || mode === 'filters') {
-      const resolution = resolveBenchmarkFilters(combinedRows, requestedFilters)
+      const workloadField = searchParams.get('workloadField')
+      const preferredWorkloadField = workloadField === 'isl' || workloadField === 'osl' || workloadField === 'tp'
+        ? workloadField
+        : undefined
+      const resolution = resolveBenchmarkFilters(combinedRows, requestedFilters, preferredWorkloadField)
       const options = benchmarkOptions(
         combinedRows,
         resolution.filters,
         getFilterOptions(combinedRows, resolution.filters),
       )
-      const configurations = resolution.unavailable
+      const workloadComplete = Boolean(
+        resolution.filters.isl && resolution.filters.osl && resolution.filters.tp,
+      )
+      const configurations = resolution.unavailable || !workloadComplete
         ? []
         : getConfigurationOptions(filterRows(combinedRows, resolution.filters))
       return NextResponse.json(
@@ -122,6 +129,7 @@ export async function GET(request: NextRequest) {
     if (internalRows.length === 0 && selectedInferenceXRows.length === 0) {
       return NextResponse.json(
         { status: 'ok', source: benchmark?.source ?? null, inferencexSource: inferencex?.source ?? null,
+          benchmarkError, inferencexError,
           matchedRows: 0, benchmarkPoints: [], inferencexPoints: [], inferencexRunUrl: null, inferencexRuns: [],
           benchmarkVersion: null, inferencexVersion: null },
         { headers: { 'Cache-Control': 'no-store' } },
