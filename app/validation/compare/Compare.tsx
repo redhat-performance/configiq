@@ -802,6 +802,13 @@ export default function BenchmarkComparisonPage() {
         .sort((left, right) => left.concurrency - right.concurrency)
       setSource(data.source ?? null)
       setInferenceXSource(data.inferencexSource ?? null)
+      setResolution(previous => previous
+        ? {
+            ...previous,
+            benchmarkError: data.benchmarkError ?? null,
+            inferencexError: data.inferencexError ?? null,
+          }
+        : previous)
 
       if (measuredLevels.length === 0) {
         setBenchmarkState('empty')
@@ -1087,7 +1094,10 @@ export default function BenchmarkComparisonPage() {
           {notice.retry && (
             <Button
               variant="link"
-              isDisabled={isResolving && notice.retry === 'resolve'}
+              isDisabled={
+                (notice.retry === 'resolve' && isResolving)
+                || (notice.retry === 'compare' && isComparing)
+              }
               onClick={() => {
                 if (notice.retry === 'compare') void runComparison()
                 else void resolve(
