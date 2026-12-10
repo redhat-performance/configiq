@@ -434,8 +434,8 @@ export default function BenchmarkComparisonPage() {
   const [configurationKey, setConfigurationKey] = React.useState('')
   const [configurationOpen, setConfigurationOpen] = React.useState(false)
   const configurationRef = React.useRef<ConfigurationOption | null>(null)
-  // A shared view names one measured configuration; it wins over the nearest
-  // match to the previous selection for the resolve it arrives with.
+  // Keep a shared configuration request pending until workload filters are
+  // complete, then prefer it over the nearest match to the previous selection.
   const requestedConfigurationKey = React.useRef<string | null>(null)
   const [source, setSource] = React.useState<DatasetSource | null>(null)
   const [inferencexSource, setInferenceXSource] = React.useState<InferenceXSource | null>(null)
@@ -513,13 +513,16 @@ export default function BenchmarkComparisonPage() {
       const configurations = data.configurations ?? []
       const previous = configurationRef.current
       const requestedKey = requestedConfigurationKey.current
-      requestedConfigurationKey.current = null
-      const nextConfiguration = selectConfiguration(configurations, requestedKey, previous)
+      const workloadComplete = Boolean(data.filters.isl && data.filters.osl && data.filters.tp)
+      if (workloadComplete) requestedConfigurationKey.current = null
+      const nextConfiguration = workloadComplete
+        ? selectConfiguration(configurations, requestedKey, previous)
+        : null
       configurationRef.current = nextConfiguration
-      setConfigurationKey(nextConfiguration?.key ?? '')
-      if (requestedKey) {
-        setLinkedConfigurationMissing(nextConfiguration?.key !== requestedKey)
-      }
+      setConfigurationKey(workloadComplete ? nextConfiguration?.key ?? '' : requestedKey ?? '')
+      setLinkedConfigurationMissing(
+        workloadComplete && requestedKey !== null && nextConfiguration?.key !== requestedKey,
+      )
 
       if (data.unavailable) {
         setNotice({
@@ -627,9 +630,11 @@ export default function BenchmarkComparisonPage() {
     ready: hydrated && !catalogLoading && seeded && rootOptions !== null && !isResolving,
     onApplied: () => {
       const next = mergeSelection(selection, stagedSelection.current)
+      const requestedKey = stagedConfigurationKey.current
       stagedSelection.current = {}
-      requestedConfigurationKey.current = stagedConfigurationKey.current
+      requestedConfigurationKey.current = requestedKey
       stagedConfigurationKey.current = null
+      setConfigurationKey(requestedKey ?? '')
       setSelection(next)
       markComparisonStale()
       setLinkedConfigurationMissing(false)
@@ -659,6 +664,7 @@ export default function BenchmarkComparisonPage() {
       ? { ...selection, [key]: value, isl: '', osl: '', tp: '' }
       : { ...selection, [key]: value }
     setSelection(next)
+    setConfigurationKey(requestedConfigurationKey.current ?? '')
     setLinkedConfigurationMissing(false)
     // Any input change means the user has moved past the failed request, so a
     // visible retry must resolve the current selection rather than restore the
