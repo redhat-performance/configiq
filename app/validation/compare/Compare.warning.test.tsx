@@ -135,12 +135,29 @@ afterEach(async () => {
 })
 
 describe('Compare resolution and prediction assumptions', () => {
-  it('shows a missing linked configuration alongside an InferenceX source error', async () => {
+  it('keeps a linked configuration pending until workload fields are complete', async () => {
     await act(async () => root.render(<BenchmarkComparisonPage />))
 
     await vi.waitFor(() => {
       expect(host.textContent).toContain('InferenceX measurements unavailable')
       expect(host.textContent).toContain('Private dataset unavailable.')
+      expect(host.textContent).not.toContain('Linked configuration is no longer available')
+    })
+
+    const chooseOption = async (label: string, optionLabel: string) => {
+      const toggle = host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement
+      await act(async () => { toggle.click() })
+      const option = Array.from(document.body.querySelectorAll('[role="option"]'))
+        .find(candidate => candidate.textContent?.trim() === optionLabel)
+      expect(option).toBeDefined()
+      await act(async () => { option?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    }
+
+    await chooseOption('Input tokens', '2,048 tokens')
+    await chooseOption('Output tokens', '1,024 tokens')
+    await chooseOption('Tensor parallel size', 'TP 1')
+
+    await vi.waitFor(() => {
       expect(host.textContent).toContain('Linked configuration is no longer available')
     })
   })
