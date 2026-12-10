@@ -657,6 +657,7 @@ export default function BenchmarkComparisonPage() {
       ? { ...selection, [key]: value, isl: '', osl: '', tp: '' }
       : { ...selection, [key]: value }
     setSelection(next)
+    setLinkedConfigurationMissing(false)
     // Any input change means the user has moved past the failed request, so a
     // visible retry must resolve the current selection rather than restore the
     // one it replaced.
@@ -1196,7 +1197,9 @@ export default function BenchmarkComparisonPage() {
                       <span className={styles.configurationToggleText}>
                         {selectedConfiguration
                           ? configurationSummary(selectedConfiguration)
-                          : 'No matching runtime configuration'}
+                          : !selection.isl || !selection.osl || !selection.tp
+                            ? 'Select input, output, and TP to see configurations'
+                            : 'No matching runtime configuration'}
                       </span>
                     </MenuToggle>
                   )}
