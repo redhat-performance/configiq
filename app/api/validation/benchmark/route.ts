@@ -129,6 +129,7 @@ export async function GET(request: NextRequest) {
     if (internalRows.length === 0 && selectedInferenceXRows.length === 0) {
       return NextResponse.json(
         { status: 'ok', source: benchmark?.source ?? null, inferencexSource: inferencex?.source ?? null,
+          benchmarkError, inferencexError,
           matchedRows: 0, benchmarkPoints: [], inferencexPoints: [], inferencexRunUrl: null, inferencexRuns: [],
           benchmarkVersion: null, inferencexVersion: null },
         { headers: { 'Cache-Control': 'no-store' } },

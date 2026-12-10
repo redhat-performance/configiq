@@ -458,8 +458,8 @@ export default function BenchmarkComparisonPage() {
     selection: Selection
     preferredWorkloadField?: PreferredWorkloadField
   } | null>(null)
-  // Incremented whenever inputs change, so a slower comparison cannot overwrite
-  // results for a newer selection.
+  // Incremented when a newer resolution starts or inputs change, so a slower
+  // comparison cannot overwrite results or source status for newer inputs.
   const compareRequestId = React.useRef(0)
   const settingsSnapshot = React.useRef(`${inferenceBackend}|${backendVersion}`)
 
@@ -486,6 +486,8 @@ export default function BenchmarkComparisonPage() {
   ): Promise<ResolutionResponse | null> => {
     const currentRequest = requestId.current + 1
     requestId.current = currentRequest
+    compareRequestId.current += 1
+    setIsComparing(false)
     setIsResolving(true)
     setHasCurrentResolution(false)
     try {
@@ -805,8 +807,8 @@ export default function BenchmarkComparisonPage() {
       setResolution(previous => previous
         ? {
             ...previous,
-            benchmarkError: data.benchmarkError ?? null,
-            inferencexError: data.inferencexError ?? null,
+            benchmarkError: data.benchmarkError === undefined ? previous.benchmarkError : data.benchmarkError,
+            inferencexError: data.inferencexError === undefined ? previous.inferencexError : data.inferencexError,
           }
         : previous)
 
@@ -1096,7 +1098,7 @@ export default function BenchmarkComparisonPage() {
               variant="link"
               isDisabled={
                 (notice.retry === 'resolve' && isResolving)
-                || (notice.retry === 'compare' && isComparing)
+                || (notice.retry === 'compare' && (isComparing || isResolving))
               }
               onClick={() => {
                 if (notice.retry === 'compare') void runComparison()
