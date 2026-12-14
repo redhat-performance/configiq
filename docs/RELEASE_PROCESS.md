@@ -51,10 +51,8 @@ The sidebar footer shows:
   in that endpoint's order. Versions use the leading `v` the upstream projects
   tag releases with. Each simulator reports the commit of the artifact this
   image runs: AISim's comes from the SDK wheel's direct-URL release tag; BLIS's
-  from the `BLIS_COMMIT` build arg. A BLIS commit build reports the upstream
-  release it descends from, not the pseudo-version that names the commit, so
-  the footer stays one line. `revision` is null when the artifact does not
-  report a commit, and the footer then shows the version only.
+  from the `BLIS_COMMIT` build arg. `revision` is null when the artifact does
+  not report a commit, and the footer then shows the version only.
 
 The footer lives in `components/layout/AppShell.tsx` and reads simulator identity
 from the catalog API, so adding a simulator needs no footer change.
@@ -142,65 +140,59 @@ is an explicit unsupported response rather than a build-time import.
 
 ## Bumping BLIS
 
-BLIS normally comes from the upstream multi-arch release image
-`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Upstream publishes
-that image after the source tag, so the Containerfile may build the release
-commit from source in the meantime. v0.22.0 carries every report the adapter
-reads, including `blis version --json` (inference-sim#2693), `blis catalog list`
-(#2695), the per-pool memory on the run's Result (#2694), the chip board power
-(#2696), and the version and catalog document schemas (#2763, #2764). It has no
-published image yet: build its commit from source, and return to the release
-image (`ghcr.io/inference-sim/blis:v0.22.0`, pinned by index digest) once it is
-published. BLIS v0.19 embeds its catalog and coefficient registry, so the
-Containerfile clones no data tree at all: the API reads the same facts from the
-binary with `blis catalog list --json`, and the image cannot pair a binary with
-a different build's catalog:
+BLIS comes from the upstream multi-arch release image
+`ghcr.io/inference-sim/blis:<tag>`, pinned by tag and index digest. The
+Containerfile copies `/usr/local/bin/blis` from it, so the image carries exactly
+the binary upstream published and no Go toolchain is involved. v0.24.2 carries
+every report the adapter reads, including `blis version --json`
+(inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
+run's Result (#2694), the chip board power (#2696), and the version and catalog
+document schemas (#2763, #2764). BLIS v0.19 embeds its catalog and coefficient
+registry, so the Containerfile clones no data tree at all: the API reads the
+same facts from the binary with `blis catalog list --json`, and the image cannot
+pair a binary with a different build's catalog:
 
 | Argument | Upstream |
 |---|---|
-| `BLIS_REPOSITORY` | the upstream repository while the build is a source build |
-| `BLIS_COMMIT` | the commit the binary and `/simulators` revision report (for a release build, the commit the tag points at) |
-| `BLIS_BASE_TAG` | the release tag the pinned commit is, or the highest release a commit build descends from. The fetch must reach it: naming an older release claims a pre-release of code the build already contains. It is also the `v`-prefixed release `/simulators` reports |
-| `BLIS_FETCH_DEPTH` | how far back that fetch goes; it must reach `BLIS_BASE_TAG` |
-| `BLIS_GO_VERSION` | the `go` directive of that commit |
-| `BLIS_VERSION` | what `blis version` prints for it, without the leading `v`: the release tag for a release build, a Go pseudo-version for a commit build. The build proves the binary matches it |
+| `BLIS_IMAGE` | the published release image, tagged `vX.Y.Z` |
+| `BLIS_IMAGE_DIGEST` | the release's multi-arch index digest; the pull resolves it for the build's platform, so the tag alone cannot move the pin |
+| `BLIS_VERSION` | the release without the leading `v`, reported by `/simulators`. The release image is built without VCS stamping, so its binary names no release; the image's OCI labels and the pin's digest are what prove it |
+| `BLIS_COMMIT` | the commit the release tag points at, matching the image's `org.opencontainers.image.revision` label. The binary embeds no revision, so the image states it |
 
 `services/aisimulators/scripts/smoke_blis_pin.py` runs in the
-`aisimulators API — lint and test` CI job on every pull request. It builds the
-pinned commit with the Go toolchain `BLIS_GO_VERSION` names and reads it the way
-the adapter does: `blis version --json` (reported version, commit, each engine's
-modelled release and roles), `blis catalog list --json` (models, chips,
-fabrics, and chip board power), one catalog-backed prediction, and one
-disaggregated prediction that reports memory for both pools. When the build
-publishes the catalog document schema, the gate also runs
-`blis schema validate catalog` on that report. Run it locally
+`aisimulators API — lint and test` CI job on every pull request. It pulls the
+pinned `image@digest` with `docker` or `podman` (or `$CONTAINER_ENGINE`),
+extracts the binary, and reads it the way the adapter does: it checks the
+image's OCI `version`/`revision` labels against the pin, then `blis version
+--json` (build identity when the binary states one, each engine's modelled
+release and roles), `blis catalog list --json` (models, chips, fabrics, and chip
+board power), one catalog-backed prediction, and one disaggregated prediction
+that reports memory for both pools. When the build publishes the catalog
+document schema, the gate also runs `blis schema validate catalog` on that
+report. Run it locally
 from `services/aisimulators` with `uv run python scripts/smoke_blis_pin.py`
-before opening a pin-bump pull request; `--binary` checks an already-built
-binary instead of compiling the pin again. The gate proves the pinned source
-still answers the adapter. It does not build or start the image and does not
-touch a deployment; steps 4 and 5 below cover those. It reads the source
-build's arguments, so the move back to a published release image (step 1)
-removes them: rework the gate to read that image in the same change, or retire
-it with a replacement that does.
+before opening a pin-bump pull request; `--binary` checks an already-extracted
+binary instead of pulling the image again, and that binary has to state the
+release itself because no image labels are checked. The gate proves the pinned
+artifact still answers the adapter. It does not build or start the service image
+and does not touch a deployment; steps 4 and 5 below cover those.
 
 To move to a new BLIS build:
 
-1. For a published release image, resolve its multi-arch index digest and put
-   the tag plus digest in the build stage, replacing the source build; set
-   `BLIS_VERSION` to that release without the leading `v`. For a source build,
-   set `BLIS_REPOSITORY`, `BLIS_COMMIT`, `BLIS_BASE_TAG` and
-   `BLIS_GO_VERSION`. A release source build sets `BLIS_VERSION` to the release
-   tag without the `v`; a commit build sets it to the pseudo-version
-   `blis version` prints. The reported version is a build fact, never a literal
-   that can drift from the binary: the build fails if `blis version --json`
-   reports a version other than the one `BLIS_VERSION` states. `/simulators`
-   shows the release (`v`-prefixed) beside the pinned commit; a pseudo-version
-   names a commit, not a release, so the footer does not print it.
+1. Resolve the release image's multi-arch index digest and put the tag and
+   digest in `BLIS_IMAGE` and `BLIS_IMAGE_DIGEST`; set `BLIS_VERSION` to the
+   release without the leading `v`. The release image is built without VCS
+   stamping, so its binary reports no release: the build proves the binary runs
+   and its reports parse, and the smoke gate proves the image's OCI
+   `version`/`revision` labels against the pin. The tag alone cannot move the
+   pin because the pull resolves the digest. `/simulators` shows the release
+   (`v`-prefixed) beside the pinned commit.
 2. Set `BLIS_COMMIT` to the commit the release tag points at (`git rev-parse
    vX.Y.Z`): the binary embeds no revision, so this is the only source for the
-   git commit the footer shows. A release source build states it explicitly. The
-   default `BLIS_VERSION` may omit it, because the service resolves the default
-   build's commit; any other build without a commit reports no revision.
+   git commit the footer shows. It has to match the image's
+   `org.opencontainers.image.revision` label, which the smoke gate checks. The
+   default `BLIS_COMMIT` may be omitted, because the service resolves the
+   default build's commit; any other build without a commit reports no revision.
 3. Update `DEFAULT_BLIS_RELEASE`, `DEFAULT_BLIS_VERSION`, and
    `DEFAULT_BLIS_COMMIT` in `tools/api_service/blis/runtime.py`. Do not add an
    engine-version table: the build reports the release its kernel prices, and
