@@ -206,6 +206,32 @@ chart merges its key instead of replacing the object and documents the
 `--take-ownership` / `registration.manage=false` choices in
 [`plugin/chart/README.md`](../plugin/chart/README.md).
 
+## Air-gapped installs
+
+Three things reach outside the cluster, and each already fails visibly rather
+than silently:
+
+- **Simulators.** `AISIMULATORS_GATEWAY_URL` must point at an in-cluster
+  AISimulators; with no reachable service every sizing request reports
+  `AISIM_UNAVAILABLE`. Nothing falls back to a public host.
+- **Optional services.** Set `AICOSTINGS_GATEWAY_URL` to a mirrored pricing
+  service or leave it unset: the cost features then report the service as
+  unconfigured, with that reason, instead of calling a public host.
+  `HF_BASE_URL` points model-config lookups at a mirror; unset means the route
+  reports the source as unconfigured. `/api/capabilities` tells the UI which of
+  these the deployment configured, and an unreadable answer means *unknown*, not
+  disabled.
+- **The plugin bundle.** The ConfigIQ URL is compiled in, so an air-gapped
+  install builds its own image from `plugin/Containerfile` with its own
+  `CONFIGIQ_URL` and installs that image with the chart. The published image
+  points at the public site and is not usable behind an air gap.
+
+A model still has to be reachable from the cluster. Sources declared as a mount
+(`pvc`, `oci`) are assumed present and reported `declared`; `pvc` is the one that
+can be verified from inside the cluster. `s3` and `hf` copy weights at startup,
+so they need a reachable object store or hub mirror, and the startup probe budget
+is derived from the weight size at a conservative throughput.
+
 ## Remaining integration verification
 
 ### Team decision pending: align evaluated and deployed vLLM versions
