@@ -26,10 +26,11 @@ the `aisimulate` and `aisimulate_core` APIs used by this service.
 | POST | `/deploy` | Deployable artifact rendered from an evaluated `engine` section |
 
 `/recommend`, `/predict`, and `/estimate` accept an `include` query parameter for
-optional sections (`config`, `memory`, `engine`, `debug`); `/memory` accepts
-`debug`. See [Engine limits](#engine-limits-includeengine) for `engine`,
-[deployment artifacts](#deployment-artifacts-deploy) for `/deploy`, and
-[Replay artifacts](#replay-artifacts-includedebug) for `debug`.
+optional sections (`config`, `memory`, `engine`, `model_info`, `debug`);
+`/memory` accepts `debug`. See [Engine limits](#engine-limits-includeengine) for
+`engine`, [model architecture facts](#model-architecture-facts-includemodel_info)
+for `model_info`, [deployment artifacts](#deployment-artifacts-deploy) for
+`/deploy`, and [Replay artifacts](#replay-artifacts-includedebug) for `debug`.
 
 Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
@@ -286,6 +287,67 @@ configuration, not a starting point for a new one.
 so a client with no saved choice does not have to infer one from catalog order.
 A default the deployment marks unavailable is not usable, and a client falls
 back to the first available target.
+
+### Model architecture facts (`include=model_info`)
+
+`POST /recommend` and `POST /predict` accept `include=model_info`. The answer
+then carries a `model_info` section resolved from the same normalized model
+config the evaluated run used, so a client that assembles its own manifest does
+not need a second classifier or a model-name rule:
+
+```json
+{
+  "model": "Qwen/Qwen3-32B",
+  "available": true,
+  "is_moe": false,
+  "architecture": "Qwen3ForCausalLM",
+  "source": "resolved",
+  "reason": null
+}
+```
+
+`is_moe: false` means the model has no expert layers, so expert tensor/expert
+parallelism values do not apply and must not be mapped. `is_moe: true` means
+they do apply; whether a particular expert layout is deployable remains the
+client's mapping decision. The answer never changes tensor parallelism and is
+not a sizing result.
+
+`source` names where the config came from: `resolved` when the config ships
+inside the service image for that model id (a bundled catalog model), and
+`supplied-config` when the request's `model_config_data` was authoritative. The
+model id is resolved as a Hugging Face repository id.
+
+The facts are classified once, from the config the evaluation is handed, so
+they describe the run rather than a later lookup. A config this request cannot
+pin is never classified a second time and claimed equal. That covers a model id
+whose config would be fetched from the model hub at evaluation time, and a
+local checkpoint directory, whose files can change between the metadata read and
+the evaluation (or between forked workers). Both report `available: false` with
+a reason asking the caller to supply `model_config_data`.
+
+The selected simulator's own inputs are the limit: BLIS prices its own embedded
+catalog graph, so a supplied `model_config_data` is not what it evaluates. The
+section is explicitly unavailable for BLIS rather than reporting facts the run
+does not use.
+
+A model this deployment cannot resolve, or a config that states no
+architecture, does not fail the sizing answer. The section then reports
+`available: false`, with `is_moe`, `architecture`, and `source` null and a
+`reason` naming the cause. It is never reported as dense. That is a
+classification failure, separate from the evaluation itself: a request whose
+model the simulator refuses to evaluate still returns its own explicit error.
+A service image built before this include reports no section; clients must
+report that capability gap rather than infer an architecture.
+
+The SDK's `check_is_moe` verdict is authoritative. This section reports the
+same answer the renderer and scheduler use; it does not reinterpret
+`num_experts`, `topk`, or a hybrid layer pattern to overturn a successful dense
+answer. It makes no general claim that a config whose parser defaults absent
+expert metadata to zero is a complete dense checkpoint.
+
+The section is reported once, beside the evaluated answer, for every objective
+and for a Pareto sweep; it describes the request's model, not each candidate.
+Omitting the include leaves the field null.
 
 An llm-d bundle is self-contained: it carries the subtrees of llm-d v1.0.0
 (`378b42d18dabe0b9c4ced4e6f3670d93b52db08e`) that the overlay references,

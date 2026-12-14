@@ -47,7 +47,7 @@ ARG BLIS_FETCH_DEPTH=50
 # The Go version is inferred-sim's own: it is the `go` directive this commit
 # states, and a build with another toolchain is not the artifact the pin names.
 ARG BLIS_GO_VERSION=1.27.2
-FROM golang:${BLIS_GO_VERSION}-alpine AS blis_build
+FROM docker.io/library/golang:${BLIS_GO_VERSION}-alpine AS blis_build
 ARG BLIS_REPOSITORY
 ARG BLIS_COMMIT
 ARG BLIS_BASE_TAG
@@ -72,7 +72,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # repository by relative path, so the bundle has to carry them. Vendor exactly
 # the pinned revision through the same script CI uses, which keeps the path list
 # and the revision in one place instead of duplicating them here.
-FROM alpine/git:2.47.2 AS llm_d
+FROM docker.io/alpine/git:2.47.2 AS llm_d
 ARG LLM_D_REVISION=378b42d18dabe0b9c4ced4e6f3670d93b52db08e
 RUN apk add --no-cache bash
 COPY services/aisimulators/scripts/fetch-llm-d-vendor.sh /tmp/fetch-llm-d-vendor.sh
@@ -82,14 +82,14 @@ RUN AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d bash /tmp/fetch-llm-d-vendor.sh "${
 # so the image needs kustomize itself, not only the tree. Pin the release: the
 # gate's verdict must not depend on whichever kustomize a base image happens to
 # carry.
-FROM alpine:3.22 AS kustomize
+FROM docker.io/library/alpine:3.22 AS kustomize
 ARG KUSTOMIZE_VERSION=5.7.1
 RUN apk add --no-cache curl tar \
     && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" \
        | tar -xz -C /usr/local/bin kustomize \
     && /usr/local/bin/kustomize version
 
-FROM python:3.12-slim
+FROM docker.io/library/python:3.12-slim
 
 LABEL org.opencontainers.image.source=https://github.com/redhat-performance/configiq
 LABEL org.opencontainers.image.licenses=Apache-2.0

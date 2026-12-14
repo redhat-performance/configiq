@@ -1,0 +1,28 @@
+# Temporary API overlay for Janus.
+#
+# Build context: ConfigIQ repository root.
+#
+#   podman build -f integrations/janus-aisimulators/Containerfile \
+#     -t quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq:api-rhoai-20261206-model-facts .
+#
+# Base: the published AISimulators 0.5.2 image, pinned by digest. Its revision
+# label is a2e71cc8f36243add966f73daacff64f1cc2c1cf, the exact worktree base.
+# It already carries the pre-warmed AISim data, released Python dependencies,
+# BLIS, kustomize, the llm-d vendor tree, environment, and CMD. This overlay
+# replaces only the Python API package so those inherited parts are not
+# rebuilt or re-downloaded.
+FROM ghcr.io/redhat-performance/aisimulators@sha256:3be1927ade19744998828a5f50f56d9f8ac0ea4b3c7e91c2f837c2f95ccfb451
+
+# The base image runs as 1001. Copy the API as root so the layer can set the
+# base image's 1001:0 ownership and group rights; the final process stays 1001.
+USER 0
+
+COPY --chown=1001:0 services/aisimulators/tools/api_service /app/api_service
+
+# Match the base image's arbitrary-UID permission model (group 0 mirrors owner)
+# and keep local bytecode out of the image. PYTHONDONTWRITEBYTECODE is inherited.
+RUN find /app/api_service -type f -name '*.pyc' -delete \
+    && find /app/api_service -depth -type d -name '__pycache__' -empty -delete \
+    && chmod -R g=u /app/api_service
+
+USER 1001

@@ -1,0 +1,247 @@
+# Fill in decision and notes for each entry.
+# Decisions: pending | valid | invalid | later
+# "valid" means desired support, not proof that a runtime supports the layout.
+# This is a review/tracking document, not executable validation configuration.
+
+schema_version: 1
+scope:
+  resource: LLMInferenceService
+  serving_backend: vllm
+  serving_mode: aggregated
+  disaggregated: deferred
+  runtime_version_policy: pending_team_consensus
+
+review:
+  owner: "thameem-abbas"
+  reviewed_on: "2026-12-04" # YYYY-MM-DD
+  notes: ""
+
+terminology:
+  TP: Tensor parallelism across model computations.
+  PP: Pipeline parallelism across model layers.
+  DP: Coordinated data-parallel ranks, not independent deployment replicas.
+  EP: Expert parallelism distributing MoE experts.
+  ETP: Tensor parallelism within expert layers.
+  CP: Context parallelism.
+  DCP: Decode context parallelism.
+  R: Independent replicas of the complete serving configuration.
+
+interpretation:
+  - greater_than_1 denotes an active dimension, not a particular supported size.
+  - Unlisted parallelism dimensions are 1 unless a reviewed extension specifies otherwise.
+  - Approval of separate entries does not automatically approve their combination.
+  - Record exact cross-dimension combinations under scenarios when needed.
+  - Numeric constraints and runtime mappings still require version-specific verification.
+  - EP and ETP must not be blindly multiplied onto TP and DP to count GPUs.
+  - CP and DCP are distinct; neither is assumed to be an independent GPU multiplier.
+  - Model applicability must come from authoritative metadata, not a model-name heuristic.
+  - Simulator attention-DP semantics must be checked against the serving runtime's DP semantics.
+
+# Mark dense and MoE separately. MoE expert layouts are reviewed in expert_layouts.
+base_combinations:
+  - id: A1
+    description: No tensor, pipeline or data parallelism.
+    dimensions: {TP: 1, PP: 1, DP: 1}
+    dense: {decision: valid, notes: ""}
+    moe: {decision: valid, notes: ""}
+
+  - id: A2
+    description: Tensor parallelism only.
+    dimensions: {TP: greater_than_1, PP: 1, DP: 1}
+    dense: {decision: valid, notes: ""}
+    moe: {decision: valid, notes: ""}
+    known_issue: >
+      Dense Qwen3-32B with TP=2 and reported ETP=1 is currently rejected by
+      the adapter. Inactive expert fields must be distinguished from an
+      actual expert-parallel layout.
+
+  - id: A3
+    description: Pipeline parallelism only.
+    dimensions: {TP: 1, PP: greater_than_1, DP: 1}
+    dense: {decision: valid, notes: ""}
+    moe: {decision: valid, notes: ""}
+
+  - id: A4
+    description: Tensor and pipeline parallelism.
+    dimensions: {TP: greater_than_1, PP: greater_than_1, DP: 1}
+    dense: {decision: valid, notes: ""}
+    moe: {decision: valid, notes: ""}
+
+  - id: A5
+    description: Data parallelism only.
+    dimensions: {TP: 1, PP: 1, DP: greater_than_1}
+    dense: {decision: pending, notes: ""}
+    moe: {decision: pending, notes: ""}
+
+  - id: A6
+    description: Tensor and data parallelism.
+    dimensions: {TP: greater_than_1, PP: 1, DP: greater_than_1}
+    dense: {decision: pending, notes: ""}
+    moe: {decision: pending, notes: ""}
+
+  - id: A7
+    description: Pipeline and data parallelism.
+    dimensions: {TP: 1, PP: greater_than_1, DP: greater_than_1}
+    dense: {decision: pending, notes: ""}
+    moe: {decision: pending, notes: ""}
+
+  - id: A8
+    description: Tensor, pipeline and data parallelism.
+    dimensions: {TP: greater_than_1, PP: greater_than_1, DP: greater_than_1}
+    dense: {decision: pending, notes: ""}
+    moe: {decision: pending, notes: ""}
+
+expert_layouts:
+  - id: E1
+    model_type: dense
+    description: Expert fields are reported but verified to be inapplicable.
+    proposed_handling: Do not map inactive expert fields into the deployment.
+    decision: valid # assuming valid here just means that dense models in themselves are valid
+    notes: ""
+
+  - id: E2
+    model_type: moe
+    description: No expert sharding; expert layers use tensor parallelism.
+    dimensions: {EP: 1, ETP: runtime_compatible_width}
+    decision: valid
+    notes: ""
+
+  - id: E3
+    model_type: moe
+    description: Expert sharding without tensor sharding within experts.
+    dimensions: {EP: greater_than_1, ETP: 1}
+    decision: pending
+    notes: ""
+
+  - id: E4
+    model_type: moe
+    description: Hybrid expert sharding and expert tensor parallelism.
+    dimensions: {EP: greater_than_1, ETP: greater_than_1}
+    decision: pending
+    notes: ""
+
+  - id: E5
+    model_type: moe
+    description: Expert tensor width differs from attention tensor width.
+    constraint: ETP != TP
+    decision: pending
+    notes: ""
+    caveat: >
+      May overlap E4. A simulator ETP field does not establish an equivalent,
+      independently configurable vLLM setting.
+
+context_extensions:
+  - id: C1
+    description: No context parallelism.
+    dimensions: {CP: 1, DCP: 1}
+    decision: pending
+    restrictions: ""
+    notes: ""
+
+  - id: C2
+    description: Context parallelism only.
+    dimensions: {CP: greater_than_1, DCP: 1}
+    decision: pending
+    restrictions: ""
+    notes: ""
+
+  - id: C3
+    description: Decode context parallelism only.
+    dimensions: {CP: 1, DCP: greater_than_1}
+    decision: pending
+    restrictions: "" # For example, require a particular TP relationship.
+    notes: ""
+
+  - id: C4
+    description: Both context-parallel dimensions active.
+    dimensions: {CP: greater_than_1, DCP: greater_than_1}
+    decision: pending
+    restrictions: ""
+    notes: ""
+
+placement_and_replication:
+  - id: P1
+    description: One single-node serving replica.
+    nodes_per_replica: 1
+    replicas: 1
+    decision: pending
+    notes: ""
+
+  - id: P2
+    description: Multiple serving replicas, each fitting on one node.
+    nodes_per_replica: 1
+    replicas: greater_than_1
+    decision: pending
+    notes: ""
+
+  - id: P3
+    description: One serving replica spanning multiple nodes.
+    nodes_per_replica: greater_than_1
+    replicas: 1
+    decision: pending
+    notes: ""
+
+  - id: P4
+    description: Multiple serving replicas, each spanning multiple nodes.
+    nodes_per_replica: greater_than_1
+    replicas: greater_than_1
+    decision: pending
+    notes: ""
+
+validation_behavior:
+  - id: V1
+    situation: Dense model verified; expert fields are inapplicable.
+    proposed_handling: Ignore those fields for deployment mapping.
+    decision: pending
+    notes: ""
+
+  - id: V2
+    situation: Cannot establish whether expert fields apply.
+    proposed_handling: Report missing applicability information.
+    decision: pending
+    notes: ""
+
+  - id: V3
+    situation: Evaluated parallelism cannot be reproduced by the selected runtime.
+    proposed_handling: Reject with the specific unsupported dimension and reason.
+    decision: pending
+    notes: ""
+
+  - id: V4
+    situation: Runtime supports the layout but the adapter does not implement it.
+    proposed_handling: Report not implemented, rather than invalid configuration.
+    decision: pending
+    notes: ""
+
+# Use this section to approve/reject exact combinations and track their proof.
+# Copy the example and give each scenario a unique ID.
+# implementation: not_started | in_progress | implemented
+# verification.status: not_checked | passed | failed | blocked
+scenarios:
+  - id: S1
+    description: Dense Qwen3-32B TP=2 case that exposed the expert-field bug.
+    model: Qwen/Qwen3-32B
+    model_type: dense
+    references: [A2, E1, C1, P1]
+    dimensions:
+      TP: 2
+      PP: 1
+      DP: 1
+      CP: 1
+      DCP: 1
+      EP: not_applicable
+      ETP: not_applicable
+      R: 1
+    nodes_per_replica: 1
+    decision: pending
+    notes: ""
+    implementation: not_started
+    verification:
+      status: failed
+      backend_version: "0.32.0"
+      runtime_image: ""
+      cluster: janus
+      evidence: docs/rhoai-integration.md
+      notes: >
+        The current adapter rejected reported ETP=1 versus TP=2 before
+        admission. This records an adapter failure, not runtime invalidity.

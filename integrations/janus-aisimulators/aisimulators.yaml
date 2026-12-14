@@ -1,0 +1,116 @@
+# Private AISimulators instance for the Janus cp-configiq project.
+#
+# The ConfigIQ web deployment reaches this Service over the cluster network.
+# There is deliberately no Route or Ingress: the simulator is an internal
+# dependency, not a public endpoint.
+#
+# The image is the 2026-12-06 API overlay, built from
+# integrations/janus-aisimulators/Containerfile on the published 0.5.2 base
+# and pushed as api-rhoai-20261206-model-facts. It is pinned by digest; do not
+# point this at a moving tag.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: configiq-aisimulators
+  namespace: cp-configiq
+  labels:
+    app: configiq-aisimulators
+    app.kubernetes.io/name: configiq-aisimulators
+    app.kubernetes.io/part-of: configiq
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: configiq-aisimulators
+  template:
+    metadata:
+      labels:
+        app: configiq-aisimulators
+        app.kubernetes.io/name: configiq-aisimulators
+        app.kubernetes.io/part-of: configiq
+    spec:
+      # This ServiceAccount already carries the namespace's configiq-quay-pull
+      # image pull secret. No ServiceAccount, RBAC or Secret is created here.
+      serviceAccountName: configiq-web
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aisimulators
+          image: quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq@sha256:57aeda948fbb6b686cb9d33421d56428fbaf74b6b4d53ddb801391bf4aa47270
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 7860
+              protocol: TCP
+          env:
+            # The container image runs as an arbitrary OpenShift UID and keeps
+            # its pre-warmed AISim data under /app. Point the SDK's home and
+            # temporary writes at the writable /tmp emptyDir instead.
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+          # /systems is the endpoint the image's own HEALTHCHECK uses; the API
+          # has no separate readiness endpoint. It does not call Hugging Face.
+          startupProbe:
+            httpGet:
+              path: /systems
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /systems
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # Deployment artifact rendering and Python temp files use /tmp.
+            # The llm-d bundle is the largest writer, so keep headroom.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+      terminationGracePeriodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: configiq-aisimulators
+  namespace: cp-configiq
+  labels:
+    app: configiq-aisimulators
+    app.kubernetes.io/name: configiq-aisimulators
+    app.kubernetes.io/part-of: configiq
+spec:
+  type: ClusterIP
+  selector:
+    app: configiq-aisimulators
+  ports:
+    - name: http
+      port: 7860
+      targetPort: http
+      protocol: TCP

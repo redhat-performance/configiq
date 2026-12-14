@@ -161,6 +161,7 @@ paths:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
         - `engine` — the exact engine limits this answer evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
 
         Example: `POST /recommend?include=config,memory,engine`
@@ -170,10 +171,13 @@ paths:
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, engine, debug). `engine` returns the limits the reported
-            answer was evaluated with, and is the input `POST /deploy` renders
-            an artifact from. `debug` returns a `debug` record of the commands
-            and input files that reproduce the answer, inline in the response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported answer was evaluated with, and is the input `POST /deploy`
+            renders an artifact from. `model_info` returns the model's
+            architecture facts resolved from the same config, with an explicit
+            unavailable state instead of a dense assumption. `debug` returns a
+            `debug` record of the commands and input files that reproduce the
+            answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -301,6 +305,7 @@ paths:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
         - `engine` — the exact engine limits this prediction evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
       parameters:
         - name: include
@@ -308,11 +313,13 @@ paths:
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, engine, debug). `engine` returns the limits the reported
-            prediction was evaluated with, and is the input `POST /deploy`
-            renders an artifact from. `debug` returns a `debug` record of the
-            commands and input files that reproduce the answer, inline in the
-            response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported prediction was evaluated with, and is the input
+            `POST /deploy` renders an artifact from. `model_info` returns the
+            model's architecture facts resolved from the same config, with an
+            explicit unavailable state instead of a dense assumption. `debug`
+            returns a `debug` record of the commands and input files that
+            reproduce the answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -1167,6 +1174,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this answer was evaluated with.
+            Null when the request did not ask for them.
 
     DemandOutcome:
       type: object
@@ -2503,6 +2518,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this prediction was evaluated
+            with. Null when the request did not ask for them.
 
     # ── Memory ─────────────────────────────────────────────────────────────
 
@@ -2905,6 +2928,57 @@ components:
             order, pinned to the versions above.
 
     # ── Deployment ─────────────────────────────────────────────────────────
+
+    ModelInfo:
+      type: object
+      required: [model, available, is_moe, architecture, source, reason]
+      description: |
+        A model's architecture facts, classified once from the model config the
+        answer's evaluation was handed. Reported only when the request asked for
+        `include=model_info`.
+
+        The facts are available when the request supplied `model_config_data`,
+        or the model id is one whose config ships inside the service image.
+        A local checkpoint directory and an identifier whose config would be
+        fetched from the model hub at evaluation time both report unavailable
+        with a reason: those files can differ from what the run reads, so the
+        answer never claims facts it cannot bind. On BLIS the request's config
+        is not the simulator's input at all, so the facts are likewise
+        unavailable there.
+      properties:
+        model:
+          type: string
+          description: The model id the answer evaluated.
+          example: Qwen/Qwen3-32B
+        available:
+          type: boolean
+          description: |
+            Whether the config resolved to an architecture. False means the
+            facts are unknown and must not be treated as a dense model.
+        is_moe:
+          type: boolean
+          nullable: true
+          description: |
+            True when the model has expert layers, so expert tensor/expert
+            parallelism apply. False means those limits are inapplicable and
+            must not be mapped. Null when the facts are unavailable. Classified
+            from model config, never a name or expert-count rule.
+        architecture:
+          type: string
+          nullable: true
+          description: Architecture the resolved config states; null when unavailable.
+          example: Qwen3ForCausalLM
+        source:
+          type: [string, "null"]
+          enum: [resolved, supplied-config, null]
+          description: |
+            `resolved` when the config ships inside the service image (a bundled
+            model id), `supplied-config` when the request's `model_config_data`
+            was the input, null when the facts are unavailable.
+        reason:
+          type: string
+          nullable: true
+          description: Why the facts are unavailable, when `available` is false.
 
     DeployRequest:
       type: object

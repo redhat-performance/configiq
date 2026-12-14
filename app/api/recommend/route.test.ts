@@ -73,6 +73,21 @@ describe('POST /api/recommend through a ConfigIQ gateway', () => {
     await expect(readRecommendStream(streamRequestResponse)).resolves.toEqual(result)
   })
 
+  it('asks the service for model facts when the dashboard integration streams', async () => {
+    vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://aisimulators.dev')
+    vi.stubEnv('CONFIGIQ_MODE', 'rhoai')
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(Response.json({ detail: 'no fit' }, { status: 422 })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await POST(request('text/event-stream'))
+    await expect(readRecommendStream(response)).resolves.toMatchObject({ status: 'failed' })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://aisimulators.dev/recommend?include=memory,engine,debug,model_info',
+    )
+  })
+
   it('returns an upstream failure status when BLIS provenance is missing', async () => {
     vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://aisimulators.dev')
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({ simulator: 'aisim', configs: [] }))))

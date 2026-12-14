@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
 import { classifyUpstreamStatus } from '@/lib/api/upstream-errors'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
+import { rhoaiIntegrationEnabled } from '@/lib/rhoai/config'
 
 const DEPRECATION_HEADERS = {
   Deprecation: '@1790208000',
@@ -43,7 +44,16 @@ export async function handlePredict(
   if (metricRoute === 'predict') recordModelRequest('predict', model)
 
   const { searchParams } = new URL(req.url)
-  const include = searchParams.get('include')
+  const requested = (searchParams.get('include') ?? '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+  // The dashboard integration asks for the model facts a deployment review
+  // needs. The server's mode owns that include, so the browser sends only the
+  // sections it renders and standalone behaviour is unchanged.
+  const includes = new Set(requested)
+  if (rhoaiIntegrationEnabled({ CONFIGIQ_MODE: process.env.CONFIGIQ_MODE })) includes.add('model_info')
+  const include = [...includes].join(',')
   const gatewayUrl = include
     ? `${baseUrl}/predict?include=${encodeURIComponent(include)}`
     : `${baseUrl}/predict`

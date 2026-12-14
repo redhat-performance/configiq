@@ -1,0 +1,17 @@
+# Build context: ConfigIQ repository root.
+FROM registry.access.redhat.com/ubi9/nodejs-24:latest AS builder
+USER 0
+WORKDIR /opt/app-root/src
+COPY package*.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN npm ci --prefix integrations/rhoai-plugin --ignore-scripts
+ARG CONFIGIQ_URL
+RUN CONFIGIQ_URL="${CONFIGIQ_URL}" npm run build --prefix integrations/rhoai-plugin
+RUN chmod -R a+rX integrations/rhoai-plugin/dist
+
+FROM registry.access.redhat.com/ubi9/nginx-124:latest
+COPY --from=builder --chown=1001:0 /opt/app-root/src/integrations/rhoai-plugin/dist /opt/app-root/src
+USER 1001
+EXPOSE 8080
+CMD ["/usr/libexec/s2i/run"]

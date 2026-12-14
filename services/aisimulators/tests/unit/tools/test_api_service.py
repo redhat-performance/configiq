@@ -10,12 +10,14 @@ requiring the Rust native extension or performance databases.
 from __future__ import annotations
 
 import itertools
+import json
 import sys
 import threading
 import time
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -735,6 +737,438 @@ class TestRecommend:
         assert mock_blis.call_args.kwargs["include_memory"] is False
         assert resp.json()["configs"][0].get("memory") is None
         assert resp.json()["configs"][0].get("memory_breakdown") is None
+
+
+#: Parsed-config stand-ins the model-facts resolver classifies.
+_DENSE_MODEL_CONFIG = {"architecture": "Qwen3ForCausalLM"}
+_MOE_MODEL_CONFIG = {"architecture": "Qwen3MoeForCausalLM"}
+
+
+def _raw_qwen_config() -> dict[str, Any]:
+    """A complete raw Hugging Face config, as a caller supplies it."""
+    from aisimulate_core.sdk.utils import get_model_config_from_model_path
+
+    parsed = get_model_config_from_model_path("Qwen/Qwen3-32B")
+    return json.loads(json.dumps(parsed["raw_config"]))
+
+
+class TestModelInfoInclude:
+    """`include=model_info` reports facts captured from the evaluated config."""
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_omitted_without_the_include(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("model facts must not be resolved without the include")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["model_info"] is None
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_bundled_model_is_classified_once_and_not_relooked_up(self, mock_recommend):
+        """A second lookup returning a different config must not change the facts.
+
+        The deployment's config for a bundled model id is a packaged file, so the
+        capture describes exactly what the run evaluated. If the facts resolver
+        ran again after evaluation, this getter's second answer would replace the
+        captured one.
+        """
+        mock_recommend.return_value = make_mock_recommendation_result()
+        paths: list[str] = []
+
+        def getter(path):
+            paths.append(path)
+            return dict(_MOE_MODEL_CONFIG) if len(paths) == 1 else dict(_DENSE_MODEL_CONFIG)
+
+        with patch.object(app_module, "get_model_config_from_model_path", getter):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["model_info"] == {
+            "model": "Qwen/Qwen3-32B",
+            "available": True,
+            "is_moe": True,
+            "architecture": "Qwen3MoeForCausalLM",
+            "source": "resolved",
+            "reason": None,
+        }
+        assert paths == ["Qwen/Qwen3-32B"]
+        # The evaluation was handed the same path the facts were classified from,
+        # with the model id unchanged.
+        assert mock_recommend.call_args.args[0].model_path == "Qwen/Qwen3-32B"
+        assert mock_recommend.call_args.kwargs["effective_path"] == "Qwen/Qwen3-32B"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_supplied_config_is_evaluated_and_reported_from_one_snapshot(self, mock_recommend):
+        """Evaluation and facts read the same supplied config, never the model id."""
+        supplied = {
+            "architectures": ["Qwen3MoeForCausalLM"],
+            "num_experts": 128,
+            "num_experts_per_tok": 8,
+        }
+        looked_up: list[str] = []
+        evaluated: dict[str, Any] = {}
+        classified_from: list[str] = []
+
+        def getter(path):
+            classified_from.append(path)
+            if path == VALID_RECOMMEND_BODY["model_path"]:
+                # What a second resolution of the id would return.
+                looked_up.append(path)
+                return dict(_DENSE_MODEL_CONFIG)
+            raw = json.loads((Path(path) / "config.json").read_text())
+            raw["architecture"] = (raw.get("architectures") or [None])[0]
+            return raw
+
+        def recommend(request, **kwargs):
+            captured = kwargs.get("effective_path")
+            evaluated["path"] = captured
+            evaluated["config"] = json.loads((Path(captured) / "config.json").read_text())
+            return make_mock_recommendation_result()
+
+        mock_recommend.side_effect = recommend
+
+        with patch.object(app_module, "get_model_config_from_model_path", getter):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "model_config_data": supplied},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is True
+        assert info["is_moe"] is True
+        assert info["architecture"] == "Qwen3MoeForCausalLM"
+        assert info["source"] == "supplied-config"
+        # The simulator was handed the captured directory, holding exactly the
+        # supplied config; the facts were classified from that same directory,
+        # and the id was never resolved a second time.
+        assert evaluated["config"] == supplied
+        assert evaluated["path"] != VALID_RECOMMEND_BODY["model_path"]
+        assert classified_from == [evaluated["path"]]
+        assert looked_up == []
+
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_reports_unavailable_because_it_prices_its_own_graph(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{"mode": "agg", "total_gpus_needed": 1}],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("the request's config is not this simulator's input")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "simulator": "blis"},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert info["source"] is None
+        assert "own catalog model" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_prediction")
+    def test_predict_reports_facts_beside_the_estimate(self, mock_estimate):
+        mock_estimate.return_value = make_mock_estimate_result()
+
+        with patch.object(
+            app_module, "get_model_config_from_model_path", lambda path: dict(_DENSE_MODEL_CONFIG)
+        ):
+            resp = client.post("/predict?include=model_info", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is True
+        assert info["is_moe"] is False
+        assert info["architecture"] == "Qwen3ForCausalLM"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_id_fetched_at_evaluation_time_is_explicitly_unavailable(
+        self, mock_recommend
+    ):
+        mock_recommend.return_value = make_mock_recommendation_result()
+        body = {**VALID_RECOMMEND_BODY, "model_path": "example/unbundled-7b"}
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("an unpinned config must not be claimed")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post("/recommend?include=model_info", json=body)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["model"] == "example/unbundled-7b"
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert info["source"] is None
+        assert "fetched at evaluation time" in info["reason"]
+        # The evaluation still ran, with the caller's id unchanged.
+        assert mock_recommend.call_args.args[0].model_path == "example/unbundled-7b"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_unknown_architecture_is_unavailable_with_the_sdk_reason(
+        self, mock_recommend
+    ):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        with patch.object(
+            app_module,
+            "get_model_config_from_model_path",
+            lambda path: {"architecture": "SomeUnknownForCausalLM"},
+        ):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert "Unknown architecture" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_config_without_architecture_is_unavailable(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        with patch.object(
+            app_module, "get_model_config_from_model_path", lambda path: {"model_type": "qwen3"}
+        ):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert "states no architecture" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_lookup_failure_is_reported_not_assumed_dense(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        def fail(path):
+            raise ValueError("config.json could not be downloaded")
+
+        with patch.object(app_module, "get_model_config_from_model_path", fail):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert "config.json could not be downloaded" in info["reason"]
+
+    def test_a_local_checkpoint_directory_is_not_treated_as_immutable(
+        self, tmp_path
+    ):
+        """A directory's files can change; the answer says so instead of binding."""
+        (tmp_path / "config.json").write_text(json.dumps(_MOE_MODEL_CONFIG))
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not be claimed
+            raise AssertionError("a mutable local config must not be pinned")
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "model_path": str(tmp_path)},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["model"] == str(tmp_path)
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert "local directory" in info["reason"]
+        assert mock_recommend.call_args.args[0].model_path == str(tmp_path)
+
+    def test_a_supplied_config_keeps_the_request_model_in_the_public_answer(self):
+        """A capture path is internal to compilation, never the reported model."""
+        supplied = _raw_qwen_config()
+        base = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        ).model_dump()
+        captured: dict[str, str] = {}
+
+        def recommend(request, **kwargs):
+            path = kwargs["effective_path"]
+            captured["path"] = path
+            raw = json.loads(json.dumps(base))
+            raw["engine"]["model"] = path
+            raw["engine"]["hardware"] = request.system
+            raw["engine"]["backend"] = request.backend
+            return make_mock_recommendation_result(
+                [MockCandidate(prediction_config=raw)]
+            )
+
+        with patch.object(
+            app_module, "_run_aisimulate_recommendation", side_effect=recommend
+        ):
+            resp = client.post(
+                "/recommend?include=engine,model_info",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert captured["path"] != "org/custom-model"
+        # The captured directory is what evaluation and compilation read; the
+        # public config and engine name the model the caller requested, as the
+        # prediction and Pareto rows do.
+        assert data["configs"][0]["model"] == "org/custom-model"
+        assert data["configs"][0]["engine"]["model"] == "org/custom-model"
+        assert data["model_info"]["source"] == "supplied-config"
+
+    def test_memory_enrichment_reads_the_captured_config_while_it_is_alive(self):
+        """Response enrichment reads the captured source, then it is removed."""
+        supplied = _raw_qwen_config()
+        reads: list[tuple[str, dict[str, Any]]] = []
+
+        def memory(path, *args, **kwargs):
+            reads.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=model_info,memory",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert reads
+        for path, config in reads:
+            assert config == supplied
+            assert not Path(path).exists()
+
+    def test_memory_enrichment_reads_a_supplied_config_without_the_include(self):
+        """Enrichment uses the supplied config, not a fresh lookup of the model id."""
+        supplied = _raw_qwen_config()
+        reads: list[tuple[str, dict[str, Any]]] = []
+        looked_up: list[str] = []
+
+        def memory(path, *args, **kwargs):
+            reads.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        def getter(path):
+            looked_up.append(path)
+            return dict(_DENSE_MODEL_CONFIG)
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+            patch.object(app_module, "get_model_config_from_model_path", getter),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=memory",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert reads
+        assert all(config == supplied for _, config in reads)
+        assert looked_up == []
+        assert all(not Path(path).exists() for path, _ in reads)
+
+    def test_predict_enrichment_reads_the_captured_config_while_it_is_alive(self):
+        """Predict keeps one capture alive through its response enrichment."""
+        supplied = _raw_qwen_config()
+        memories: list[tuple[str, dict[str, Any]]] = []
+        evaluated: dict[str, str] = {}
+
+        def estimate(req, includes, **kwargs):
+            evaluated["path"] = kwargs.get("effective_path")
+            return make_mock_estimate_result()
+
+        def memory(path, *args, **kwargs):
+            memories.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        with (
+            patch.object(app_module, "_run_aisimulate_prediction", side_effect=estimate),
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+        ):
+            resp = client.post(
+                "/predict?include=model_info,memory",
+                json={
+                    **VALID_ESTIMATE_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        path = evaluated["path"]
+        assert path != "org/custom-model"
+        # Enrichment read the same directory the evaluation did, while it was
+        # still present, and the capture is gone once the answer is returned.
+        assert [p for p, _ in memories] == [path]
+        assert memories[0][1] == supplied
+        assert not Path(path).exists()
+
+    def test_the_captured_config_is_removed_after_an_evaluation_error(self):
+        supplied = _raw_qwen_config()
+        paths: list[str] = []
+        original_capture = app_module._capture_model
+
+        def capture(req, includes, simulator):
+            result = original_capture(req, includes, simulator)
+            if result is not None:
+                paths.append(result.path)
+            return result
+
+        with (
+            patch.object(app_module, "_capture_model", side_effect=capture),
+            patch.object(
+                app_module,
+                "_run_aisimulate_recommendation",
+                side_effect=RuntimeError("evaluation exploded"),
+            ),
+        ):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 500
+        assert paths
+        assert not Path(paths[0]).exists()
 
 
 # ─── throughput-demand tests ─────────────────────────────────────────────────

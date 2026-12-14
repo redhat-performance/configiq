@@ -3,6 +3,7 @@ import { RecommendRequestSchema } from '@/lib/api/schemas'
 import { callPareto, callRecommend, generateRequestId, type RecommendProgressEvent } from '@/lib/api/recommend'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
+import { rhoaiIntegrationEnabled } from '@/lib/rhoai/config'
 
 const ERROR_STATUS_MAP: Record<string, number> = {
   INVALID_REQUEST: 400,
@@ -103,6 +104,7 @@ async function proxyToGateway(body: Record<string, unknown>, req: NextRequest, i
 function streamRecommendation(
   request: ReturnType<typeof RecommendRequestSchema.parse>,
   requestSignal: AbortSignal,
+  includeModelInfo: boolean,
 ): NextResponse {
   const encoder = new TextEncoder()
   const abortController = new AbortController()
@@ -124,7 +126,10 @@ function streamRecommendation(
       }
 
       try {
-        const response = await callRecommend(request, { signal: abortController.signal })
+        const response = await callRecommend(request, {
+          signal: abortController.signal,
+          includeModelInfo,
+        })
         send({ type: 'completed', response })
         finish()
       } catch (err: unknown) {
@@ -185,11 +190,15 @@ export async function POST(req: NextRequest) {
     }
 
     const validated = RecommendRequestSchema.parse(body)
+    // The dashboard integration asks for the facts a deployment review needs.
+    // The browser sends no simulator-specific include; the server's mode owns
+    // that decision, so standalone browsing stays unchanged.
+    const includeModelInfo = rhoaiIntegrationEnabled({ CONFIGIQ_MODE: process.env.CONFIGIQ_MODE })
 
     // A Pareto sweep is a companion request, not a sizing search. It returns
     // the ledger and views as JSON; it is never streamed or run as GPU windows.
     if (validated.objective === 'pareto') {
-      const pareto = await callPareto(validated, { signal: req.signal })
+      const pareto = await callPareto(validated, { signal: req.signal, includeModelInfo })
       if (pareto.status === 'failed') {
         const httpStatus = ERROR_STATUS_MAP[pareto.error.code] ?? 500
         recordErrorCode('/api/recommend', pareto.error.code, httpStatus, validated.model_path)
@@ -202,9 +211,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (req.headers.get('accept')?.includes('text/event-stream')) {
-      return streamRecommendation(validated, req.signal)
+      return streamRecommendation(validated, req.signal, includeModelInfo)
     }
-    const result = await callRecommend(validated)
+    const result = await callRecommend(validated, { includeModelInfo })
 
     if (result.status === 'failed') {
       const httpStatus = ERROR_STATUS_MAP[result.error.code] ?? 500

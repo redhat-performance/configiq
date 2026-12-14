@@ -72,6 +72,7 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { RhoaiDeployButton } from '@/components/deploy/RhoaiDeployButton';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
 
 /**
@@ -1256,6 +1257,12 @@ export default function Performance() {
         ? 'The inputs changed after this result; recalculate so the artifact matches them.'
         : null;
 
+  // The model config belongs to the request that produced the displayed
+  // result, not to the form. It travels in the same snapshot the classifier
+  // uses, so a model or config edit after the request started cannot change
+  // the facts the deployment resolves.
+  const deployModelConfigData = testClassifierInput?.model_config ?? null;
+
   const buildComparisonEntry = () => {
     if (testResult == null || isCalculating || inputsDirty) return null;
     return buildPredictEntry({
@@ -1278,6 +1285,7 @@ export default function Performance() {
       cloudRatePerHour: gpuPricePerHour,
       hardwareCostUsd: catalogGpuForPricing?.hardware_cost_usd ?? null,
       result: testResult,
+      modelInfo: testResult.modelInfo ?? null,
       deploymentModelConfigData: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
     });
   };
@@ -1695,6 +1703,12 @@ export default function Performance() {
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
             />
+            <RhoaiDeployButton
+              engine={testResult?.engine ?? null}
+              disabledReason={deployDisabledReason}
+              modelConfigData={deployModelConfigData}
+              modelInfo={testResult?.modelInfo ?? null}
+            />
             {deploymentEnabled && (
               <DeployArtifactButton
                 engine={testResult?.engine ?? null}
@@ -1702,7 +1716,7 @@ export default function Performance() {
                 isl={testISL}
                 osl={testOSL}
                 concurrency={testConcurrentUsers}
-                modelConfigData={needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null}
+                modelConfigData={deployModelConfigData}
                 disabledReason={deployDisabledReason}
               />
             )}
@@ -2757,4 +2771,3 @@ export default function Performance() {
     </div>
   );
 }
-

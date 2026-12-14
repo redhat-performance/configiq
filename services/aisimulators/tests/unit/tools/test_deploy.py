@@ -746,6 +746,8 @@ class TestLlmdArtifact:
         assert required == {"inferencepools.inference.networking.k8s.io"}
 
 
+
+
 class TestSuppliedModelConfig:
     def test_a_supplied_config_avoids_resolving_the_model_id(self):
         config = {

@@ -19,11 +19,12 @@ from .models import (
     DeployRequest,
     DeployTargetInfo,
     DeployTargetsResponse,
+    ModelInfo,
 )
 
 # The entry point is re-exported under a distinct name: binding it to `render`
 # here would shadow the `render` submodule and make `deploy.render` ambiguous.
-from .render import DeployRenderError
+from .render import DeployModelFactsError, DeployRenderError, model_context, resolve_model_facts
 from .render import render as render_artifact
 
 __all__ = [
@@ -31,11 +32,15 @@ __all__ = [
     "DeployArtifact",
     "DeployCheck",
     "DeployFile",
+    "DeployModelFactsError",
     "DeployRenderError",
     "DeployRequest",
     "DeployTarget",
     "DeployTargetInfo",
     "DeployTargetsResponse",
     "DeployUnsupportedRequest",
+    "ModelInfo",
+    "model_context",
     "render_artifact",
+    "resolve_model_facts",
 ]

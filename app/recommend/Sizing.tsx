@@ -51,6 +51,7 @@ import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { RhoaiDeployButton } from '@/components/deploy/RhoaiDeployButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
@@ -1117,6 +1118,7 @@ export default function Sizing() {
     result,
     candidates: sweepCandidateRows,
     selectedCandidateId,
+    modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
   });
 
   /**
@@ -1176,6 +1178,7 @@ export default function Sizing() {
       cloudRatePerHour: cloudRate,
       hardwareCostUsd,
       result,
+      modelInfo: result.modelInfo ?? null,
       deploymentModelConfigData: params.model_config ?? null,
     });
   };
@@ -1200,6 +1203,7 @@ export default function Sizing() {
       cloudRatePerHour: cloudRate,
       hardwareCostUsd,
       candidate,
+      modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
       deploymentModelConfigData: params.model_config ?? null,
     });
   };
@@ -1230,6 +1234,12 @@ export default function Sizing() {
               buildEntry={buildSavedEntry}
               disabledReason={save.disabledReason}
               accessibleName={save.accessibleName ?? undefined}
+            />
+            <RhoaiDeployButton
+              engine={deploy.target?.engine ?? null}
+              disabledReason={deploy.disabledReason}
+              modelConfigData={deploy.target?.modelConfigData ?? null}
+              modelInfo={deploy.target?.modelInfo ?? null}
             />
             {deploymentEnabled && (
               <DeployArtifactButton

@@ -43,6 +43,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { RecommendProvider } from "@/contexts/RecommendContext";
 import { SettingsProvider } from "@/contexts/SettingsContext";
 import { CostAssumptionsProvider } from "@/contexts/CostAssumptionsContext";
+import { RhoaiProvider } from "@/contexts/RhoaiContext";
 
 const redHatDisplay = Red_Hat_Display({
   subsets: ["latin"],
@@ -79,7 +80,9 @@ export default function RootLayout({
         <RecommendProvider>
           <SettingsProvider>
             <CostAssumptionsProvider>
-              <AppShell>{children}</AppShell>
+              <RhoaiProvider>
+                <AppShell>{children}</AppShell>
+              </RhoaiProvider>
             </CostAssumptionsProvider>
           </SettingsProvider>
         </RecommendProvider>

@@ -18,6 +18,7 @@ export default defineConfig([
     '.next/**',
     '.next-dev/**',
     'node_modules/**',
+    'integrations/rhoai-plugin/dist/**',
     'coverage/**',
     'playwright-report/**',
     'test-results/**',

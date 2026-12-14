@@ -1,4 +1,5 @@
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import type { Candidate } from '../types/pareto'
 import { isFeasibleCandidate } from './candidate'
 import { displayCandidateName } from './format'
@@ -42,6 +43,8 @@ export interface DeployTarget {
   osl: number
   concurrency: number | null
   modelConfigData: Record<string, unknown> | null
+  /** Architecture facts the evaluated run resolved, when it reported them. */
+  modelInfo: ModelInfo | null
   /** Names the configuration in the control's accessible name, when useful. */
   accessibleName: string | null
 }
@@ -63,11 +66,17 @@ export interface DeployResolveInput {
    * sizing answer renders; in a sweep the sizing recommendation ran beside the
    * frontier and its result is the same shape.
    */
-  result: { engine?: EngineSection | null } | null
+  result: { engine?: EngineSection | null; modelInfo?: ModelInfo | null } | null
   /** Rows of the displayed sweep, empty outside a sweep. */
   candidates: readonly Candidate[]
   /** The row the sweep panel currently selects. */
   selectedCandidateId: string | null
+  /**
+   * Facts the sweep resolved for its own model. Read only for a row the sweep
+   * measured, never for a projected sizing row: the companion sizing request is
+   * a different run whose facts are not this row's.
+   */
+  modelInfo?: ModelInfo | null
 }
 
 function blocked(disabledReason: string): DeployResolution {
@@ -146,10 +155,18 @@ export function resolveDeployTarget(input: DeployResolveInput): DeployResolution
     }
     const reason = candidateDeployBlock(selected)
     if (reason != null) return blocked(reason)
+    // A projected row is the companion sizing answer, so it carries that
+    // result's facts. A row the sweep measured is a different run: its facts
+    // come from the sweep, and an absent or unavailable answer stays that way
+    // rather than borrowing the sizing result's.
+    const modelInfo = isSizingProjection(selected)
+      ? input.result?.modelInfo ?? null
+      : input.modelInfo ?? null
     return {
       target: {
         ...requestFields(params),
         engine: selected.engine ?? null,
+        modelInfo,
         // A projected row was measured at the sizing target. A sweep row was
         // measured at a load the sweep chose, which this page does not know,
         // so it is not claimed here.
@@ -167,6 +184,7 @@ export function resolveDeployTarget(input: DeployResolveInput): DeployResolution
     target: {
       ...requestFields(params),
       engine: input.result.engine ?? null,
+      modelInfo: input.result.modelInfo ?? null,
       concurrency: params.target_concurrency ?? null,
       accessibleName: null,
     },

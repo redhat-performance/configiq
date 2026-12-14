@@ -180,6 +180,26 @@ vi.mock('./performanceHelpers', () => ({
 }));
 vi.mock('@/components/ProductTour', () => ({ ProductTour: () => null }));
 vi.mock('@/components/GpuChipLoader/GpuChipLoader', () => ({ GpuChipLoader: () => null }));
+
+// The deploy controls are exercised through their props here; the manifest
+// mapping has its own tests. Capturing the latest props lets the regression
+// assert which model config the page bound to the displayed result.
+const deployProps = vi.hoisted(() => ({
+  rhoai: null as Record<string, unknown> | null,
+  artifact: null as Record<string, unknown> | null,
+}));
+vi.mock('@/components/deploy/RhoaiDeployButton', () => ({
+  RhoaiDeployButton: (props: Record<string, unknown>) => {
+    deployProps.rhoai = props;
+    return null;
+  },
+}));
+vi.mock('@/components/deploy/DeployArtifactButton', () => ({
+  DeployArtifactButton: (props: Record<string, unknown>) => {
+    deployProps.artifact = props;
+    return null;
+  },
+}));
 vi.mock('@/components/ui/InfoStrip', () => ({
   InfoStrip: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   InfoStripAction: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
@@ -302,6 +322,8 @@ beforeEach(() => {
     config: { hidden_size: 4096 },
     source: 'huggingface',
   });
+  deployProps.rhoai = null;
+  deployProps.artifact = null;
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -1198,6 +1220,62 @@ async function calculate() {
   });
   return vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0];
 }
+
+describe('performance page deployment snapshot', () => {
+  it('binds deployment model config to the evaluated request, not later edits', async () => {
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    const firstConfig = { hidden_size: 4096, num_hidden_layers: 4 };
+    const secondConfig = { hidden_size: 8192, num_hidden_layers: 8 };
+    vi.mocked(fetchModelConfig).mockImplementation(async (model) => ({
+      success: true,
+      config: model === 'custom/first' ? firstConfig : secondConfig,
+      source: 'huggingface',
+    }));
+    let resolveEstimate!: (value: InferenceConfigResult) => void;
+    const pendingEstimate = new Promise<InferenceConfigResult>((resolve) => {
+      resolveEstimate = resolve;
+    });
+    vi.mocked(fetchEstimateAsInferenceResult).mockReturnValue(pendingEstimate);
+
+    await mountAt('?model=custom%2Ffirst&system=h100_sxm');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    expect(container.querySelector<HTMLInputElement>('#predict-performance-model')?.value).toBe('custom/first');
+    expect(vi.mocked(fetchModelConfig)).toHaveBeenCalledWith('custom/first', '');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    expect(vi.mocked(fetchEstimateAsInferenceResult)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0]).toMatchObject({
+      model_path: 'custom/first',
+      hf_model_config: firstConfig,
+    });
+
+    // Change the form while the request is still running. This is the same
+    // kind of edit that used to leak a newer config into the deployment.
+    await act(async () => {
+      const modelInput = container.querySelector<HTMLInputElement>('#predict-performance-model');
+      if (!modelInput) throw new Error('model input not found');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        ?.set?.call(modelInput, 'custom/second');
+      modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    expect(vi.mocked(fetchModelConfig)).toHaveBeenLastCalledWith('custom/second', '');
+
+    await act(async () => { resolveEstimate(estimateResult); await Promise.resolve(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    // The result was produced from custom/first, so its deploy actions must
+    // carry that request's config rather than the form's current config.
+    expect(deployProps.rhoai?.modelConfigData).toEqual(firstConfig);
+    expect(deployProps.artifact?.modelConfigData).toEqual(firstConfig);
+  });
+});
 
 describe('performance page MoE quantisation', () => {
   it('sends no MoE scheme while the panel is on the model default', async () => {

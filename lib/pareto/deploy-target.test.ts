@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import type { Candidate } from '../types/pareto'
 import { candidateDeployBlock, resolveDeployTarget, type DeployResolveInput } from './deploy-target'
 
@@ -13,6 +14,24 @@ const ENGINE: EngineSection = {
   prefill: null,
   decode: null,
   router: null,
+}
+
+const SIZING_FACTS: ModelInfo = {
+  model: 'org/model',
+  available: true,
+  isMoe: false,
+  architecture: 'DenseForCausalLM',
+  source: 'resolved',
+  reason: null,
+}
+
+const FRONTIER_FACTS: ModelInfo = {
+  model: 'org/model',
+  available: true,
+  isMoe: true,
+  architecture: 'MoeForCausalLM',
+  source: 'resolved',
+  reason: null,
 }
 
 const PARAMS = {
@@ -82,6 +101,7 @@ describe('resolveDeployTarget', () => {
       osl: 128,
       concurrency: 32,
       modelConfigData: { hidden_size: 8 },
+      modelInfo: null,
       accessibleName: null,
     })
   })
@@ -117,6 +137,80 @@ describe('resolveDeployTarget', () => {
     expect(resolved.target?.accessibleName).toBe('candidate-003')
     // A sweep row was measured at a load the sweep chose, not the sizing target.
     expect(resolved.target?.concurrency).toBeNull()
+  })
+
+  it('uses the sweep facts, not the companion sizing facts, for a measured row', () => {
+    const row = candidate({ candidate_id: 'candidate-000004' })
+    const resolved = resolveDeployTarget(input({
+      runMode: 'pareto',
+      result: { engine: ENGINE, modelInfo: SIZING_FACTS },
+      candidates: [row],
+      selectedCandidateId: row.candidate_id,
+      modelInfo: FRONTIER_FACTS,
+    }))
+
+    expect(resolved.target?.modelInfo).toBe(FRONTIER_FACTS)
+  })
+
+  it('keeps a measured row unavailable instead of borrowing the sizing facts', () => {
+    const row = candidate({ candidate_id: 'candidate-000005' })
+    const unavailable: ModelInfo = {
+      model: 'org/model',
+      available: false,
+      isMoe: null,
+      architecture: null,
+      source: null,
+      reason: 'The model config could not be pinned.',
+    }
+    const resolved = resolveDeployTarget(input({
+      runMode: 'pareto',
+      result: { engine: ENGINE, modelInfo: SIZING_FACTS },
+      candidates: [row],
+      selectedCandidateId: row.candidate_id,
+      modelInfo: unavailable,
+    }))
+
+    expect(resolved.target?.modelInfo).toBe(unavailable)
+  })
+
+  it('does not fall back to the sizing facts when the measured row has none', () => {
+    const row = candidate({ candidate_id: 'candidate-000006' })
+    for (const facts of [null, undefined]) {
+      const resolved = resolveDeployTarget(input({
+        runMode: 'pareto',
+        result: { engine: ENGINE, modelInfo: SIZING_FACTS },
+        candidates: [row],
+        selectedCandidateId: row.candidate_id,
+        modelInfo: facts,
+      }))
+
+      expect(resolved.target?.modelInfo).toBeNull()
+    }
+  })
+
+  it('uses the sizing facts for the projected recommendation row', () => {
+    const row = candidate({
+      candidate_id: 'sizing-recommendation',
+      provenance_sources: ['sizing recommendation'],
+    })
+    const resolved = resolveDeployTarget(input({
+      runMode: 'pareto',
+      result: { engine: ENGINE, modelInfo: SIZING_FACTS },
+      candidates: [row],
+      selectedCandidateId: row.candidate_id,
+      modelInfo: FRONTIER_FACTS,
+    }))
+
+    expect(resolved.target?.modelInfo).toBe(SIZING_FACTS)
+  })
+
+  it('uses the sizing result facts for a plain sizing answer', () => {
+    const resolved = resolveDeployTarget(input({
+      result: { engine: ENGINE, modelInfo: SIZING_FACTS },
+      modelInfo: FRONTIER_FACTS,
+    }))
+
+    expect(resolved.target?.modelInfo).toBe(SIZING_FACTS)
   })
 
   it('renders the projected recommendation at the sizing target', () => {
