@@ -8,8 +8,8 @@
 #
 # The image carries two simulators:
 #
-#   * the aisimulate SDK, installed from the single published wheel pinned in
-#     pyproject.toml (bump it there to move to a newer SDK), and
+#   * the aisimulate SDK, installed from the per-platform wheels pinned in
+#     pyproject.toml (bump them there to move to a newer SDK), and
 #   * BLIS, built from source at the commit pinned below. BLIS is CPU-only and
 #     fetches nothing at run time. A request's scenario is generated per call, so
 #     no scenario directory is bundled.

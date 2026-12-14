@@ -5,8 +5,8 @@ SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
-here — it is installed as a single wheel published by the Red Hat fork's GitHub
-Releases. That one `aisim` wheel bundles the Rust-compiled core and exposes
+here — it is installed as per-platform wheels published by the Red Hat fork's
+GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
 the `aisimulate` and `aisimulate_core` APIs used by this service.
 
 ## Endpoints
@@ -35,11 +35,11 @@ Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
 ## Run with the container (recommended)
 
-The `aisim` wheel ships only for `linux/amd64` (manylinux x86_64), so the
-container is the portable way to run this service. The build context is the
-repository root so the image can pull in the shared `configiq-py` package and
-the repository `LICENSE`; pass the Containerfile with `-f` and build for
-`linux/amd64` (emulated on Apple Silicon):
+The `aisim` wheels ship for `linux/amd64` (manylinux x86_64) and `linux/arm64`
+(manylinux aarch64), so the container is the portable way to run this service on
+either architecture. The build context is the repository root so the image can
+pull in the shared `configiq-py` package and the repository `LICENSE`; pass the
+Containerfile with `-f` and the platform that matches your host:
 
 ```bash
 docker build --platform linux/amd64 \
@@ -47,6 +47,9 @@ docker build --platform linux/amd64 \
 docker run --rm -p 7860:7860 aisimulators
 curl http://localhost:7860/systems
 ```
+
+Use `--platform linux/arm64` on an arm64 host (or to emulate it on an amd64
+host).
 
 The image also exposes the simulator CLIs at stable paths, plus the inputs the
 deployment render gate needs:
@@ -1086,7 +1089,9 @@ suffix (`deploy-api-v<version>+<sha>`) recorded in the wheel's
 
 ## Local development
 
-The `aisim` wheel is amd64-only, so this works on a `linux/amd64` host:
+The `aisim` wheels are published for `linux/amd64` and `linux/arm64`, so this
+works on either Linux host; the `platform_machine` markers in `pyproject.toml`
+select the matching wheel:
 
 ```bash
 cd services/aisimulators
@@ -1096,5 +1101,5 @@ uv run ruff check .
 uvicorn tools.api_service.app:app --reload --port 7860
 ```
 
-On other platforms (e.g. macOS/arm) the `aisim` wheel is not available; use
-the container instead.
+On other platforms (e.g. macOS) neither wheel matches, so the dependency is
+skipped; use the container instead.
