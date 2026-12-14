@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..engine_models import EngineSection
 
@@ -157,6 +157,46 @@ class DeployRequest(BaseModel):
             "artifact provenance and checked by preflight.sh."
         ),
     )
+    node_selector: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Node labels every model-server pod must match. Rendered verbatim on "
+            "each pool: it is a deployment assumption, so pinning the GPU model the "
+            "run was evaluated on is the caller's statement, not something this "
+            "service derives."
+        ),
+    )
+    cpu_cores: float | None = Field(
+        default=None,
+        gt=0,
+        le=512,
+        description=(
+            "CPU cores requested and limited for each model-server replica, in "
+            "cores. A deployment assumption, not a simulator estimate."
+        ),
+    )
+    memory_gib: int | None = Field(
+        default=None,
+        ge=1,
+        le=8192,
+        description=(
+            "Host memory in GiB requested and limited for each model-server "
+            "replica. This is not GPU memory."
+        ),
+    )
+
+    @field_validator("node_selector")
+    @classmethod
+    def _reject_unusable_selector(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        """An empty selector means "any node", so it carries nothing to render."""
+        if not value:
+            return None
+        for key, item in value.items():
+            if not key.strip() or not item.strip():
+                raise ValueError("node selector labels and values must be non-empty")
+            if "\n" in key or "\n" in item:
+                raise ValueError("node selector labels and values must be single-line")
+        return value
 
 
 class ModelInfo(BaseModel):

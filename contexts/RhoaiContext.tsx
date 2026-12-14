@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { integrationConfigSchema } from '@/lib/rhoai/config';
 import type { RhoaiCapabilities } from '@/lib/rhoai/protocol';
-import type { DeploymentOperation } from '@/lib/rhoai/operations';
+import type { DeploymentOperation } from '@/lib/rhoai/protocol';
 
 const RhoaiContext = createContext<{
   canDeploy: boolean;

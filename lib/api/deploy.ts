@@ -133,6 +133,15 @@ export interface DeployRequestInput {
   model?: { uri: string; weightBytes?: number | null } | null
   /** Caller-supplied startup budget; the service records it as such. */
   startupProbeSeconds?: number | null
+  /**
+   * Node labels each model-server pod must match. A deployment assumption, not
+   * an estimate: it is how the caller pins the GPU model the run was sized for.
+   */
+  nodeSelector?: Record<string, string> | null
+  /** CPU cores per model-server replica. Omitted means the platform decides. */
+  cpuCores?: number | null
+  /** Host memory per model-server replica, in GiB. Not GPU memory. */
+  memoryGib?: number | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -345,6 +354,21 @@ export function buildDeployRequestBody(input: DeployRequestInput): Record<string
   if (input.startupProbeSeconds != null
     && Number.isSafeInteger(input.startupProbeSeconds) && input.startupProbeSeconds >= 10) {
     body.startup_probe_seconds = input.startupProbeSeconds
+  }
+  // An empty selector permits any node, which is the same as stating none, so
+  // it is omitted rather than sent as a directive the service would drop.
+  const selector = Object.entries(input.nodeSelector ?? {})
+    .filter(([key, value]) => key.trim().length > 0 && value.trim().length > 0)
+  if (selector.length > 0) {
+    body.node_selector = Object.fromEntries(
+      selector.map(([key, value]) => [key.trim(), value.trim()]),
+    )
+  }
+  if (input.cpuCores != null && Number.isFinite(input.cpuCores) && input.cpuCores > 0) {
+    body.cpu_cores = input.cpuCores
+  }
+  if (input.memoryGib != null && Number.isSafeInteger(input.memoryGib) && input.memoryGib > 0) {
+    body.memory_gib = input.memoryGib
   }
   return body
 }

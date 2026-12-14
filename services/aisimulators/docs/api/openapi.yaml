@@ -3056,6 +3056,35 @@ components:
           description: |
             Caller-supplied startup budget. Overrides the target's derived
             budget, and the provenance records it as caller-supplied.
+        node_selector:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+          description: |
+            Node labels each model-server pod must match. Rendered verbatim on
+            every pool of a target that renders the serving resource, and
+            refused by a target that does not. It is a deployment assumption:
+            pinning the GPU model the run was evaluated on is the caller's
+            statement, not something this service derives. An empty object is
+            the same as omitting it.
+        cpu_cores:
+          type: number
+          nullable: true
+          exclusiveMinimum: 0
+          maximum: 512
+          description: |
+            CPU cores requested and limited for each model-server replica. A
+            deployment assumption, not a simulator estimate; omitted means the
+            platform's own default applies.
+        memory_gib:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 8192
+          description: |
+            Host memory in GiB requested and limited for each model-server
+            replica. This is not GPU memory.
 
     ModelSpec:
       type: object

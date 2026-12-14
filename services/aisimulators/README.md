@@ -321,9 +321,14 @@ Two values are deliberately not invented:
 The rendered resource always states `resources.requests` and `limits` for the
 accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
 controller does not derive a GPU request from `spec.parallelism`, so omitting it
-produces a pod that starts without a device. CPU and memory are left to the
-platform's serving template: this target has no basis for a number there and
-does not invent one.
+produces a pod that starts without a device.
+
+CPU, host memory and node placement are different: they are deployment
+decisions, not simulator estimates. `cpu_cores`, `memory_gib` and
+`node_selector` are rendered verbatim onto every pool when the caller states
+them, and left unset — for the platform's serving template to decide — when they
+are omitted. The checks and provenance report which of the two happened, so a
+reader can tell an assumption from a measurement.
 
 Request shapes this target refuses, with a reason, rather than approximating:
 
@@ -337,7 +342,8 @@ Request shapes this target refuses, with a reason, rather than approximating:
 - an `extra_args` flag that restates a limit the section already states, or an
   `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
 - `model` or `startup_probe_seconds` sent to a target that resolves the model
-  from the engine section.
+  from the engine section, and `node_selector`, `cpu_cores` or `memory_gib` sent
+  to a target that renders its own pod template.
 
 `manifest` in the response is the object itself, alongside the same YAML in
 `files`. A client applies the object it was given; it never parses the file to

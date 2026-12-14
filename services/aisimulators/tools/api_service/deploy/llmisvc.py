@@ -268,6 +268,11 @@ def resource_name(engine: EngineSection, prefix: str | None) -> str:
     return base[:MAX_NAME_LENGTH].rstrip("-")
 
 
+def _cpu_quantity(cores: float) -> str:
+    """Kubernetes renders whole cores without a fraction: 8, not 8.0."""
+    return str(int(cores)) if float(cores).is_integer() else str(cores)
+
+
 def _container(
     role_name: str,
     role: EngineRole,
@@ -280,6 +285,12 @@ def _container(
 ) -> dict[str, Any]:
     args = _role_args(role_name, role)
     resources = {target.gpu_resource: str(gpu_count)}
+    # CPU and host memory are stated, never estimated: the caller either fixes
+    # them for every replica or the platform's own defaults apply.
+    if request.cpu_cores is not None:
+        resources["cpu"] = _cpu_quantity(request.cpu_cores)
+    if request.memory_gib is not None:
+        resources["memory"] = f"{request.memory_gib}Gi"
     container: dict[str, Any] = {
         "name": "main",
         "resources": {"limits": dict(resources), "requests": dict(resources)},
@@ -365,6 +376,8 @@ def build_manifest(
             },
         },
     }
+    if request.node_selector:
+        manifest["spec"]["template"]["nodeSelector"] = dict(request.node_selector)
 
     if engine.mode == "disagg":
         prefill = roles["prefill"]
@@ -387,8 +400,22 @@ def build_manifest(
                 "volumes": [_dshm_volume()],
             },
         }
+        if request.node_selector:
+            manifest["spec"]["prefill"]["template"]["nodeSelector"] = dict(
+                request.node_selector
+            )
 
     total_gpus = sum(tensor for tensor, _ in topology.values())
+    # What the caller stated about the platform, as opposed to what the run
+    # evaluated. Reported separately so a reader can tell an estimate from a
+    # deployment assumption.
+    platform_stated = []
+    if request.node_selector:
+        platform_stated.append("node selector")
+    if request.cpu_cores is not None:
+        platform_stated.append(f"{_cpu_quantity(request.cpu_cores)} CPU cores per replica")
+    if request.memory_gib is not None:
+        platform_stated.append(f"{request.memory_gib} GiB host memory per replica")
     checks = [
         _check(
             "engine-limits",
@@ -404,6 +431,15 @@ def build_manifest(
             "passed",
             f"requests {total_gpus} {target.gpu_resource} per replica set, "
             "one per tensor-parallel rank",
+        ),
+        _check(
+            "platform-assumptions",
+            "passed" if platform_stated else "skipped",
+            (
+                "rendered " + ", ".join(platform_stated) + " as stated by the caller"
+                if platform_stated
+                else "none stated: the platform decides pod placement, CPU and host memory"
+            ),
         ),
         _check(
             "model-source",
@@ -448,6 +484,12 @@ def build_manifest(
             "No startup probe is rendered. The platform's own probe, or none, applies, "
             "so a slow startup is not bounded by this artifact."
         )
+    if platform_stated:
+        warnings.append(
+            "Pod placement, CPU and host memory are deployment assumptions rendered as "
+            "you stated them. The evaluator did not estimate them, so a capacity plan "
+            "that ignores them is incomplete."
+        )
     return manifest, checks, warnings
 
 
@@ -483,6 +525,36 @@ def _provenance(
             else f"caller-provided `{request.image}` (unverified runtime)"
         ),
         f"- Startup budget: {startup_basis}",
+        "- Platform assumptions: "
+        + (
+            ", ".join(
+                item
+                for item in (
+                    (
+                        "node selector `"
+                        + ", ".join(
+                            f"{key}={item}"
+                            for key, item in sorted(request.node_selector.items())
+                        )
+                        + "`"
+                        if request.node_selector
+                        else ""
+                    ),
+                    (
+                        f"{_cpu_quantity(request.cpu_cores)} CPU cores per replica"
+                        if request.cpu_cores is not None
+                        else ""
+                    ),
+                    (
+                        f"{request.memory_gib} GiB host memory per replica"
+                        if request.memory_gib is not None
+                        else ""
+                    ),
+                )
+                if item
+            )
+            or "none stated; the platform decides placement, CPU and host memory"
+        ),
         "",
         "## Evaluated limits",
         "",

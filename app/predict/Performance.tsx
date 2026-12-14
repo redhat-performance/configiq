@@ -1705,9 +1705,12 @@ export default function Performance() {
             />
             <RhoaiDeployButton
               engine={testResult?.engine ?? null}
+              system={gpu}
+              isl={testISL}
+              osl={testOSL}
+              concurrency={testConcurrentUsers}
               disabledReason={deployDisabledReason}
               modelConfigData={deployModelConfigData}
-              modelInfo={testResult?.modelInfo ?? null}
             />
             {deploymentEnabled && (
               <DeployArtifactButton

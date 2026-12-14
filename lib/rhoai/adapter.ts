@@ -1,6 +1,6 @@
 import { httpsOrigin } from './config';
 import { capabilityRequestSchema, operationRequestSchema, CHANNEL, type RhoaiCapabilities } from './protocol';
-import type { DeploymentOperation } from './operations';
+import type { DeploymentOperation } from './protocol';
 
 /**
  * Parent-side entry point for the thin RHOAI plugin. The plugin supplies its

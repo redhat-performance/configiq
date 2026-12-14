@@ -7410,6 +7410,9 @@ def post_deploy(
         for name, value in (
             ("model", req.model),
             ("startup_probe_seconds", req.startup_probe_seconds),
+            ("node_selector", req.node_selector),
+            ("cpu_cores", req.cpu_cores),
+            ("memory_gib", req.memory_gib),
         )
         if value is not None
     ]
@@ -7417,9 +7420,10 @@ def post_deploy(
         raise HTTPException(
             status_code=422,
             detail=(
-                f"target {target.id!r} resolves the model from the evaluated engine "
-                f"section, so it does not accept {', '.join(unused)}. Send those fields "
-                "only to a target that renders a model location and a pod probe."
+                f"target {target.id!r} renders its own pod template, so it does not "
+                f"accept {', '.join(unused)}. Send those fields to a target that "
+                "renders the serving resource, or apply your own placement to the "
+                "artifact's output."
             ),
         )
     try:

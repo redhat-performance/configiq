@@ -1,12 +1,11 @@
 # RHOAI integration mode
 
-> **Status.** The deployment renderer now lives in AISimulators as the
+> **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
 > `manifest`, and `services/aisimulators/README.md` is the contract for it. The
-> dashboard adapter still assembles its own manifest in the browser; replacing
-> that call with this target's `manifest` is the next change, and until it lands
-> there are two renderers. The mode switch described below is being replaced by
-> an embed-origin allow-list, so treat the configuration section as historical
+> dashboard applies that object as it received it; it renders nothing and maps
+> no limits. The mode switch described below is being replaced by an
+> embed-origin allow-list, so treat the configuration section as historical
 > until this document is rewritten with the plugin.
 
 Parallelism support decisions and exact combination tracking:
@@ -87,7 +86,7 @@ operations use the current dashboard user's `/api/k8s` proxy. Permission checks
 are repeated at review, submit and status retrieval; Kubernetes performs final
 authorization and admission.
 
-## Aggregated deployment flow
+## Deployment flow
 
 Recommend sizing and Predict performance expose the same `RhoaiDeployButton`,
 independently of the artifact-download setting. Standalone renders no button.
@@ -95,10 +94,14 @@ independently of the artifact-download setting. Standalone renders no button.
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the
    list resolves. There is no manual load button.
-2. Supply a new resource name, tagged or digest-pinned image, GPU resource, node selector, CPU
-   cores and host memory per replica.
-3. Review: the parent validates the intent, maps the evaluated engine limits,
-   and submits `dryRun=All&fieldValidation=Strict`. It returns the manifest,
+2. State what the service cannot derive: a model location, optionally a new
+   resource name, an image you have verified, and any node labels, CPU cores and
+   host memory each replica needs. These are deployment assumptions, not
+   estimates. Leave one empty and the platform's serving template decides it.
+3. Review: the dialog asks the deployment service to render the object from the
+   evaluated limits and the assumptions above. The service returns the object
+   with its checks and warnings; the parent then validates that object and
+   submits it with `dryRun=All&fieldValidation=Strict`. It returns the object,
    warnings and a five-minute, single-use review ID.
 4. Explicitly acknowledge the manifest and click **Create deployment**. The
    parent rechecks permissions and POSTs the exact reviewed manifest. It never
@@ -107,66 +110,25 @@ independently of the artifact-download setting. Standalone renders no button.
    conditions and rejects a replacement resource with a different UID.
 
 Both directions validate origin, window, schema, version and correlation ID.
-Deployment messages carry intent or review/status results, never dashboard
-credentials. A timeout after submit is ambiguous: check the named project
-resource before opening another review.
+Deployment messages carry the object to review or review/status results, never
+dashboard credentials or an unvalidated manifest. A timeout after submit is
+ambiguous: check the named project resource before opening another review.
 
-The supported mapping is `serving.kserve.io/v1alpha2` **aggregated, single-node
-vLLM replicas**, using public Hugging Face models. Replicas and tensor parallelism
-are copied from the evaluated result. Pipeline/data/context parallelism beyond
-one, arbitrary arguments/environment and evaluated router configurations are
-explicitly rejected. The mode field also accepts `disagg` at the protocol
-boundary but the operation returns an explicit unimplemented error; it never
-substitutes an aggregated deployment.
+What can be rendered is bounded by the target the service advertises, not by
+this page. `GET /deploy/targets` lists each target's modes, engine releases,
+model-source schemes and required APIs, and the renderer either produces an
+object or answers with an explicit refusal. Aggregated and disaggregated layouts
+are both rendered from the evaluated result; a limit the target cannot reproduce
+is refused rather than defaulted, and a target that renders files rather than a
+serving resource says so in the dialog instead of creating something else.
 
-Expert-parallel fields are mapped by model applicability, not by name:
+Expert-parallel layouts the evaluated answer cannot express are refused by the
+renderer with a reason. The browser does not map expert fields or decide whether
+a model is dense: that judgement belongs to the evaluated limits and to the
+object the service renders from them.
 
-- The evaluated answer carries the model's architecture facts in a
-  `model_info` section (`include=model_info` on `/recommend` and `/predict`).
-  The section is classified once, before evaluation, from the same model config
-  the run is evaluated with, so it travels with the result and a later input
-  change cannot alter it. A bundled model id whose config ships inside the
-  service image and a caller-supplied `model_config_data` can be bound that way.
-  An id whose config would be fetched at evaluation time, or a local checkpoint
-  directory whose files can change before or during the run, reports
-  `available: false` with a reason unless the request supplies
-  `model_config_data`, rather than resolving it a second time. BLIS is an
-  explicit exception: it prices its own catalog graph, so a supplied config is
-  not its input and the section is unavailable there. The dashboard
-  integration asks for it server-side; a review uses it only when
-  the evaluated expert fields would otherwise decide support
-  (`moe_tensor_parallel_size` differs from `tensor_parallel_size`, or
-  `moe_expert_parallel_size` is not 1).
-- If the facts report `is_moe: false`, only the neutral expert state is
-  dropped: `moe_expert_parallel_size` absent or 1, and
-  `moe_tensor_parallel_size` absent, 1, or equal to tensor parallelism. Tensor
-  parallelism is unchanged, so a dense model evaluated at TP=2 with ETP=EP=1
-  deploys with TP=2. A non-neutral value (EP>1, or an unrelated ETP) is refused
-  as an unproven translation; the adapter does not declare the recommendation
-  invalid.
-- The SDK's `check_is_moe` verdict is authoritative in both directions. An
-  unresolvable model or config, an unsupported architecture, or a missing
-  architecture makes the section report `available: false` with a reason
-  instead of failing the sizing answer; it never becomes a dense verdict. The
-  section does not reinterpret `num_experts`/`topk`/`hybrid_override_pattern` to
-  second-guess a successful dense answer. A family whose parser defaults expert
-  metadata to zero therefore reports the same dense verdict here that the
-  renderer and the scheduler already use, including Qwen3.5. It does not claim
-  general completeness validation for metadata the SDK accepts.
-- If the facts report `is_moe: true`, the existing limits remain: expert
-  tensor parallelism must equal tensor parallelism and expert parallelism must
-  be 1. Independent or sharded expert layouts remain explicitly unsupported
-  until the team approves and verifies their runtime mapping.
-- A review that needs the facts for an ambiguous layout and finds them
-  unavailable or absent fails with a diagnostic. It never treats a failed
-  lookup, a null expert count, or a model name as evidence that the model is
-  dense.
-- Facts carry the model id the evaluated run reported. A supplied model config
-  is the authority when one was available, so a custom or unresolved id is not
-  classified by string heuristics.
-
-This makes the AISimulators deployment service a dependency of an ambiguous
-RHOAI review. The public `https://aisimulators.configiq.dev` build is not being
+This makes the AISimulators deployment service a dependency of every RHOAI
+deployment. The public `https://aisimulators.configiq.dev` build is not being
 updated for this work, so Janus uses a private full copy of AISimulators in
 `cp-configiq` instead. The Deployment, ClusterIP Service, rollout and rollback
 steps are in
@@ -176,16 +138,15 @@ the public simulator and `AICOSTINGS_GATEWAY_URL` remain unchanged. Any other
 deployment still talking to the public simulator gets the capability-gap
 message until that service is updated.
 
-The standalone `POST /deploy/model-info` endpoint is gone; the facts now come
-with the evaluated answer. Roll out the API and web together: a web image that
-still calls the removed route cannot obtain the facts, and an older API image
-serves no `model_info` section, so a review that needs the facts reports the
-capability gap instead of assuming a dense model.
+The dashboard integration still asks for the model's architecture facts beside
+an evaluated answer, and a saved comparison records them, but no review reads
+them any more: an API image that serves no `model_info` section cannot block a
+deployment.
 
 No model credentials, external route, or additional RBAC are created. Image
-version compatibility and GPU label selection are explicit review assumptions;
-admission does not prove them or guarantee scheduling. Hardware profile, DRA,
-multi-node and disaggregated mappings require later implementations.
+version compatibility and node labels are explicit review assumptions;
+admission does not prove them or guarantee scheduling. Hardware profile, DRA and
+multi-node mappings require later implementations.
 
 ## Build the thin plugin
 
@@ -244,9 +205,9 @@ Proposed considerations for that discussion:
 - Keep cluster discovery in the dashboard adapter and simulator capability/
   backend-version acceptance in AISimulators. The generic UI displays resolved
   information and forwards explicit user intent.
-- Update the dialog, intent contract, mapping, review warnings and tests for
-  verified inheritance, explicit overrides, mismatches, unknown versions,
-  unsupported backend versions and changed template resolution.
+- Update the dialog, deploy request contract, renderer, review warnings and
+  tests for verified inheritance, explicit overrides, mismatches, unknown
+  versions, unsupported backend versions and changed template resolution.
 
 ### Pending live checks
 

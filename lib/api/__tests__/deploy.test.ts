@@ -172,6 +172,30 @@ describe('buildDeployRequestBody', () => {
     expect(buildDeployRequestBody(input({ modelConfigData })).model_config_data).toEqual(modelConfigData)
     expect(buildDeployRequestBody(input({ modelConfigData: null })).model_config_data).toBeUndefined()
   })
+
+  it('forwards a node selector only when it names a label and a value', () => {
+    expect(buildDeployRequestBody(input({ nodeSelector: {} })).node_selector).toBeUndefined()
+    expect(buildDeployRequestBody(input({
+      nodeSelector: { ' ': 'x', 'nvidia.com/gpu.product': '  ' },
+    })).node_selector).toBeUndefined()
+    expect(buildDeployRequestBody(input({
+      nodeSelector: { ' nvidia.com/gpu.product ': ' NVIDIA-H200 ' },
+    })).node_selector).toEqual({ 'nvidia.com/gpu.product': 'NVIDIA-H200' })
+  })
+
+  it('forwards stated CPU and host memory only when they are positive', () => {
+    const body = buildDeployRequestBody(input({ cpuCores: 8, memoryGib: 32 }))
+
+    expect(body.cpu_cores).toBe(8)
+    expect(body.memory_gib).toBe(32)
+    for (const value of [0, -1, null, undefined]) {
+      const refused = buildDeployRequestBody(input({ cpuCores: value, memoryGib: value }))
+      expect(refused.cpu_cores).toBeUndefined()
+      expect(refused.memory_gib).toBeUndefined()
+    }
+    expect(buildDeployRequestBody(input({ cpuCores: 0.5 })).cpu_cores).toBe(0.5)
+    expect(buildDeployRequestBody(input({ memoryGib: 2.5 })).memory_gib).toBeUndefined()
+  })
 })
 
 describe('fetchDeployTargets', () => {

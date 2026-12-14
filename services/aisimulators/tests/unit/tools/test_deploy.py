@@ -227,6 +227,38 @@ class TestServingResourceTarget:
 
         assert response.status_code == 200, response.text
 
+    def test_platform_assumptions_are_rendered_on_every_pool(self):
+        response = client.post("/deploy", json=self._body(
+            "disagg",
+            node_selector={"nvidia.com/gpu.product": "NVIDIA-H200"},
+            cpu_cores=8,
+            memory_gib=32,
+        ))
+
+        assert response.status_code == 200, response.text
+        manifest = response.json()["manifest"]
+        for template in (manifest["spec"]["template"], manifest["spec"]["prefill"]["template"]):
+            assert template["nodeSelector"] == {"nvidia.com/gpu.product": "NVIDIA-H200"}
+            limits = template["containers"][0]["resources"]["limits"]
+            assert limits["cpu"] == "8"
+            assert limits["memory"] == "32Gi"
+            assert limits["nvidia.com/gpu"] in {"1", "2"}
+
+    def test_platform_assumptions_sent_to_a_target_with_its_own_template_are_refused(self):
+        response = client.post(
+            "/deploy",
+            json=_body("dynamo-dgd", _engine("agg", "0.24.0"), cpu_cores=8),
+        )
+
+        assert response.status_code == 422
+        assert "cpu_cores" in response.json()["detail"]
+
+    def test_an_empty_node_selector_is_accepted_and_carries_nothing(self):
+        response = client.post("/deploy", json=self._body(node_selector={}))
+
+        assert response.status_code == 200, response.text
+        assert "nodeSelector" not in response.json()["manifest"]["spec"]["template"]
+
     def test_a_model_location_sent_to_a_target_that_resolves_the_model_itself_is_refused(self):
         response = client.post(
             "/deploy",

@@ -1,28 +1,22 @@
 import { z } from 'zod';
-import {
-  buildAggregatedService, deploymentIntentSchema, needsModelFacts, type AggregatedService,
-} from './deployment';
+import { operationSchema, type RenderedManifest } from './protocol';
 
 const resourceName = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
-export const operationSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('projects') }).strict(),
-  z.object({ action: z.literal('review'), intent: deploymentIntentSchema }).strict(),
-  z.object({ action: z.literal('submit'), reviewId: z.string().uuid() }).strict(),
-  z.object({
-    action: z.literal('status'), namespace: resourceName, name: resourceName, uid: z.string().min(1),
-  }).strict(),
-]);
-export type DeploymentOperation = z.infer<typeof operationSchema>;
 const object = z.object({}).catchall(z.unknown());
 const api = '/apis/serving.kserve.io/v1alpha2';
 const collection = (namespace: string) => `${api}/namespaces/${namespace}/llminferenceservices`;
 
 /**
  * Runs only in dashboard context, using the dashboard's current-user proxy.
- * Review tokens bind submit to the exact adapter-generated manifest for 5 min.
+ *
+ * The adapter renders nothing: the object to create comes from the deployment
+ * service, which is the only place that knows how to turn evaluated limits into
+ * a serving resource. This module's job is the dashboard's half — permission
+ * checks, server-side validation, and a review token that binds submit to the
+ * exact object the user was shown.
  */
 export function createDeploymentOperations(request: typeof fetch = fetch) {
-  const reviews = new Map<string, { manifest: AggregatedService; expires: number }>();
+  const reviews = new Map<string, { manifest: RenderedManifest; expires: number }>();
   async function call(path: string, body?: unknown) {
     const response = await request(`/api/k8s${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -72,27 +66,24 @@ export function createDeploymentOperations(request: typeof fetch = fetch) {
     async execute(raw: unknown): Promise<unknown> {
       const operation = operationSchema.parse(raw);
       for (const [id, review] of reviews) if (review.expires <= Date.now()) reviews.delete(id);
-      if (operation.action === 'projects') return { projects: await projects(), modes: ['agg'] };
+      if (operation.action === 'projects') return { projects: await projects() };
       if (operation.action === 'review') {
-        const manifest = buildAggregatedService(operation.intent);
+        const { manifest } = operation;
         if (!await allowed(manifest.metadata.namespace, 'create')) throw new Error('Deployment permission denied.');
+        // Server-side dry run is what proves the object: well-formed under the
+        // installed CRD, and permitted for this user. Nothing is created here.
         await call(`${collection(manifest.metadata.namespace)}?dryRun=All&fieldValidation=Strict`, manifest);
         if (reviews.size >= 20) throw new Error('Too many pending reviews. Wait for older reviews to expire.');
         const reviewId = crypto.randomUUID();
         reviews.set(reviewId, { manifest, expires: Date.now() + 300_000 });
-        const warnings = [
-          'Single-node aggregated replicas only. All tensor-parallel GPUs must fit on one selected node.',
-          'The selected image must run the evaluated vLLM version; admission does not verify runtime compatibility.',
-          'Public Hugging Face models only. No credential or external route is created.',
-          'CPU, memory and node selection are deployment assumptions, not simulator estimates.',
-        ];
-        if (operation.intent.modelFacts?.isMoe === false && needsModelFacts(operation.intent)) {
-          warnings.unshift(
-            `Model architecture ${operation.intent.modelFacts.architecture} is dense; `
-            + 'inactive expert-parallel fields were not mapped.',
-          );
-        }
-        return { reviewId, manifest, warnings };
+        return {
+          reviewId,
+          manifest,
+          warnings: [
+            'The dashboard accepted a copy of this object with server-side dry run and strict field validation. '
+            + 'That proves the object is well-formed and permitted, not that it will become ready.',
+          ],
+        };
       }
       if (operation.action === 'submit') {
         const review = reviews.get(operation.reviewId);

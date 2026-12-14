@@ -1239,9 +1239,12 @@ export default function Sizing() {
             />
             <RhoaiDeployButton
               engine={deploy.target?.engine ?? null}
+              system={deploy.target?.system ?? ''}
+              isl={deploy.target?.isl ?? 0}
+              osl={deploy.target?.osl ?? 0}
+              concurrency={deploy.target?.concurrency ?? null}
               disabledReason={deploy.disabledReason}
               modelConfigData={deploy.target?.modelConfigData ?? null}
-              modelInfo={deploy.target?.modelInfo ?? null}
             />
             {deploymentEnabled && (
               <DeployArtifactButton

@@ -352,6 +352,77 @@ def test_environment_variables_are_rendered_after_the_argument_list():
     assert env[-1] == {"name": "HF_HUB_OFFLINE", "value": "1"}
 
 
+# ─── Platform assumptions ────────────────────────────────────────────────────
+
+def test_stated_placement_and_resources_are_rendered_verbatim():
+    manifest = _build(render(
+        node_selector={"nvidia.com/gpu.product": "NVIDIA-H200"},
+        cpu_cores=8,
+        memory_gib=32,
+    ))[0]
+
+    assert manifest["spec"]["template"]["nodeSelector"] == {
+        "nvidia.com/gpu.product": "NVIDIA-H200"
+    }
+    assert container(manifest)["resources"]["limits"] == {
+        "nvidia.com/gpu": "1", "cpu": "8", "memory": "32Gi",
+    }
+    assert container(manifest)["resources"]["requests"] == {
+        "nvidia.com/gpu": "1", "cpu": "8", "memory": "32Gi",
+    }
+
+
+def test_nothing_stated_leaves_placement_and_resources_to_the_platform():
+    manifest, checks, _warnings = _build(render())
+
+    assert "nodeSelector" not in manifest["spec"]["template"]
+    assert container(manifest)["resources"]["limits"] == {"nvidia.com/gpu": "1"}
+    check = next(item for item in checks if item["id"] == "platform-assumptions")
+    assert check["status"] == "skipped"
+    assert "platform decides" in check["detail"]
+
+
+def test_an_empty_selector_is_omitted_rather_than_rendered_empty():
+    """An empty selector permits any node, which is the same as stating none."""
+    manifest = _build(render(node_selector={}))[0]
+
+    assert "nodeSelector" not in manifest["spec"]["template"]
+
+
+def test_a_fractional_cpu_request_keeps_its_fraction():
+    manifest = _build(render(cpu_cores=0.5))[0]
+
+    assert container(manifest)["resources"]["limits"]["cpu"] == "0.5"
+
+
+def test_disaggregated_pools_share_the_stated_assumptions():
+    manifest = _build(render(
+        engine=engine(mode="disagg"),
+        node_selector={"nvidia.com/gpu.product": "NVIDIA-H200"},
+        cpu_cores=4,
+        memory_gib=16,
+    ))[0]
+
+    for pool in ("template", "prefill"):
+        template = manifest["spec"]["template"] if pool == "template" else manifest["spec"]["prefill"]["template"]
+        assert template["nodeSelector"] == {"nvidia.com/gpu.product": "NVIDIA-H200"}
+        assert container(manifest, pool)["resources"]["limits"]["cpu"] == "4"
+        assert container(manifest, pool)["resources"]["limits"]["memory"] == "16Gi"
+
+
+def test_stated_assumptions_are_reported_as_assumptions_not_estimates():
+    files, _checks, warnings, _manifest = render(
+        node_selector={"a": "b"}, cpu_cores=2, memory_gib=8
+    )
+
+    assert any("deployment assumptions" in warning for warning in warnings)
+    text = next(item["contents"] for item in files if item["path"] == "PROVENANCE.md")
+    assert "Platform assumptions:" in text
+    assert "a=b" in text
+    assert "2 CPU cores per replica" in text
+    assert "8 GiB host memory per replica" in text
+
+
 # ─── Startup budget ──────────────────────────────────────────────────────────
 
 def test_the_startup_budget_is_derived_from_the_weight_size():

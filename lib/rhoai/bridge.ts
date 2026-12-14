@@ -1,6 +1,6 @@
 import { httpsOrigin } from './config';
 import { capabilityResponseSchema, operationResponseSchema, CHANNEL, type RhoaiCapabilities } from './protocol';
-import type { DeploymentOperation } from './operations';
+import type { DeploymentOperation } from './protocol';
 
 export function requestDeployment(dashboardOrigin: string, operation: DeploymentOperation): Promise<unknown> {
   httpsOrigin.parse(dashboardOrigin);

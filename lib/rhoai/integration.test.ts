@@ -128,8 +128,38 @@ describe('parent adapter', () => {
       result: { projects: ['models'] },
     }, configiq);
   });
-  it('checks the configured iframe and origin before consulting permissions', async () => {
+  it('accepts a review only for an object it can address', async () => {
     const events = new EventTarget();
+    const child = { postMessage: vi.fn() } as unknown as Window;
+    const execute = vi.fn().mockImplementation(async (operation: unknown) => operation);
+    cleanups.push(attachConfigiqAdapter({
+      frame: { contentWindow: child } as HTMLIFrameElement,
+      configiqOrigin: configiq, getCapabilities: async () => ({ deploy: true }),
+      execute, hostWindow: events as unknown as Window,
+    }));
+    const manifest = {
+      apiVersion: 'serving.kserve.io/v1alpha2', kind: 'LLMInferenceService',
+      metadata: { name: 'served', namespace: 'models' }, spec: { replicas: 1 },
+    };
+    const send = (operation: unknown) => {
+      const requestId = crypto.randomUUID();
+      events.dispatchEvent(new MessageEvent('message', {
+        origin: configiq, source: child,
+        data: { channel: CHANNEL, type: 'deployment:request', requestId, operation },
+      }));
+      return requestId;
+    };
+    send({ action: 'review', manifest: { ...manifest, metadata: { name: 'served' } } });
+    send({ action: 'review', manifest: { ...manifest, kind: '' } });
+    send({ action: 'review', manifest, extra: true });
+    await Promise.resolve();
+    expect(execute).not.toHaveBeenCalled();
+    send({ action: 'review', manifest });
+    await Promise.resolve();
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ action: 'review', manifest });
+  });
+
+  it('checks the configured iframe and origin before consulting permissions', async () => {    const events = new EventTarget();
     const child = { postMessage: vi.fn() } as unknown as Window;
     const getCapabilities = vi.fn().mockResolvedValue({ deploy: true });
     cleanups.push(attachConfigiqAdapter({
