@@ -59,9 +59,11 @@ def role(**overrides: Any) -> dict[str, Any]:
         "env": {},
     }
     base.update(overrides)
-    # The simulator reports expert tensor parallelism equal to tensor
-    # parallelism, including on dense models: TP 8 is reported as moe_tp 8,
-    # moe_ep 1. Keep the fixture consistent with that unless a test overrides it.
+    # Evaluated limits state the expert widths the topology invariant admits for
+    # a run without expert parallelism: moe_tp * moe_ep == tp * attention_dp * cp,
+    # with moe_ep 1, so Expert TP mirrors TP. Mirror that here unless a test
+    # deliberately states another shape; the renderer refuses the shapes this one
+    # cannot express, so a fixture that drifted would stop testing anything.
     if "moe_tensor_parallel_size" not in overrides:
         base["moe_tensor_parallel_size"] = field(base["tensor_parallel_size"]["value"])
     return base
@@ -288,6 +290,25 @@ def test_expert_parallelism_beyond_one_is_refused():
     agg = role(moe_expert_parallel_size=field(2))
     with pytest.raises(DeployUnsupportedRequest, match="expert parallelism"):
         render(engine=engine(agg=agg))
+
+
+def test_expert_parallelism_is_refused_in_each_pool_of_a_disaggregated_engine():
+    """A disaggregated run can turn expert parallelism on in one pool only.
+
+    Turning it on reports expert tensor parallelism equal to tensor parallelism
+    and expert parallelism equal to TP x DP, which passes the expert-TP check and
+    then has to be refused on its own terms. Checking only the decode pool would
+    let a prefill pool through with a topology this target cannot place.
+    """
+    expert_pool = role(
+        tensor_parallel_size=field(2),
+        moe_tensor_parallel_size=field(2),
+        moe_expert_parallel_size=field(2),
+    )
+    for pool in ("prefill", "decode"):
+        disagg = engine(mode="disagg", **{pool: expert_pool})
+        with pytest.raises(DeployUnsupportedRequest, match=f"{pool} sets expert parallelism 2"):
+            render(engine=disagg)
 
 
 def test_expert_tensor_parallelism_must_match_tensor_parallelism():
