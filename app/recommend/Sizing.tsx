@@ -32,6 +32,7 @@ import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -238,6 +239,7 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 export default function Sizing() {
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
   const costings = useCostings(costingsEnabled, pricingSource);
+  const capabilities = useCapabilities();
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support.
@@ -2242,8 +2244,9 @@ export default function Sizing() {
               }
             />}
 
-            {/* Est. monthly cost — only when costings is enabled and a rate is available */}
-            {costingsEnabled && monthlyCost != null && pricePerHour != null && (
+            {/* Est. monthly cost — only when costings is enabled, the deployment
+                has a pricing service, and a rate is available */}
+            {costingsEnabled && capabilities.costings.available && monthlyCost != null && pricePerHour != null && (
               <FlipTile
                 front={
                   <>
@@ -2285,7 +2288,15 @@ export default function Sizing() {
             </div>
           )}
 
-          {costingsEnabled && monthlyCost == null && (
+          {costingsEnabled && !capabilities.costings.available && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#3c3f42' }}>
+              <DollarSignIcon /> Cost estimates are unavailable here.{' '}
+              {capabilities.costings.reason
+                ?? 'This deployment has no pricing service configured.'}
+            </div>
+          )}
+
+          {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
             <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#54585c' }}>
               <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
               pick a provider on the Cost sources page or choose a GPU with published rates

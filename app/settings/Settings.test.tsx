@@ -9,6 +9,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: vi.fn(),
 }))
 vi.mock('@/lib/hooks/useCatalog', () => ({ useCatalog: vi.fn() }))
+vi.mock('@/lib/hooks/useCapabilities', () => ({ useCapabilities: vi.fn() }))
 vi.mock('@/lib/hooks/useDeployTargets', () => ({ useDeployTargets: vi.fn() }))
 vi.mock('@/lib/hooks/useTestedModels', () => ({ useTestedModels: vi.fn() }))
 vi.mock('@/lib/app-config', () => ({
@@ -18,6 +19,7 @@ vi.mock('@/lib/app-config', () => ({
 import { Settings } from './Settings'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useCatalog } from '@/lib/hooks/useCatalog'
+import { useCapabilities } from '@/lib/hooks/useCapabilities'
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
 
@@ -83,6 +85,12 @@ beforeEach(() => {
     isLoading: false,
     error: null,
   })
+  vi.mocked(useCapabilities).mockReturnValue({
+    costings: { available: true, reason: null },
+    hfConfig: { available: true, reason: null },
+    inferencex: { available: true, reason: null },
+    assistant: { available: true, reason: null },
+  })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -136,6 +144,45 @@ async function openDeploymentSection() {
     await Promise.resolve()
   })
 }
+
+describe('costings availability', () => {
+  async function openCostingsSection() {
+    const toggle = [...host.querySelectorAll('button')]
+      .find(button => button.textContent?.includes('Costings features'))!
+    expect(toggle).toBeTruthy()
+    await act(async () => {
+      toggle.click()
+      await Promise.resolve()
+    })
+  }
+
+  it('disables the switch and names the missing configuration when there is no pricing service', async () => {
+    vi.mocked(useCapabilities).mockReturnValue({
+      costings: {
+        available: false,
+        reason: 'This deployment has no pricing service configured (AICOSTINGS_GATEWAY_URL is unset).',
+      },
+      hfConfig: { available: true, reason: null },
+      inferencex: { available: true, reason: null },
+      assistant: { available: true, reason: null },
+    })
+    await render()
+    await openCostingsSection()
+
+    const toggle = host.querySelector<HTMLInputElement>('#settings-costings-enabled')
+    expect(toggle?.disabled).toBe(true)
+    expect(host.textContent).toContain('AICOSTINGS_GATEWAY_URL')
+  })
+
+  it('leaves the switch usable when a pricing service is configured', async () => {
+    await render()
+    await openCostingsSection()
+
+    const toggle = host.querySelector<HTMLInputElement>('#settings-costings-enabled')
+    expect(toggle?.disabled).toBe(false)
+    expect(host.textContent).not.toContain('AICOSTINGS_GATEWAY_URL')
+  })
+})
 
 describe('deployment target selector', () => {
   it('lists targets in service order and keeps an unavailable one visible with its reason', async () => {

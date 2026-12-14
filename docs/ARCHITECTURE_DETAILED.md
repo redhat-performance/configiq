@@ -18,8 +18,8 @@ Next.js App Router
   |-- same-origin /api route handlers
   |     |-- AISimulators proxy and response adapters
   |     |-- aicostings proxies
-  |     |-- Hugging Face config lookup
-  |     `-- application metrics and health
+  |     |-- model config lookup (configured model source)
+  |     `-- application metrics, capabilities, and health
   |
   `--> AISimulators REST service
        `-- aisimulate SDK: GPU sizing, performance, and memory estimation
@@ -243,12 +243,13 @@ GPU sizing formulas or call external service URLs directly from the browser.
 | `/api/tested-models/classify` | POST | Gate-aware envelope classification; no verdict for non-validated pairs or a backend the pair was not measured on |
 | `/api/tested-models/dashboard/[pairId]` | GET | Sanitized measured graph data for one model/system pair |
 | `/api/gpus` | GET | AISimulators systems transformed to the legacy GPU shape |
-| `/api/hf-config` | GET | Hugging Face model configuration lookup |
+| `/api/hf-config` | GET | Model configuration lookup against the configured model source; reports `unconfigured` when the deployment has none |
 | `/api/costings/models` | GET | aicostings hosted-model pricing |
 | `/api/costings/systems` | GET | aicostings GPU cloud and hardware pricing |
 | `/api/costings/health` | GET | aicostings source health |
 | `/api/costings/sources` | GET | aicostings source metadata |
 | `/api/costings/offers` | GET | Versioned complete-instance/server pricing and collection status |
+| `/api/capabilities` | GET | Which optional services this deployment has configured, with a reason for each one it lacks |
 | `/api/health` | GET | Application and gateway health |
 | `/api/metrics` | GET | Application metrics |
 

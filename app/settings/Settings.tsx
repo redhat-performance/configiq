@@ -8,6 +8,7 @@ import { getAppConfig } from '@/lib/app-config';
 import { backendDisplayLabel } from '@/lib/backend-labels';
 import { savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { FieldHelp } from '@/components/ui/FieldHelp';
@@ -23,6 +24,7 @@ export function Settings() {
     deploymentTarget, setDeploymentTarget,
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
+  const capabilities = useCapabilities();
   const {
     targets: deployTargets,
     isLoading: deployTargetsLoading,
@@ -399,6 +401,7 @@ export function Settings() {
                   id="settings-costings-enabled"
                   label={costingsEnabled ? 'Enabled' : 'Disabled'}
                   isChecked={costingsEnabled}
+                  isDisabled={!capabilities.costings.available}
                   onChange={(_e, checked) => {
                     setCostingsEnabled(checked);
                     setCostingsSaved(true);
@@ -406,9 +409,10 @@ export function Settings() {
                   }}
                 />
               </div>
-              {costingsEnabled && (
-                <>
-                </>
+              {!capabilities.costings.available && (
+                <div className={styles.helperText}>
+                  {capabilities.costings.reason ?? 'This deployment has no pricing service configured.'}
+                </div>
               )}
             </div>
           )}
