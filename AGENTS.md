@@ -79,6 +79,11 @@ lib/
                         # fetches from the browser
   utils/
     format.ts           # Number/unit formatting helpers
+plugin/                 # Dashboard community plugin. Module Federation remote
+                        # + Helm chart (plugin/chart) that serves and registers
+                        # it. May import only shared/.
+shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
+                        # iframe validate with
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as
@@ -183,6 +188,28 @@ backend selection, optional-field availability, and unsupported requests with
 no fallback. Treat the service-specific documentation as the source of the
 current capability matrix rather than assuming all simulators support the same
 features.
+
+## Dashboard embedding
+
+The public site stays anonymous and standalone. A deployment becomes embedded
+only by listing dashboard origins in `CONFIGIQ_EMBED_ORIGINS` (server runtime,
+comma-separated exact HTTPS origins; empty or unset means standalone).
+`/api/integration` serves that list and the browser validates it with the same
+schema.
+
+- Deployment controls appear only after a validated capability reply from the
+  framing dashboard. No reply, an unreadable `/api/integration`, or a top-level
+  visit means no controls — never disabled placeholders.
+- The page pins the origin that answered. Do not trust a referrer, query string
+  or `window.parent` alone, and never send a deployment operation before a pin
+  exists.
+- The channel grants no cluster access. The plugin executes operations with the
+  signed-in user's credentials through the dashboard's own `/api/k8s` proxy and
+  re-checks authorization at review, submit and status.
+- The iframe carries no credential. Do not add tokens, kubeconfigs or service
+  accounts to the message protocol or to `/api/integration`.
+- Both sides validate with `shared/embed-protocol/`. The site never imports
+  `plugin/`; a protocol change must break both in one `tsc` run.
 
 ## Generic frontend requirement
 

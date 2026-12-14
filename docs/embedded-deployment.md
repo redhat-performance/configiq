@@ -165,6 +165,7 @@ and multi-node mappings require later implementations.
 | `lib/embed/` | site, in the browser | Runtime configuration reader, capability bridge, integration tests |
 | `plugin/` | dashboard | Module Federation remote `configiq`: `extensions.ts` registers the app area, navigation entry and `/configiq/*` route; `ConfigIQPage` frames the site and mounts the adapter |
 | `plugin/src/` | dashboard | Parent-side adapter and `/api/k8s` operations |
+| `plugin/chart/` | cluster | Helm chart: the static bundle Service and its registration entry |
 | `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
 
 The site imports nothing from `plugin/`; the plugin imports `shared/` and its
@@ -183,6 +184,27 @@ The output is `plugin/dist/remoteEntry.js` plus chunks. The plugin consumes
 React 18 and PatternFly 6 from the dashboard; the embedded Next.js app continues
 to use its own React 19. The container build context is the repository root,
 with `-f plugin/Containerfile`.
+
+## Install the plugin
+
+`plugin/chart` deploys the bundle and registers it. A dashboard reads exactly
+one installer-owned ConfigMap, `community-plugins-config` in
+`redhat-ods-community-plugins`; each key is a Module Federation remote name and
+each value says where that remote's bundle is served. There is no separate
+plugin manifest.
+
+```bash
+helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --namespace cp-configiq --create-namespace \
+  --set image.tag=plugin-v0.2.0
+```
+
+The chart's registration key must match the bundled remote name (`configiq`),
+and the site must list the dashboard's origin in `CONFIGIQ_EMBED_ORIGINS` or the
+page will size without offering deployment. Because the ConfigMap is shared, the
+chart merges its key instead of replacing the object and documents the
+`--take-ownership` / `registration.manage=false` choices in
+[`plugin/chart/README.md`](../plugin/chart/README.md).
 
 ## Remaining integration verification
 
