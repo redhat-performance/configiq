@@ -40,6 +40,16 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Lint the plugin chart
+        run: helm lint plugin/chart
+
+      # The bundle imports the shared protocol the site validates with, so this
+      # also proves both sides of the embed still build together.
+      - name: Build the plugin bundle
+        run: |
+          npm ci --prefix plugin
+          CONFIGIQ_URL=https://configiq.example.com npm run build --prefix plugin
+
       - name: Test
         run: npm test
 

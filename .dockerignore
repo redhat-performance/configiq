@@ -10,7 +10,7 @@
 **/.next
 **/.next-dev
 **/out
-integrations/rhoai-plugin/dist
+**/plugin/dist
 **/playwright-report
 **/test-results
 **/.venv

@@ -1,0 +1,151 @@
+name: Plugin Release
+
+# The plugin ships on its own schedule: `plugin-v*.*.*` tags cut plugin releases
+# and never a site release, and site tags (`v*.*.*`) do not rebuild the plugin.
+# The bundle bakes in one ConfigIQ URL at build time, so an install that serves
+# its own site builds its own image; this workflow publishes the public one.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugin/**'
+      - 'shared/embed-protocol/**'
+      - '.github/workflows/plugin.yml'
+    tags:
+      - 'plugin-v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  bundle:
+    name: Build, smoke and push the plugin bundle
+    runs-on: ubuntu-latest
+    if: github.repository == 'redhat-performance/configiq'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every build lands under an immutable candidate tag; the moving tag is
+      # promoted only after the image answers for its bundle.
+      - name: Tags
+        id: tags
+        run: |
+          set -euo pipefail
+          image=ghcr.io/redhat-performance/configiq-plugin
+          {
+            echo "candidate=$image:sha-${GITHUB_SHA::12}"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "release=${GITHUB_REF_NAME#plugin-v}"
+              echo "promote=$image:${GITHUB_REF_NAME#plugin-v}"
+            elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              echo "promote=$image:dev"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+      # The site URL is compiled into the bundle, so the chart cannot reroute
+      # it. Override with the `CONFIGIQ_URL` repository variable when the public
+      # image should point somewhere other than the public site.
+      - name: Build and push candidate
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./plugin/Containerfile
+          push: true
+          tags: ${{ steps.tags.outputs.candidate }}
+          build-args: CONFIGIQ_URL=${{ vars.CONFIGIQ_URL || 'https://configiq.io' }}
+          cache-from: type=gha,scope=configiq-plugin
+          cache-to: type=gha,mode=max,scope=configiq-plugin
+
+      # A static bundle is either served or it is not: no gateway, no
+      # credentials, nothing to configure at runtime.
+      - name: Smoke test the served bundle
+        run: |
+          set -euo pipefail
+          image="${{ steps.tags.outputs.candidate }}"
+          docker run --detach --name smoke-plugin --network host "$image"
+          for attempt in $(seq 1 30); do
+            if ! docker inspect --format '{{.State.Running}}' smoke-plugin 2>/dev/null | grep -q true; then
+              echo "::error::${image} exited before serving remoteEntry.js"
+              docker logs smoke-plugin || true
+              exit 1
+            fi
+            if curl --fail --silent --show-error --max-time 5 \
+                http://127.0.0.1:8080/remoteEntry.js > /dev/null; then
+              echo "${image} served remoteEntry.js after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::${image} never served remoteEntry.js"
+          docker logs smoke-plugin || true
+          exit 1
+
+      - name: Stop the smoke container
+        if: always()
+        run: docker stop smoke-plugin 2>/dev/null || true
+
+      - name: Promote the tested digest
+        if: steps.tags.outputs.promote != ''
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            --tag "${{ steps.tags.outputs.promote }}" \
+            "${{ steps.tags.outputs.candidate }}"
+
+  chart:
+    name: Lint, verify and push the chart
+    runs-on: ubuntu-latest
+    if: github.repository == 'redhat-performance/configiq'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: helm lint plugin/chart
+
+      # A tag is a promise about a version. Three files state it, so check they
+      # agree before anything is published under that tag.
+      - name: Check the tag agrees with the chart and bundle
+        if: startsWith(github.ref, 'refs/tags/plugin-v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#plugin-v}"
+          chart="$(sed -n 's/^version: *//p' plugin/chart/Chart.yaml)"
+          app="$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' plugin/chart/Chart.yaml)"
+          bundle="$(node -p "require('./plugin/package.json').version")"
+          test "$tag" = "$chart" || {
+            echo "::error::tag plugin-v$tag does not match Chart.yaml version $chart"
+            exit 1
+          }
+          test "$app" = "$bundle" || {
+            echo "::error::Chart.yaml appVersion $app does not match plugin/package.json version $bundle"
+            exit 1
+          }
+
+      - name: Package
+        run: helm package plugin/chart --destination dist
+
+      # The OCI repository default is overridable: a package name that already
+      # belongs to another repository cannot be pushed by this one's token.
+      - name: Push
+        if: startsWith(github.ref, 'refs/tags/plugin-v')
+        env:
+          OCI_REPOSITORY: ${{ vars.HELM_OCI_REPOSITORY || 'ghcr.io/redhat-performance/charts' }}
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push dist/configiq-plugin-*.tgz "oci://${OCI_REPOSITORY}"
