@@ -232,7 +232,6 @@ interface AccordionSection {
 }
 
 export default function Performance() {
-  console.log('Performance component mounting');
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
   const costings = useCostings(costingsEnabled, pricingSource);
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
@@ -903,9 +902,6 @@ export default function Performance() {
     let cancelled = false;
     const fetchConfig = async () => {
       setIsFetchingConfig(true);
-      console.log('🔄 Fetching config from HuggingFace for:', model);
-      console.log('🔑 HF Token:', hfToken ? `Provided (${hfToken.substring(0, 7)}...)` : 'Not provided');
-
       const result = await fetchModelConfig(model, hfToken);
 
       // Ignore a response for a model the user has since moved away from — the
@@ -919,14 +915,12 @@ export default function Performance() {
         setTestErrorCode(null);
         setTestErrorSubject(null);
         setIsUsingFallback(false);
-        console.log('✅ Fetched HF config:', result.config);
       } else {
         // Fetch failed - will use fallback estimation
         setHfConfig(null);
         setHfConfigModel('');
         setIsUsingFallback(true);
         setFallbackReason(result.error || 'Unknown error');
-        console.warn('⚠️ Failed to fetch HF config, will use estimation:', result.error);
       }
 
       setIsFetchingConfig(false);
