@@ -268,6 +268,31 @@ def test_image_labels_for_another_commit_are_rejected():
         gate._check_image_labels(_pin(), _labels(revision="b" * 40))
 
 
+def test_a_hung_cleanup_does_not_replace_the_copy_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The copy that failed is the failure to report, not the cleanup after it."""
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        if "inspect" in command:
+            return _completed(command, stdout=json.dumps(_labels()))
+        if "create" in command:
+            return _completed(command, stdout="container-id\n")
+        if "cp" in command:
+            raise gate.SmokeFailure("cp failed")
+        return _completed(command)
+
+    def hang(*args: Any, **kwargs: Any) -> None:
+        raise gate.subprocess.TimeoutExpired(["podman"], gate._REPORT_TIMEOUT_SECONDS)
+
+    monkeypatch.setattr(gate, "_container_engine", lambda: "podman")
+    monkeypatch.setattr(gate, "_run", fake_run)
+    monkeypatch.setattr(gate.subprocess, "run", hang)
+
+    with pytest.raises(gate.SmokeFailure, match="cp failed"):
+        gate.pull_pinned_binary(_pin(), tmp_path)
+
+
 @pytest.mark.parametrize("roles", [[None], ["colocated", ""], ["colocated", 1]])
 def test_a_serving_role_that_is_not_a_name_is_rejected(roles: list[Any]):
     engine = {"kind": "vllm", "kernel_behaviour_version": "0.31.0", "roles": roles}

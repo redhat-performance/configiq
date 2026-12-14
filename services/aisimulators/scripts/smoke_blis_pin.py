@@ -271,8 +271,18 @@ def pull_pinned_binary(pin: BlisPin, workdir: Path) -> PulledImage:
         )
     finally:
         # The container exists only to be copied from; never leave it behind,
-        # even when the copy failed.
-        subprocess.run([engine, "rm", "--force", created], capture_output=True, text=True, check=False)
+        # even when the copy failed. Cleanup is best effort: a hung or failing
+        # `rm` must not replace the copy failure that sent us here.
+        try:
+            subprocess.run(
+                [engine, "rm", "--force", created],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_REPORT_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"warning: {engine} rm {created} timed out; the container may linger", file=sys.stderr)
     if not binary.is_file():
         raise SmokeFailure(f"{pin.reference} carries no /usr/local/bin/blis")
     binary.chmod(0o755)
