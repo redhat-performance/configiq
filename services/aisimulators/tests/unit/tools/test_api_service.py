@@ -5324,22 +5324,14 @@ class TestSimulatorRevision:
 
     def test_blis_release_reports_the_upstream_release_with_a_v_prefix(self, monkeypatch):
         monkeypatch.delenv("BLIS_VERSION", raising=False)
-        monkeypatch.delenv("BLIS_BASE_TAG", raising=False)
 
         assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
-        # A commit build reports the release it descends from; the pseudo-version
-        # names the commit and is too long for the footer.
+        # The image states the release it was published from.
         monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
         assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
 
-        # A commit build states a pseudo-version, so the release it descends
-        # from comes from the base tag.
-        monkeypatch.setenv("BLIS_VERSION", "0.20.1-0.20261202091837-58100f20d860")
-        monkeypatch.setenv("BLIS_BASE_TAG", "0.20.1")
-        assert app_module.blis_release() == "v0.20.1"
-
-        # A release build's tag wins over a stale base tag.
+        # Another image's release is reported as that image states it.
         monkeypatch.setenv("BLIS_VERSION", "0.21.0")
         assert app_module.blis_release() == "v0.21.0"
 
