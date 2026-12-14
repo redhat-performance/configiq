@@ -253,7 +253,7 @@ def pull_pinned_binary(pin: BlisPin, workdir: Path) -> PulledImage:
     try:
         labels = json.loads(
             _run(
-                [engine, "image", "inspect", "--format", "{{json .Labels}}", pin.reference]
+                [engine, "image", "inspect", "--format", "{{json .Config.Labels}}", pin.reference]
             ).stdout
             or "{}"
         )
