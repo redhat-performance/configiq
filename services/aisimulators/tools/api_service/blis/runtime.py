@@ -12,16 +12,16 @@ from .errors import BlisCatalogError
 #: The release the pinned BLIS image is, with the leading `v` upstream tags use.
 #: The footer shows this release plus the pinned commit. The image copies
 #: upstream's published release image, pinned by tag and index digest.
-DEFAULT_BLIS_RELEASE = "v0.24.2"
+DEFAULT_BLIS_RELEASE = "v0.25.0"
 #: The same release without the leading `v`. The image sets BLIS_VERSION to this;
 #: `/simulators` adds the prefix for display. The release image is built without
 #: VCS stamping, so the binary itself reports no build identity; the image's OCI
 #: labels state the release, and `scripts/smoke_blis_pin.py` checks them.
-DEFAULT_BLIS_VERSION = "0.24.2"
+DEFAULT_BLIS_VERSION = "0.25.0"
 #: The commit the pinned release tag points at, matching the image's
 #: `org.opencontainers.image.revision` label. The binary embeds no revision, so
 #: the image states it as BLIS_COMMIT.
-DEFAULT_BLIS_COMMIT = "c8497614624cdeaa6853928c86042e72fe7661a2"
+DEFAULT_BLIS_COMMIT = "b6f672478b57412bdf19102b7ed315a7070da107"
 
 
 def _with_v_prefix(version: str) -> str:
@@ -45,8 +45,8 @@ class BlisRuntime:
 def blis_release() -> str:
     """Return the upstream release this image's BLIS build is.
 
-    The image copies upstream's published release image, so the release is a tag
-    (`v0.24.2`) from the image, shown with the build's commit in the footer. The
+    The image copies upstream's published release image, so the release is that
+    image's tag (`vX.Y.Z`), shown with the build's commit in the footer. The
     binary itself reports no release because the release image is built without
     VCS stamping.
     """

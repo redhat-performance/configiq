@@ -63,8 +63,8 @@ deployment render gate needs:
 
 BLIS is copied from its published multi-arch release image, pinned by tag and
 index digest in the Containerfile
-(`ghcr.io/inference-sim/blis:v0.24.2@sha256:…`), so the image carries exactly
-the artifact upstream tested and no Go toolchain is involved. v0.24.2 carries
+(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine release and its roles),
@@ -77,9 +77,9 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The release is reported as `v0.24.2` (with the
+(the catalog document schema). The release is reported as `v0.25.0` (with the
 leading `v`) beside the pinned commit
-(`inference-sim/inference-sim@c8497614`); the release image is built without VCS
+(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
 stamping, so the binary itself reports no release, and the image's OCI
 `version`/`revision` labels (with the tag and digest in the Containerfile) are
 what the pin proves. The service reports the release and commit from

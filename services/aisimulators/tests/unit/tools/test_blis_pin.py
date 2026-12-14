@@ -90,9 +90,14 @@ def test_a_containerfile_whose_stages_disagree_is_rejected(tmp_path: Path):
 
 
 def test_a_pin_whose_image_tag_and_version_differ_is_rejected(tmp_path: Path):
+    major, minor, patch = gate.parse_containerfile().version.split(".")
+    # Any other version breaks the agreement between the tag and BLIS_VERSION.
+    other = f"{major}.{minor}.{int(patch) + 1}"
     containerfile = tmp_path / "Containerfile"
     containerfile.write_text(
-        gate.DEFAULT_CONTAINERFILE.read_text().replace("ARG BLIS_VERSION=0.24.2", "ARG BLIS_VERSION=0.24.1")
+        gate.DEFAULT_CONTAINERFILE.read_text().replace(
+            f"ARG BLIS_VERSION={major}.{minor}.{patch}", f"ARG BLIS_VERSION={other}"
+        )
     )
 
     with pytest.raises(gate.SmokeFailure, match="have to agree"):

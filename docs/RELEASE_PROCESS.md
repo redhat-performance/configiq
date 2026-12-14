@@ -143,7 +143,7 @@ is an explicit unsupported response rather than a build-time import.
 BLIS comes from the upstream multi-arch release image
 `ghcr.io/inference-sim/blis:<tag>`, pinned by tag and index digest. The
 Containerfile copies `/usr/local/bin/blis` from it, so the image carries exactly
-the binary upstream published and no Go toolchain is involved. v0.24.2 carries
+the binary upstream published and no Go toolchain is involved. v0.25.0 carries
 every report the adapter reads, including `blis version --json`
 (inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
 run's Result (#2694), the chip board power (#2696), and the version and catalog
