@@ -232,6 +232,39 @@ can be verified from inside the cluster. `s3` and `hf` copy weights at startup,
 so they need a reachable object store or hub mirror, and the startup probe budget
 is derived from the weight size at a conservative throughput.
 
+## Testing the channel
+
+`e2e/embedded/` runs the real adapter and the real operations module in a real
+browser, on two real origins, and is the only test that covers the seam:
+`postMessage` origin matching, the pin, the deploy dialog and the object the
+dashboard posts.
+
+```bash
+npm run test:e2e:embedded        # builds, then runs both origins with stubs
+```
+
+The suite stands up a dashboard at `https://localhost:9443` and serves the site
+at `https://127.0.0.1:9443` through one TLS listener, with
+`CONFIGIQ_EMBED_ORIGINS=https://localhost:9443`. A third origin is served but not
+allowed, to prove an unlisted dashboard is never answered. Only the site's
+`/api/*` answers and the dashboard's Kubernetes calls are fixtures; the renderer
+cannot run on macOS or a CI runner, so `deploy-artifact.json` is a captured
+`POST /deploy` response.
+
+The same harness forwards to a live API server for a read-only run:
+
+```bash
+kubectl proxy --kubeconfig ~/psap/kubeconfig-psap-janus --port 8001 &
+JANUS_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
+  --config=playwright.embedded.config.ts embedded-live
+```
+
+That run proves the object the browser posts is admissible under the installed
+CRD with the user's own permissions. It cannot create anything: the proxy
+forwards only reads, access reviews and `dryRun=All` writes, and refuses
+everything else with 403. Creation, scheduling and readiness still need a
+cluster with free GPU capacity.
+
 ## Remaining integration verification
 
 ### Team decision pending: align evaluated and deployed vLLM versions
@@ -284,7 +317,8 @@ Proposed considerations for that discussion:
 ### Pending live checks
 
 1. When GPU capacity is available, verify create, scheduling, runtime readiness
-   and inference on Janus. The live dry-run is documented below.
+   and inference on Janus. The live dry-run is automated in
+   `e2e/embedded/embedded-live.spec.ts` and documented above; create is not.
 2. Verify full Next.js subpath proxying under the authenticated dashboard origin
    (assets, same-origin API calls/SSE, redirects, links, framing headers).
    Runtime mode alone does not provide base-path support or remove the current
@@ -300,6 +334,23 @@ that carry it, at
 evidence for the handshake, `dryRun=All&fieldValidation=Strict` review, RBAC
 projection and live lifecycle they describe; the review payload has since moved
 to the object the service renders.
+
+### 2026-12-14 embedded review against the live CRD
+
+`e2e/embedded/embedded-live.spec.ts` ran in Chromium through `kubectl proxy`
+against Janus as `system:admin`:
+
+- The capability probe read discovery, the project list and the per-project
+  access reviews, and answered `deploy: true` in about a second.
+- Review posted the object the renderer produced to
+  `namespaces/configiq-nathans/llminferenceservices?dryRun=All&fieldValidation=Strict`
+  and the API server accepted it, so the rendered object is admissible under the
+  installed `serving.kserve.io/v1alpha2` CRD with the calling user's
+  permissions.
+- `configiq-nathans` held no `LLMInferenceService` before or after the run. The
+  proxy forwards only reads, access reviews and dry runs.
+- The adapter's posts were exactly one dry run plus access reviews; nothing was
+  persisted.
 
 ### Janus live verification, 2026-12-04
 

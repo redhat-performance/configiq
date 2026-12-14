@@ -295,6 +295,7 @@ npm run dev        # Start dev server on localhost:3000
 npm run build      # Production build
 npm run lint       # ESLint
 npm run type-check # TypeScript check without build
+npm run test:e2e:embedded # Build, then serve the site inside a real dashboard origin
 ```
 
 ### Commits
