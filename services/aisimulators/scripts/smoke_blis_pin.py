@@ -253,18 +253,22 @@ def pull_pinned_binary(pin: BlisPin, workdir: Path) -> PulledImage:
     try:
         labels = json.loads(
             _run(
-                [engine, "image", "inspect", "--format", "{{json .Config.Labels}}", pin.reference]
+                [engine, "image", "inspect", "--format", "{{json .Config.Labels}}", pin.reference],
+                timeout=_REPORT_TIMEOUT_SECONDS,
             ).stdout
             or "{}"
         )
     except json.JSONDecodeError as exc:
         raise SmokeFailure(f"{engine} did not report {pin.reference}'s labels as JSON: {exc}") from exc
     version, revision = _check_image_labels(pin, labels or {})
-    created = _run([engine, "create", pin.reference]).stdout.strip()
+    created = _run([engine, "create", pin.reference], timeout=_REPORT_TIMEOUT_SECONDS).stdout.strip()
     if not created:
         raise SmokeFailure(f"{engine} create {pin.reference} named no container")
     try:
-        _run([engine, "cp", f"{created}:/usr/local/bin/blis", str(binary)])
+        _run(
+            [engine, "cp", f"{created}:/usr/local/bin/blis", str(binary)],
+            timeout=_REPORT_TIMEOUT_SECONDS,
+        )
     finally:
         # The container exists only to be copied from; never leave it behind,
         # even when the copy failed.
