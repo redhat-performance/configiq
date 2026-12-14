@@ -1,5 +1,14 @@
 # RHOAI integration mode
 
+> **Status.** The deployment renderer now lives in AISimulators as the
+> `llminferenceservice` target: `POST /deploy` returns the object it creates in
+> `manifest`, and `services/aisimulators/README.md` is the contract for it. The
+> dashboard adapter still assembles its own manifest in the browser; replacing
+> that call with this target's `manifest` is the next change, and until it lands
+> there are two renderers. The mode switch described below is being replaced by
+> an embed-origin allow-list, so treat the configuration section as historical
+> until this document is rewritten with the plugin.
+
 Parallelism support decisions and exact combination tracking:
 [`rhoai-parallelism-matrix.yaml`](rhoai-parallelism-matrix.yaml).
 Future version-scoped metadata tracking:

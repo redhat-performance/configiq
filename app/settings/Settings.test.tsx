@@ -121,6 +121,8 @@ function deployTarget(overrides: Partial<DeployTarget>): DeployTarget {
     unavailableReason: null,
     artifactSchemaVersion: '1',
     experimental: true,
+    requires: [],
+    modelSources: [],
     ...overrides,
   }
 }

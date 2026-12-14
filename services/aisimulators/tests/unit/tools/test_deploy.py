@@ -129,18 +129,32 @@ requires_kustomize = pytest.mark.skipif(
 
 
 class TestDeployTargets:
-    def test_both_targets_are_published_with_their_pins(self):
+    def test_every_target_is_published_with_its_pins(self):
         response = client.get("/deploy/targets")
 
         assert response.status_code == 200
         targets = {item["id"]: item for item in response.json()["targets"]}
-        assert set(targets) == {"dynamo-dgd", "llm-d"}
+        assert set(targets) == {"dynamo-dgd", "llm-d", "llminferenceservice"}
         assert targets["dynamo-dgd"]["pins"]["dynamo"] == catalog.DYNAMO_VERSION
         assert targets["llm-d"]["pins"]["llm-d"].startswith(catalog.LLM_D_VERSION)
         assert all(item["artifact_schema_version"] == "1" for item in targets.values())
         assert all(item["experimental"] is True for item in targets.values())
         defaults = [item_id for item_id, item in targets.items() if item["is_default"]]
         assert defaults == [catalog.DEFAULT_TARGET_ID]
+
+    def test_a_serving_resource_target_publishes_the_apis_and_sources_it_needs(self):
+        targets = {item["id"]: item for item in client.get("/deploy/targets").json()["targets"]}
+        target = targets["llminferenceservice"]
+
+        assert target["available"] is True
+        assert target["requires"] == [{
+            "group": "serving.kserve.io",
+            "version": "v1alpha2",
+            "resource": "llminferenceservices",
+            "purpose": "creates the serving resource the platform reconciles",
+        }]
+        assert {item["id"] for item in target["model_sources"]} == {"pvc", "oci", "s3", "hf"}
+        assert target["engine_versions"] == []
 
     def test_a_target_does_not_name_the_simulator_that_evaluated_it(self):
         targets = client.get("/deploy/targets").json()["targets"]
@@ -157,6 +171,85 @@ class TestDeployTargets:
         assert targets["llm-d"]["available"] is False
         assert "pinned llm-d source tree" in targets["llm-d"]["unavailable_reason"]
         assert targets["dynamo-dgd"]["available"] is True
+
+
+class TestServingResourceTarget:
+    """The target that renders the platform's own serving resource."""
+
+    @staticmethod
+    def _neutral(engine: dict[str, Any]) -> dict[str, Any]:
+        # The simulator reports expert tensor parallelism equal to tensor
+        # parallelism; this fixture states them separately, so keep them equal.
+        for pool in ("agg", "prefill", "decode"):
+            role = engine.get(pool)
+            if role is not None:
+                role["moe_tensor_parallel_size"] = _field(role["tensor_parallel_size"]["value"])
+        return engine
+
+    def _body(self, mode: str = "agg", **overrides: Any) -> dict[str, Any]:
+        body = _body(
+            "llminferenceservice",
+            self._neutral(_engine(mode, "0.31.0")),
+            model={"uri": "pvc://models/Qwen3-32B", "weight_bytes": 64 * 1024**3},
+        )
+        body.update(overrides)
+        return body
+
+    def test_an_aggregated_request_returns_the_object_it_creates(self):
+        response = client.post("/deploy", json=self._body())
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        manifest = payload["manifest"]
+        assert manifest["kind"] == "LLMInferenceService"
+        assert "prefill" not in manifest["spec"]
+        container = manifest["spec"]["template"]["containers"][0]
+        assert container["resources"]["limits"] == {"nvidia.com/gpu": "2"}
+        assert "image" not in container
+        assert yaml.safe_load(_files(payload)["manifest.yaml"]) == manifest
+
+    def test_a_disaggregated_request_renders_both_pools(self):
+        response = client.post("/deploy", json=self._body("disagg"))
+
+        assert response.status_code == 200, response.text
+        manifest = response.json()["manifest"]
+        assert manifest["spec"]["prefill"]["template"]["containers"][0]["resources"]["limits"] == {
+            "nvidia.com/gpu": "1"
+        }
+        assert manifest["spec"]["template"]["containers"][0]["resources"]["limits"] == {
+            "nvidia.com/gpu": "2"
+        }
+
+    def test_the_target_renders_without_the_kustomize_gate(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(catalog, "llm_d_vendor_dir", lambda: tmp_path / "absent")
+
+        response = client.post("/deploy", json=self._body())
+
+        assert response.status_code == 200, response.text
+
+    def test_a_model_location_sent_to_a_target_that_resolves_the_model_itself_is_refused(self):
+        response = client.post(
+            "/deploy",
+            json=_body(
+                "dynamo-dgd",
+                _engine("agg", "0.24.0"),
+                model={"uri": "pvc://models/Qwen3-32B"},
+            ),
+        )
+
+        assert response.status_code == 422
+        assert "model" in response.json()["detail"]
+
+    def test_an_unadvertised_model_source_is_a_schema_error(self):
+        response = client.post("/deploy", json=self._body(model={"uri": "ftp://models/thing"}))
+
+        assert response.status_code == 422
+
+    def test_an_image_override_without_the_explicit_opt_in_is_refused(self):
+        response = client.post("/deploy", json=self._body(image="registry.example/vllm:custom"))
+
+        assert response.status_code == 422
+        assert "pins no engine release" in response.json()["detail"]
 
 
 class TestDeployValidation:

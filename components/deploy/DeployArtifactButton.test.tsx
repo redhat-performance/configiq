@@ -93,6 +93,8 @@ function target(overrides: Partial<DeployTargetInfo> = {}): DeployTargetInfo {
     unavailableReason: null,
     artifactSchemaVersion: '1',
     experimental: true,
+    requires: [],
+    modelSources: [],
     ...overrides,
   };
 }
@@ -112,6 +114,7 @@ function artifact(overrides: Partial<DeployArtifact> = {}): DeployArtifact {
       { path: 'install.sh', contents: '#!/usr/bin/env bash\n', mode: 0o755 },
       { path: 'kustomization.yaml', contents: 'resources: []\n', mode: 0o644 },
     ],
+    manifest: null,
     ...overrides,
   };
 }

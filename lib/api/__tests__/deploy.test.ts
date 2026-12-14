@@ -196,6 +196,8 @@ describe('fetchDeployTargets', () => {
       unavailableReason: null,
       artifactSchemaVersion: '1',
       experimental: true,
+      requires: [],
+      modelSources: [],
       isDefault: false,
     })
     expect(targets[1].available).toBe(false)
@@ -416,6 +418,8 @@ function target(overrides: Partial<DeployTargetInfo>): DeployTargetInfo {
     unavailableReason: null,
     artifactSchemaVersion: '1',
     experimental: true,
+    requires: [],
+    modelSources: [],
     ...overrides,
   }
 }

@@ -16,6 +16,73 @@ _DNS_LABEL = r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 #: An image reference — registry path, tag, or digest — with no shell
 #: metacharacters, so it cannot break out of the quoted script arguments.
 _IMAGE_REFERENCE = r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+#: A model location the serving runtime can resolve. The scheme is part of the
+#: contract: it decides whether the target mounts a claim or copies an object,
+#: and only a target that advertises the scheme may render the uri.
+_MODEL_URI = r"^(?:pvc|oci|s3|hf)://[^\s'\"]+$"
+
+
+class ModelSourceInfo(BaseModel):
+    """One model-source scheme a target accepts, and how it is acquired.
+
+    ``acquisition`` is what the runtime does with the uri, not a preference:
+    ``mount`` means the storage is attached and read in place, ``copy`` means
+    the object is copied into the pod's model directory at startup. It decides
+    whether a startup can be bounded by the weight size and whether the source
+    has to be reachable from the cluster at pod start.
+
+    ``verifiable`` answers one narrower question: can a cluster-side preflight
+    confirm the source resolves? It is true only for a claim, whose existence
+    the API can read. It never means the contents were checked. A source that
+    cannot be confirmed is reported as declared or unknown, never as present.
+    """
+
+    id: Literal["pvc", "oci", "s3", "hf"]
+    acquisition: Literal["mount", "copy"]
+    verifiable: bool
+    description: str
+
+
+class DeployTargetRequirement(BaseModel):
+    """One API a target needs present in the cluster it deploys to.
+
+    The client checks these by discovery rather than by product identity: a
+    group, version, and resource either resolve for the current user or they do
+    not. Nothing here names a distribution or a release.
+    """
+
+    group: str
+    version: str
+    resource: str
+    purpose: str
+
+
+class ModelSpec(BaseModel):
+    """Where the deployed service reads its model from, and how large it is.
+
+    The uri is a deployment input, not a sizing input: the evaluated engine
+    section already states the model, and this states the location that serves
+    it. ``weight_bytes`` comes from the memory estimate the caller already has;
+    it is used only to bound startup, never to size the deployment.
+    """
+
+    uri: str = Field(
+        pattern=_MODEL_URI,
+        description=(
+            "Model location the runtime resolves: `pvc://<claim>/<path>`, "
+            "`oci://<image>`, `s3://<bucket>/<prefix>`, or `hf://<org>/<model>`. "
+            "The scheme must be one the target reports in `model_sources`."
+        ),
+    )
+    weight_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Model weight size from the memory estimate. It bounds the startup "
+            "probe; when it is omitted the target renders no startup probe and "
+            "reports that the startup is unbounded instead of inventing a budget."
+        ),
+    )
 
 
 class DeployRequest(BaseModel):
@@ -56,6 +123,23 @@ class DeployRequest(BaseModel):
         description="Output tokens per request the evaluation used.",
     )
     concurrency: int | None = Field(default=None, ge=1, description="Serving concurrency the run targeted.")
+    model: ModelSpec | None = Field(
+        default=None,
+        description=(
+            "Where the deployed service reads the model. Required by targets that "
+            "create a serving resource from a model location; refused by targets "
+            "that resolve the model from the evaluated engine section."
+        ),
+    )
+    startup_probe_seconds: int | None = Field(
+        default=None,
+        ge=10,
+        le=3600,
+        description=(
+            "Caller-supplied startup budget. Overrides the target's derived budget "
+            "and is recorded in the artifact provenance as caller-supplied."
+        ),
+    )
     namespace: str = Field(
         default="configiq", min_length=1, max_length=63, pattern=_DNS_LABEL
     )
@@ -146,6 +230,20 @@ class DeployTargetInfo(BaseModel):
     unavailable_reason: str | None = None
     artifact_schema_version: str
     experimental: bool = True
+    requires: list[DeployTargetRequirement] = Field(
+        default_factory=list,
+        description=(
+            "APIs the target needs in the deploy cluster. A client checks each by "
+            "discovery; an unresolvable one makes the target unavailable there."
+        ),
+    )
+    model_sources: list[ModelSourceInfo] = Field(
+        default_factory=list,
+        description=(
+            "Model-source schemes the target accepts, with the acquisition class "
+            "and whether a cluster-side preflight can confirm the source."
+        ),
+    )
     is_default: bool = Field(
         default=False,
         description=(
@@ -184,3 +282,11 @@ class DeployArtifact(BaseModel):
     checks: list[DeployCheck]
     warnings: list[str] = Field(default_factory=list)
     files: list[DeployFile]
+    manifest: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The single Kubernetes object the artifact creates, when the target "
+            "renders one. A client applies this value; it never parses a file to "
+            "reconstruct the object, so the two cannot drift."
+        ),
+    )

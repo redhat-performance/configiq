@@ -74,6 +74,9 @@ from .deploy import (
 from .deploy import (
     render_artifact as render_deploy_artifact,
 )
+from .deploy import (
+    render_llmisvc as render_llmisvc_artifact,
+)
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
@@ -7402,8 +7405,29 @@ def post_deploy(
     render either matches the measured configuration or fails explicitly.
     """
     target = _deploy_target(req.target)
+    unused = [
+        name
+        for name, value in (
+            ("model", req.model),
+            ("startup_probe_seconds", req.startup_probe_seconds),
+        )
+        if value is not None
+    ]
+    if target.kind != "llminferenceservice" and unused:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"target {target.id!r} resolves the model from the evaluated engine "
+                f"section, so it does not accept {', '.join(unused)}. Send those fields "
+                "only to a target that renders a model location and a pod probe."
+            ),
+        )
     try:
-        files, checks, warnings = render_deploy_artifact(req, target)
+        manifest = None
+        if target.kind == "llminferenceservice":
+            files, checks, warnings, manifest = render_llmisvc_artifact(req, target)
+        else:
+            files, checks, warnings = render_deploy_artifact(req, target)
     except DeployUnsupportedRequest as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except DeployRenderError as exc:
@@ -7427,6 +7451,7 @@ def post_deploy(
         checks=checks,
         warnings=warnings,
         files=files,
+        manifest=manifest,
     )
     if format == "zip":
         return _deploy_zip(artifact, target)

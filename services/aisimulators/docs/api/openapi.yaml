@@ -3046,6 +3046,39 @@ components:
             Render even when the target's pinned image runs a different engine
             release than the evaluated one. The mismatch is recorded in the
             artifact provenance and checked by `preflight.sh`.
+        model:
+          $ref: '#/components/schemas/ModelSpec'
+        startup_probe_seconds:
+          type: integer
+          nullable: true
+          minimum: 10
+          maximum: 3600
+          description: |
+            Caller-supplied startup budget. Overrides the target's derived
+            budget, and the provenance records it as caller-supplied.
+
+    ModelSpec:
+      type: object
+      required: [uri]
+      description: |
+        Where the deployed service reads its model from. Only a target that
+        lists `model_sources` accepts this; a target that resolves the model
+        from the evaluated section refuses it rather than ignoring it.
+      properties:
+        uri:
+          type: string
+          pattern: '^(?:pvc|oci|s3|hf)://[^\s''"]+$'
+          description: |
+            `pvc://<claim>/<path>`, `oci://<image>`, `s3://<bucket>/<prefix>`,
+            or `hf://<org>/<model>`. The scheme must be one the target reports.
+        weight_bytes:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: |
+            Model weight size from the memory estimate. It bounds the startup
+            probe budget; when it is omitted no probe is rendered and the
+            artifact reports that startup is unbounded.
 
     DeployTargetInfo:
       type: object
@@ -3061,6 +3094,8 @@ components:
         - available
         - artifact_schema_version
         - experimental
+        - requires
+        - model_sources
         - is_default
       properties:
         id:
@@ -3073,7 +3108,7 @@ components:
         kind:
           type: string
           description: Renderer family the target uses.
-          enum: [llm-d, dynamo-dgd]
+          enum: [llm-d, dynamo-dgd, llminferenceservice]
         modes:
           type: array
           items:
@@ -3102,6 +3137,18 @@ components:
         experimental:
           type: boolean
           description: The artifact contract may change with the upstream release it pins.
+        requires:
+          type: array
+          description: |
+            APIs the target needs in the deploy cluster. A client checks each by
+            discovery; an unresolvable one makes the target unavailable there.
+          items:
+            $ref: '#/components/schemas/DeployTargetRequirement'
+        model_sources:
+          type: array
+          description: Model-source schemes the target accepts, with their acquisition class.
+          items:
+            $ref: '#/components/schemas/ModelSourceInfo'
         is_default:
           type: boolean
           description: |
@@ -3118,6 +3165,45 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DeployTargetInfo'
+
+    DeployTargetRequirement:
+      type: object
+      required: [group, version, resource, purpose]
+      description: |
+        One API a target needs present in the cluster it deploys to. The client
+        checks these by discovery rather than by product identity.
+      properties:
+        group:
+          type: string
+          example: serving.kserve.io
+        version:
+          type: string
+          example: v1alpha2
+        resource:
+          type: string
+          example: llminferenceservices
+        purpose:
+          type: string
+
+    ModelSourceInfo:
+      type: object
+      required: [id, acquisition, verifiable, description]
+      description: |
+        One model-source scheme a target accepts. `acquisition` is what the
+        runtime does with the uri; `verifiable` means only that a cluster-side
+        preflight can confirm the source resolves, never that its contents were
+        checked.
+      properties:
+        id:
+          type: string
+          enum: [pvc, oci, s3, hf]
+        acquisition:
+          type: string
+          enum: [mount, copy]
+        verifiable:
+          type: boolean
+        description:
+          type: string
 
     DeployFile:
       type: object
@@ -3156,7 +3242,7 @@ components:
 
     DeployArtifact:
       type: object
-      required: [target, artifact_schema_version, engine, pins, checks, files]
+      required: [target, artifact_schema_version, engine, pins, checks, files, manifest]
       properties:
         target:
           type: string
@@ -3183,6 +3269,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DeployFile'
+        manifest:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            The single Kubernetes object the artifact creates, when the target
+            renders one. A client applies this value instead of parsing a file
+            to reconstruct the object, so the two cannot drift.
 
     BackendListResponse:
       type: object

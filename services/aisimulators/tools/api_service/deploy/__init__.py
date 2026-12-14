@@ -10,16 +10,20 @@ the evaluated configuration.
 
 from __future__ import annotations
 
-from .catalog import TARGETS, DeployTarget
+from .catalog import MODEL_SOURCES, TARGETS, DeployTarget
 from .engine import DeployUnsupportedRequest
+from .llmisvc import render_llmisvc
 from .models import (
     DeployArtifact,
     DeployCheck,
     DeployFile,
     DeployRequest,
     DeployTargetInfo,
+    DeployTargetRequirement,
     DeployTargetsResponse,
     ModelInfo,
+    ModelSourceInfo,
+    ModelSpec,
 )
 
 # The entry point is re-exported under a distinct name: binding it to `render`
@@ -28,6 +32,7 @@ from .render import DeployModelFactsError, DeployRenderError, model_context, res
 from .render import render as render_artifact
 
 __all__ = [
+    "MODEL_SOURCES",
     "TARGETS",
     "DeployArtifact",
     "DeployCheck",
@@ -37,10 +42,14 @@ __all__ = [
     "DeployRequest",
     "DeployTarget",
     "DeployTargetInfo",
+    "DeployTargetRequirement",
     "DeployTargetsResponse",
     "DeployUnsupportedRequest",
     "ModelInfo",
+    "ModelSourceInfo",
+    "ModelSpec",
     "model_context",
     "render_artifact",
+    "render_llmisvc",
     "resolve_model_facts",
 ]

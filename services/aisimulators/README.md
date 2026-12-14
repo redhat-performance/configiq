@@ -282,11 +282,66 @@ configuration, not a starting point for a new one.
 |---|---|---|
 | `dynamo-dgd` | NVIDIA Dynamo | One `DynamoGraphDeployment` (aggregated: `VllmWorker`; disaggregated: `VllmPrefillWorker` + `VllmDecodeWorker`) |
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
+| `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
 
 `llm-d` is the service default: its catalog entry carries `is_default: true`
 so a client with no saved choice does not have to infer one from catalog order.
 A default the deployment marks unavailable is not usable, and a client falls
 back to the first available target.
+
+### Serving resources (`llminferenceservice`)
+
+This target renders the platform's own serving resource instead of a bundle. It
+needs no vendored tree and no `kustomize`, so it is available wherever the
+service runs. Its catalog entry states what a client must check before offering
+it, instead of hard-coding a product or a release:
+
+- `requires` names the API the target creates the resource with
+  (`serving.kserve.io/v1alpha2` `llminferenceservices`). A client resolves it by
+  discovery; an unresolvable one makes the target unavailable there.
+- `model_sources` lists the accepted model uri schemes with their acquisition
+  class. `pvc://` and `oci://` are mounted, `s3://` and `hf://` are copied in at
+  startup, and only `pvc` is `verifiable` — a preflight can confirm the claim
+  exists, never that the path inside it does.
+
+Two values are deliberately not invented:
+
+- **The image is left unset.** The target pins no engine release, so the
+  platform's serving template selects the image and the artifact reports that
+  the runtime version is unknown at render time. An `image` override is refused
+  unless `allow_engine_version_mismatch` is set, because this service cannot
+  check that the image runs the evaluated release. A requested image is
+  rendered on every pool.
+- **The startup probe is derived, or omitted.** With `model.weight_bytes` the
+  budget is twice the weight read at a conservative 100 MiB/s, floored at 60 s
+  and capped at 3600 s; `startup_probe_seconds` overrides it and is recorded as
+  caller-supplied. Without a weight size no probe is rendered, and the artifact
+  says startup is unbounded rather than guessing a budget.
+
+The rendered resource always states `resources.requests` and `limits` for the
+accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
+controller does not derive a GPU request from `spec.parallelism`, so omitting it
+produces a pod that starts without a device. CPU and memory are left to the
+platform's serving template: this target has no basis for a number there and
+does not invent one.
+
+Request shapes this target refuses, with a reason, rather than approximating:
+
+- no `model.uri`, or a scheme it does not advertise;
+- `pipeline_parallel_size`, `data_parallel_size`, or a context-parallel width
+  beyond 1 (it places tensor parallelism on one pod per replica);
+- expert tensor parallelism that differs from tensor parallelism, or expert
+  parallelism beyond 1;
+- a serving limit the run marks `not-modeled` where the target must state a
+  value;
+- an `extra_args` flag that restates a limit the section already states, or an
+  `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
+- `model` or `startup_probe_seconds` sent to a target that resolves the model
+  from the engine section.
+
+`manifest` in the response is the object itself, alongside the same YAML in
+`files`. A client applies the object it was given; it never parses the file to
+rebuild one.
 
 ### Model architecture facts (`include=model_info`)
 
