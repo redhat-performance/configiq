@@ -83,6 +83,12 @@ _REPORT_TIMEOUT_SECONDS = 120
 _PULL_TIMEOUT_SECONDS = 600
 #: The tag-and-digest form the Containerfile has to use for its BLIS stage.
 _BLIS_FROM = "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis"
+#: An uncommented instruction, not a mention of one in a comment: a commented
+#: pin beside an active `FROM ${BLIS_IMAGE}` would pass a substring search while
+#: the build used the tag alone.
+_BLIS_FROM_INSTRUCTION = re.compile(
+    r"^FROM\s+\$\{BLIS_IMAGE\}@\$\{BLIS_IMAGE_DIGEST\}\s+AS\s+blis(\s|$)"
+)
 _IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/-]*:v\d+\.\d+\.\d+$")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -171,11 +177,27 @@ def parse_containerfile(path: Path = DEFAULT_CONTAINERFILE) -> BlisPin:
         )
     if not _COMMIT.fullmatch(pin.commit):
         raise SmokeFailure(f"{path} names BLIS_COMMIT={pin.commit!r}; want a full commit id")
-    if _BLIS_FROM not in text:
+    if not _copies_the_pinned_image(text):
         raise SmokeFailure(
-            f"{path} has no {_BLIS_FROM!r}; the BLIS stage has to copy the pinned image by tag and digest"
+            f"{path} has no active {_BLIS_FROM!r}; the BLIS stage has to copy the pinned image by tag and digest"
         )
     return pin
+
+
+def _copies_the_pinned_image(text: str) -> bool:
+    """Return whether an uncommented instruction copies the pin by tag and digest.
+
+    Dockerfile comments cannot be distinguished from instructions by substring,
+    so a commented-out pin beside an active tag-only `FROM` would otherwise pass
+    this gate while the image built without the digest.
+    """
+    for line in text.splitlines():
+        instruction = line.strip()
+        if instruction.startswith("#"):
+            continue
+        if _BLIS_FROM_INSTRUCTION.match(instruction):
+            return True
+    return False
 
 
 def _run(

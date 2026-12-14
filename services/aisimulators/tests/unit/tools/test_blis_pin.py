@@ -116,6 +116,33 @@ def test_a_pin_that_does_not_copy_the_image_by_digest_is_rejected(tmp_path: Path
         gate.parse_containerfile(containerfile)
 
 
+def test_a_pin_that_survives_only_in_a_comment_is_rejected(tmp_path: Path):
+    """The gate reads instructions, so a commented pin cannot stand in for one."""
+    original = gate.DEFAULT_CONTAINERFILE.read_text()
+    commented = original.replace(
+        "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis",
+        "# FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis\nFROM ${BLIS_IMAGE} AS blis",
+    )
+    assert commented != original
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(commented)
+
+    with pytest.raises(gate.SmokeFailure, match="has to copy the pinned image"):
+        gate.parse_containerfile(containerfile)
+
+
+def test_an_active_pin_with_a_trailing_comment_still_copies_by_digest(tmp_path: Path):
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(
+        gate.DEFAULT_CONTAINERFILE.read_text().replace(
+            "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis",
+            "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis  # pinned release",
+        )
+    )
+
+    assert gate.parse_containerfile(containerfile).digest.startswith("sha256:")
+
+
 def test_a_report_that_hangs_fails_instead_of_waiting(monkeypatch: pytest.MonkeyPatch):
     def hang(*args: Any, **kwargs: Any) -> None:
         raise gate.subprocess.TimeoutExpired(["blis"], gate._REPORT_TIMEOUT_SECONDS)
