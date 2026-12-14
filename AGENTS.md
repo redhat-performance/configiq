@@ -275,6 +275,20 @@ Every commit must carry a `Signed-off-by:` trailer matching the committer
 identity. Use `git commit -s` (or `git commit --amend -s` to fix an existing
 commit).
 
+### Adopted upstream commits
+
+The dashboard plugin was adopted from Thameem Abbas's fork and merged, not
+reimplemented. Pull from it with a merge so the upstream SHAs survive:
+
+```bash
+git fetch thameem
+git merge --signoff --no-ff thameem/feat/rhoai-mode
+```
+
+Never rebase or cherry-pick those commits: rewriting their SHAs makes the next
+pull replay the same work as new commits. See
+[docs/contributing-guide.md](docs/contributing-guide.md#adopted-upstream-work).
+
 ### Pull request descriptions
 
 The PR body must follow `.github/pull_request_template.md`. The
