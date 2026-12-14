@@ -1090,8 +1090,8 @@ suffix (`deploy-api-v<version>+<sha>`) recorded in the wheel's
 ## Local development
 
 The `aisim` wheels are published for `linux/amd64` and `linux/arm64`, so this
-works on either Linux host; the `platform_machine` markers in `pyproject.toml`
-select the matching wheel:
+works on either Linux host; the `platform_system` / `platform_machine` markers
+in `pyproject.toml` select the matching wheel:
 
 ```bash
 cd services/aisimulators
@@ -1101,5 +1101,6 @@ uv run ruff check .
 uvicorn tools.api_service.app:app --reload --port 7860
 ```
 
-On other platforms (e.g. macOS) neither wheel matches, so the dependency is
-skipped; use the container instead.
+On other platforms (e.g. macOS) neither marker matches, so the dependency is
+skipped; musl-based Linux (e.g. Alpine) matches the marker but cannot install a
+`manylinux` wheel. Both cases use the container instead.

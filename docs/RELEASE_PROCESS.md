@@ -106,10 +106,14 @@ Linux architecture, referenced by **exact download URL** rather than
 requirement name must match the wheel metadata (`aisim @ …/aisim-<version>-…whl`),
 or the install is rejected.
 
-Both requirements carry a `platform_machine` marker so the resolver picks one
-per target: `…x86_64.whl ; platform_machine == 'x86_64'` and
-`…aarch64.whl ; platform_machine == 'aarch64'`. Hosts matching neither (such as
-macOS) skip the SDK; those platforms must use the container.
+Both requirements carry markers so the resolver picks one per target:
+`…x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'` and
+`…aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'`.
+The wheels are `manylinux_2_28` `abi3` builds, so a host needs Linux with glibc
+2.28 or newer and CPython 3.11 or newer to install one. Hosts that match
+neither marker — macOS (including Intel, which reports `x86_64`) and Windows —
+skip the SDK, and musl-based Linux (Alpine) matches the marker but cannot
+install a manylinux wheel; all of those must use the container.
 
 To move to a new SDK build, update both `aisim @ …` wheel URLs — keep them
 **identical in both files** — in `[project.dependencies]`, then regenerate each

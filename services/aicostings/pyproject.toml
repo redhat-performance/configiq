@@ -25,11 +25,12 @@ dependencies = [
     # aisimulate_core namespace configiq.systems imports. They are consumed as
     # wheels from the Red Hat fork's GitHub Release (not PyPI, not
     # vendored), referenced by exact download URL so pip installs that exact
-    # artifact. The platform_machine markers select the target architecture.
-    # Keep these URLs identical to the aisimulators service and bump both
-    # together; see docs/RELEASE_PROCESS.md.
-    "aisim @ https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B5be17f85/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl ; platform_machine == 'x86_64'",
-    "aisim @ https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B5be17f85/aisim-0.15.0-cp311-abi3-manylinux_2_28_aarch64.whl ; platform_machine == 'aarch64'",
+    # artifact. The markers select the target's wheel on Linux and skip the
+    # SDK elsewhere (the wheels are manylinux, so they need glibc and CPython
+    # 3.11+). Keep these URLs identical to the aisimulators service and bump
+    # both together; see docs/RELEASE_PROCESS.md.
+    "aisim @ https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B5be17f85/aisim-0.15.0-cp311-abi3-manylinux_2_28_x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'",
+    "aisim @ https://github.com/redhat-performance/aisimulate/releases/download/deploy-api-v0.15.0%2B5be17f85/aisim-0.15.0-cp311-abi3-manylinux_2_28_aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'",
     "pyarrow",
 ]
 
