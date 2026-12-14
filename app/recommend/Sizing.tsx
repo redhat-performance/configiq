@@ -1120,7 +1120,6 @@ export default function Sizing() {
     result,
     candidates: sweepCandidateRows,
     selectedCandidateId,
-    modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
   });
 
   /**
