@@ -1,9 +1,12 @@
 {
-  "name": "configiq-rhoai-plugin",
+  "name": "configiq-plugin",
   "version": "0.2.0",
   "private": true,
   "scripts": {
     "build": "webpack --mode production"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "ts-loader": "^9.5.4",

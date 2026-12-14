@@ -241,7 +241,7 @@ scenarios:
       backend_version: "0.32.0"
       runtime_image: ""
       cluster: janus
-      evidence: docs/rhoai-integration.md
+      evidence: docs/embedded-deployment.md
       notes: >
         The current adapter rejected reported ETP=1 versus TP=2 before
         admission. This records an adapter failure, not runtime invalidity.

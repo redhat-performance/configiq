@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Title } from '@patternfly/react-core';
-import { attachConfigiqAdapter } from '../../lib/rhoai/adapter';
-import { createDeploymentOperations } from '../../lib/rhoai/operations';
+import { attachConfigiqAdapter } from './src/adapter';
+import { createDeploymentOperations } from './src/operations';
 
 declare const CONFIGIQ_URL: string;
 

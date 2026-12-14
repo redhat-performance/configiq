@@ -22,7 +22,6 @@ describe('POST /api/predict include forwarding', () => {
   })
 
   it('forwards the requested sections unchanged in standalone mode', async () => {
-    vi.stubEnv('CONFIGIQ_MODE', 'standalone')
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(Response.json({ ttft: 1, tpot: 1 })))
     vi.stubGlobal('fetch', fetchMock)
@@ -34,8 +33,8 @@ describe('POST /api/predict include forwarding', () => {
     )
   })
 
-  it('adds model_info only in the dashboard integration', async () => {
-    vi.stubEnv('CONFIGIQ_MODE', 'rhoai')
+  it('adds model_info only when a dashboard is configured', async () => {
+    vi.stubEnv('CONFIGIQ_EMBED_ORIGINS', 'https://dashboard.example.com')
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(Response.json({ ttft: 1, tpot: 1 })))
     vi.stubGlobal('fetch', fetchMock)
@@ -48,7 +47,6 @@ describe('POST /api/predict include forwarding', () => {
   })
 
   it('does not invent an include query in standalone mode when none was sent', async () => {
-    vi.stubEnv('CONFIGIQ_MODE', 'standalone')
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(Response.json({ ttft: 1, tpot: 1 })))
     vi.stubGlobal('fetch', fetchMock)

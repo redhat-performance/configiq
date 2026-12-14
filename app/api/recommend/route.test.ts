@@ -73,9 +73,9 @@ describe('POST /api/recommend through a ConfigIQ gateway', () => {
     await expect(readRecommendStream(streamRequestResponse)).resolves.toEqual(result)
   })
 
-  it('asks the service for model facts when the dashboard integration streams', async () => {
+  it('asks the service for model facts when the page is embedded in a dashboard', async () => {
     vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://aisimulators.dev')
-    vi.stubEnv('CONFIGIQ_MODE', 'rhoai')
+    vi.stubEnv('CONFIGIQ_EMBED_ORIGINS', 'https://dashboard.example.com')
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(Response.json({ detail: 'no fit' }, { status: 422 })))
     vi.stubGlobal('fetch', fetchMock)

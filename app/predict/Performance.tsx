@@ -72,7 +72,7 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
-import { RhoaiDeployButton } from '@/components/deploy/RhoaiDeployButton';
+import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
 
 /**
@@ -1703,7 +1703,7 @@ export default function Performance() {
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
             />
-            <RhoaiDeployButton
+            <ClusterDeployButton
               engine={testResult?.engine ?? null}
               system={gpu}
               isl={testISL}

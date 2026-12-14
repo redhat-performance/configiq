@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '@/app/api/integration/route';
-import { readIntegrationConfig } from './config';
-import { connectRhoai, CAPABILITY_REFRESH_MS, CAPABILITY_TIMEOUT_MS } from './bridge';
-import { attachConfigiqAdapter } from './adapter';
-import { CHANNEL } from './protocol';
+import { readEmbedConfig } from './config';
+import { connectDashboard, CAPABILITY_REFRESH_MS, CAPABILITY_TIMEOUT_MS } from './bridge';
+import { attachConfigiqAdapter } from '../../plugin/src/adapter';
+import { CHANNEL } from '../../shared/embed-protocol/protocol';
 
 const dashboard = 'https://dashboard.example.com';
+const secondDashboard = 'https://other-dashboard.example.com';
 const configiq = 'https://configiq.example.com';
 const cleanups: (() => void)[] = [];
 
@@ -16,41 +17,50 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function client() {
+function client(origins: string[] = [dashboard]) {
   const parent = { postMessage: vi.fn() } as unknown as Window;
   const events = new EventTarget();
   const child = Object.assign(events, { parent }) as unknown as Window;
   const changed = vi.fn();
-  cleanups.push(connectRhoai(dashboard, changed, child));
+  cleanups.push(connectDashboard(origins, changed, child));
   const requestId = vi.mocked(parent.postMessage).mock.calls[0][0].requestId as string;
-  const data = { channel: CHANNEL, type: 'capabilities:response', requestId, capabilities: { deploy: true } };
+  const data = {
+    channel: CHANNEL, type: 'capabilities:response', requestId, capabilities: { deploy: true },
+  };
   const send = (overrides: MessageEventInit = {}) => events.dispatchEvent(
     new MessageEvent('message', { origin: dashboard, source: parent, data, ...overrides }),
   );
   return { parent, changed, data, send };
 }
 
-describe('runtime integration configuration', () => {
-  it('defaults to standalone and rejects malformed RHOAI trust configuration', () => {
-    expect(readIntegrationConfig({})).toEqual({ mode: 'standalone' });
-    expect(readIntegrationConfig({ CONFIGIQ_MODE: 'rhoai', CONFIGIQ_RHOAI_ORIGIN: dashboard }))
-      .toEqual({ mode: 'rhoai', dashboardOrigin: dashboard });
-    for (const value of [undefined, '*', 'null', 'http://dashboard.example.com', `${dashboard}/`,
-      `${dashboard}/path`, `${dashboard}?x=1`, 'https://user:password@dashboard.example.com']) {
-      expect(() => readIntegrationConfig({ CONFIGIQ_MODE: 'rhoai', CONFIGIQ_RHOAI_ORIGIN: value })).toThrow();
-    }
-    expect(() => readIntegrationConfig({ CONFIGIQ_MODE: 'auto' })).toThrow();
+describe('runtime embed configuration', () => {
+  it('is standalone until an allow-list is configured', () => {
+    expect(readEmbedConfig({})).toEqual({ mode: 'standalone' });
+    expect(readEmbedConfig({ CONFIGIQ_EMBED_ORIGINS: '   ' })).toEqual({ mode: 'standalone' });
+    expect(readEmbedConfig({ CONFIGIQ_EMBED_ORIGINS: `${dashboard}, ${secondDashboard}` }))
+      .toEqual({ mode: 'embedded', dashboardOrigins: [dashboard, secondDashboard] });
   });
 
-  it('reads mode at request time and never caches or returns invalid config', async () => {
-    vi.stubEnv('CONFIGIQ_MODE', 'standalone');
+  it('refuses a malformed allow-list instead of quietly shrinking it', () => {
+    for (const value of [
+      '*', 'null', 'http://dashboard.example.com', `${dashboard}/`, `${dashboard}/path`,
+      `${dashboard}?x=1`, 'https://user:password@dashboard.example.com',
+      `${dashboard},${dashboard}`,
+      // One more origin than the schema allows.
+      Array.from({ length: 17 }, (_, index) => `https://d${index}.example.com`).join(','),
+    ]) {
+      expect(() => readEmbedConfig({ CONFIGIQ_EMBED_ORIGINS: value })).toThrow();
+    }
+  });
+
+  it('reads configuration at request time and never caches or returns invalid config', async () => {
+    vi.stubEnv('CONFIGIQ_EMBED_ORIGINS', '');
     expect(await (await GET()).json()).toEqual({ mode: 'standalone' });
-    vi.stubEnv('CONFIGIQ_MODE', 'rhoai');
-    vi.stubEnv('CONFIGIQ_RHOAI_ORIGIN', dashboard);
+    vi.stubEnv('CONFIGIQ_EMBED_ORIGINS', dashboard);
     const response = await GET();
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.json()).toEqual({ mode: 'rhoai', dashboardOrigin: dashboard });
-    vi.stubEnv('CONFIGIQ_RHOAI_ORIGIN', 'https://user:secret@example.com');
+    expect(await response.json()).toEqual({ mode: 'embedded', dashboardOrigins: [dashboard] });
+    vi.stubEnv('CONFIGIQ_EMBED_ORIGINS', 'https://user:secret@example.com');
     const invalid = await GET();
     expect(invalid.status).toBe(503);
     expect(await invalid.text()).not.toContain('secret');
@@ -68,8 +78,39 @@ describe('child capability handshake', () => {
     send({ data: { ...data, token: 'not-accepted' } });
     expect(changed).not.toHaveBeenCalled();
     send();
-    expect(changed).toHaveBeenLastCalledWith({ deploy: true });
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true },
+    });
     send({ data: { ...data, capabilities: { deploy: false } } });
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks every allowed dashboard with one nonce so the framer identifies itself', () => {
+    const { parent } = client([dashboard, secondDashboard]);
+    const calls = vi.mocked(parent.postMessage).mock.calls;
+    expect(calls.map(([, origin]) => origin)).toEqual([dashboard, secondDashboard]);
+    expect(new Set(calls.map(([message]) => message.requestId)).size).toBe(1);
+  });
+
+  it('will not be driven by a second dashboard once pinned', () => {
+    const events = new EventTarget();
+    const parent = { postMessage: vi.fn() } as unknown as Window;
+    const child = Object.assign(events, { parent }) as unknown as Window;
+    const changed = vi.fn();
+    cleanups.push(connectDashboard([dashboard, secondDashboard], changed, child));
+    const requestId = vi.mocked(parent.postMessage).mock.calls[0][0].requestId as string;
+    const reply = {
+      channel: CHANNEL, type: 'capabilities:response', requestId, capabilities: { deploy: true },
+    };
+    const send = (origin: string) => events.dispatchEvent(
+      new MessageEvent('message', { origin, source: parent, data: reply }),
+    );
+    send(secondDashboard);
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: secondDashboard, capabilities: { deploy: true },
+    });
+    // A replayed answer from the other allowed origin cannot take the page over.
+    send(dashboard);
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
@@ -87,7 +128,7 @@ describe('child capability handshake', () => {
     const changed = vi.fn();
     const top = { postMessage: vi.fn() } as unknown as Window;
     Object.assign(top, { parent: top });
-    connectRhoai(dashboard, changed, top)();
+    connectDashboard([dashboard], changed, top)();
     expect(top.postMessage).not.toHaveBeenCalled();
     vi.useFakeTimers();
     const clientState = client();
@@ -128,6 +169,7 @@ describe('parent adapter', () => {
       result: { projects: ['models'] },
     }, configiq);
   });
+
   it('accepts a review only for an object it can address', async () => {
     const events = new EventTarget();
     const child = { postMessage: vi.fn() } as unknown as Window;
@@ -159,7 +201,8 @@ describe('parent adapter', () => {
     expect(execute).toHaveBeenCalledExactlyOnceWith({ action: 'review', manifest });
   });
 
-  it('checks the configured iframe and origin before consulting permissions', async () => {    const events = new EventTarget();
+  it('checks the configured iframe and origin before consulting permissions', async () => {
+    const events = new EventTarget();
     const child = { postMessage: vi.fn() } as unknown as Window;
     const getCapabilities = vi.fn().mockResolvedValue({ deploy: true });
     cleanups.push(attachConfigiqAdapter({

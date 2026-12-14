@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const CHANNEL = 'configiq.rhoai/v1';
+export const CHANNEL = 'configiq.embed/v1';
 
 const resourceName = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 
@@ -54,7 +54,7 @@ export const capabilityResponseSchema = z.object({
   capabilities: z.object({ deploy: z.boolean() }).strict(),
 }).strict();
 
-export type RhoaiCapabilities = z.infer<typeof capabilityResponseSchema>['capabilities'];
+export type EmbedCapabilities = z.infer<typeof capabilityResponseSchema>['capabilities'];
 
 export const operationRequestSchema = z.object({
   channel: z.literal(CHANNEL), type: z.literal('deployment:request'),

@@ -7,13 +7,13 @@ import {
   ModalBody, ModalFooter, ModalHeader, TextArea, TextInput,
 } from '@patternfly/react-core';
 import type { EngineSection } from '@/lib/api/engine';
-import { useRhoai } from '@/contexts/RhoaiContext';
+import { useEmbed } from '@/contexts/EmbedContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import {
   renderDeployArtifact, resolveDeployTargetId, type DeployArtifact, type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
-import { renderedManifestSchema } from '@/lib/rhoai/protocol';
+import { renderedManifestSchema } from '@/shared/embed-protocol/protocol';
 import { FieldHelp } from '@/components/ui/FieldHelp';
 
 const reviewSchema = z.object({
@@ -45,7 +45,7 @@ function describeError(error: unknown, fallback = 'Deployment request failed.') 
     : error instanceof Error ? error.message : fallback;
 }
 
-export function RhoaiDeployButton({
+export function ClusterDeployButton({
   engine, system, isl, osl, concurrency = null, modelConfigData = null, disabledReason,
 }: {
   engine: EngineSection | null;
@@ -57,7 +57,7 @@ export function RhoaiDeployButton({
   modelConfigData?: Record<string, unknown> | null;
   disabledReason: string | null;
 }) {
-  const { canDeploy } = useRhoai();
+  const { canDeploy } = useEmbed();
   const [open, setOpen] = useState(false);
   if (!canDeploy) return null;
   return <>
@@ -83,7 +83,7 @@ function DeploymentDialog({
   disabledReason: string | null;
   onClose: () => void;
 }) {
-  const { request } = useRhoai();
+  const { request } = useEmbed();
   const { deploymentTarget } = useSettings();
   const { targets } = useDeployTargets();
   const [projects, setProjects] = useState<string[]>([]);

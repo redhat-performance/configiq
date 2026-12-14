@@ -17,7 +17,7 @@ const settings = vi.hoisted(() => ({ deploymentTarget: null as string | null }))
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => settings }));
 
 const adapter = vi.hoisted(() => ({ canDeploy: true, request: vi.fn() }));
-vi.mock('@/contexts/RhoaiContext', () => ({ useRhoai: () => adapter }));
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => adapter }));
 
 import {
   fetchDeployTargets,
@@ -27,7 +27,7 @@ import {
 } from '@/lib/api/deploy';
 import type { EngineSection } from '@/lib/api/engine';
 import { resetDeployTargetsCache } from '@/lib/hooks/useDeployTargets';
-import { RhoaiDeployButton } from './RhoaiDeployButton';
+import { ClusterDeployButton } from './ClusterDeployButton';
 
 const fetchTargets = vi.mocked(fetchDeployTargets);
 const renderArtifact = vi.mocked(renderDeployArtifact);
@@ -170,7 +170,7 @@ async function settle() {
 
 async function renderButton(renderedEngine: EngineSection | null = engine()) {
   await act(async () => root.render(
-    <RhoaiDeployButton
+    <ClusterDeployButton
       engine={renderedEngine}
       system="h200_sxm"
       isl={2048}
@@ -250,7 +250,7 @@ it('shows loading state and disables project selection until permitted projects 
 
 it('requests permitted projects once when the dialog mounts under StrictMode', async () => {
   await act(async () => root.render(<React.StrictMode>
-    <RhoaiDeployButton
+    <ClusterDeployButton
       engine={engine()} system="h200_sxm" isl={2048} osl={128} concurrency={32}
       disabledReason={null}
     />

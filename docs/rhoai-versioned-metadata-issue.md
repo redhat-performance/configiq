@@ -52,7 +52,7 @@ Metadata should distinguish:
 
 ## Related discussion
 
-Coordinate with the pending [runtime image/version alignment decision](rhoai-integration.md#team-decision-pending-align-evaluated-and-deployed-vllm-versions).
+Coordinate with the pending [runtime image/version alignment decision](embedded-deployment.md#team-decision-pending-align-evaluated-and-deployed-vllm-versions).
 This metadata could support that decision, but does not settle whether the
 cluster runtime or an existing recommendation should drive image selection.
 

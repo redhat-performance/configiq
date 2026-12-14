@@ -3,7 +3,7 @@ import { RecommendRequestSchema } from '@/lib/api/schemas'
 import { callPareto, callRecommend, generateRequestId, type RecommendProgressEvent } from '@/lib/api/recommend'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
-import { rhoaiIntegrationEnabled } from '@/lib/rhoai/config'
+import { embeddingEnabled } from '@/lib/embed/config'
 
 const ERROR_STATUS_MAP: Record<string, number> = {
   INVALID_REQUEST: 400,
@@ -190,10 +190,12 @@ export async function POST(req: NextRequest) {
     }
 
     const validated = RecommendRequestSchema.parse(body)
-    // The dashboard integration asks for the facts a deployment review needs.
-    // The browser sends no simulator-specific include; the server's mode owns
-    // that decision, so standalone browsing stays unchanged.
-    const includeModelInfo = rhoaiIntegrationEnabled({ CONFIGIQ_MODE: process.env.CONFIGIQ_MODE })
+    // An embedded deployment records the model's architecture facts beside a
+    // saved run. The browser sends no simulator-specific include; the server's
+    // configuration owns that decision, so standalone browsing is unchanged.
+    const includeModelInfo = embeddingEnabled({
+      CONFIGIQ_EMBED_ORIGINS: process.env.CONFIGIQ_EMBED_ORIGINS,
+    })
 
     // A Pareto sweep is a companion request, not a sizing search. It returns
     // the ledger and views as JSON; it is never streamed or run as GPU windows.

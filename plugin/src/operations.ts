@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { operationSchema, type RenderedManifest } from './protocol';
+import {
+  operationSchema, type RenderedManifest,
+} from '../../shared/embed-protocol/protocol';
 
 const resourceName = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 const object = z.object({}).catchall(z.unknown());

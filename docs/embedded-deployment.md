@@ -1,12 +1,10 @@
-# RHOAI integration mode
+# Embedded deployment mode
 
 > **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
 > `manifest`, and `services/aisimulators/README.md` is the contract for it. The
 > dashboard applies that object as it received it; it renders nothing and maps
-> no limits. The mode switch described below is being replaced by an
-> embed-origin allow-list, so treat the configuration section as historical
-> until this document is rewritten with the plugin.
+> no limits.
 
 Parallelism support decisions and exact combination tracking:
 [`rhoai-parallelism-matrix.yaml`](rhoai-parallelism-matrix.yaml).
@@ -17,66 +15,77 @@ Catalog request duplication and upstream-error discussion:
 [`rhoai-catalog-request-burst-issue.md`](rhoai-catalog-request-burst-issue.md)
 (unpublished issue draft).
 
-One ConfigIQ UI codebase serves the public website and RHOAI. Mode is explicit
-deployment configuration, not iframe detection, a hostname heuristic, a query
+One ConfigIQ UI codebase serves the public website and every dashboard that
+embeds it. Whether a dashboard is attached is runtime configuration and a
+browser handshake, not iframe detection, a hostname heuristic, a query
 parameter, or a localStorage setting.
 
 ## Runtime configuration
 
 ```text
-CONFIGIQ_MODE=standalone
+CONFIGIQ_EMBED_ORIGINS=https://dashboard.apps.example.com
 ```
 
-This is the default. To prepare an embedded deployment:
+A comma-separated allow-list of exact HTTPS origins: no path, credentials,
+query or trailing slash. Each entry is validated; a malformed entry is a
+configuration error, not a value to normalise away, because the browser compares
+origins byte for byte when it decides who may drive deployment. Up to 16
+origins, no duplicates. Unset or empty means standalone, the default.
 
-```text
-CONFIGIQ_MODE=rhoai
-CONFIGIQ_RHOAI_ORIGIN=https://rh-ai.apps.example.com
-```
-
-The origin must be an exact HTTPS origin with no trailing slash, path, query,
-credentials or fragment. Invalid configuration makes `/api/integration` return
-503 and leaves cluster controls absent. It does not prevent sizing.
+One deployment can serve several dashboards. There is no separate mode
+variable: a non-empty allow-list is what makes this deployment embedded, and an
+empty one is what keeps its deployment controls absent.
 
 These are server runtime variables, not `NEXT_PUBLIC_*` build variables.
-`/api/integration` is dynamic and non-cacheable. Mode/origin changes take effect
-after the server is restarted with the new environment and the browser reloads.
+`/api/integration` is dynamic and non-cacheable, and returns the same shape the
+browser validates:
+
+```json
+{ "mode": "embedded", "dashboardOrigins": ["https://dashboard.apps.example.com"] }
+```
+
+Invalid configuration makes the route return 503 without echoing the value, and
+leaves cluster controls absent. It does not prevent sizing.
 
 ## Capability handshake
 
-The root layout supplies `RhoaiProvider`. In standalone mode it never loads the
-bridge or contacts a parent adapter. In RHOAI mode, inside an iframe only, it
-loads the bridge and sends a nonce-correlated capability request to the exact
-configured dashboard origin.
+The root layout supplies `EmbedProvider`. In standalone mode it never loads the
+bridge or contacts a parent adapter. When an allow-list is configured and the
+page is inside an iframe, it loads the bridge and sends a nonce-correlated
+capability request to every allowed origin. The browser delivers a message only
+to the window whose origin matches the target, so the page learns which listed
+dashboard framed it from the reply instead of from a referrer or a query
+parameter. The first valid reply pins that origin; a page already pinned will
+not be driven by a second listed dashboard.
 
 The child accepts only a versioned response with the current request ID, from
-its parent window at that origin. The parent helper in `lib/rhoai/adapter.ts`
-likewise accepts only the configured iframe at its exact ConfigIQ origin.
-Both schemas reject extra fields. Neither messages nor public configuration
-carry tokens, passwords, kubeconfigs or service credentials.
+its parent window at a listed origin. The parent helper in
+`plugin/src/adapter.ts` likewise accepts only the configured iframe at its exact
+ConfigIQ origin. Both schemas reject extra fields. Neither messages nor public
+configuration carry tokens, passwords, kubeconfigs or service credentials.
 
 Capabilities refresh every 15 seconds. Failure to answer within 5 seconds
 removes deployment controls; replayed and late answers are ignored. Cleanup
 removes timers/listeners. Direct top-level visits never enable integration.
 
-`attachConfigiqAdapter` is the parent-side entry point for the RHOAI plugin.
+`attachConfigiqAdapter` is the parent-side entry point.
 `createDeploymentOperations` discovers v1alpha2 support and projects where the
 current user has create/get permissions. An access-review failure returns false.
-The helper does not import React. The plugin under `integrations/rhoai-plugin`
-imports this implementation directly, avoiding a separately maintained copy.
+The helper does not import React. The plugin imports this implementation
+directly, avoiding a separately maintained copy.
 
 ## Rendering rule
 
-Wrap RHOAI-only deployment controls in:
+Wrap deployment controls in:
 
 ```tsx
-<RhoaiDeploymentControls>
+<DeploymentControls>
   {/* Project selection/review/deploy controls */}
-</RhoaiDeploymentControls>
+</DeploymentControls>
 ```
 
 The wrapper returns **null**, not disabled controls, unless a validated adapter
-connection advertises deployment capability. Use `useRhoai().canDeploy` where
+connection advertises deployment capability. Use `useEmbed().canDeploy` where
 layout decisions require the same gate. Context defaults to false outside its
 provider. Existing “Deploy artifact” export remains a separate standalone
 feature and retains its existing Settings toggle.
@@ -88,8 +97,9 @@ authorization and admission.
 
 ## Deployment flow
 
-Recommend sizing and Predict performance expose the same `RhoaiDeployButton`,
-independently of the artifact-download setting. Standalone renders no button.
+Recommend sizing and Predict performance expose the same
+`ClusterDeployButton`, independently of the artifact-download setting.
+Standalone renders no button.
 
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the
@@ -127,40 +137,52 @@ renderer with a reason. The browser does not map expert fields or decide whether
 a model is dense: that judgement belongs to the evaluated limits and to the
 object the service renders from them.
 
-This makes the AISimulators deployment service a dependency of every RHOAI
-deployment. The public `https://aisimulators.configiq.dev` build is not being
-updated for this work, so Janus uses a private full copy of AISimulators in
-`cp-configiq` instead. The Deployment, ClusterIP Service, rollout and rollback
-steps are in
+This makes the AISimulators deployment service a dependency of every deployment.
+The public `https://aisimulators.configiq.dev` build is not being updated for
+this work, so Janus uses a private full copy of AISimulators instead. The
+Deployment, ClusterIP Service, rollout and rollback steps are in
 [`integrations/janus-aisimulators/README.md`](../integrations/janus-aisimulators/README.md).
 Only the Janus web `AISIMULATORS_GATEWAY_URL` points at that internal Service;
 the public simulator and `AICOSTINGS_GATEWAY_URL` remain unchanged. Any other
 deployment still talking to the public simulator gets the capability-gap
 message until that service is updated.
 
-The dashboard integration still asks for the model's architecture facts beside
-an evaluated answer, and a saved comparison records them, but no review reads
-them any more: an API image that serves no `model_info` section cannot block a
+The dashboard deployment asks the service for the model's architecture facts
+beside an evaluated answer, and a saved comparison records them, but no review
+reads them: an API image that serves no `model_info` section cannot block a
 deployment.
 
 No model credentials, external route, or additional RBAC are created. Image
 version compatibility and node labels are explicit review assumptions;
-admission does not prove them or guarantee scheduling. Hardware profile, DRA and
-multi-node mappings require later implementations.
+admission does not prove them or guarantee scheduling. Hardware profile, DRA
+and multi-node mappings require later implementations.
+
+## Plugin layout
+
+| Path | Runs where | Contents |
+| --- | --- | --- |
+| `shared/embed-protocol/` | both sides | Channel name, message schemas, rendered-manifest and operation schemas, origin rule, embed configuration schema |
+| `lib/embed/` | site, in the browser | Runtime configuration reader, capability bridge, integration tests |
+| `plugin/` | dashboard | Module Federation remote `configiq`: `extensions.ts` registers the app area, navigation entry and `/configiq/*` route; `ConfigIQPage` frames the site and mounts the adapter |
+| `plugin/src/` | dashboard | Parent-side adapter and `/api/k8s` operations |
+| `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
+
+The site imports nothing from `plugin/`; the plugin imports `shared/` and its
+own `src/`. That direction is the reason the protocol lives outside both.
 
 ## Build the thin plugin
 
 From the repository root, with Node 24 and root dependencies installed:
 
 ```bash
-npm ci --prefix integrations/rhoai-plugin
-CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix integrations/rhoai-plugin
+npm ci --prefix plugin
+CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
 ```
 
-The output is `integrations/rhoai-plugin/dist/remoteEntry.js` plus chunks.
-The plugin consumes React 18 and PatternFly 6 from the dashboard; the embedded
-Next.js app continues to use its own React 19. The container build context is the
-repository root, with `-f integrations/rhoai-plugin/Containerfile`.
+The output is `plugin/dist/remoteEntry.js` plus chunks. The plugin consumes
+React 18 and PatternFly 6 from the dashboard; the embedded Next.js app continues
+to use its own React 19. The container build context is the repository root,
+with `-f plugin/Containerfile`.
 
 ## Remaining integration verification
 
@@ -173,10 +195,12 @@ Tags are now accepted in the local implementation alongside digest references,
 per user request. They are forwarded unchanged, not resolved or version-matched.
 This tag-support change has not yet been deployed to Janus.
 
-Leaving the image empty could deploy a different vLLM version from the one used
-to evaluate the recipe. The team needs to decide whether the cluster runtime or
-the evaluated recipe should drive image selection, what constitutes a sufficient
-version match, and how unknown or unsupported versions should be handled.
+Leaving the image empty deploys whatever the platform's serving template
+selects, which may be a different vLLM version from the one used to evaluate the
+recipe; the review states that the runtime version is unknown at render time.
+The team needs to decide whether the cluster runtime or the evaluated recipe
+should drive image selection, what constitutes a sufficient version match, and
+how unknown or unsupported versions should be handled.
 
 Proposed considerations for that discussion:
 
@@ -220,22 +244,30 @@ Proposed considerations for that discussion:
 3. Extend the resource mapper for hardware profiles and additional aggregated
    topologies before implementing the separately planned disaggregated path.
 
-## Janus live verification
+## Verification record
 
-Verified from csb-woowee in Chrome on December 4, 2026 (host date; December 5 UTC).
-Both `cp-configiq` Deployments have one updated, available and Ready replica.
-The web runtime explicitly sets `CONFIGIQ_MODE=rhoai` and trusts
-`https://rh-ai.apps.psap-de-h200-cluster.ibm.rhperfscale.org`.
-The existing OAuth protection and external backend URLs remain in use.
+The records below describe the earlier browser-rendered review and the images
+that carry it, at
+`quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq`. They remain valid as
+evidence for the handshake, `dryRun=All&fieldValidation=Strict` review, RBAC
+projection and live lifecycle they describe; the review payload has since moved
+to the object the service renders.
 
-Image repository: `quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq`
+### Janus live verification, 2026-12-04
+
+Verified from csb-woowee in Chrome on December 4, 2026 (host date; December 5
+UTC). Both `cp-configiq` Deployments had one updated, available and Ready
+replica. The web runtime then set the mode variable described in the superseded
+configuration above and trusted
+`https://rh-ai.apps.psap-de-h200-cluster.ibm.rhperfscale.org`. The existing OAuth
+protection and external backend URLs remain in use.
 
 | Component | Tag | Deployed digest |
 | --- | --- | --- |
 | Web | `web-rhoai-20261204` | `sha256:b93f5826dde292ca6001eb78ee60d72dc32415c5d87490e3994ca13f26f98d5c` |
 | Plugin | `ui-rhoai-20261204-r2` | `sha256:1266657bcb2da5931590e244bac05dd14939d5c92a7233c3cfd1bca60d20a9c9` |
 
-These images include uncommitted work on `feat/rhoai-mode`, based on `a2e71cc`.
+These images include uncommitted work on the adopted branch, based on `a2e71cc`.
 The container build cannot resolve the external worktree gitdir, so its version
 endpoint reports commit `unknown`; the deployed image digests identify the build.
 
@@ -252,7 +284,7 @@ Chrome verified:
 - No create requests attempted, no observed Authorization headers to the web
   origin, and no browser page errors on the successful run.
 
-The user confirmed Janus has no free GPUs. Verification stopped before submit.
+The user confirmed Janus had no free GPUs. Verification stopped before submit.
 The named preview `cp-configiq/configiq-aggregated-dryrun` was confirmed absent.
 Admission does not prove that the selected runtime image matches the evaluated
 vLLM version, that resources will schedule, or that inference will succeed.
@@ -265,10 +297,10 @@ OpenShift rollout passed.
 
 Observed limitations:
 
-- Recommendations reporting TP=2 and expert TP=1 are rejected by the current
-  strict mapper, including the tested dense Qwen recommendations. Mapping
-  inactive expert fields requires additional applicability information; the
-  adapter does not silently discard them.
+- Recommendations reporting TP=2 and expert TP=1 were rejected by the then-strict
+  mapper, including the tested dense Qwen recommendations. The mapper has since
+  moved into the service, which refuses a layout it cannot express and reports
+  the reason.
 - Some catalog requests intermittently returned 502 during verification.
   Explicitly selecting H200 from the loaded catalog allowed the successful
   prediction run. This external-catalog behavior remains unresolved.
@@ -297,12 +329,9 @@ llm-d vendor tree. The overlay is valid only while `pyproject.toml`,
 `services/configiq-py`, and `services/scripts/install-deps.py` match that base.
 
 Pre-deployment container checks with networking disabled and an arbitrary
-UID/GID `10001:0` passed: `GET /systems` returned 200, and
-`POST /deploy/model-facts` for `Qwen/Qwen3-32B` returned 200 with a dense
-verdict. This evidence records a historical endpoint that current source no
-longer serves; the facts now arrive with the evaluated answer as
-`include=model_info`. Server-side dry-run of the Deployment and Service also
-passed.
+UID/GID `10001:0` passed: `GET /systems` returned 200. The facts the review used
+now arrive with the evaluated answer as `include=model_info`. Server-side
+dry-run of the Deployment and Service also passed.
 
 The `configiq-aisimulators` Deployment and ClusterIP Service, the web image and
 the plugin image all rolled out successfully. The deployed web completed a live
@@ -332,8 +361,9 @@ minutes by patching its source LLMInferenceService: `main.startupProbe` HTTPS
 `/health` on port 8000, `periodSeconds: 10`, `timeoutSeconds: 1`,
 `failureThreshold: 240`; the patch was UID-tested. The controller's replacement
 pod re-downloaded and loaded the model, reached Ready with all conditions true
-at 2026-12-07T05:28:58Z, and had zero restarts. The adapter has not gained a
-startup-probe setting.
+at 2026-12-07T05:28:58Z, and had zero restarts. The renderer now derives that
+budget from the model source and weight size instead of waiting for the default
+to expire.
 
 Runtime reported vLLM `0.31.0+rhaiv.8`; the image digest matched the documented
 `6685c...` reference. The rendered arguments were preserved: TP2,
@@ -358,10 +388,8 @@ web and plugin remain running.
 
 This is a completed smoke lifecycle, not proof of performance accuracy or of
 all serving modes. The runtime-versus-evaluated vLLM version policy remains
-pending. The UI's 10-minute default startup failure is distinct from the
-successful runtime after the manual, user-authorized 40-minute override. No
-cluster-action record was made (the user declined); this is integration
-verification documentation only.
+pending. No cluster-action record was made (the user declined); this is
+integration verification documentation only.
 
 The December 4 digests above remain the rollback baseline for the web and
 plugin. Deployment and rollback commands are in

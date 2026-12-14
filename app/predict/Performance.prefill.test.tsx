@@ -185,12 +185,12 @@ vi.mock('@/components/GpuChipLoader/GpuChipLoader', () => ({ GpuChipLoader: () =
 // mapping has its own tests. Capturing the latest props lets the regression
 // assert which model config the page bound to the displayed result.
 const deployProps = vi.hoisted(() => ({
-  rhoai: null as Record<string, unknown> | null,
+  cluster: null as Record<string, unknown> | null,
   artifact: null as Record<string, unknown> | null,
 }));
-vi.mock('@/components/deploy/RhoaiDeployButton', () => ({
-  RhoaiDeployButton: (props: Record<string, unknown>) => {
-    deployProps.rhoai = props;
+vi.mock('@/components/deploy/ClusterDeployButton', () => ({
+  ClusterDeployButton: (props: Record<string, unknown>) => {
+    deployProps.cluster = props;
     return null;
   },
 }));
@@ -322,7 +322,7 @@ beforeEach(() => {
     config: { hidden_size: 4096 },
     source: 'huggingface',
   });
-  deployProps.rhoai = null;
+  deployProps.cluster = null;
   deployProps.artifact = null;
   container = document.createElement('div');
   document.body.append(container);
@@ -1272,7 +1272,7 @@ describe('performance page deployment snapshot', () => {
 
     // The result was produced from custom/first, so its deploy actions must
     // carry that request's config rather than the form's current config.
-    expect(deployProps.rhoai?.modelConfigData).toEqual(firstConfig);
+    expect(deployProps.cluster?.modelConfigData).toEqual(firstConfig);
     expect(deployProps.artifact?.modelConfigData).toEqual(firstConfig);
   });
 });

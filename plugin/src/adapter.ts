@@ -1,11 +1,12 @@
-import { httpsOrigin } from './config';
-import { capabilityRequestSchema, operationRequestSchema, CHANNEL, type RhoaiCapabilities } from './protocol';
-import type { DeploymentOperation } from './protocol';
+import { httpsOrigin } from '../../shared/embed-protocol/origin';
+import {
+  capabilityRequestSchema, operationRequestSchema, CHANNEL, type EmbedCapabilities,
+} from '../../shared/embed-protocol/protocol';
+import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
 
 /**
- * Parent-side entry point for the thin RHOAI plugin. The plugin supplies its
- * iframe reference, exact ConfigIQ origin, and a permission-aware capability
- * resolver. Importing this module does not import React or the ConfigIQ UI.
+ * Parent-side entry point for the thin plugin. The plugin supplies its iframe
+ * reference, exact ConfigIQ origin, and a permission-aware capability resolver. Importing this module does not import React or the ConfigIQ UI.
  */
 export function attachConfigiqAdapter({
   frame,
@@ -16,7 +17,7 @@ export function attachConfigiqAdapter({
 }: {
   frame: HTMLIFrameElement;
   configiqOrigin: string;
-  getCapabilities: () => Promise<RhoaiCapabilities>;
+  getCapabilities: () => Promise<EmbedCapabilities>;
   execute?: (operation: DeploymentOperation) => Promise<unknown>;
   hostWindow?: Window;
 }): () => void {
