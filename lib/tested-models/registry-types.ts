@@ -19,6 +19,12 @@ export interface ValidationGateThresholds {
   minConcurrencyLevels: number
 }
 
+export interface RegistryWorkload {
+  isl: number
+  osl: number
+  turns: number
+}
+
 export interface RegistryCoverage {
   records: number
   concurrencyLevels: number[]
@@ -27,6 +33,16 @@ export interface RegistryCoverage {
   backendVersions: string[]
   /** Runtime families the pair was measured on, e.g. `vllm`, `sglang`. */
   backends: string[]
+  /**
+   * Workload shapes the pair measured. Absent means the bundle predates the
+   * field; never read absence as "no workloads were measured".
+   */
+  workloads?: RegistryWorkload[]
+  /**
+   * Tensor-parallel widths the pair measured. Absent means the bundle
+   * predates the field; never infer a width that was not recorded.
+   */
+  tensorParallelSizes?: number[]
 }
 
 export interface RegistryGateResult {
@@ -146,6 +162,16 @@ function parseGate(raw: unknown): ValidationGateThresholds {
   return result as ValidationGateThresholds
 }
 
+function parseWorkload(raw: unknown): RegistryWorkload | null {
+  const workload = asRecord(raw)
+  if (!workload) return null
+  const isl = numberOrNull(workload.isl)
+  const osl = numberOrNull(workload.osl)
+  const turns = numberOrNull(workload.turns)
+  if (isl === null || osl === null || turns === null) return null
+  return { isl, osl, turns }
+}
+
 function parseCoverage(raw: unknown, pairId: string): RegistryCoverage {
   const coverage = asRecord(raw)
   if (!coverage) throw new Error(`${pairId}.coverage must be an object`)
@@ -165,13 +191,27 @@ function parseCoverage(raw: unknown, pairId: string): RegistryCoverage {
   const backends = Array.isArray(coverage.backends)
     ? coverage.backends.filter((value): value is string => typeof value === 'string')
     : []
-  return {
+  const parsed: RegistryCoverage = {
     records,
     concurrencyLevels: levels,
     concurrencyLevelCount,
     backendVersions: versions,
     backends,
   }
+  // Optional coverage is display/assessment data, so a malformed entry is
+  // dropped rather than making the whole registry unreadable. Absent stays
+  // absent: an empty list would falsely claim the dimension was recorded.
+  if (Array.isArray(coverage.workloads)) {
+    parsed.workloads = coverage.workloads
+      .map(parseWorkload)
+      .filter((workload): workload is RegistryWorkload => workload !== null)
+  }
+  if (Array.isArray(coverage.tensorParallelSizes)) {
+    parsed.tensorParallelSizes = coverage.tensorParallelSizes.filter(
+      (value): value is number => typeof value === 'number' && Number.isFinite(value),
+    )
+  }
+  return parsed
 }
 
 function parseFeatureSchema(raw: unknown, pairId: string): FeatureSchema | undefined {
