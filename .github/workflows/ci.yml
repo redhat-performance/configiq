@@ -135,15 +135,34 @@ jobs:
       # Build only, nothing is pushed. The build stage itself reads the copied
       # BLIS binary's reports, so a failed copy or an unparsable report fails
       # here too.
+      #
+      # `platforms` is explicit on purpose: with the docker-container driver the
+      # default platform is not the runner's, and the first run of this job
+      # built the amd64 variant on an arm64 runner — the Containerfile's
+      # TARGETARCH default then fetched an amd64 kustomize, which cannot run
+      # there. Naming linux/arm64 is what makes TARGETARCH (and the BLIS copy)
+      # resolve to the architecture this job exists to check.
       - name: Build the image
         uses: docker/build-push-action@v5
         with:
           context: .
           file: services/aisimulators/Containerfile
+          platforms: linux/arm64
           load: true
           tags: aisimulators:arm64
           cache-from: type=gha,scope=aisimulators-arm64
           cache-to: type=gha,mode=max,scope=aisimulators-arm64
+
+      # State the platform the build actually produced. Without this the first
+      # sign of a mis-targeted build is an unhelpful failure deep inside the
+      # container (an amd64 `kustomize` reports a shell syntax error, not an
+      # architecture mismatch).
+      - name: Check the image platform
+        run: |
+          set -euo pipefail
+          platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' aisimulators:arm64)
+          echo "built ${platform}"
+          test "${platform}" = "linux/arm64"
 
       # /systems is the same endpoint the release smoke test uses: it reads the
       # dataset the image pre-warmed at build time, so a wrong-architecture SDK
