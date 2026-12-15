@@ -67,11 +67,58 @@ Capabilities refresh every 15 seconds. Failure to answer within 5 seconds
 removes deployment controls; replayed and late answers are ignored. Cleanup
 removes timers/listeners. Direct top-level visits never enable integration.
 
+The console also advertises the site paths it has a navigable entry for, which
+is what lets a link inside the page move the console instead of the frame. That
+list travels in a `navigation:offer` message sent after the reply, not inside
+it: the capability reply keeps the exact shape every deployed site validates
+strictly, so a console never breaks an older page's handshake to gain
+navigation. A page that predates the message ignores it, and the site keeps
+every link inside the frame until an offer arrives. See
+[Navigation and chrome](#navigation-and-chrome).
+
 `attachConfigiqAdapter` is the parent-side entry point.
 `createDeploymentOperations` discovers v1alpha2 support and projects where the
 current user has create/get permissions. An access-review failure returns false.
 The helper does not import React. The plugin imports this implementation
 directly, avoiding a separately maintained copy.
+
+## Navigation and chrome
+
+The console owns the navigation. `plugin/src/tools.ts` is one row per page — a
+label and the site path — and `extensions.ts` derives both the navigation entry
+and the route from it under a `ConfigIQ` section nested inside
+`Community plugins`. The page the plugin renders is the frame and nothing else:
+no title, no buttons, no explanation, because the console already supplies
+those and a second header only makes the plugin look bolted on.
+
+When the console advertises at least one entry, the site hides its own masthead
+and sidebar: `FramedNavigation` sets `data-console-nav` on `<html>` and the
+stylesheet drops the shell. The attribute clears again if the console stops
+answering, and it is never set for a console that lists no entries — a bundle
+that predates per-tool routes still gets the site's own navigation, because
+framing alone must not take away the only way to reach another page. It is
+**presentation only**: it grants no capability, and deployment controls still
+require the pinned handshake below. Framing without a handshake therefore keeps
+the site's chrome and offers no cluster controls, which is the same authority
+that page had before.
+
+A cross-tool link inside the page is the console's navigation when the console
+has an entry for it. The site intercepts a same-origin anchor click whose
+resolved path is in the advertised list (no query, no fragment, no modifier
+keys) and posts `navigate:request` with that path; the adapter accepts it only
+from its own frame at the pinned origin for a path it advertised, and moves the
+console route. A link to the entry the frame is already under (a documentation
+subpage linking back to `/docs`) is left to the frame, because moving the
+console to the route it already shows would do nothing. Anything else — a
+documentation subpage, an in-page anchor, a link carrying state in a query —
+keeps navigating inside the frame, so the console URL stays on the entry and the
+page remains reachable. The message
+carries a path rather than a URL: both sides parse `sitePathSchema`, which
+refuses a scheme, host, query, fragment, backslash or traversal.
+
+The rationale, including why the site is not served a wildcard route and why
+framing detection is allowed to decide presentation but not authority, is in
+[`docs/decisions/2026-12-15-plugin-native-navigation.md`](decisions/2026-12-15-plugin-native-navigation.md).
 
 ## Rendering rule
 
@@ -155,7 +202,7 @@ and multi-node mappings require later implementations.
 | --- | --- | --- |
 | `shared/embed-protocol/` | both sides | Channel name, message schemas, rendered-manifest and operation schemas, origin rule, embed configuration schema |
 | `lib/embed/` | site, in the browser | Runtime configuration reader, capability bridge, integration tests |
-| `plugin/` | dashboard | Module Federation remote `configiq`: `extensions.ts` registers the app area, navigation entry and `/configiq/*` route; `ConfigIQPage` frames the site and mounts the adapter |
+| `plugin/` | dashboard | Module Federation remote `configiq`: `src/tools.ts` lists the tools, `extensions.ts` registers the app area, the nested navigation section, one entry per tool and its route; `ConfigIQPage` frames the site at the mounted entry and mounts the adapter |
 | `plugin/src/` | dashboard | Parent-side adapter and `/api/k8s` operations |
 | `plugin/chart/` | cluster | Helm chart: the static bundle Service and its registration entry |
 | `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
@@ -189,7 +236,7 @@ plugin manifest.
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.1 \
+  --version 0.1.2 \
   --namespace cp-configiq --create-namespace \
   --take-ownership
 ```
@@ -235,7 +282,8 @@ at a conservative throughput.
 `e2e/embedded/` runs the real adapter and the real operations module in a real
 browser, on two real origins, and is the only test that covers the seam:
 `postMessage` origin matching, the pin, the deploy dialog and the object the
-dashboard posts.
+dashboard posts, and a cross-tool link moving the console route instead of the
+frame.
 
 ```bash
 npm run test:e2e:embedded        # builds, then runs both origins with stubs

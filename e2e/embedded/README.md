@@ -9,8 +9,9 @@ half of the channel.
 
 ```
 https://localhost:9443      dashboard page (parent)
-  └─ /client.js             esbuild bundle of plugin/src/{adapter,operations}.ts
+  └─ /client.js             esbuild bundle of plugin/src/{adapter,operations,tools}.ts
   └─ /api/k8s/*             stubbed Kubernetes API, or a kubectl proxy
+  └─ /configiq, /configiq/* the same dashboard document, routed by the client
 https://127.0.0.1:9443      ConfigIQ site (child), reverse-proxied to the app
 https://127.0.0.1:9445      a second dashboard that is not on the allow-list
 ```
@@ -40,6 +41,14 @@ re-rendered in the test.
 Everything else is real: the handshake, the origin rule, the schema validation,
 the review token, the dry-run call, the manifest the dashboard posts, and the
 receipt it reports.
+
+The dashboard half is a small router over the plugin's own `src/tools.ts`: one
+navigation link per tool, the routed URL selecting the frame's page, exactly as
+the console does it. `embedded-navigation.spec.ts` uses it to prove that a
+cross-tool link moves the console, that a link the console has no entry for
+stays inside the frame, and that a second genuine ConfigIQ frame in the same
+document cannot move the console. `?entries=/` narrows the advertised list for
+that second case.
 
 ## Running
 

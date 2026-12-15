@@ -44,6 +44,7 @@ import { RecommendProvider } from "@/contexts/RecommendContext";
 import { SettingsProvider } from "@/contexts/SettingsContext";
 import { CostAssumptionsProvider } from "@/contexts/CostAssumptionsContext";
 import { EmbedProvider } from "@/contexts/EmbedContext";
+import { FramedNavigation } from "@/components/embed/FramedNavigation";
 
 const redHatDisplay = Red_Hat_Display({
   subsets: ["latin"],
@@ -81,6 +82,7 @@ export default function RootLayout({
           <SettingsProvider>
             <CostAssumptionsProvider>
               <EmbedProvider>
+                <FramedNavigation />
                 <AppShell>{children}</AppShell>
               </EmbedProvider>
             </CostAssumptionsProvider>

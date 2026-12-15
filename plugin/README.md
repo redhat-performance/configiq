@@ -1,8 +1,9 @@
 # ConfigIQ plugin
 
 The ConfigIQ plugin is a Module Federation remote named `configiq`. A dashboard
-that composes community remotes mounts it as a page area; the page frames the
-ConfigIQ site and, when the site says this dashboard may deploy, attaches the
+that composes community remotes mounts it as a page area; each tool is its own
+console entry and route, and the page frames the ConfigIQ site at that tool's
+path. When the site says this dashboard may deploy, the page also attaches the
 parent side of the embed channel.
 
 It is a static bundle. It holds no token, mounts no service account and reaches
@@ -13,9 +14,10 @@ the dashboard's own `/api/k8s` proxy, under the signed-in user's credentials.
 
 | Path | Contents |
 | --- | --- |
-| `extensions.ts` | Registers the app area, the navigation entry and the `/configiq/*` route |
-| `ConfigIQPage.tsx` | Frames the site and mounts the adapter |
-| `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch |
+| `src/tools.ts` | The tool list: one label and site path per console entry |
+| `extensions.ts` | Registers the app area, the nested `Community plugins → ConfigIQ` section, one entry per tool and its route |
+| `ConfigIQPage.tsx` | Frames the site at the mounted entry's path and mounts the adapter |
+| `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch, navigation |
 | `src/operations.ts` | `/api/k8s` calls: discovery, projects, access reviews, review dry run, create, status |
 | `webpack.config.js` | Remote name, exposed module, site URL (`CONFIGIQ_URL`), dependency resolution |
 | `tsconfig.json` | The compiler options `ts-loader` uses; the bundle builds from this directory alone |
@@ -25,6 +27,30 @@ the dashboard's own `/api/k8s` proxy, under the signed-in user's credentials.
 `src/` imports `shared/embed-protocol/` — the schemas and origin rule the site
 validates with — and nothing else from the repository. The site imports nothing
 from here. That one-way boundary is why the protocol lives outside both.
+
+## Navigation
+
+The console's navigation is the only tool navigation. `src/tools.ts` holds one
+row per page; `extensions.ts` derives a section child and a route from each
+row, so a link, its route and the path the site may request cannot drift apart.
+The section nests under `Community plugins`, so *ConfigIQ* expands in place
+rather than adding a second top-level group.
+
+The plugin draws no header and no menu of its own: the console supplies the
+title and the navigation, and the page is the frame. The framed site hides its
+own masthead and sidebar only while the console advertises entries: a console
+that lists none keeps the site's own navigation, because framing alone must not
+take away the only way to reach another tool. The attribute is presentation
+only — deployment controls still require the handshake.
+
+When the site links to a path the console has an entry for, it asks the console
+to navigate instead of moving the frame: the console offers those paths in a
+`navigation:offer` message after the capability reply, the site posts
+`navigate:request` with one of them, and the adapter validates its own frame,
+the pinned origin and the offered path before moving the console route. Anything
+else — a documentation subpage, an anchor, a link with a query — stays inside
+the frame. See
+[`docs/decisions/2026-12-15-plugin-native-navigation.md`](../docs/decisions/2026-12-15-plugin-native-navigation.md).
 
 ## Build
 
@@ -69,7 +95,7 @@ in the dashboard's plugin ConfigMap:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.1 --namespace cp-configiq --create-namespace \
+  --version 0.1.2 --namespace cp-configiq --create-namespace \
   --take-ownership   # the Dashboard install created the shared ConfigMap first
 ```
 
@@ -84,9 +110,9 @@ Three files state a version and the release workflow checks they agree:
 
 | File | Field | Now |
 | --- | --- | --- |
-| `plugin/package.json` | `version` | 0.2.1 |
-| `chart/Chart.yaml` | `version` (chart) | 0.1.1 |
-| `chart/Chart.yaml` | `appVersion` (bundle) | 0.2.1 |
+| `plugin/package.json` | `version` | 0.2.2 |
+| `chart/Chart.yaml` | `version` (chart) | 0.1.2 |
+| `chart/Chart.yaml` | `appVersion` (bundle) | 0.2.2 |
 
 A `plugin-v<version>` tag publishes the chart package to the OCI repository and
 the bundle image. The tag must equal the chart version, and the chart's

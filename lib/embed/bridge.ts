@@ -1,6 +1,7 @@
 import { httpsOrigin } from '../../shared/embed-protocol/origin';
 import {
-  capabilityResponseSchema, operationResponseSchema, CHANNEL, type EmbedCapabilities,
+  capabilityResponseSchema, operationResponseSchema, navigationOfferSchema,
+  navigateRequestSchema, CHANNEL, type EmbedCapabilities,
 } from '../../shared/embed-protocol/protocol';
 import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
 
@@ -37,6 +38,27 @@ export function requestDeployment(dashboardOrigin: string, operation: Deployment
 export const CAPABILITY_REFRESH_MS = 15_000;
 export const CAPABILITY_TIMEOUT_MS = 5_000;
 
+/**
+ * Ask the pinned dashboard to render one of its own routes.
+ *
+ * Fire and forget: the dashboard advertises which site paths it has an entry
+ * for, and moving the console is its decision. A page that is not framed, or
+ * has lost its pin, does nothing — the caller keeps its own behaviour.
+ */
+export function requestNavigation(
+  dashboardOrigin: string,
+  path: string,
+  currentWindow: Window = window,
+  parent: Window = window.parent,
+): boolean {
+  httpsOrigin.parse(dashboardOrigin);
+  if (parent === currentWindow) return false;
+  const parsed = navigateRequestSchema.safeParse({ channel: CHANNEL, type: 'navigate:request', path });
+  if (!parsed.success) return false;
+  parent.postMessage(parsed.data, dashboardOrigin);
+  return true;
+}
+
 /** The dashboard that framed this page, and what it permits. */
 export interface DashboardSession {
   /** The pinned dashboard origin: the only one allowed to drive deployment. */
@@ -67,18 +89,44 @@ export function connectDashboard(
   if (parent === currentWindow) return () => {};
   let pending: string | null = null;
   let pinned: string | null = null;
+  let session: DashboardSession | null = null;
+  // The offered paths live beside the session: the offer is a message of its
+  // own, so an older page ignores it and an older console never sends it.
+  let offered: { origin: string; paths: readonly string[] } | null = null;
   let timeout: ReturnType<typeof setTimeout>;
+
+  const deliver = () => {
+    if (!session) return;
+    onSession({
+      origin: session.origin,
+      capabilities: {
+        ...session.capabilities,
+        ...(offered?.origin === session.origin ? { paths: offered.paths } : {}),
+      },
+    });
+  };
 
   const receive = (event: MessageEvent<unknown>) => {
     if (event.source !== parent) return;
     if (!allowed.includes(event.origin)) return;
     if (pinned !== null && event.origin !== pinned) return;
     const parsed = capabilityResponseSchema.safeParse(event.data);
-    if (!parsed.success || parsed.data.requestId !== pending) return;
-    pinned ??= event.origin;
-    pending = null; // Reject duplicate/replayed responses, including capability upgrades.
-    clearTimeout(timeout);
-    onSession({ origin: event.origin, capabilities: parsed.data.capabilities });
+    if (parsed.success && parsed.data.requestId === pending) {
+      pinned ??= event.origin;
+      pending = null; // Reject duplicate/replayed responses, including capability upgrades.
+      clearTimeout(timeout);
+      session = { origin: event.origin, capabilities: parsed.data.capabilities };
+      deliver();
+      return;
+    }
+    const offer = navigationOfferSchema.safeParse(event.data);
+    if (offer.success) {
+      // Only from the dashboard a capability reply already pinned: an offer
+      // does not identify a framer by itself, and it must not create a session.
+      if (pinned === null || pinned !== event.origin) return;
+      offered = { origin: event.origin, paths: offer.data.paths };
+      deliver();
+    }
   };
   const probe = () => {
     pending = crypto.randomUUID();
@@ -87,6 +135,11 @@ export function connectDashboard(
     clearTimeout(timeout);
     timeout = setTimeout(() => {
       pending = null;
+      session = null;
+      // The offer belongs to that session. Dropping it means a reconnect shows
+      // no navigation until the console offers its paths again, rather than
+      // keeping a list a now-silent console was responsible for.
+      offered = null;
       onSession(null);
     }, CAPABILITY_TIMEOUT_MS);
     // An origin that is not the parent's is not delivered to anyone, so this

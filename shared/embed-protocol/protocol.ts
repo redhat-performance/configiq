@@ -51,6 +51,24 @@ export const operationSchema = z.discriminatedUnion('action', [
 
 export type DeploymentOperation = z.infer<typeof operationSchema>;
 
+/**
+ * A path inside the framed site: absolute, same origin, no scheme, host, query,
+ * fragment or traversal.
+ *
+ * The dashboard advertises the paths it has an entry for; the site may only ask
+ * it to navigate to one of those. Both sides parse with this schema so neither
+ * can be talked into leaving the site.
+ */
+export const sitePathSchema = z.string().max(512).refine(
+  value => value.startsWith('/')
+    && !value.startsWith('//')
+    && !value.includes('\\')
+    && !value.includes('#')
+    && !value.includes('?')
+    && !value.split('/').includes('..'),
+  { message: 'A site path is absolute, with no scheme, host, query, fragment or traversal.' },
+);
+
 export const capabilityRequestSchema = z.object({
   channel: z.literal(CHANNEL),
   type: z.literal('capabilities:request'),
@@ -61,10 +79,48 @@ export const capabilityResponseSchema = z.object({
   channel: z.literal(CHANNEL),
   type: z.literal('capabilities:response'),
   requestId: z.string().uuid(),
+  // Exactly the shape every deployed site already validates. Navigation is
+  // reported separately, so a console that learns about it cannot break the
+  // handshake of a page that has not.
   capabilities: z.object({ deploy: z.boolean() }).strict(),
 }).strict();
 
-export type EmbedCapabilities = z.infer<typeof capabilityResponseSchema>['capabilities'];
+/**
+ * The site paths the console has a navigation entry for.
+ *
+ * Sent after the capability reply rather than inside it: the reply is validated
+ * strictly by every deployed site, and a new field there would fail the whole
+ * handshake — losing deployment controls — until the site was upgraded too. A
+ * page that predates this message ignores it, and a console that offers nothing
+ * simply never sends one.
+ */
+export const navigationOfferSchema = z.object({
+  channel: z.literal(CHANNEL),
+  type: z.literal('navigation:offer'),
+  paths: z.array(sitePathSchema).max(32),
+}).strict();
+
+/**
+ * A navigation the framed site asks the dashboard to perform.
+ *
+ * Only a path the dashboard advertised, and only from the pinned origin: the
+ * dashboard owns its own routes, so the site cannot supply a URL to render.
+ * There is no reply — a refused request simply leaves the user where they are.
+ */
+export const navigateRequestSchema = z.object({
+  channel: z.literal(CHANNEL),
+  type: z.literal('navigate:request'),
+  path: sitePathSchema,
+}).strict();
+
+export type EmbedCapabilities = z.infer<typeof capabilityResponseSchema>['capabilities'] & {
+  /**
+   * Paths the console offered in a separate message, folded into the session by
+   * the bridge. Absent means no offer was received: the site keeps its own
+   * navigation rather than hiding it behind a console that cannot route.
+   */
+  paths?: readonly string[];
+};
 
 export const operationRequestSchema = z.object({
   channel: z.literal(CHANNEL), type: z.literal('deployment:request'),
