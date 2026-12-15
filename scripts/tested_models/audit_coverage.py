@@ -16,6 +16,7 @@ from typing import Any
 
 import pandas as pd
 from build_registry import GATE_MIN_RECORDS
+from dataset_common import load_approved_models
 from stage5_common import read_manifest
 
 # The first workload option every page offers. Keep in sync with
@@ -35,15 +36,18 @@ def parse_args() -> argparse.Namespace:
 def _numeric(frame: pd.DataFrame, column: str) -> pd.Series:
     if column not in frame.columns:
         return pd.Series(dtype="float64")
-    return pd.to_numeric(frame[column], errors="coerce").dropna()
+    return pd.to_numeric(frame[column], errors="coerce")
 
 
 def _pair_summary(pair_id: str, frame: pd.DataFrame, registry_pair: dict[str, Any] | None) -> dict[str, Any]:
-    concurrency = _numeric(frame, "concurrency")
-    isl = _numeric(frame, "isl")
-    osl = _numeric(frame, "osl")
-    shapes = sorted({(int(a), int(b)) for a, b in zip(isl, osl)})
-    tensor_parallel = sorted({int(value) for value in _numeric(frame, "tp")})
+    concurrency = _numeric(frame, "concurrency").dropna()
+    # Keep recorded values exact: rounding a fractional length would make it
+    # look like an exact match for an integral preset.
+    shapes_frame = pd.DataFrame(
+        {"isl": _numeric(frame, "isl"), "osl": _numeric(frame, "osl")}
+    ).dropna()
+    shapes = sorted({(float(row.isl), float(row.osl)) for row in shapes_frame.itertuples()})
+    tensor_parallel = sorted({int(value) for value in _numeric(frame, "tp").dropna()})
     versions = frame.get("backend_version", pd.Series(dtype="object"))
     gate = (registry_pair or {}).get("gate") or {}
     test = ((registry_pair or {}).get("metrics") or {}).get("test") or {}
@@ -102,10 +106,8 @@ def build_report(manifest: Path, registry: Path, config: Path) -> dict[str, Any]
     presets = _preset_rows(config_json)
     preset_coverage = []
     for preset in presets:
-        matching = [
-            pair for pair in pairs
-            if (preset["isl"], preset["osl"]) in pair["shapes"]
-        ]
+        shape = (float(preset["isl"]), float(preset["osl"]))
+        matching = [pair for pair in pairs if shape in pair["shapes"]]
         preset_coverage.append({
             **preset,
             "pairs": [pair["id"] for pair in matching],
@@ -117,7 +119,7 @@ def build_report(manifest: Path, registry: Path, config: Path) -> dict[str, Any]
         for pair in registry_pairs.values()
         if pair.get("modelId")
     }
-    approved = [str(model) for model in config_json.get("approvedModels") or []]
+    approved = load_approved_models(config)
     return {
         "pairs": pairs,
         "presets": preset_coverage,
@@ -129,7 +131,7 @@ def build_report(manifest: Path, registry: Path, config: Path) -> dict[str, Any]
         "unmatched_presets": [
             preset["key"] for preset in preset_coverage if not preset["pairs"]
         ],
-        "dataset_revision": json.loads(manifest.read_text()).get("revision"),
+        "dataset_revision": manifest_json.get("revision"),
         "registry_generated_at": registry_json.get("generatedAt"),
         "validated_count": sum(1 for pair in pairs if pair["status"] == "validated"),
         "pair_count": len(pairs),

@@ -66,7 +66,8 @@ GPU specification. A run whose upstream record stores `isl` or `osl` as zero
 did not record its workload shape; it is not a measured zero-token workload.
 Those rows are excluded from `workloads` and from envelope training instead of
 widening the measured range down to 0. They stay in the published dataset as
-provenance.
+provenance. A missing turn count is a single-turn run, matching how training
+and the dashboard read it, so the measured shape is kept rather than hidden.
 
 ### Measured support
 

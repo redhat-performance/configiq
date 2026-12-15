@@ -34,11 +34,13 @@ def recorded_workload_mask(frame: pd.DataFrame) -> pd.Series:
     ranges or train the envelope classifier. They remain in the published
     dataset as provenance for the run itself.
     """
-    if "isl" not in frame or "osl" not in frame:
-        return pd.Series(True, index=frame.index)
-    isl = pd.to_numeric(frame["isl"], errors="coerce")
-    osl = pd.to_numeric(frame["osl"], errors="coerce")
-    return (isl > 0) & (osl > 0)
+    mask = pd.Series(True, index=frame.index)
+    for column in ("isl", "osl"):
+        # Check each column that exists: a partial schema with a recorded zero
+        # must not fall back to accepting every row.
+        if column in frame:
+            mask &= pd.to_numeric(frame[column], errors="coerce") > 0
+    return mask
 
 
 def pair_id_of(frame: pd.DataFrame) -> str:

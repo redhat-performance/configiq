@@ -583,6 +583,26 @@ def test_coverage_records_workload_shapes_and_tensor_parallel_widths(tmp_path) -
     assert coverage["tensorParallelSizes"] == [1, 2]
 
 
+def test_coverage_treats_a_missing_turn_count_as_single_turn(tmp_path) -> None:
+    pair = "model__h200"
+    labeled_dir = tmp_path / "labeled"
+    labeled_dir.mkdir()
+    # turns is frequently unrecorded on whole-run summaries. Training and the
+    # dashboard read that as one turn, so coverage must keep the measured shape
+    # instead of hiding it.
+    frame = pd.DataFrame([
+        {
+            "isl": 100000.0, "osl": 1000.0, "turns": None, "tp": 1.0,
+            "concurrency": 1.0, "backend_version": "vLLM-0.24.0",
+        },
+    ])
+    frame.to_parquet(labeled_dir / f"{pair}.train.parquet", index=False)
+
+    coverage = build_registry.coverage_for(pair, labeled_dir, 0)
+
+    assert coverage["workloads"] == [{"isl": 100000, "osl": 1000, "turns": 1}]
+
+
 def test_coverage_omits_unrecorded_zero_length_workloads(tmp_path) -> None:
     pair = "model__h200"
     labeled_dir = tmp_path / "labeled"

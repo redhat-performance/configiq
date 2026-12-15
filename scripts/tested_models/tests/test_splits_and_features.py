@@ -66,6 +66,22 @@ def test_split_is_deterministic_and_keeps_configuration_groups_together(tmp_path
     assert not groups_by_split["validation"] & groups_by_split["test"]
 
 
+def test_training_drops_a_recorded_zero_even_when_the_other_length_is_absent(tmp_path) -> None:
+    source = tmp_path / "pair.parquet"
+    pd.DataFrame([
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 0},
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 1000},
+    ]).to_parquet(source, index=False)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"pairs": [{"id": "model__h200", "model_id": "model", "path": str(source)}]}))
+
+    [frame] = read_manifest(manifest)
+
+    # A recorded zero is unrecorded even when the other length column is
+    # missing; a positive length with no output length keeps the fallback.
+    assert frame["isl"].tolist() == [1000]
+
+
 def test_split_and_label_keep_a_pair_with_no_recorded_shape_out_of_training(tmp_path, monkeypatch) -> None:
     import label_data
 

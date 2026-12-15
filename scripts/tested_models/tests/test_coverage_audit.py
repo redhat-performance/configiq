@@ -95,6 +95,32 @@ def test_audit_reports_coverage_presets_and_gaps(tmp_path) -> None:
     assert rag_preset["validated"] == []
 
 
+def test_audit_treats_a_fractional_shape_as_its_own_workload(tmp_path) -> None:
+    manifest = _manifest(tmp_path, {
+        "model-a__h200": _frame(model_id="model-a", records=120, isl=2048.5, osl=128),
+    })
+    registry = _registry(tmp_path, [{"id": "model-a__h200", "modelId": "model-a", "status": "validated"}])
+
+    report = audit_coverage.build_report(manifest, registry, _config(tmp_path))
+
+    # 2048.5 is not the default 2048/128 preset, so it must not hide the gap.
+    assert report["pairs"][0]["shapes"] == [(2048.5, 128.0)]
+    assert "default" in report["unmatched_presets"]
+
+
+def test_audit_reads_the_legacy_tested_models_approved_list(tmp_path) -> None:
+    manifest = _manifest(tmp_path, {
+        "model-a__h200": _frame(model_id="model-a", records=120, isl=2048, osl=128),
+    })
+    registry = _registry(tmp_path, [{"id": "model-a__h200", "modelId": "model-a", "status": "validated"}])
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"testedModels": ["model-a", "model-missing"]}))
+
+    report = audit_coverage.build_report(manifest, registry, config)
+
+    assert report["approved_without_pair"] == ["model-missing"]
+
+
 def test_audit_ignores_unrecorded_zero_length_workloads(tmp_path) -> None:
     manifest = _manifest(tmp_path, {
         "model-a__h200": _frame(model_id="model-a", records=3, isl=0, osl=0),
