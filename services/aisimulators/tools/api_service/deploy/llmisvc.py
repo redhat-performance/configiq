@@ -352,6 +352,16 @@ def build_manifest(
             f"target {target.id!r} does not render {engine.mode!r} deployments; "
             f"it renders {', '.join(target.modes)}"
         )
+    if engine.router is not None:
+        # The resource's route section is left empty, so the platform's serving
+        # template installs its own router. Echoing an evaluated policy would
+        # claim a configuration the manifest does not carry.
+        raise DeployUnsupportedRequest(
+            f"target {target.id!r} leaves routing to the platform's serving template, "
+            f"so it cannot install the evaluated router policy {engine.router.policy!r} "
+            f"(sha256 {engine.router.sha256}). Re-run without stating a router policy, "
+            "or deploy with a target that installs the configuration the run routed with."
+        )
     if request.model is None:
         raise DeployUnsupportedRequest(
             f"target {target.id!r} creates a serving resource from a model location; "
@@ -389,6 +399,8 @@ def build_manifest(
             "replicas": _required_positive_int(
                 decode_key, decode_role, "replicas"
             ),
+            # Empty: the platform's serving template owns routing here. A run
+            # that names a policy is refused above rather than rendered as this.
             "router": {"gateway": {}, "route": {}},
             "storageInitializer": {"enabled": True},
             "template": {

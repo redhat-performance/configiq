@@ -258,6 +258,16 @@ def test_an_engine_this_target_does_not_render_is_refused(backend: str):
         render(engine=engine(backend=backend))
 
 
+def test_an_evaluated_router_policy_is_refused_rather_than_dropped():
+    policy = {
+        "policy": "prefix-cache-aware",
+        "path": "configs/prefix-cache-aware.yaml",
+        "sha256": "0" * 64,
+    }
+    with pytest.raises(DeployUnsupportedRequest, match="router policy"):
+        render(engine=engine(router=policy))
+
+
 def test_an_image_override_needs_an_explicit_unverified_runtime():
     with pytest.raises(DeployUnsupportedRequest, match="pins no engine release"):
         render(image="registry.example/vllm:custom")

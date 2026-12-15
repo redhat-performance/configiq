@@ -347,6 +347,8 @@ Request shapes this target refuses, with a reason, rather than approximating:
   default applies);
 - an `extra_args` flag that restates a limit the section already states, or an
   `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
+- a stated `router` policy: the resource leaves routing to the platform's
+  serving template, so a policy the run routed with would not be installed;
 - `model` or `startup_probe_seconds` sent to a target that resolves the model
   from the engine section, and `node_selector`, `cpu_cores` or `memory_gib` sent
   to a target that renders its own pod template.
