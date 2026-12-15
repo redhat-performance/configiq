@@ -186,23 +186,32 @@ function answerKubernetes(res: ServerResponse, state: DashboardState, method: st
   sendJson(res, 404, { message: `The harness does not stub ${method} ${pathname}.` })
 }
 
+/** A request the live harness forwards, and whether it is a dry run. */
+interface LiveTarget {
+  url: string
+  dryRun: boolean
+}
+
 /**
  * The one request a live run forwards, or null.
  *
  * This is not a general-purpose gateway to the cluster: the path is rebuilt from
  * the requests the adapter makes, with each name re-checked against its own
  * shape, so a path the harness does not name cannot reach the proxy and cannot
- * address a different API. The review parameters are rebuilt the same way.
+ * address a different API. The review parameters are rebuilt the same way, and
+ * `dryRun` describes the rebuilt request rather than the one received: a write
+ * is forwarded only when it arrives as the dry run the adapter sends, so a
+ * request that names `dryRun` but would be forwarded without it is refused.
  */
-function liveTarget(pathname: string, searchParams: URLSearchParams): string | null {
-  if (LIVE_READS.includes(pathname)) return pathname
+function liveTarget(pathname: string, searchParams: URLSearchParams): LiveTarget | null {
+  if (LIVE_READS.includes(pathname)) return { url: pathname, dryRun: false }
   const match = LIVE_COLLECTION.exec(pathname)
   if (!match) return null
   const [, namespace, name] = match
   const base = `${SERVICE_API}/namespaces/${namespace}/llminferenceservices${name ? `/${name}` : ''}`
-  return searchParams.get('dryRun') === 'All' && searchParams.get('fieldValidation') === 'Strict'
-    ? `${base}?dryRun=All&fieldValidation=Strict`
-    : base
+  const dryRun = searchParams.get('dryRun') === 'All'
+    && searchParams.get('fieldValidation') === 'Strict'
+  return { url: dryRun ? `${base}?dryRun=All&fieldValidation=Strict` : base, dryRun }
 }
 
 /**
@@ -222,13 +231,12 @@ function proxyToCluster(
     sendJson(res, 404, { message: `The live harness does not forward ${method} ${pathname}.` })
     return
   }
-  const readOnlyPost = target === ACCESS_REVIEWS
-  const dryRun = searchParams.get('dryRun') === 'All'
-  if (method !== 'GET' && !(method === 'POST' && (readOnlyPost || dryRun))) {
+  const readOnlyPost = target.url === ACCESS_REVIEWS
+  if (method !== 'GET' && !(method === 'POST' && (readOnlyPost || target.dryRun))) {
     sendJson(res, 403, { message: `The live harness refuses ${method} ${pathname}; only reads, access reviews and dry runs are forwarded.` })
     return
   }
-  const upstream = httpRequest(`${janus}${target}`, {
+  const upstream = httpRequest(`${janus}${target.url}`, {
     method,
     headers: { Accept: 'application/json', ...(raw.length > 0 ? { 'Content-Type': 'application/json', 'Content-Length': raw.length } : {}) },
   }, response => {
