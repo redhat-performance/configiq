@@ -61,9 +61,9 @@ const smokeCatalog = {
       systems: { 'smoke-gpu': ['blis-vllm-1'] },
     }, {
       id: 'sglang',
-      versions: ['smoke-sglang-1', 'smoke-sglang-2'],
-      default_version: 'smoke-sglang-2',
-      systems: { 'smoke-gpu': ['smoke-sglang-1', 'smoke-sglang-2'] },
+      versions: ['smoke-sglang-1'],
+      default_version: 'smoke-sglang-1',
+      systems: { 'smoke-gpu': ['smoke-sglang-1'] },
     }],
     networks: [],
     objectives: ['min_gpus', 'pareto'],
@@ -329,9 +329,8 @@ test('Settings enforces and persists simulator and backend selections', async ({
   await backend.selectOption('sglang')
 
   await page.getByRole('button', { name: 'Backend version' }).click()
-  await expect(page.getByRole('option', { name: 'Simulator default (smoke-sglang-2)', exact: true })).toBeVisible()
-  // The default is offered once, under its "Simulator default" entry only.
-  await expect(page.getByRole('option', { name: 'smoke-sglang-2', exact: true })).toHaveCount(0)
+  // The default entry does not repeat the version the list itself offers.
+  await expect(page.getByRole('option', { name: 'Simulator default', exact: true })).toBeVisible()
   await page.getByRole('option', { name: 'smoke-sglang-1', exact: true }).click()
   await expect(backend).toHaveValue('sglang')
   await expect(page.getByRole('button', { name: 'Backend version' })).toHaveText('smoke-sglang-1')

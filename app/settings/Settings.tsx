@@ -100,27 +100,25 @@ export function Settings() {
     return [...versions];
   }, [selectedBackend]);
   const defaultBackendVersion = selectedBackend?.defaultVersion ?? null;
-  // The picker's default entry already names the reported default, so listing
-  // the same value again offers two names for one choice.
-  const alternateBackendVersions = React.useMemo(
-    () => selectedVersions.filter(version => version !== defaultBackendVersion),
-    [selectedVersions, defaultBackendVersion],
-  );
-  // A saved pin equal to the reported default is the default choice: the picker
-  // lists that value once, under its default entry.
-  const pinnedBackendVersion = backendVersion && backendVersion !== defaultBackendVersion
-    ? backendVersion
-    : '';
+  // Name the reported default in the entry only when the version list does not
+  // already show it. The blank entry and a concrete pin are different choices —
+  // blank follows the newest measured release, a pin fixes one — so the version
+  // stays selectable and only its repeated label goes away.
+  const unlistedDefaultVersion = defaultBackendVersion != null
+    && selectedVersions.includes(defaultBackendVersion)
+    ? null
+    : defaultBackendVersion;
+  const defaultVersionLabel = unlistedDefaultVersion
+    ? `Simulator default (${unlistedDefaultVersion})`
+    : 'Simulator default';
   const versionHelpBody = React.useMemo(() => {
     if (selectedVersions.length === 0) return 'The selected backend reports no versions.'
+    const namedDefault = unlistedDefaultVersion ? ` (${unlistedDefaultVersion})` : ''
     if (!support) {
-      return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default; Benchmark comparison then uses the newest measured release.`
+      return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default and compare against the newest measured release; a concrete version pins that release.`
     }
-    if (alternateBackendVersions.length === 0) {
-      return `The simulator reports one modelled engine build${defaultBackendVersion ? ` (${defaultBackendVersion})` : ''}, not a menu of releases; Benchmark comparison uses the newest release measured for the selected backend and GPU. A deployment target's pinned engine build can differ.`
-    }
-    return `Supported versions: ${alternateBackendVersions.join(', ')}. Leave on Simulator default to use the simulator's default${defaultBackendVersion ? ` (${defaultBackendVersion})` : ''}; Benchmark comparison then uses the newest release measured for the selected backend and GPU. A deployment target's pinned engine build can differ.`
-  }, [selectedVersions, support, alternateBackendVersions, defaultBackendVersion]);
+    return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use the simulator's default${namedDefault} and compare against the newest measured release; a concrete version pins that release. The simulator reports the engine build it models; a deployment target's pinned build can differ.`
+  }, [selectedVersions, support, unlistedDefaultVersion]);
   const { validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
 
   const [hfReveal, setHfReveal] = React.useState(false);
@@ -354,7 +352,7 @@ export function Settings() {
                 <Select
                   id="settings-backend-version"
                   isOpen={versionOpen}
-                  selected={pinnedBackendVersion}
+                  selected={backendVersion}
                   onSelect={(_event, value) => {
                     if (value == null) return;
                     handleVersionChange(String(value));
@@ -371,19 +369,17 @@ export function Settings() {
                       isFullWidth
                       className={styles.versionToggle}
                     >
-                      {pinnedBackendVersion || 'Simulator default'}
+                      {backendVersion || 'Simulator default'}
                     </MenuToggle>
                   )}
                   popperProps={{ width: 'trigger', maxWidth: 'trigger' }}
                 >
                   <SelectList className={styles.versionList}>
-                    <SelectOption value="" isSelected={!pinnedBackendVersion}>
-                      {defaultBackendVersion
-                        ? `Simulator default (${defaultBackendVersion})`
-                        : 'Simulator default'}
+                    <SelectOption value="" isSelected={!backendVersion}>
+                      {defaultVersionLabel}
                     </SelectOption>
-                    {alternateBackendVersions.map(version => (
-                      <SelectOption key={version} value={version} isSelected={version === pinnedBackendVersion}>
+                    {selectedVersions.map(version => (
+                      <SelectOption key={version} value={version} isSelected={version === backendVersion}>
                         {version}
                       </SelectOption>
                     ))}

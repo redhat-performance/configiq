@@ -411,7 +411,7 @@ describe('backend version picker', () => {
       .map(option => option.textContent?.trim() ?? '')
   }
 
-  it('offers a modelled version that is also the default only once', async () => {
+  it('names a reported default once and keeps it selectable', async () => {
     catalogState({
       backendOptions: [backendOption({
         versions: ['0.35.0+3b3ffc977c2a'],
@@ -420,10 +420,13 @@ describe('backend version picker', () => {
     })
     await render()
 
-    expect(await versionOptions()).toEqual(['Simulator default (0.35.0+3b3ffc977c2a)'])
+    expect(await versionOptions()).toEqual([
+      'Simulator default',
+      '0.35.0+3b3ffc977c2a',
+    ])
   })
 
-  it('keeps the default entry and offers versions that differ from it', async () => {
+  it('does not repeat a reported default in the default entry', async () => {
     catalogState({
       backendOptions: [backendOption({
         versions: ['0.31.0', '0.32.0'],
@@ -433,12 +436,28 @@ describe('backend version picker', () => {
     await render()
 
     expect(await versionOptions()).toEqual([
-      'Simulator default (0.31.0)',
+      'Simulator default',
+      '0.31.0',
       '0.32.0',
     ])
   })
 
-  it('shows a saved pin equal to the default as the default choice', async () => {
+  it('names a default that is not itself a reported version', async () => {
+    catalogState({
+      backendOptions: [backendOption({
+        versions: ['0.31.0'],
+        defaultVersion: 'current',
+      })],
+    })
+    await render()
+
+    expect(await versionOptions()).toEqual([
+      'Simulator default (current)',
+      '0.31.0',
+    ])
+  })
+
+  it('shows a saved concrete pin as that version', async () => {
     settingsState({ backendVersion: '0.35.0+3b3ffc977c2a' })
     catalogState({
       backendOptions: [backendOption({
@@ -449,8 +468,8 @@ describe('backend version picker', () => {
     await render()
 
     const toggle = host.querySelector('#settings-backend-version-toggle')
-    expect(toggle?.textContent).toContain('Simulator default')
-    expect(toggle?.textContent).not.toContain('0.35.0')
+    expect(toggle?.textContent).toContain('0.35.0+3b3ffc977c2a')
+    expect(toggle?.textContent).not.toContain('Simulator default')
   })
 })
 
