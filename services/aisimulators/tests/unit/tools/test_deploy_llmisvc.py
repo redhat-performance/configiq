@@ -462,7 +462,7 @@ def test_the_startup_budget_is_derived_from_the_weight_size():
         "httpGet": {"path": "/health", "port": 8000, "scheme": "HTTPS"},
         "periodSeconds": PROBE_PERIOD_SECONDS,
         "timeoutSeconds": 1,
-        "failureThreshold": 6,
+        "failureThreshold": 7,
     }
 
 
@@ -482,7 +482,17 @@ def test_a_caller_supplied_budget_wins_and_is_recorded():
     assert seconds == 300
     assert "caller" in basis
     manifest = _build(render(startup_probe_seconds=300))[0]
-    assert container(manifest)["startupProbe"]["failureThreshold"] == 30
+    assert container(manifest)["startupProbe"]["failureThreshold"] == 31
+
+
+def test_the_startup_probe_does_not_restart_before_the_budget_ends():
+    # The kubelet's first probe is at t=0, so a threshold of n restarts the
+    # container at (n - 1) periods. That point must not precede the budget, or
+    # a server that becomes ready at the end of its budget is killed first.
+    for seconds in (10, 11, 60, 300, 2048):
+        manifest = _build(render(startup_probe_seconds=seconds))[0]
+        threshold = container(manifest)["startupProbe"]["failureThreshold"]
+        assert (threshold - 1) * PROBE_PERIOD_SECONDS >= seconds
 
 
 def test_the_startup_probe_states_the_endpoint_it_checks():
@@ -490,7 +500,7 @@ def test_the_startup_probe_states_the_endpoint_it_checks():
     # rendered probe names the model server's own health endpoint.
     probe = container(_build(render(startup_probe_seconds=120))[0])["startupProbe"]
     assert probe["httpGet"] == {"path": "/health", "port": 8000, "scheme": "HTTPS"}
-    assert probe["failureThreshold"] == 12
+    assert probe["failureThreshold"] == 13
 
 
 def test_no_weight_size_renders_no_probe_and_says_so():

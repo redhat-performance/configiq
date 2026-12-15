@@ -262,7 +262,15 @@ def startup_budget(request: Any) -> tuple[int | None, str]:
 
 
 def _failure_threshold(seconds: int) -> int:
-    return max(1, math.ceil(seconds / PROBE_PERIOD_SECONDS))
+    """Failures the startup probe may count before it restarts the container.
+
+    The kubelet runs the first probe as soon as the container starts and one
+    every period after that, so the n-th failure lands at ``(n - 1) * period``.
+    The threshold is one more than the number of periods in the budget, so a
+    container that becomes ready at the very end of its budget is not restarted
+    before it got there.
+    """
+    return 1 + math.ceil(seconds / PROBE_PERIOD_SECONDS)
 
 
 def resource_name(engine: EngineSection, prefix: str | None) -> str:
