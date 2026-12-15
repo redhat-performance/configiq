@@ -50,46 +50,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Every build lands under an immutable candidate tag; the moving tag is
-      # promoted only after the image answers for its bundle. A release is
-      # promoted under the bundle version, which is what the chart selects when
-      # `image.tag` is empty; the chart's own `version` is a separate sequence,
-      # so promoting under it would publish an image no default install asks for.
-      #
-      # A dispatch that names its own site is a one-off build for one site, not
-      # the dev site: promoting it as `dev` would silently repoint every dev
-      # dashboard at that site, so it moves a tag only when the caller names one.
-      #
-      # Two such dispatches can name different sites at the same commit, and the
-      # reference is defined by the URL baked into it, so those builds must not
-      # share a tag: a per-run suffix keeps both pullable. Ordinary builds keep
-      # the commit tag, where one commit does mean one bundle.
-      - name: Tags
-        id: tags
-        env:
-          DISPATCH_SITE_URL: ${{ inputs.site_url }}
-          DISPATCH_PROMOTE_TAG: ${{ inputs.promote_tag }}
-        run: |
-          set -euo pipefail
-          image=ghcr.io/redhat-performance/configiq-plugin
-          {
-            candidate="$image:sha-${GITHUB_SHA::12}"
-            if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
-              candidate="$candidate-r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            fi
-            echo "candidate=$candidate"
-            if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
-              if [[ -n "${DISPATCH_PROMOTE_TAG:-}" ]]; then
-                echo "promote=$image:${DISPATCH_PROMOTE_TAG}"
-              fi
-            elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
-              bundle="$(node -p "require('./plugin/package.json').version")"
-              echo "promote=$image:$bundle"
-            elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-              echo "promote=$image:dev"
-            fi
-          } >> "$GITHUB_OUTPUT"
-
       # One URL per image, chosen by what the build is for. The value is
       # compiled into the bundle's JavaScript, so it is checked to be an https
       # origin rather than trusted: a quote or a newline here would do more than
@@ -115,6 +75,45 @@ jobs:
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "this bundle frames $url"
+
+      # Every build lands under an immutable candidate tag; the moving tag is
+      # promoted only after the image answers for its bundle. A release is
+      # promoted under the bundle version, which is what the chart selects when
+      # `image.tag` is empty; the chart's own `version` is a separate sequence,
+      # so promoting under it would publish an image no default install asks for.
+      #
+      # A dispatch that names its own site is a one-off build for one site, not
+      # the dev site: promoting it as `dev` would silently repoint every dev
+      # dashboard at that site, so it moves a tag only when the caller names one.
+      #
+      # The reference is defined by the URL baked into it, and one commit can be
+      # built for more than one site — a `main` push and a release tag on the
+      # same commit, or two dispatches naming different sites. So the candidate
+      # tag carries a fingerprint of the URL: two builds share a tag only when
+      # they are the same bundle, and a rebuild of that bundle is idempotent.
+      - name: Tags
+        id: tags
+        env:
+          DISPATCH_SITE_URL: ${{ inputs.site_url }}
+          DISPATCH_PROMOTE_TAG: ${{ inputs.promote_tag }}
+          SITE_URL: ${{ steps.site.outputs.url }}
+        run: |
+          set -euo pipefail
+          image=ghcr.io/redhat-performance/configiq-plugin
+          fingerprint="$(printf '%s' "$SITE_URL" | sha256sum | cut -c1-8)"
+          {
+            echo "candidate=$image:sha-${GITHUB_SHA::12}-u${fingerprint}"
+            if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
+              if [[ -n "${DISPATCH_PROMOTE_TAG:-}" ]]; then
+                echo "promote=$image:${DISPATCH_PROMOTE_TAG}"
+              fi
+            elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              bundle="$(node -p "require('./plugin/package.json').version")"
+              echo "promote=$image:$bundle"
+            elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              echo "promote=$image:dev"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push candidate
         uses: docker/build-push-action@v5

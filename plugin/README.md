@@ -44,8 +44,7 @@ The published images follow that rule:
 | --- | --- | --- |
 | `:dev` | `https://configiq.dev`, or the `CONFIGIQ_URL_DEV` repository variable | every push to `main` that touches the plugin |
 | `:<bundle version>` | `https://configiq.io`, or the `CONFIGIQ_URL` repository variable | a `plugin-v*` tag |
-| `:sha-<commit>` | whatever the build was given | every ordinary run |
-| `:sha-<commit>-r<run>-<attempt>` | whatever the dispatch named | a dispatch that names its own `site_url` |
+| `:sha-<commit>-u<url>` | whatever the build was given | every run |
 
 A release frames the public site; a build from `main` frames the dev site, whose
 APIs it is written against. That matters for what a build can do: the deployment
@@ -56,9 +55,12 @@ released publicly. Select the image with `image.tag=dev` (see
 
 A one-off build for one site uses `workflow_dispatch` with `site_url` (and
 optionally `promote_tag`). It does not move `dev`, because a build for someone
-else's site is not the dev site. Its tag carries the run and attempt —
-`sha-<commit>-r<run>-<attempt>` — because two dispatches at one commit can name
-different sites, and the baked URL is what the tag has to distinguish.
+else's site is not the dev site.
+
+The candidate tag fingerprints the URL, `sha-<commit>-u<url>`, because the baked
+site is part of what the image is: one commit can be built for the dev site, the
+public site and someone's deployment, and those are three different bundles.
+Builds that share a URL share a tag, and rebuilding that bundle is idempotent.
 
 ## Install
 
