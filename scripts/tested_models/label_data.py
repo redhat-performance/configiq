@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from stage5_common import aggregate_measurements, read_manifest
+from stage5_common import aggregate_measurements, pair_id_of, read_manifest
 
 
 def _column(frame: pd.DataFrame, name: str, default: float = np.nan) -> pd.Series:
@@ -120,7 +120,7 @@ def main() -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     rules = {}
     for source in read_manifest(args.manifest):
-        pair = str(source["pair_id"].iloc[0])
+        pair = pair_id_of(source)
         parts = {split: pd.read_parquet(args.split_dir / f"{pair}.{split}.parquet") for split in ("train", "validation", "test")}
         try:
             labeled, pair_rules = label_pair(**parts)

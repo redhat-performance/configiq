@@ -583,6 +583,30 @@ def test_coverage_records_workload_shapes_and_tensor_parallel_widths(tmp_path) -
     assert coverage["tensorParallelSizes"] == [1, 2]
 
 
+def test_coverage_omits_unrecorded_zero_length_workloads(tmp_path) -> None:
+    pair = "model__h200"
+    labeled_dir = tmp_path / "labeled"
+    labeled_dir.mkdir()
+    # A zero length means the run did not record its shape. It must never be
+    # advertised as a measured zero-token workload, even if an older labeled
+    # split predates the manifest filter.
+    frame = pd.DataFrame([
+        {
+            "isl": 0.0, "osl": 0.0, "turns": 1.0, "tp": 1.0,
+            "concurrency": 1.0, "backend_version": "vLLM-0.24.0",
+        },
+        {
+            "isl": 1000.0, "osl": 1000.0, "turns": 1.0, "tp": 1.0,
+            "concurrency": 2.0, "backend_version": "vLLM-0.24.0",
+        },
+    ])
+    frame.to_parquet(labeled_dir / f"{pair}.train.parquet", index=False)
+
+    coverage = build_registry.coverage_for(pair, labeled_dir, 0)
+
+    assert coverage["workloads"] == [{"isl": 1000, "osl": 1000, "turns": 1}]
+
+
 def test_coverage_omits_dimensions_the_bundle_does_not_record(tmp_path) -> None:
     pair = "model__h200"
     labeled_dir = tmp_path / "labeled"

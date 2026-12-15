@@ -124,6 +124,12 @@ def coverage_for(pair_id: str, labeled_dir: Path | None, fallback_records: int) 
             "turns": _numeric_series(frame, "turns"),
         }
     ).dropna()
+    # A zero length is an unrecorded shape, not a measured zero-token
+    # workload. Never advertise it as coverage, even when an older labeled
+    # split predates the manifest filter.
+    workload_columns = workload_columns[
+        (workload_columns["isl"] > 0) & (workload_columns["osl"] > 0)
+    ]
     workloads = [
         {
             "isl": _json_number(row.isl),

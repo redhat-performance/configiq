@@ -26,6 +26,34 @@ CAT_FIELDS = ("model_id", "system_id", "backend", "version", "accelerator", "pre
 NUM_FIELDS = ("tp", "pp", "dp", "ep", "cp", "isl", "osl", "concurrency", "shared_prefix", "prefix_caching", "prefix_tokens", "prefix_count", "moe_num_experts", "moe_top_k")
 
 
+def recorded_workload_mask(frame: pd.DataFrame) -> pd.Series:
+    """Rows whose requested sequence shape is usable as measured coverage.
+
+    A zero ``isl``/``osl`` means the run never recorded its workload shape; it
+    is not a measured zero-length workload. Those rows must not define coverage
+    ranges or train the envelope classifier. They remain in the published
+    dataset as provenance for the run itself.
+    """
+    if "isl" not in frame or "osl" not in frame:
+        return pd.Series(True, index=frame.index)
+    isl = pd.to_numeric(frame["isl"], errors="coerce")
+    osl = pd.to_numeric(frame["osl"], errors="coerce")
+    return (isl > 0) & (osl > 0)
+
+
+def pair_id_of(frame: pd.DataFrame) -> str:
+    """The pair a manifest frame belongs to, even when it has no usable rows.
+
+    ``read_manifest`` drops rows without a recorded workload shape, so a pair
+    whose every row is unrecorded still arrives as an empty frame. Its identity
+    lives in ``frame.attrs`` rather than in a column value.
+    """
+    pair_id = frame.attrs.get("pair_id")
+    if pair_id is not None:
+        return str(pair_id)
+    return str(frame["pair_id"].iloc[0])
+
+
 def read_manifest(manifest_path: Path) -> list[pd.DataFrame]:
     manifest = json.loads(manifest_path.read_text())
     frames = []
@@ -37,9 +65,11 @@ def read_manifest(manifest_path: Path) -> list[pd.DataFrame]:
         if "turn_index" in frame:
             # Train on whole-run summaries; turn-level observations remain in HF.
             frame = frame.loc[frame["turn_index"].isna()].copy()
+        frame = frame.loc[recorded_workload_mask(frame)].copy()
         frame["pair_id"] = pair["id"]
         frame["model_id"] = frame.get("model_id", pair["model_id"])
         frame["accelerator"] = frame.get("accelerator", pair.get("accelerator", "unknown"))
+        frame.attrs["pair_id"] = pair["id"]
         frames.append(frame)
     if not frames:
         raise ValueError("dataset manifest contains no pairs")
@@ -260,6 +290,10 @@ def normalize_backend_version(value: Any, backend: Any = None) -> str:
 
 def configuration_group(frame: pd.DataFrame, features: pd.DataFrame | None = None) -> pd.Series:
     resolved = normalize_features(frame) if features is None else features
+    if resolved.empty:
+        # An empty frame has no configuration to hash; pandas' row aggregation
+        # would otherwise return an empty frame instead of an empty series.
+        return pd.Series([], index=frame.index, dtype=object)
     keys = [column for column in resolved.columns if column not in {"token_budget", "parallelism", "memory_pressure", "prefix_pressure", "sequence_pressure"}]
     values = resolved[keys].fillna("<NA>").astype(str).agg("|".join, axis=1)
     return values.map(lambda value: hashlib.sha256(value.encode()).hexdigest()[:16])
