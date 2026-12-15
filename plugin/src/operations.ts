@@ -96,11 +96,13 @@ export function createDeploymentOperations(request: typeof fetch = fetch) {
       if (operation.action === 'projects') return { projects: await projects() };
       if (operation.action === 'review') {
         const { manifest } = operation;
+        // Refuse before spending a permission check and a dry run on an object
+        // there is nowhere left to keep.
+        if (reviews.size >= 20) throw new Error('Too many pending reviews. Wait for older reviews to expire.');
         if (!await allowed(manifest.metadata.namespace, 'create')) throw new Error('Deployment permission denied.');
         // Server-side dry run is what proves the object: well-formed under the
         // installed CRD, and permitted for this user. Nothing is created here.
         await call(`${collection(manifest.metadata.namespace)}?dryRun=All&fieldValidation=Strict`, manifest);
-        if (reviews.size >= 20) throw new Error('Too many pending reviews. Wait for older reviews to expire.');
         const reviewId = crypto.randomUUID();
         reviews.set(reviewId, { manifest, expires: Date.now() + REVIEW_TTL_MS });
         return {

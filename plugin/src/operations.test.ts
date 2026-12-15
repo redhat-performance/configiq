@@ -53,11 +53,10 @@ describe('deployment capabilities', () => {
   })
 
   it('does not remember a failed probe as a denial', async () => {
-    const failing = vi.fn(async () => { throw new Error('proxy unavailable') })
     let refuse = true
     const proxy = stubProxy()
     const operations = createDeploymentOperations((async (input: RequestInfo | URL) => {
-      if (refuse) return failing()
+      if (refuse) throw new Error('proxy unavailable')
       return proxy.fetch(input)
     }) as typeof fetch)
 
