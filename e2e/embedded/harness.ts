@@ -50,7 +50,15 @@ export interface Harness {
   close(): Promise<void>
 }
 
-const API = '/apis/serving.kserve.io/v1alpha2/namespaces'
+const SERVICE_API = '/apis/serving.kserve.io/v1alpha2'
+const ACCESS_REVIEWS = '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews'
+const PROJECTS = '/apis/project.openshift.io/v1/projects'
+const LIVE_READS = [SERVICE_API, PROJECTS, ACCESS_REVIEWS]
+/** `<API>/namespaces/<namespace>/llminferenceservices[/<name>]`. */
+const LIVE_COLLECTION =
+  /^\/apis\/serving\.kserve\.io\/v1alpha2\/namespaces\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\/llminferenceservices(?:\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?))?$/
+
+const API = `${SERVICE_API}/namespaces`
 
 function freshState(): DashboardState {
   return { denied: false, reviewStatus: null, uid: 'd1e5f0a4-0000-4000-8000-000000000001', calls: [] }
@@ -127,15 +135,15 @@ function sendText(res: ServerResponse, status: number, body: string, type = 'tex
 /** The stubbed Kubernetes API the dashboard operations module talks to. */
 function answerKubernetes(res: ServerResponse, state: DashboardState, method: string, path: string, body: unknown): void {
   const { pathname, searchParams } = new URL(path, 'http://stub')
-  if (method === 'GET' && pathname === '/apis/serving.kserve.io/v1alpha2') {
+  if (method === 'GET' && pathname === SERVICE_API) {
     sendJson(res, 200, { kind: 'APIResourceList', groupVersion: 'serving.kserve.io/v1alpha2', resources: [{ name: 'llminferenceservices', kind: 'LLMInferenceService', namespaced: true, verbs: ['create', 'get', 'list'] }] })
     return
   }
-  if (method === 'POST' && pathname === '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews') {
+  if (method === 'POST' && pathname === ACCESS_REVIEWS) {
     sendJson(res, 200, { status: { allowed: !state.denied } })
     return
   }
-  if (method === 'GET' && pathname === '/apis/project.openshift.io/v1/projects') {
+  if (method === 'GET' && pathname === PROJECTS) {
     sendJson(res, 200, { items: state.denied ? [] : [{ metadata: { name: 'configiq' } }] })
     return
   }
@@ -179,6 +187,25 @@ function answerKubernetes(res: ServerResponse, state: DashboardState, method: st
 }
 
 /**
+ * The one request a live run forwards, or null.
+ *
+ * This is not a general-purpose gateway to the cluster: the path is rebuilt from
+ * the requests the adapter makes, with each name re-checked against its own
+ * shape, so a path the harness does not name cannot reach the proxy and cannot
+ * address a different API. The review parameters are rebuilt the same way.
+ */
+function liveTarget(pathname: string, searchParams: URLSearchParams): string | null {
+  if (LIVE_READS.includes(pathname)) return pathname
+  const match = LIVE_COLLECTION.exec(pathname)
+  if (!match) return null
+  const [, namespace, name] = match
+  const base = `${SERVICE_API}/namespaces/${namespace}/llminferenceservices${name ? `/${name}` : ''}`
+  return searchParams.get('dryRun') === 'All' && searchParams.get('fieldValidation') === 'Strict'
+    ? `${base}?dryRun=All&fieldValidation=Strict`
+    : base
+}
+
+/**
  * Forward one dashboard request to a kubectl proxy.
  *
  * The proxy reads with the kubeconfig's credentials, so the guard is what makes
@@ -190,13 +217,18 @@ function proxyToCluster(
   res: ServerResponse, janus: string, method: string, path: string, raw: Buffer,
 ): void {
   const { pathname, searchParams } = new URL(path, 'http://stub')
-  const readOnlyPost = pathname === '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews'
+  const target = liveTarget(pathname, searchParams)
+  if (target === null) {
+    sendJson(res, 404, { message: `The live harness does not forward ${method} ${pathname}.` })
+    return
+  }
+  const readOnlyPost = target === ACCESS_REVIEWS
   const dryRun = searchParams.get('dryRun') === 'All'
   if (method !== 'GET' && !(method === 'POST' && (readOnlyPost || dryRun))) {
     sendJson(res, 403, { message: `The live harness refuses ${method} ${pathname}; only reads, access reviews and dry runs are forwarded.` })
     return
   }
-  const upstream = httpRequest(`${janus}${pathname}${searchParams.size > 0 ? `?${searchParams}` : ''}`, {
+  const upstream = httpRequest(`${janus}${target}`, {
     method,
     headers: { Accept: 'application/json', ...(raw.length > 0 ? { 'Content-Type': 'application/json', 'Content-Length': raw.length } : {}) },
   }, response => {
@@ -293,7 +325,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
         if (host === '127.0.0.1') { proxyToSite(res, req, appPort, raw); return }
         sendText(res, 404, `The harness does not serve the host ${host}.`)
       } catch (error) {
-        sendText(res, 500, error instanceof Error ? error.stack ?? error.message : String(error))
+        // A stack trace here would describe this machine's paths; the harness is
+        // only ever read by the test that drove it.
+        sendText(res, 500, error instanceof Error ? error.message : String(error))
       }
     }
   }
