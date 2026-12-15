@@ -103,10 +103,13 @@ Standalone renders no button.
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the
    list resolves. There is no manual load button.
-2. State what the service cannot derive: a model location, optionally a new
-   resource name, an image you have verified, and any node labels, CPU cores and
-   host memory each replica needs. These are deployment assumptions, not
-   estimates. Leave one empty and the platform's serving template decides it.
+2. State what the service cannot derive: a required model location, optionally a
+   new resource name, an image you have verified, and any node labels, CPU cores
+   and host memory each replica needs. These are deployment assumptions, not
+   estimates. The dialog chooses no model-source scheme of its own: the target
+   lists the schemes it accepts and whether each is mounted or copied, and the
+   location is required so no source is assumed on your behalf. Leave an
+   optional field empty and the platform's serving template decides it.
 3. Review: the dialog asks the deployment service to render the object from the
    evaluated limits and the assumptions above. The service returns the object
    with its checks and warnings; the parent then validates that object and
@@ -190,8 +193,8 @@ plugin manifest.
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --namespace cp-configiq --create-namespace \
-  --set image.tag=plugin-v0.2.0
+  --version 0.1.0 \
+  --namespace cp-configiq --create-namespace
 ```
 
 The chart's registration key must match the bundled remote name (`configiq`),
@@ -221,11 +224,12 @@ than silently:
   `CONFIGIQ_URL` and installs that image with the chart. The published image
   points at the public site and is not usable behind an air gap.
 
-A model still has to be reachable from the cluster. Sources declared as a mount
-(`pvc`, `oci`) are assumed present and reported `declared`; `pvc` is the one that
-can be verified from inside the cluster. `s3` and `hf` copy weights at startup,
-so they need a reachable object store or hub mirror, and the startup probe budget
-is derived from the weight size at a conservative throughput.
+A model still has to be reachable from the cluster. A `pvc` source is mounted
+and read in place, and a cluster-side preflight can confirm the claim exists. An
+`oci`, `s3` or `hf` source is reported as declared, because a preflight cannot
+read it. `s3` and `hf` copy weights at startup, so they need a reachable object
+store or hub mirror, and the startup probe budget is derived from the weight size
+at a conservative throughput.
 
 ## Testing the channel
 
@@ -269,7 +273,7 @@ Defer changes to image defaulting and version-matching behavior until the team
 reaches consensus. The current explicit-image implementation remains in place.
 Tags are now accepted in the local implementation alongside digest references,
 per user request. They are forwarded unchanged, not resolved or version-matched.
-This tag-support change has not yet been deployed to Janus.
+This tag support has not yet been exercised in a live cluster.
 
 Leaving the image empty deploys whatever the platform's serving template
 selects, which may be a different vLLM version from the one used to evaluate the
@@ -314,12 +318,11 @@ Proposed considerations for that discussion:
 1. When GPU capacity is available, verify create, scheduling, runtime readiness
    and inference on Janus. The live dry-run is automated in
    `e2e/embedded/embedded-live.spec.ts` and documented above; create is not.
-2. Verify full Next.js subpath proxying under the authenticated dashboard origin
-   (assets, same-origin API calls/SSE, redirects, links, framing headers).
-   Runtime mode alone does not provide base-path support or remove the current
-   Route/OAuth proxy.
-3. Extend the resource mapper for hardware profiles and additional aggregated
-   topologies before implementing the separately planned disaggregated path.
+2. Extend the resource mapper for hardware profiles and topologies beyond the
+   tensor-parallel aggregated and disaggregated layouts it renders today.
+3. Verify the framed site under the dashboard's real OAuth session: login
+   redirects, third-party cookie policy, and assets loading from the site's own
+   origin rather than the dashboard's.
 
 ## Verification record
 
@@ -351,10 +354,9 @@ against Janus as `system:admin`:
 
 Verified from csb-woowee in Chrome on December 4, 2026 (host date; December 5
 UTC). Both `cp-configiq` Deployments had one updated, available and Ready
-replica. The web runtime then set the mode variable described in the superseded
-configuration above and trusted
-`https://rh-ai.apps.psap-de-h200-cluster.ibm.rhperfscale.org`. The existing OAuth
-protection and external backend URLs remain in use.
+replica. The web runtime then used the superseded `CONFIGIQ_MODE` configuration
+and trusted `https://rh-ai.apps.psap-de-h200-cluster.ibm.rhperfscale.org`. The
+existing OAuth protection and external backend URLs remain in use.
 
 | Component | Tag | Deployed digest |
 | --- | --- | --- |
