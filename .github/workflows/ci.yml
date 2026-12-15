@@ -236,6 +236,20 @@ jobs:
           docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
             'import aisim, aisimulate, aisimulate_core; print("SDK modules import")'
 
+      # The deployment gate renders by shelling out to the image's own kustomize
+      # over the tree it vendors at build time. `kustomize version` proves the
+      # binary runs; this proves the pair the gate really uses renders both
+      # pinned layouts, through the service's own constants and command builder.
+      # This is the only job that starts the image, so it is the only place the
+      # image's gate can be checked.
+      - name: Render the pinned overlays with the image's gate
+        run: |
+          set -euo pipefail
+          docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
+            smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
+          docker exec smoke-aisimulators-arm64 \
+            /opt/venv/bin/python /tmp/smoke_deploy_gate.py
+
       - name: Container logs
         if: always()
         run: docker logs smoke-aisimulators-arm64 || true

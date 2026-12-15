@@ -515,6 +515,12 @@ Without either, an llm-d render answers 503 rather than shipping unbuilt
 manifests. The image vendors the tree at `/opt/llm-d` and installs kustomize
 `5.7.1`; CI does the same before running the tests.
 
+`scripts/smoke_deploy_gate.py` renders both layouts with the pair the gate
+really uses, through the service's own command builder. CI runs it inside the
+arm64 image, which is the only job that starts that image: `/systems` answers
+whether or not the gate can build the vendored tree, so a missing vendor path or
+an unusable kustomize would otherwise reach a deployment host unnoticed.
+
 
 ## AISim backend versions
 
