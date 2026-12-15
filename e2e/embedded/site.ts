@@ -77,7 +77,7 @@ export async function stubSite(
           assistant: { available: false, reason: 'No assistant service is configured here.' },
         }
       } else if (pathname === '/api/deploy/targets') payload = deployTargets
-      else if (pathname === '/api/deploy') payload = deployArtifact()
+      else if (pathname === '/api/deploy') payload = deployArtifact(api.posts['/api/deploy']?.namespace)
       else if (pathname === '/api/tested-models') payload = { available: true, pairs: [], approvedModels: [] }
       else if (pathname === '/api/costings/offers') payload = { schema_version: 1, rented: [], purchased: [], sources: {} }
       else if (pathname.endsWith('/models')) payload = { models: [], updated_at: null, stale: false }

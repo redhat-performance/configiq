@@ -173,8 +173,20 @@ export const deployTargets = {
 }
 
 /** The captured `POST /deploy` response for the request this suite sends. */
-export function deployArtifact(): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(process.cwd(), 'e2e/embedded/deploy-artifact.json'), 'utf8')) as Record<string, unknown>
+export function deployArtifact(namespace?: unknown): Record<string, unknown> {
+  const artifact = JSON.parse(readFileSync(join(process.cwd(), 'e2e/embedded/deploy-artifact.json'), 'utf8')) as Record<string, unknown>
+  // The renderer names the namespace the request asked for; the capture recorded
+  // the one it happened to be captured with. Replaying that verbatim would make
+  // the live run depend on a cluster having a namespace of that exact name, so
+  // the answer follows the request the way the real service does.
+  if (typeof namespace === 'string' && namespace.length > 0) {
+    const manifest = artifact.manifest as Record<string, unknown> | null
+    if (manifest !== null && typeof manifest === 'object') {
+      const metadata = manifest.metadata as Record<string, unknown>
+      metadata.namespace = namespace
+    }
+  }
+  return artifact
 }
 
 /** The manifest the captured response carries, for comparing against what is posted. */
