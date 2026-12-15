@@ -10,62 +10,29 @@
 #
 #   * the aisimulate SDK, installed from the per-platform wheels pinned in
 #     pyproject.toml (bump them there to move to a newer SDK), and
-#   * BLIS, built from source at the commit pinned below. BLIS is CPU-only and
-#     fetches nothing at run time. A request's scenario is generated per call, so
-#     no scenario directory is bundled.
-#
-# BLIS normally comes from its published release image, and this stage returns to
-# one (`ghcr.io/inference-sim/blis:vX.Y.Z@sha256:...`) once a release carries the
-# commands this service reads. Until then it builds the binary from the pushed
-# head of the companion branch, so the image carries the artifact the API contract
-# in this tree describes rather than one that predates it. See
-# services/aisimulators/README.md for the commands and their releases.
+#   * BLIS, copied from its published multi-arch release image pinned below. BLIS
+#     is CPU-only and fetches nothing at run time. A request's scenario is
+#     generated per call, so no scenario directory is bundled.
 #
 # BLIS embeds its catalog, coefficient registry, and engine facts in the binary
 # and reports them with its own commands. The API reads them from that same
 # binary, so the image carries no data directory and cannot pair a binary with a
 # different build's catalog. See services/aisimulators/README.md.
 
-# --- BLIS build -------------------------------------------------------------------
-# Built from the upstream inference-sim v0.22.0 release commit pinned below.
-# That release contains the decision stage and the changes this adapter reads or
-# validates: `blis version --json` (inference-sim#2693), `blis catalog list`
-# (#2695), each pool's memory in the Result (#2694), chip board power (#2696),
-# the version document schema (#2763) and the catalog document schema (#2764).
-# Pin the commit the tag names, not the branch name, so the image cannot drift.
-# Upstream has not published its v0.22.0 container image yet; when it does,
-# replace this stage with that image, pinned by index digest.
-ARG BLIS_REPOSITORY=https://github.com/inference-sim/inference-sim.git
-ARG BLIS_COMMIT=3e95d7f80876d332f933ba42283cbcecd4d77fd3
-# The release tag the pinned commit is. The toolchain names a build from its
-# nearest tag, so the fetch has to carry that tag: a checkout that reaches none
-# would make `blis version` report v0.0.0-... instead of the version this image
-# states. It has to be the *highest* tag at or below the commit: naming an older
-# release claims a pre-release of a release the build already contains.
-ARG BLIS_BASE_TAG=v0.22.0
-ARG BLIS_FETCH_DEPTH=50
-# The Go version is inferred-sim's own: it is the `go` directive this commit
-# states, and a build with another toolchain is not the artifact the pin names.
-ARG BLIS_GO_VERSION=1.27.2
-FROM golang:${BLIS_GO_VERSION}-alpine AS blis_build
-ARG BLIS_REPOSITORY
-ARG BLIS_COMMIT
-ARG BLIS_BASE_TAG
-ARG BLIS_FETCH_DEPTH
-# Buildx injects these per platform in a multi-arch build.
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
-RUN apk add --no-cache git \
-    && git init /src \
-    && git -C /src remote add origin "${BLIS_REPOSITORY}" \
-    && git -C /src fetch --depth "${BLIS_FETCH_DEPTH}" origin \
-        "${BLIS_COMMIT}" "+refs/tags/${BLIS_BASE_TAG}:refs/tags/${BLIS_BASE_TAG}" \
-    && git -C /src checkout --quiet --detach FETCH_HEAD
-WORKDIR /src
-# CGO_ENABLED=0 makes the binary static, as the release image's is, so it runs in
-# this image without the Go toolchain or a libc it was not built against.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-        go build -trimpath -ldflags="-s -w" -o /opt/blis/blis .
+# --- BLIS release -----------------------------------------------------------------
+# The upstream inference-sim release this image carries, pinned by tag and
+# multi-arch index digest so a build cannot drift to another artifact. That
+# release contains the decision stage and the reports this adapter reads:
+# `blis version --json` (inference-sim#2693), `blis catalog list` (#2695), each
+# pool's memory in the Result (#2694), chip board power (#2696), the version
+# document schema (#2763) and the catalog document schema (#2764).
+#
+# The index digest covers the release's linux/amd64 and linux/arm64 images, so
+# the same pin resolves to the target platform's binary. Its binary is static, so
+# it runs in this image without a toolchain or libc beyond what is present.
+ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.25.0
+ARG BLIS_IMAGE_DIGEST=sha256:1507691b6baefd5e2b5b6798d641ad44e40ef16d2d37586e5981f1efd346e8e8
+FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis
 
 # --- llm-d deployment target ------------------------------------------------------
 # The llm-d overlay the deployment service renders references files in the llm-d
@@ -94,17 +61,13 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.source=https://github.com/redhat-performance/configiq
 LABEL org.opencontainers.image.licenses=Apache-2.0
 
-# The upstream release this BLIS build is, reported by GET /simulators with the
-# build commit alongside. A release build sets BLIS_VERSION to its tag without
-# the `v`. Keep in step with the build stage above.
-ARG BLIS_BASE_TAG=v0.22.0
-# The BLIS build fact proven at build time: `blis version --json` reports the
-# release tag for a release build. The build fails unless the binary prints
-# exactly this. Keep in step with BLIS_BASE_TAG above.
-ARG BLIS_VERSION=0.22.0
+# The upstream release this BLIS image is, reported by GET /simulators with the
+# build commit alongside: the tag the copied image was published from, without
+# the `v`. Keep in step with BLIS_IMAGE above.
+ARG BLIS_VERSION=0.25.0
 # The commit the release tag points at, reported alongside BLIS_VERSION. The
 # binary embeds no revision in the version string, so the image states it.
-ARG BLIS_COMMIT=3e95d7f80876d332f933ba42283cbcecd4d77fd3
+ARG BLIS_COMMIT=b6f672478b57412bdf19102b7ed315a7070da107
 
 # Link the GHCR package to this repo (configiq), not the SDK-wheels fork whose
 # name it shares. Set on package creation; add here so future publishes resolve
@@ -113,9 +76,9 @@ LABEL org.opencontainers.image.source=https://github.com/redhat-performance/conf
 
 WORKDIR /app
 
-# The build stage leaves the static binary at /opt/blis/blis; copy it into this
-# image's layout, which runs as its own non-root user.
-COPY --from=blis_build /opt/blis/blis /usr/local/bin/blis
+# The release image carries its static binary at /usr/local/bin/blis; copy it
+# into this image's layout, which runs as its own non-root user.
+COPY --from=blis /usr/local/bin/blis /usr/local/bin/blis
 COPY --from=llm_d /opt/llm-d /opt/llm-d
 COPY --from=kustomize /usr/local/bin/kustomize /usr/local/bin/kustomize
 
@@ -124,7 +87,6 @@ COPY --from=kustomize /usr/local/bin/kustomize /usr/local/bin/kustomize
 # nothing reads it to decide behaviour.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    BLIS_BASE_TAG=${BLIS_BASE_TAG} \
     BLIS_VERSION=${BLIS_VERSION} \
     BLIS_COMMIT=${BLIS_COMMIT} \
     AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d \
@@ -151,17 +113,20 @@ COPY services/scripts/install-deps.py services/aisimulators/pyproject.toml /tmp/
 RUN python /tmp/install-deps.py /tmp/pyproject.toml
 
 # Expose the aisimulate CLI at a stable system path, and fail the build early if
-# either simulator binary cannot answer `--help` or if BLIS does not report the
-# version this image states for it. The version is provenance, so the build
-# proves it rather than restating it: `blis version` derives the pseudo-version
-# from the pinned checkout, and the `+<revision>` suffix it appends is the
-# commit BLIS_COMMIT names.
+# either simulator binary cannot answer `--help` or if the copied BLIS binary
+# cannot print the reports this service reads. The release image is built
+# without VCS stamping, so its binary reports no build identity; the image's tag
+# and digest select the artifact and its OCI labels state the release and commit.
+# `scripts/smoke_blis_pin.py` checks those labels against the pin, so this stage
+# proves the binary runs and its reports parse rather than restating a version
+# the binary cannot print.
 RUN ln -sf /opt/venv/bin/aisimulate /usr/local/bin/aisimulate \
     && /usr/local/bin/aisimulate --help >/dev/null \
     && /usr/local/bin/blis --help >/dev/null \
-    && test "$(/usr/local/bin/blis version --json \
-        | /opt/venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["inference_sim"].removeprefix("v").split("+")[0])')" \
-        = "${BLIS_VERSION}"
+    && /usr/local/bin/blis version --json \
+        | /opt/venv/bin/python -c 'import json, sys; document = json.load(sys.stdin); assert document["engines"]' \
+    && /usr/local/bin/blis catalog list --json \
+        | /opt/venv/bin/python -c 'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
 
 # The AISim SDK keeps its op-latency tables in a pinned Hugging Face dataset and
 # composes its default systems root by downloading them on first use. Do that
