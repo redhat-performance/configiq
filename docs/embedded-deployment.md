@@ -165,7 +165,9 @@ own `src/`. That direction is the reason the protocol lives outside both.
 
 ## Build the thin plugin
 
-From the repository root, with Node 24 and root dependencies installed:
+From the repository root, with Node 24. The package declares its own
+dependencies and compiler options, so the bundle needs `plugin/` and
+`shared/embed-protocol/` and nothing else from this repository:
 
 ```bash
 npm ci --prefix plugin
