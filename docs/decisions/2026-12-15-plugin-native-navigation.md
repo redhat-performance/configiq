@@ -46,9 +46,9 @@ navigation; a second header saying "ConfigIQ" above a page that already says
 ConfigIQ is noise, and *Open in new tab* was the only reason the authorization
 paragraph existed.
 
-**The site hides its own chrome only when the console advertises entries, as
+**The site hides its own chrome only when the console offers entries, as
 presentation only.** `FramedNavigation` sets `data-console-nav` on `<html>` when
-the capability reply lists at least one path; `app/globals.css` then removes the
+the `navigation:offer` message lists at least one path; `app/globals.css` then removes the
 masthead, sidebar and the main container's insets, and the attribute is removed
 again if the console stops answering. Framing alone is not enough, because a
 console that lists no entries — an older bundle, or one that registered a
@@ -66,16 +66,33 @@ route. A link to the entry the frame is already under is left to the frame: on a
 documentation subpage, going back to `/docs` must not be swallowed by a console
 navigation that would change nothing. Everything else keeps navigating inside
 the frame: a documentation subpage, an in-page anchor, a link that carries state
-in a query. That keeps the console highlight truthful without turning the frame
-into a place the console cannot leave.
+in a query.
+
+The console's highlight is exact for the entries and stale for everything under
+them: a page with no entry of its own — the site's home cards for a tool the
+console does not list, a documentation subpage — moves the frame while the
+console keeps the entry it mounted. That is deliberate. The alternative is a
+console route for every page of a site it does not own, which would put the
+site's internal structure in the console's navigation, and the frame is the one
+part of the screen that is clearly the site. What the rule prevents is the worse
+stale case: the console claiming one page while the frame shows a different
+entry's page.
 
 The message carries a path, not a URL: the console owns its routes, so the site
-picks from a list rather than supplying an address to render. Both sides parse
-`sitePathSchema`, which refuses a scheme, host, query, fragment, backslash or
-traversal, so neither can be talked into leaving the site. The frame validates
-the `href` attribute as written, before any URL parsing: normalization would
-turn `/unused/../predict` into an offered path, so the rule has to see the link
-the page actually contains.
+picks from a list rather than supplying an address to render. Three checks
+stack, and they are not the same check:
+
+1. `sitePathSchema` requires an absolute path and refuses a scheme, host,
+   query, fragment, backslash and a literal `..` segment. It does not decode:
+   `/unused/%2e%2e/predict` satisfies it.
+2. The path must be one the console offered. That is what refuses the encoded
+   segment above, and any other path the console has no entry for.
+3. The frame validates the `href` attribute as written, before any URL
+   parsing. Normalization would turn `/unused/../predict` into an offered
+   path, so the rule has to see the link the page actually contains.
+
+Together they mean a page cannot be talked into leaving the site, and the
+console is never asked for a route it did not advertise.
 
 **Speaking the newer protocol is optional in both directions, and never at the
 cost of the older one.** Navigation is a message of its own rather than a field

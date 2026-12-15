@@ -153,6 +153,37 @@ describe('child capability handshake', () => {
     });
   });
 
+  it('drops the offered navigation with the session that earned it', () => {
+    vi.useFakeTimers();
+    const { events, parent, changed, send } = client();
+    const offer = { channel: CHANNEL, type: 'navigation:offer', paths: ['/', '/docs'] };
+    send();
+    events.dispatchEvent(new MessageEvent('message', {
+      origin: dashboard, source: parent, data: offer,
+    }));
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true, paths: ['/', '/docs'] },
+    });
+    // The dashboard goes quiet: its session and its offer go together, so the
+    // next answer cannot arrive with paths the console never re-offered.
+    vi.advanceTimersByTime(CAPABILITY_REFRESH_MS); // the refresh that goes unanswered
+    vi.advanceTimersByTime(CAPABILITY_TIMEOUT_MS);
+    expect(changed).toHaveBeenLastCalledWith(null);
+    vi.advanceTimersByTime(CAPABILITY_REFRESH_MS - 1000); // the next refresh, answered
+    const reply = vi.mocked(parent.postMessage).mock.calls.at(-1)![0] as { requestId: string };
+    events.dispatchEvent(new MessageEvent('message', {
+      origin: dashboard,
+      source: parent,
+      data: {
+        channel: CHANNEL, type: 'capabilities:response', requestId: reply.requestId,
+        capabilities: { deploy: true },
+      },
+    }));
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true },
+    });
+  });
+
   it('never connects when opened top-level and cleans up listeners/timers', () => {
     const changed = vi.fn();
     const top = { postMessage: vi.fn() } as unknown as Window;

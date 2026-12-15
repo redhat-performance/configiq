@@ -136,6 +136,10 @@ export function connectDashboard(
     timeout = setTimeout(() => {
       pending = null;
       session = null;
+      // The offer belongs to that session. Dropping it means a reconnect shows
+      // no navigation until the console offers its paths again, rather than
+      // keeping a list a now-silent console was responsible for.
+      offered = null;
       onSession(null);
     }, CAPABILITY_TIMEOUT_MS);
     // An origin that is not the parent's is not delivered to anyone, so this
