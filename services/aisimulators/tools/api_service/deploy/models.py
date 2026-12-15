@@ -188,12 +188,17 @@ class DeployRequest(BaseModel):
     @field_validator("node_selector")
     @classmethod
     def _reject_unusable_selector(cls, value: dict[str, str] | None) -> dict[str, str] | None:
-        """An empty selector means "any node", so it carries nothing to render."""
+        """An empty selector means "any node", so it carries nothing to render.
+
+        A label with an empty value is valid: it matches nodes that carry the
+        label with no value, which is a constraint the caller may mean. Only an
+        unnamed label is unusable.
+        """
         if not value:
             return None
         for key, item in value.items():
-            if not key.strip() or not item.strip():
-                raise ValueError("node selector labels and values must be non-empty")
+            if not key.strip():
+                raise ValueError("node selector labels must be non-empty")
             if "\n" in key or "\n" in item:
                 raise ValueError("node selector labels and values must be single-line")
         return value

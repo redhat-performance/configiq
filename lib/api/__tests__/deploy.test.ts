@@ -173,14 +173,17 @@ describe('buildDeployRequestBody', () => {
     expect(buildDeployRequestBody(input({ modelConfigData: null })).model_config_data).toBeUndefined()
   })
 
-  it('forwards a node selector only when it names a label and a value', () => {
+  it('forwards a node selector unless it names no labels', () => {
     expect(buildDeployRequestBody(input({ nodeSelector: {} })).node_selector).toBeUndefined()
-    expect(buildDeployRequestBody(input({
-      nodeSelector: { ' ': 'x', 'nvidia.com/gpu.product': '  ' },
-    })).node_selector).toBeUndefined()
     expect(buildDeployRequestBody(input({
       nodeSelector: { ' nvidia.com/gpu.product ': ' NVIDIA-H200 ' },
     })).node_selector).toEqual({ 'nvidia.com/gpu.product': 'NVIDIA-H200' })
+  })
+
+  it('keeps a label whose value is empty, which Kubernetes permits', () => {
+    expect(buildDeployRequestBody(input({
+      nodeSelector: { ' workload.example.com/llm ': '' },
+    })).node_selector).toEqual({ 'workload.example.com/llm': '' })
   })
 
   it('forwards stated CPU and host memory only when they are positive', () => {

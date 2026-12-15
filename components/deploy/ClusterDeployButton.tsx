@@ -43,7 +43,10 @@ function parseNodeSelector(value: string): Record<string, string> {
   }
   const result = nodeSelectorSchema.safeParse(parsed);
   if (!result.success) {
-    throw new Error('Node selector keys and values must both be strings.');
+    throw new Error('Node selector labels and values must both be strings.');
+  }
+  if (Object.keys(result.data).some((label) => label.trim().length === 0)) {
+    throw new Error('Node selector labels must be non-empty.');
   }
   return result.data;
 }
@@ -61,7 +64,7 @@ const help: Record<keyof typeof fields, string> = {
   name: 'A new Kubernetes name prefix: lowercase letters, numbers and hyphens, up to 40 characters. Leave it empty to derive one from the model and mode. Existing resources are never overwritten.',
   modelUri: 'Where the deployed service reads the model, as scheme://location. The schemes this target accepts, and whether each is mounted or copied, are listed beside the field by the deployment service; this dialog does not decide them.',
   image: 'Leave empty to let the platform serving template choose the image. An image you type must be one you verified runs the evaluated engine release, which is why the opt-in below is required.',
-  nodeSelector: 'A JSON object of node labels every model-server pod must match, for example the GPU model the run was sized on. An empty object permits any node.',
+  nodeSelector: 'A JSON object of node labels every model-server pod must match, for example the GPU model the run was sized on. An empty object permits any node; a label with an empty value matches nodes that carry the label with no value.',
   cpu: 'CPU cores requested and limited for each model-server replica. A deployment assumption, not an estimate.',
   memoryGi: 'Host memory requested and limited for each model-server replica, in GiB. This is not GPU memory.',
 };

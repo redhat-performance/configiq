@@ -453,7 +453,16 @@ it('rejects node selector values that are not strings', async () => {
   await input('deploy-nodeSelector', '{"nvidia.com/gpu": 1}');
   await click('Review deployment');
 
-  expect(document.body.textContent).toContain('keys and values must both be strings');
+  expect(document.body.textContent).toContain('labels and values must both be strings');
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('rejects a node selector without a label name, without asking the service', async () => {
+  await open();
+  await input('deploy-nodeSelector', '{" ": "value"}');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('Node selector labels must be non-empty');
   expect(renderArtifact).not.toHaveBeenCalled();
 });
 

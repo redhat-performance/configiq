@@ -416,6 +416,19 @@ def test_an_empty_selector_is_omitted_rather_than_rendered_empty():
     assert "nodeSelector" not in manifest["spec"]["template"]
 
 
+def test_a_label_with_an_empty_value_is_rendered_not_dropped():
+    # Kubernetes permits an empty label value, and a selector entry naming one
+    # is a real constraint: it matches nodes carrying the label with no value.
+    manifest = _build(render(node_selector={"workload.example.com/llm": ""}))[0]
+
+    assert manifest["spec"]["template"]["nodeSelector"] == {"workload.example.com/llm": ""}
+
+
+def test_an_unnamed_label_is_rejected_rather_than_rendered():
+    with pytest.raises(ValidationError, match="labels must be non-empty"):
+        request(node_selector={" ": "value"})
+
+
 def test_a_fractional_cpu_request_keeps_its_fraction():
     manifest = _build(render(cpu_cores=0.5))[0]
 

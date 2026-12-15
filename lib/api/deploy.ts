@@ -372,14 +372,13 @@ export function buildDeployRequestBody(input: DeployRequestInput): Record<string
     body.model = model
   }
   // An empty selector permits any node, which is the same as stating none, so
-  // it is omitted rather than sent as a directive the service would drop.
-  const selector = Object.entries(input.nodeSelector ?? {})
-    .filter(([key, value]) => key.trim().length > 0 && value.trim().length > 0)
-  if (selector.length > 0) {
-    body.node_selector = Object.fromEntries(
-      selector.map(([key, value]) => [key.trim(), value.trim()]),
-    )
-  }
+  // it is omitted. A label with an empty value is kept: Kubernetes permits it
+  // and it matches nodes that carry the label with no value, so dropping it
+  // would silently widen the constraint the caller stated.
+  const selector = Object.entries(input.nodeSelector ?? {}).map(
+    ([key, value]) => [key.trim(), value.trim()],
+  )
+  if (selector.length > 0) body.node_selector = Object.fromEntries(selector)
   if (input.cpuCores != null && Number.isFinite(input.cpuCores) && input.cpuCores > 0) {
     body.cpu_cores = input.cpuCores
   }
