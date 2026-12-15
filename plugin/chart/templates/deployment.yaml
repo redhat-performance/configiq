@@ -45,8 +45,10 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           ports:
+            # The image's nginx listens on 8080; its configuration is fixed at
+            # build time, so this port does not follow the Service.
             - name: http
-              containerPort: {{ .Values.service.port }}
+              containerPort: 8080
               protocol: TCP
           readinessProbe:
             httpGet:

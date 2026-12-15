@@ -96,7 +96,7 @@ creates only the release namespace. It is part of the Dashboard install.
 | `image.repository` | `ghcr.io/redhat-performance/configiq-plugin` | Plugin bundle image |
 | `image.tag` | `.Chart.AppVersion` | Image tag; `image.digest` wins when set |
 | `replicaCount` | `1` | Static file server, safe to scale |
-| `service.port` | `8080` | Also the container port and the registered port |
+| `service.port` | `8080` | Service and registered port; the container listens on 8080 |
 | `registration.manage` | `true` | Render the ConfigMap entry as well as the workload |
 | `registration.namespace` | `redhat-ods-community-plugins` | Where the Dashboard reads it |
 | `registration.configMapName` | `community-plugins-config` | The one ConfigMap the Dashboard reads |
