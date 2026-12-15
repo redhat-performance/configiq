@@ -149,6 +149,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/**
+ * A validation error list, as FastAPI states it.
+ *
+ * The service rejects an out-of-range or malformed field with a list of
+ * `{loc, msg}` entries rather than one sentence. Joining the first few keeps
+ * the field name in the message the dialog shows, instead of collapsing a
+ * specific refusal into a generic failure.
+ */
+function validationMessage(value: unknown): string | null {
+  if (!Array.isArray(value)) return null
+  const messages = value.filter(isRecord).flatMap((item): string[] => {
+    if (typeof item.msg !== 'string' || item.msg.length === 0) return []
+    const location = Array.isArray(item.loc)
+      ? item.loc.filter((part): part is string => typeof part === 'string').join('.')
+      : ''
+    return [location ? `${location}: ${item.msg}` : item.msg]
+  })
+  return messages.length > 0 ? messages.slice(0, 3).join('\n') : null
+}
+
 function errorMessage(payload: unknown, fallback: string): { code: string; message: string } {
   if (isRecord(payload)) {
     const error = payload.error
@@ -161,6 +181,8 @@ function errorMessage(payload: unknown, fallback: string): { code: string; messa
     if (typeof payload.detail === 'string' && payload.detail.length > 0) {
       return { code: 'DEPLOY_FAILED', message: payload.detail }
     }
+    const validation = validationMessage(payload.detail)
+    if (validation) return { code: 'DEPLOY_FAILED', message: validation }
     if (typeof payload.message === 'string' && payload.message.length > 0) {
       return { code: 'DEPLOY_FAILED', message: payload.message }
     }

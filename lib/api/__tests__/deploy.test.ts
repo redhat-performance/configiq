@@ -366,6 +366,23 @@ describe('renderDeployArtifact', () => {
     })
   })
 
+  it('names the field when the service rejects a value it bounds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      detail: [
+        { loc: ['body', 'cpu_cores'], msg: 'Input should be less than or equal to 512' },
+        { loc: ['body', 'memory_gib'], msg: 'Input should be greater than or equal to 1' },
+      ],
+    }, 422)))
+
+    const error = await renderDeployArtifact(input()).catch((err: unknown) => err)
+
+    expect(error).toMatchObject({
+      code: 'DEPLOY_FAILED',
+      message: 'body.cpu_cores: Input should be less than or equal to 512\n'
+        + 'body.memory_gib: Input should be greater than or equal to 1',
+    })
+  })
+
   it('surfaces a structured error body', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
       error: { code: 'TARGET_UNAVAILABLE', message: 'kustomize is not installed' },
