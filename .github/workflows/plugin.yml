@@ -1,4 +1,4 @@
-name: Plugin Release
+name: Plugin release
 
 # The plugin ships on its own schedule: `plugin-v*.*.*` tags cut plugin releases
 # and never a site release, and site tags (`v*.*.*`) do not rebuild the plugin.
@@ -59,6 +59,11 @@ jobs:
       # A dispatch that names its own site is a one-off build for one site, not
       # the dev site: promoting it as `dev` would silently repoint every dev
       # dashboard at that site, so it moves a tag only when the caller names one.
+      #
+      # Two such dispatches can name different sites at the same commit, and the
+      # reference is defined by the URL baked into it, so those builds must not
+      # share a tag: a per-run suffix keeps both pullable. Ordinary builds keep
+      # the commit tag, where one commit does mean one bundle.
       - name: Tags
         id: tags
         env:
@@ -68,7 +73,11 @@ jobs:
           set -euo pipefail
           image=ghcr.io/redhat-performance/configiq-plugin
           {
-            echo "candidate=$image:sha-${GITHUB_SHA::12}"
+            candidate="$image:sha-${GITHUB_SHA::12}"
+            if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
+              candidate="$candidate-r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            fi
+            echo "candidate=$candidate"
             if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
               if [[ -n "${DISPATCH_PROMOTE_TAG:-}" ]]; then
                 echo "promote=$image:${DISPATCH_PROMOTE_TAG}"
