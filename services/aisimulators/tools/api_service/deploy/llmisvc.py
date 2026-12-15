@@ -491,10 +491,19 @@ def build_manifest(
         ),
     ]
 
+    release = f"{engine.backend} {engine.backend_version or 'release this run evaluated'}"
     warnings: list[str] = [
-        "The model-server image is the platform default. Its engine release is not "
-        f"checked against the {engine.backend} {engine.backend_version or 'release this run evaluated'}"
-        " at render time; read it from the running pod if the exact release matters.",
+        (
+            "The model-server image is the platform default. Its engine release is not "
+            f"checked against the {release} at render time; read it from the running "
+            "pod if the exact release matters."
+        )
+        if request.image is None
+        else (
+            f"The model-server image is the caller's {request.image}, which this target "
+            f"could not check against the {release}. The deployment runs an unverified "
+            "runtime release, recorded as such in the artifact."
+        )
     ]
     if source["acquisition"] == "copy":
         warnings.append(

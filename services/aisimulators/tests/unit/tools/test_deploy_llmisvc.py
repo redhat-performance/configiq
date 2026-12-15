@@ -263,6 +263,15 @@ def test_an_image_override_needs_an_explicit_unverified_runtime():
         render(image="registry.example/vllm:custom")
 
 
+def test_an_accepted_image_override_is_not_described_as_the_platform_default():
+    _files, _checks, warnings, _manifest = render(
+        image="registry.example/vllm:custom", allow_engine_version_mismatch=True
+    )
+
+    assert not any("platform default" in warning for warning in warnings)
+    assert any("registry.example/vllm:custom" in warning for warning in warnings)
+
+
 def test_an_accepted_image_override_is_rendered_on_every_pool():
     disagg = engine(mode="disagg")
     manifest = _build(render(engine=disagg, image="registry.example/vllm:custom",
