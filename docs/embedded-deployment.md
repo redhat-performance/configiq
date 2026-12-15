@@ -75,19 +75,13 @@ directly, avoiding a separately maintained copy.
 
 ## Rendering rule
 
-Wrap deployment controls in:
-
-```tsx
-<DeploymentControls>
-  {/* Project selection/review/deploy controls */}
-</DeploymentControls>
-```
-
-The wrapper returns **null**, not disabled controls, unless a validated adapter
-connection advertises deployment capability. Use `useEmbed().canDeploy` where
-layout decisions require the same gate. Context defaults to false outside its
-provider. Existing “Deploy artifact” export remains a separate standalone
-feature and retains its existing Settings toggle.
+A deployment control renders **null**, not a disabled placeholder, unless a
+validated adapter connection advertises deployment capability:
+`useEmbed().canDeploy` is false outside the provider and until the first
+validated reply, so a page without a pinned dashboard cannot offer the operation
+at all. `ClusterDeployButton` applies that gate itself. Existing "Deploy
+artifact" export remains a separate standalone feature and retains its existing
+Settings toggle.
 
 This is a presentation/capability gate, not an authorization boundary. Cluster
 operations use the current dashboard user's `/api/k8s` proxy. Permission checks

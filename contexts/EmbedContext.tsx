@@ -65,9 +65,3 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
 export function useEmbed() {
   return useContext(EmbedContext);
 }
-
-/** Render no deployment UI at all unless a trusted adapter enables it. */
-export function DeploymentControls({ children }: { children: ReactNode }) {
-  const { canDeploy } = useEmbed();
-  return canDeploy ? children : null;
-}

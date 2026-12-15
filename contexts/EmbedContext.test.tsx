@@ -3,7 +3,7 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DeploymentControls, EmbedProvider } from './EmbedContext';
+import { EmbedProvider, useEmbed } from './EmbedContext';
 import type { DashboardSession } from '@/lib/embed/bridge';
 
 const bridge = vi.hoisted(() => ({ connectDashboard: vi.fn() }));
@@ -12,6 +12,12 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const disconnected = vi.fn();
 let update: (session: DashboardSession | null) => void;
+
+/** A control that only exists while a trusted adapter enables deployment. */
+function DeployControl() {
+  const { canDeploy } = useEmbed();
+  return canDeploy ? <button>Deploy to OpenShift AI</button> : null;
+}
 
 const dashboard = 'https://dashboard.example.com';
 const embedded = { mode: 'embedded', dashboardOrigins: [dashboard] };
@@ -39,7 +45,7 @@ async function render(config: unknown, status = 200) {
   await act(async () => root.render(
     <EmbedProvider>
       <span>Sizing UI</span>
-      <DeploymentControls><button>Deploy to OpenShift AI</button></DeploymentControls>
+      <DeployControl />
     </EmbedProvider>,
   ));
 }
