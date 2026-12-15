@@ -2,10 +2,11 @@
 FROM registry.access.redhat.com/ubi9/nodejs-24:latest AS builder
 USER 0
 WORKDIR /opt/app-root/src
-COPY package*.json ./
-RUN npm ci --ignore-scripts
-COPY . .
+# Only this package's dependencies are build inputs: the bundle imports the
+# shared protocol, and webpack resolves zod from plugin/node_modules.
+COPY plugin/package.json plugin/package-lock.json plugin/
 RUN npm ci --prefix plugin --ignore-scripts
+COPY . .
 ARG CONFIGIQ_URL
 RUN CONFIGIQ_URL="${CONFIGIQ_URL}" npm run build --prefix plugin
 RUN chmod -R a+rX plugin/dist

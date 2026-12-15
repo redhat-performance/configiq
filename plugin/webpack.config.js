@@ -14,7 +14,13 @@ module.exports = {
   context: __dirname,
   entry: {},
   output: { path: path.resolve(__dirname, 'dist'), publicPath: 'auto', clean: true },
-  resolve: { extensions: ['.tsx', '.ts', '.js'] },
+  // `shared/embed-protocol` imports zod, and it lives outside this directory,
+  // so name this package's modules explicitly: the bundle then builds from the
+  // dependencies declared here rather than whatever the repository root has.
+  resolve: {
+    modules: [path.resolve(__dirname, 'node_modules'), 'node_modules'],
+    extensions: ['.tsx', '.ts', '.js'],
+  },
   module: { rules: [{
     test: /\.tsx?$/, exclude: /node_modules/,
     use: { loader: 'ts-loader', options: {

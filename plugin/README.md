@@ -17,7 +17,8 @@ the dashboard's own `/api/k8s` proxy, under the signed-in user's credentials.
 | `ConfigIQPage.tsx` | Frames the site and mounts the adapter |
 | `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch |
 | `src/operations.ts` | `/api/k8s` calls: discovery, projects, access reviews, review dry run, create, status |
-| `webpack.config.js` | Remote name, exposed module, site URL (`CONFIGIQ_URL`) |
+| `webpack.config.js` | Remote name, exposed module, site URL (`CONFIGIQ_URL`), dependency resolution |
+| `tsconfig.json` | The compiler options `ts-loader` uses; the bundle builds from this directory alone |
 | `Containerfile` | nginx image serving `remoteEntry.js` and its chunks |
 | `chart/` | Helm chart that deploys the bundle and registers it (see `chart/README.md`) |
 
