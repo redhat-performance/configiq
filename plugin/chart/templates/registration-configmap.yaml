@@ -1,0 +1,40 @@
+{{- if .Values.registration.manage }}
+{{- $entry := dict
+      "backend" (dict
+        "remoteEntry" .Values.registration.remoteEntryPath
+        "authorize" .Values.registration.authorize
+        "tls" false
+        "service" (dict
+          "name" (include "configiq-plugin.fullname" .)
+          "namespace" .Release.Namespace
+          "port" (int .Values.service.port))) }}
+{{- /*
+  Merge, never replace: the ConfigMap is the Dashboard's single community
+  plugin source, so other plugins' keys must survive this release. `lookup`
+  reads the live object during an upgrade and is empty during `helm template`.
+*/}}
+{{- $existing := lookup "v1" "ConfigMap" .Values.registration.namespace .Values.registration.configMapName }}
+{{- $data := dict }}
+{{- if and $existing (hasKey $existing "data") $existing.data }}
+{{- $data = $existing.data }}
+{{- end }}
+{{- $_ := set $data .Values.registration.remoteName (toJson $entry) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.registration.configMapName }}
+  namespace: {{ .Values.registration.namespace }}
+  {{- /*
+    No release labels: the Dashboard install owns this object, and this chart
+    only contributes one key. The annotation below is what keeps that key from
+    taking the other plugins' entries with it on uninstall.
+  */}}
+  annotations:
+    # Kept on uninstall so removing this release cannot delete another
+    # plugin's entry. Delete the `configiq` key yourself when decommissioning.
+    helm.sh/resource-policy: keep
+data:
+  {{- range $key, $value := $data }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

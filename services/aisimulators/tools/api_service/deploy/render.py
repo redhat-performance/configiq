@@ -18,6 +18,8 @@ import json
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,10 @@ _NEGATED_FLAGS = (("--no-enable-prefix-caching", "enable_prefix_caching"),)
 
 class DeployRenderError(ValueError):
     """The artifact could not be rendered and verified."""
+
+
+class DeployModelFactsError(ValueError):
+    """The deployment service could not establish a model's architecture facts."""
 
 
 def _as_dicts(text: str) -> list[dict[str, Any]]:
@@ -624,25 +630,87 @@ def _post_process_kustomization(contents: str, namespace: str, mode: str) -> str
     return yaml.safe_dump(kustomization, sort_keys=False)
 
 
-def _model_facts(model_path: str) -> Any | None:
-    """Facts the supplied config states, so generation never fetches the model.
+def resolve_model_facts(model_path: str, *, model_info: dict | None = None) -> Any:
+    """Resolve the architecture facts the deployment renderer already uses.
 
-    The caller may supply a ``config.json`` for a model this deployment cannot
-    resolve. Building the generator's facts from that file keeps the Hugging
-    Face id as ``--model`` while avoiding a network lookup that would fail.
+    This is the single classification path: the same normalized model config
+    and MoE check build the generator's facts and answer a caller that only
+    needs to know whether expert-parallel limits apply. It never guesses from a
+    model name or from a missing expert count.
+
+    ``model_info`` is an already-resolved config from the run being described.
+    A caller that captured one must pass it so the facts are classified from
+    the config the run evaluated, not from a second lookup that could return a
+    different checkpoint.
+
+    The SDK's ``check_is_moe`` verdict is authoritative. This only adds the
+    failures the SDK reports as errors (an unresolvable config or architecture)
+    and a missing architecture, which would otherwise be passed through as an
+    unlabeled fact.
     """
     try:
         from aisimulate.generator.request import ModelFacts
         from aisimulate.sdk.models import check_is_moe
-        from aisimulate.sdk.utils import get_model_config_from_model_path
+    except Exception as exc:  # pragma: no cover - the image always ships the SDK
+        raise DeployModelFactsError(
+            f"the installed model SDK cannot resolve architecture facts: {exc}"
+        ) from exc
 
-        info = get_model_config_from_model_path(model_path)
-        return ModelFacts(
-            is_moe=bool(check_is_moe(model_path, model_info=info)),
-            architecture=info.get("architecture"),
+    if model_info is None:
+        try:
+            from aisimulate.sdk.utils import get_model_config_from_model_path
+        except Exception as exc:  # pragma: no cover - the image always ships the SDK
+            raise DeployModelFactsError(
+                f"the installed model SDK cannot resolve architecture facts: {exc}"
+            ) from exc
+        try:
+            info = get_model_config_from_model_path(model_path)
+        except Exception as exc:
+            raise DeployModelFactsError(str(exc)) from exc
+    else:
+        info = model_info
+    if not isinstance(info, dict):
+        raise DeployModelFactsError("the resolved model config is not an object")
+    architecture = info.get("architecture")
+    if not isinstance(architecture, str) or not architecture:
+        raise DeployModelFactsError(
+            "the resolved model config states no architecture, so expert-parallel "
+            "applicability cannot be established"
         )
+    try:
+        is_moe = bool(check_is_moe(model_path, model_info=info))
+    except Exception as exc:
+        raise DeployModelFactsError(str(exc)) from exc
+    return ModelFacts(is_moe=is_moe, architecture=architecture)
+
+
+def _model_facts(model_path: str) -> Any | None:
+    """The generator's model facts, or None when they cannot be established.
+
+    Generation falls back to resolving the model id exactly as the evaluation
+    did, so a facts failure must not prevent an artifact. ``include=model_info``
+    reports the same failure explicitly instead.
+    """
+    try:
+        return resolve_model_facts(model_path)
     except Exception:  # fall back to resolving the model id
         return None
+
+
+@contextmanager
+def model_context(model: str, model_config_data: dict[str, Any] | None) -> Iterator[str]:
+    """A model path the resolver can read, preferring a caller-supplied config.
+
+    A supplied config is written to a temporary directory and used in place of
+    a network or cache lookup. The model id itself stays unchanged, so a render
+    still starts the model server with the id the evaluation used.
+    """
+    if not model_config_data:
+        yield model
+        return
+    with tempfile.TemporaryDirectory(prefix="configiq-deploy-model-") as root:
+        (Path(root) / "config.json").write_text(json.dumps(model_config_data, sort_keys=True))
+        yield root
 
 
 def _generator_files(request: DeployRequest, target: DeployTarget, model_path: str) -> dict[str, str]:
@@ -774,28 +842,6 @@ def _write(files: dict[str, str], root: Path) -> None:
         path.write_text(contents)
 
 
-class _model_context:
-    """Resolve the model the way the evaluation did, including a supplied config."""
-
-    def __init__(self, request: DeployRequest):
-        self._request = request
-        self._temporary: tempfile.TemporaryDirectory[str] | None = None
-
-    def __enter__(self) -> str:
-        config = self._request.model_config_data
-        if not config:
-            return self._request.engine.model
-        self._temporary = tempfile.TemporaryDirectory(prefix="configiq-deploy-model-")
-        (Path(self._temporary.name) / "config.json").write_text(
-            json.dumps(config, sort_keys=True)
-        )
-        return self._temporary.name
-
-    def __exit__(self, *_: object) -> None:
-        if self._temporary is not None:
-            self._temporary.cleanup()
-
-
 def _check(check_id: str, failures: list[str], success: str, *, assertions: int) -> DeployCheck:
     if failures:
         return DeployCheck(
@@ -839,7 +885,7 @@ def render(
         )
     is_kustomize = target.kind == "llm-d"
 
-    with _model_context(request) as model_path:
+    with model_context(engine.model, request.model_config_data) as model_path:
         rendered = _generator_files(request, target, model_path)
     generated = _deployable_subset(rendered, target)
     if not generated:

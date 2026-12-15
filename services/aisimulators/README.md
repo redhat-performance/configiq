@@ -26,10 +26,11 @@ the `aisimulate` and `aisimulate_core` APIs used by this service.
 | POST | `/deploy` | Deployable artifact rendered from an evaluated `engine` section |
 
 `/recommend`, `/predict`, and `/estimate` accept an `include` query parameter for
-optional sections (`config`, `memory`, `engine`, `debug`); `/memory` accepts
-`debug`. See [Engine limits](#engine-limits-includeengine) for `engine`,
-[deployment artifacts](#deployment-artifacts-deploy) for `/deploy`, and
-[Replay artifacts](#replay-artifacts-includedebug) for `debug`.
+optional sections (`config`, `memory`, `engine`, `model_info`, `debug`);
+`/memory` accepts `debug`. See [Engine limits](#engine-limits-includeengine) for
+`engine`, [model architecture facts](#model-architecture-facts-includemodel_info)
+for `model_info`, [deployment artifacts](#deployment-artifacts-deploy) for
+`/deploy`, and [Replay artifacts](#replay-artifacts-includedebug) for `debug`.
 
 Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
@@ -287,11 +288,141 @@ configuration, not a starting point for a new one.
 |---|---|---|
 | `dynamo-dgd` | NVIDIA Dynamo | One `DynamoGraphDeployment` (aggregated: `VllmWorker`; disaggregated: `VllmPrefillWorker` + `VllmDecodeWorker`) |
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
+| `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
 
 `llm-d` is the service default: its catalog entry carries `is_default: true`
 so a client with no saved choice does not have to infer one from catalog order.
 A default the deployment marks unavailable is not usable, and a client falls
 back to the first available target.
+
+### Serving resources (`llminferenceservice`)
+
+This target renders the platform's own serving resource instead of a bundle. It
+needs no vendored tree and no `kustomize`, so it is available wherever the
+service runs. Its catalog entry states what a client must check before offering
+it, instead of hard-coding a product or a release:
+
+- `requires` names the API the target creates the resource with
+  (`serving.kserve.io/v1alpha2` `llminferenceservices`). A client resolves it by
+  discovery; an unresolvable one makes the target unavailable there.
+- `model_sources` lists the accepted model uri schemes with their acquisition
+  class. `pvc://` and `oci://` are mounted, `s3://` and `hf://` are copied in at
+  startup, and only `pvc` is `verifiable` — a preflight can confirm the claim
+  exists, never that the path inside it does.
+
+Two values are deliberately not invented:
+
+- **The image is left unset.** The target pins no engine release, so the
+  platform's serving template selects the image and the artifact reports that
+  the runtime version is unknown at render time. An `image` override is refused
+  unless `allow_engine_version_mismatch` is set, because this service cannot
+  check that the image runs the evaluated release. A requested image is
+  rendered on every pool.
+- **The startup probe is derived, or omitted.** With `model.weight_bytes` the
+  budget is twice the weight read at a conservative 100 MiB/s, floored at 60 s
+  and capped at 3600 s; `startup_probe_seconds` overrides it and is recorded as
+  caller-supplied. A rendered probe checks the model server's own `/health`
+  endpoint on port 8000 at the platform's probe cadence, because a budget alone
+  is not a probe a container can run. Without a weight size no probe is
+  rendered, and the artifact says startup is unbounded rather than guessing a
+  budget.
+
+The rendered resource always states `resources.requests` and `limits` for the
+accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
+controller does not derive a GPU request from `spec.parallelism`, so omitting it
+produces a pod that starts without a device.
+
+CPU, host memory and node placement are different: they are deployment
+decisions, not simulator estimates. `cpu_cores`, `memory_gib` and
+`node_selector` are rendered verbatim onto every pool when the caller states
+them, and left unset — for the platform's serving template to decide — when they
+are omitted. The checks and provenance report which of the two happened, so a
+reader can tell an assumption from a measurement.
+
+Request shapes this target refuses, with a reason, rather than approximating:
+
+- an evaluated backend that is not the one the target renders, whose argument
+  vocabulary the rendered flags belong to;
+- no `model.uri`, or a scheme it does not advertise;
+- `pipeline_parallel_size`, `data_parallel_size`, or a context-parallel width
+  beyond 1 (it places tensor parallelism on one pod per replica);
+- expert tensor parallelism that differs from tensor parallelism, or expert
+  parallelism beyond 1;
+- a replica count or topology the run marks `not-modeled`, which the target must
+  state (serving limits marked `not-modeled` are omitted so the engine's own
+  default applies);
+- an `extra_args` flag that restates a limit the section already states, or an
+  `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
+- a stated `router` policy: the resource leaves routing to the platform's
+  serving template, so a policy the run routed with would not be installed;
+- `model` or `startup_probe_seconds` sent to a target that resolves the model
+  from the engine section, and `node_selector`, `cpu_cores` or `memory_gib` sent
+  to a target that renders its own pod template.
+
+`manifest` in the response is the object itself, alongside the same YAML in
+`files`. A client applies the object it was given; it never parses the file to
+rebuild one.
+
+### Model architecture facts (`include=model_info`)
+
+`POST /recommend` and `POST /predict` accept `include=model_info`. The answer
+then carries a `model_info` section resolved from the same normalized model
+config the evaluated run used, so a client that assembles its own manifest does
+not need a second classifier or a model-name rule:
+
+```json
+{
+  "model": "Qwen/Qwen3-32B",
+  "available": true,
+  "is_moe": false,
+  "architecture": "Qwen3ForCausalLM",
+  "source": "resolved",
+  "reason": null
+}
+```
+
+`is_moe: false` means the model has no expert layers, so expert tensor/expert
+parallelism values do not apply and must not be mapped. `is_moe: true` means
+they do apply; whether a particular expert layout is deployable remains the
+client's mapping decision. The answer never changes tensor parallelism and is
+not a sizing result.
+
+`source` names where the config came from: `resolved` when the config ships
+inside the service image for that model id (a bundled catalog model), and
+`supplied-config` when the request's `model_config_data` was authoritative. The
+model id is resolved as a Hugging Face repository id.
+
+The facts are classified once, from the config the evaluation is handed, so
+they describe the run rather than a later lookup. A config this request cannot
+pin is never classified a second time and claimed equal. That covers a model id
+whose config would be fetched from the model hub at evaluation time, and a
+local checkpoint directory, whose files can change between the metadata read and
+the evaluation (or between forked workers). Both report `available: false` with
+a reason asking the caller to supply `model_config_data`.
+
+The selected simulator's own inputs are the limit: BLIS prices its own embedded
+catalog graph, so a supplied `model_config_data` is not what it evaluates. The
+section is explicitly unavailable for BLIS rather than reporting facts the run
+does not use.
+
+A model this deployment cannot resolve, or a config that states no
+architecture, does not fail the sizing answer. The section then reports
+`available: false`, with `is_moe`, `architecture`, and `source` null and a
+`reason` naming the cause. It is never reported as dense. That is a
+classification failure, separate from the evaluation itself: a request whose
+model the simulator refuses to evaluate still returns its own explicit error.
+A service image built before this include reports no section; clients must
+report that capability gap rather than infer an architecture.
+
+The SDK's `check_is_moe` verdict is authoritative. This section reports the
+same answer the renderer and scheduler use; it does not reinterpret
+`num_experts`, `topk`, or a hybrid layer pattern to overturn a successful dense
+answer. It makes no general claim that a config whose parser defaults absent
+expert metadata to zero is a complete dense checkpoint.
+
+The section is reported once, beside the evaluated answer, for every objective
+and for a Pareto sweep; it describes the request's model, not each candidate.
+Omitting the include leaves the field null.
 
 An llm-d bundle is self-contained: it carries the subtrees of llm-d v1.0.0
 (`378b42d18dabe0b9c4ced4e6f3670d93b52db08e`) that the overlay references,
@@ -383,6 +514,12 @@ otherwise the service prefers `kustomize` and falls back to `kubectl kustomize`.
 Without either, an llm-d render answers 503 rather than shipping unbuilt
 manifests. The image vendors the tree at `/opt/llm-d` and installs kustomize
 `5.7.1`; CI does the same before running the tests.
+
+`scripts/smoke_deploy_gate.py` renders both layouts with the pair the gate
+really uses, through the service's own command builder. CI runs it inside the
+arm64 image, which is the only job that starts that image: `/systems` answers
+whether or not the gate can build the vendored tree, so a missing vendor path or
+an unusable kustomize would otherwise reach a deployment host unnoticed.
 
 
 ## AISim backend versions

@@ -40,6 +40,102 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Lint the plugin chart
+        run: helm lint plugin/chart
+
+      # `helm lint` checks the chart's shape, not its output. These are the
+      # invariants a chart edit can quietly break and only a cluster would
+      # report: the container listens on the port its nginx configuration names,
+      # so `service.port` may move the Service but never the container; the
+      # registration entry the Dashboard reads must carry the port the Service
+      # actually answers on; and the ConfigMap must stay opt-out for an install
+      # that already owns it.
+      - name: Assert the plugin chart's rendered invariants
+        run: |
+          set -euo pipefail
+          render() { helm template configiq plugin/chart "$@"; }
+          render > /tmp/chart-default.yaml
+          render --set service.port=9000 > /tmp/chart-moved.yaml
+          render --set image.digest=sha256:0123 > /tmp/chart-digest.yaml
+          render --set registration.manage=false > /tmp/chart-unmanaged.yaml
+          render --set registration.remoteName=renamed > /tmp/chart-renamed.yaml
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+
+          def read(name):
+              return Path(f"/tmp/chart-{name}.yaml").read_text()
+
+
+          def registration(text):
+              """The entry's value, which is the JSON text the Chart renders."""
+              line = next(
+                  line for line in text.splitlines()
+                  if re.match(r"^  \w[\w-]*: \"", line)
+              )
+              # YAML quotes the string, and the string is JSON: decode it twice.
+              return json.loads(json.loads(line.split(": ", 1)[1]))
+
+
+          def objects(text):
+              return [part for part in text.split("\n---\n") if part.strip()]
+
+
+          def container_ports(text):
+              return re.findall(r"containerPort: (\d+)", text)
+
+
+          def service_ports(text):
+              service = next(
+                  part for part in objects(text)
+                  if re.search(r"^kind: Service$", part, re.M)
+              )
+              return re.findall(r"^      port: (\d+)$", service, re.M)
+
+
+          def config_map(text):
+              return [part for part in objects(text) if re.search(r"^kind: ConfigMap$", part, re.M)]
+
+
+          # The container listens on the port the image's nginx configuration
+          # names, whatever the Service is told.
+          default = read("default")
+          assert container_ports(default) == ["8080"], container_ports(default)
+          assert service_ports(default) == ["8080"], service_ports(default)
+          assert registration(default)["backend"]["service"]["port"] == 8080
+
+          # Moving the Service port moves the Service and the entry the Dashboard
+          # reads, and nothing else.
+          moved = read("moved")
+          assert container_ports(moved) == ["8080"], container_ports(moved)
+          assert service_ports(moved) == ["9000"], service_ports(moved)
+          assert registration(moved)["backend"]["service"]["port"] == 9000
+
+          # A digest pins the image; a tag rendered beside it would be ignored.
+          assert "image: ghcr.io/redhat-performance/configiq-plugin@sha256:0123" in read("digest")
+
+          # An install that already owns the ConfigMap renders only the workload,
+          # or two releases fight over one object.
+          assert config_map(read("unmanaged")) == []
+
+          # The chart owns exactly one key of that ConfigMap, kept on uninstall
+          # so removing this release cannot delete another plugin's entry.
+          entry = config_map(read("default"))
+          assert len(entry) == 1, len(entry)
+          assert "helm.sh/resource-policy: keep" in entry[0]
+          assert re.search(r"^  renamed: ", read("renamed"), re.M)
+          print("the plugin chart renders the ports, image and entry it documents")
+          PY
+
+      # The bundle imports the shared protocol the site validates with, so this
+      # also proves both sides of the embed still build together.
+      - name: Build the plugin bundle
+        run: |
+          npm ci --prefix plugin
+          CONFIGIQ_URL=https://configiq.example.com npm run build --prefix plugin
+
       - name: Test
         run: npm test
 
@@ -62,6 +158,23 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Runs against the build above: the suite serves the site inside a
+      # dashboard iframe, so it needs production mode and the runtime embed
+      # configuration its own Playwright config supplies.
+      - name: Run embedded-deployment tests
+        run: npx playwright test --config=playwright.embedded.config.ts
+
+      - name: Upload embedded-deployment artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-embedded-${{ github.run_id }}
+          path: |
+            test-results/embedded/
+            playwright-report/embedded/
+          if-no-files-found: ignore
+          retention-days: 14
 
   aisimulators:
     name: aisimulators API — lint and test
@@ -208,6 +321,22 @@ jobs:
           docker exec smoke-aisimulators-arm64 /usr/local/bin/kustomize version
           docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
             'import aisim, aisimulate, aisimulate_core; print("SDK modules import")'
+
+      # The deployment gate renders by shelling out to the image's own kustomize
+      # over the tree it vendors at build time. `kustomize version` proves the
+      # binary runs; this proves the pair the gate really uses renders both
+      # pinned layouts, through the service's own constants and command builder.
+      # This is the only job that starts the image, so it is the only place the
+      # image's gate can be checked.
+      - name: Render the pinned overlays with the image's gate
+        run: |
+          set -euo pipefail
+          docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
+            smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
+          # The script is not in the image, so its own directory is on `sys.path`
+          # and not the image's `/app`, where the service package lives.
+          docker exec --env PYTHONPATH=/app smoke-aisimulators-arm64 \
+            /opt/venv/bin/python /tmp/smoke_deploy_gate.py
 
       - name: Container logs
         if: always()

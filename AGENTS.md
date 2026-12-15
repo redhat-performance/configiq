@@ -60,7 +60,8 @@ app/                    # Next.js App Router pages
     gpus/               # GET — GPU catalog from AISimulators
     catalog/            # GET — combined systems/models/backends/network-fabrics catalog
     estimate/           # POST — compatibility alias for predict
-    hf-config/          # GET — Hugging Face model config lookup
+    hf-config/          # GET — model config lookup against the configured hub
+    capabilities/       # GET — which optional services this deployment configured
     health/             # GET — health check
     version/            # GET — build version and commit for e2e preflight
     costings/           # Proxies for the aicostings pricing service
@@ -78,6 +79,11 @@ lib/
                         # fetches from the browser
   utils/
     format.ts           # Number/unit formatting helpers
+plugin/                 # Dashboard community plugin. Module Federation remote
+                        # + Helm chart (plugin/chart) that serves and registers
+                        # it. May import only shared/.
+shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
+                        # iframe validate with
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as
@@ -183,6 +189,28 @@ no fallback. Treat the service-specific documentation as the source of the
 current capability matrix rather than assuming all simulators support the same
 features.
 
+## Dashboard embedding
+
+The public site stays anonymous and standalone. A deployment becomes embedded
+only by listing dashboard origins in `CONFIGIQ_EMBED_ORIGINS` (server runtime,
+comma-separated exact HTTPS origins; empty or unset means standalone).
+`/api/integration` serves that list and the browser validates it with the same
+schema.
+
+- Deployment controls appear only after a validated capability reply from the
+  framing dashboard. No reply, an unreadable `/api/integration`, or a top-level
+  visit means no controls — never disabled placeholders.
+- The page pins the origin that answered. Do not trust a referrer, query string
+  or `window.parent` alone, and never send a deployment operation before a pin
+  exists.
+- The channel grants no cluster access. The plugin executes operations with the
+  signed-in user's credentials through the dashboard's own `/api/k8s` proxy and
+  re-checks authorization at review, submit and status.
+- The iframe carries no credential. Do not add tokens, kubeconfigs or service
+  accounts to the message protocol or to `/api/integration`.
+- Both sides validate with `shared/embed-protocol/`. The site never imports
+  `plugin/`; a protocol change must break both in one `tsc` run.
+
 ## Generic frontend requirement
 
 The Next.js frontend must stay simulator-generic. It may select a simulator and
@@ -267,6 +295,7 @@ npm run dev        # Start dev server on localhost:3000
 npm run build      # Production build
 npm run lint       # ESLint
 npm run type-check # TypeScript check without build
+npm run test:e2e:embedded # Build, then serve the site inside a real dashboard origin
 ```
 
 ### Commits
@@ -274,6 +303,20 @@ npm run type-check # TypeScript check without build
 Every commit must carry a `Signed-off-by:` trailer matching the committer
 identity. Use `git commit -s` (or `git commit --amend -s` to fix an existing
 commit).
+
+### Adopted upstream commits
+
+The dashboard plugin was adopted from Thameem Abbas's fork and merged, not
+reimplemented. Pull from it with a merge so the upstream SHAs survive:
+
+```bash
+git fetch thameem
+git merge --signoff --no-ff thameem/feat/rhoai-mode
+```
+
+Never rebase or cherry-pick those commits: rewriting their SHAs makes the next
+pull replay the same work as new commits. See
+[docs/contributing-guide.md](docs/contributing-guide.md#adopted-upstream-work).
 
 ### Pull request descriptions
 

@@ -708,6 +708,66 @@ describe('callRecommend', () => {
     expect(mockFetch.mock.calls[0][0]).toBe('https://aisimulators.dev/recommend?include=memory,engine,debug')
   })
 
+  it('asks for model facts only when the integration requests them', async () => {
+    const mockFetch = mockFetchOk(EXTERNAL_RESPONSE)
+    vi.stubGlobal('fetch', mockFetch)
+
+    await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      'https://aisimulators.dev/recommend?include=memory,engine,debug,model_info',
+    )
+  })
+
+  it('carries the model facts beside the evaluated result', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Qwen/Qwen3-32B',
+        available: true,
+        is_moe: false,
+        architecture: 'Qwen3ForCausalLM',
+        source: 'resolved',
+        reason: null,
+      },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(result.status).toBe('completed')
+    if (result.status !== 'completed') return
+    expect(result.modelInfo).toEqual({
+      model: 'Qwen/Qwen3-32B',
+      available: true,
+      isMoe: false,
+      architecture: 'Qwen3ForCausalLM',
+      source: 'resolved',
+      reason: null,
+    })
+  })
+
+  it('leaves an unavailable answer explicit instead of treating it as dense', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Unknown/Model',
+        available: false,
+        is_moe: null,
+        architecture: null,
+        source: null,
+        reason: 'config.json could not be downloaded',
+      },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(result.status).toBe('completed')
+    if (result.status !== 'completed') return
+    expect(result.modelInfo?.available).toBe(false)
+    expect(result.modelInfo?.isMoe).toBeNull()
+    expect(result.modelInfo?.reason).toContain('could not be downloaded')
+  })
+
   it('keeps the replay record the API returned beside the result', async () => {
     vi.stubGlobal('fetch', mockFetchOk({
       ...EXTERNAL_RESPONSE,
@@ -1532,6 +1592,46 @@ describe('callPareto', () => {
     expect(body).not.toHaveProperty('target_request_rate')
     expect(body.ttft).toBe(1000)
     expect(body.tpot).toBe(30)
+  })
+
+  it('asks for model facts only when the integration requests them', async () => {
+    const fetchMock = mockFetchOk(PARETO_EXTERNAL_RESPONSE)
+    vi.stubGlobal('fetch', fetchMock)
+
+    await callPareto(
+      { ...VALID_REQUEST, objective: 'pareto', simulator: 'aisim' },
+      { includeModelInfo: true },
+    )
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://aisimulators.dev/recommend?include=engine,debug,model_info',
+    )
+  })
+
+  it('carries the sweep model facts the service returned', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...PARETO_EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Qwen/Qwen3-32B',
+        available: true,
+        is_moe: true,
+        architecture: 'Qwen3MoeForCausalLM',
+        source: 'resolved',
+        reason: null,
+      },
+    }))
+
+    const result = await callPareto({ ...VALID_REQUEST, objective: 'pareto' })
+
+    if (result.status !== 'completed') throw new Error('expected a Pareto result')
+    expect(result.modelInfo).toEqual({
+      model: 'Qwen/Qwen3-32B',
+      available: true,
+      isMoe: true,
+      architecture: 'Qwen3MoeForCausalLM',
+      source: 'resolved',
+      reason: null,
+    })
   })
 
   it('drops every latency bound for a demand-mode sweep', async () => {

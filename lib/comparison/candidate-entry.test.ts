@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { EngineField, EngineRole, EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import type { Candidate } from '../types/pareto'
 import { buildCandidateEntry } from './candidate-entry'
 
@@ -224,5 +225,19 @@ describe('buildCandidateEntry', () => {
       engine: engine(),
       modelConfigData: { hidden_size: 8192 },
     })
+  })
+
+  it('records the sweep\'s own architecture facts when it reported them', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: false,
+      isMoe: null,
+      architecture: null,
+      source: null,
+      reason: 'The model config could not be pinned.',
+    }
+    const entry = buildCandidateEntry({ ...input, candidate: candidate(), modelInfo })
+
+    expect(entry.modelInfo).toEqual(modelInfo)
   })
 })

@@ -1,0 +1,32 @@
+ConfigIQ plugin {{ .Chart.AppVersion }} installed as release {{ .Release.Name }}.
+
+{{- if .Values.registration.manage }}
+
+Registered remote "{{ .Values.registration.remoteName }}" in
+{{ .Values.registration.namespace }}/{{ .Values.registration.configMapName }},
+serving Service {{ include "configiq-plugin.fullname" . }} in namespace
+{{ .Release.Namespace }} on port {{ .Values.service.port }}.
+{{- if ne .Values.registration.namespace .Release.Namespace }}
+
+The bundle Service lives in a different namespace from the ConfigMap it is
+registered in: the Dashboard must be able to reach it across namespaces.
+{{- end }}
+
+The Dashboard samples that ConfigMap during its next reconciliation; the source
+is not watched, so a Dashboard rollout is the trigger.
+
+Uninstall keeps the ConfigMap and leaves this key pointing at a Service that no
+longer exists. Delete the key when decommissioning, or run with
+registration.manage=false and own the entry yourself.
+{{- else }}
+
+registration.manage=false: this release rendered only the workload. Add the
+entry for remote "{{ .Values.registration.remoteName }}" to your own
+{{ .Values.registration.namespace }}/{{ .Values.registration.configMapName }}:
+
+  {{ .Values.registration.remoteName }}: '{{ toJson (dict "backend" (dict "remoteEntry" .Values.registration.remoteEntryPath "authorize" .Values.registration.authorize "tls" false "service" (dict "name" (include "configiq-plugin.fullname" .) "namespace" .Release.Namespace "port" (int .Values.service.port)))) }}'
+{{- end }}
+
+The embedded ConfigIQ deployment must list this Dashboard's origin in
+CONFIGIQ_EMBED_ORIGINS. Without it the page sizes normally but shows no
+deployment controls.

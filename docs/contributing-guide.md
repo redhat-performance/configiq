@@ -218,6 +218,23 @@ git add <conflicting-file>
 git rebase --continue
 ```
 
+### Adopted upstream work
+
+Some work here originates in a fork and is merged rather than reimplemented.
+The dashboard plugin came from Thameem Abbas's fork:
+
+```bash
+git remote add thameem https://github.com/thameem-abbas/configiq.git
+git fetch thameem
+git merge --signoff --no-ff thameem/feat/rhoai-mode
+```
+
+Merge those commits — never rebase or cherry-pick them. A rebase rewrites their
+SHAs, so the next pull from the fork replays the same work as new commits and
+the two histories stop reconciling. Resolve conflicts inside the merge; the
+merge commit is the commit we sign. Rebase your *own* commits as described
+above; this exception covers only commits that came from an adopted remote.
+
 ---
 
 ## 6. Code conventions
