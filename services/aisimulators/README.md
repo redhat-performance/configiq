@@ -335,6 +335,8 @@ reader can tell an assumption from a measurement.
 
 Request shapes this target refuses, with a reason, rather than approximating:
 
+- an evaluated backend that is not the one the target renders, whose argument
+  vocabulary the rendered flags belong to;
 - no `model.uri`, or a scheme it does not advertise;
 - `pipeline_parallel_size`, `data_parallel_size`, or a context-parallel width
   beyond 1 (it places tensor parallelism on one pod per replica);

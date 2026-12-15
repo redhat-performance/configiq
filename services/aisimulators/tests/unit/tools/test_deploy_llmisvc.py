@@ -250,6 +250,14 @@ def test_disaggregated_replicas_are_rendered_per_pool():
 
 # ─── Refusals ────────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("backend", ["sglang", "trtllm"])
+def test_an_engine_this_target_does_not_render_is_refused(backend: str):
+    # The rendered arguments are one engine's vocabulary, so another backend
+    # would receive flags it ignores or rejects.
+    with pytest.raises(DeployUnsupportedRequest, match="renders vllm"):
+        render(engine=engine(backend=backend))
+
+
 def test_an_image_override_needs_an_explicit_unverified_runtime():
     with pytest.raises(DeployUnsupportedRequest, match="pins no engine release"):
         render(image="registry.example/vllm:custom")

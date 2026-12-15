@@ -332,6 +332,18 @@ def build_manifest(
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """The serving resource, its checks, and its warnings."""
     engine = request.engine
+    # The flags below are one engine's argument vocabulary, so rendering them
+    # for another backend would produce a server that ignores or rejects them.
+    if engine.backend not in target.backends:
+        raise DeployUnsupportedRequest(
+            f"target {target.id!r} renders {', '.join(target.backends)} deployments, "
+            f"not {engine.backend!r}"
+        )
+    if engine.mode not in target.modes:
+        raise DeployUnsupportedRequest(
+            f"target {target.id!r} does not render {engine.mode!r} deployments; "
+            f"it renders {', '.join(target.modes)}"
+        )
     if request.model is None:
         raise DeployUnsupportedRequest(
             f"target {target.id!r} creates a serving resource from a model location; "
