@@ -177,6 +177,12 @@ release itself because no image labels are checked. The gate proves the pinned
 artifact still answers the adapter. It does not build or start the service image
 and does not touch a deployment; steps 4 and 5 below cover those.
 
+That gate runs on an amd64 host, so it reads the amd64 half of the index: the
+`aisimulators API — arm64 image` CI job builds the same Containerfile natively
+on an arm64 runner, starts it, and checks the container is `aarch64` with a
+working `blis`, `kustomize`, and SDK import. Both halves of the pinned index are
+therefore exercised on every pull request.
+
 To move to a new BLIS build:
 
 1. Resolve the release image's multi-arch index digest and put the tag and

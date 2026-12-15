@@ -83,7 +83,14 @@ jobs:
 
       - name: Install kustomize
         run: |
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz" \
+          # kustomize publishes one tarball per platform, named by GOARCH, and
+          # this job runs on whatever architecture the runner is.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
             | sudo tar -xz -C /usr/local/bin kustomize
           kustomize version
 
@@ -108,6 +115,103 @@ jobs:
       - name: Pin smoke (pull and read the pinned BLIS)
         working-directory: services/aisimulators
         run: uv run python scripts/smoke_blis_pin.py
+
+  # Both platforms are published, and nothing else here builds the non-amd64
+  # image: the job above runs on an amd64 host, where the arch-marked SDK
+  # dependency installs nothing and the copied BLIS binary is the amd64 one.
+  # Build the arm64 image on an arm64 runner and start it, so a platform-specific
+  # break — an SDK wheel, the copied BLIS binary, kustomize, the pre-warmed
+  # dataset — fails the PR instead of a deployment host.
+  aisimulators-arm64:
+    name: aisimulators API — arm64 image
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build only, nothing is pushed. The build stage itself reads the copied
+      # BLIS binary's reports, so a failed copy or an unparsable report fails
+      # here too.
+      #
+      # `platforms` is explicit on purpose: with the docker-container driver the
+      # default platform is not the runner's, and the first run of this job
+      # built the amd64 variant on an arm64 runner — the Containerfile's
+      # TARGETARCH default then fetched an amd64 kustomize, which cannot run
+      # there. Naming linux/arm64 is what makes TARGETARCH (and the BLIS copy)
+      # resolve to the architecture this job exists to check.
+      - name: Build the image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/aisimulators/Containerfile
+          platforms: linux/arm64
+          load: true
+          tags: aisimulators:arm64
+          cache-from: type=gha,scope=aisimulators-arm64
+          cache-to: type=gha,mode=max,scope=aisimulators-arm64
+
+      # State the platform the build actually produced. Without this the first
+      # sign of a mis-targeted build is an unhelpful failure deep inside the
+      # container (an amd64 `kustomize` reports a shell syntax error, not an
+      # architecture mismatch).
+      - name: Check the image platform
+        run: |
+          set -euo pipefail
+          platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' aisimulators:arm64)
+          echo "built ${platform}"
+          test "${platform}" = "linux/arm64"
+
+      # /systems is the same endpoint the release smoke test uses: it reads the
+      # dataset the image pre-warmed at build time, so a wrong-architecture SDK
+      # or an unreadable composed root surfaces as a failed start.
+      - name: Smoke test the image
+        run: |
+          set -euo pipefail
+          docker run --detach --name smoke-aisimulators-arm64 \
+            --network host aisimulators:arm64
+          url="http://127.0.0.1:7860/systems"
+          for attempt in $(seq 1 60); do
+            if ! docker inspect --format '{{.State.Running}}' \
+                smoke-aisimulators-arm64 2>/dev/null | grep -q true; then
+              echo "::error::the image exited before it answered $url"
+              docker logs smoke-aisimulators-arm64 || true
+              exit 1
+            fi
+            if curl --fail --silent --show-error --max-time 5 "$url" >/dev/null; then
+              echo "the image answered $url after ${attempt} attempt(s)"
+              break
+            fi
+            sleep 2
+            if [ "$attempt" = 60 ]; then
+              echo "::error::the image never answered $url"
+              docker logs smoke-aisimulators-arm64 || true
+              exit 1
+            fi
+          done
+
+      # Prove the container really is arm64 and that both binaries in it are
+      # usable there: an amd64 wheel or binary would fail these, not pass under
+      # emulation on a runner of this architecture.
+      - name: Check the arm64 binaries
+        run: |
+          set -euo pipefail
+          docker exec smoke-aisimulators-arm64 uname -m | grep -qx aarch64
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/blis version --json \
+            | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+                'import json, sys; document = json.load(sys.stdin); assert document["engines"]'
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/blis catalog list --json \
+            | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+                'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/kustomize version
+          docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+            'import aisim, aisimulate, aisimulate_core; print("SDK modules import")'
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke-aisimulators-arm64 || true
 
   aicostings:
     name: aicostings API — lint and test
