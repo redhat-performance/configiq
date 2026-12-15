@@ -49,10 +49,22 @@ RUN AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d bash /tmp/fetch-llm-d-vendor.sh "${
 # so the image needs kustomize itself, not only the tree. Pin the release: the
 # gate's verdict must not depend on whichever kustomize a base image happens to
 # carry.
+#
+# kustomize publishes one tarball per platform, named by Go's GOARCH. Ask this
+# stage's own base image which platform it is (`apk --print-arch`) instead of
+# relying on an injected `TARGETARCH`: the value the engine supplies is not
+# reliable here — a buildx run targeting linux/arm64 still resolved `TARGETARCH`
+# to the declared amd64 default and baked an x86_64 binary into the arm64 image,
+# which only surfaced as `kustomize: line 1: syntax error: unexpected "("` when
+# the gate ran. The base image cannot disagree with the architecture the binary
+# is copied into. ppc64le and s390x already match kustomize's names.
 FROM alpine:3.22 AS kustomize
 ARG KUSTOMIZE_VERSION=5.7.1
 RUN apk add --no-cache curl tar \
-    && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" \
+    && arch="$(apk --print-arch)" \
+    && case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac \
+    && echo "kustomize ${KUSTOMIZE_VERSION} for linux/${arch}" \
+    && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${arch}.tar.gz" \
        | tar -xz -C /usr/local/bin kustomize \
     && /usr/local/bin/kustomize version
 
