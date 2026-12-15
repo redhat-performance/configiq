@@ -14,12 +14,12 @@ import { evaluate, siteFrame, stubSite } from './site'
  *
  * Run it against a kubectl proxy, never in CI:
  *
- *   kubectl proxy --kubeconfig ~/psap/kubeconfig-psap-janus --port 8001 &
+ *   kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
  *   JANUS_PROXY_URL=http://127.0.0.1:8001 npm run test:e2e:embedded -- embedded-live
  *
  * Afterwards, confirm nothing was created:
  *
- *   kubectl get llminferenceservices -n configiq-nathans
+ *   kubectl get llminferenceservices -n configiq
  */
 
 test.skip(!process.env.JANUS_PROXY_URL, 'Set JANUS_PROXY_URL to a kubectl proxy to run this.')
@@ -55,7 +55,7 @@ test('the reviewed object is admissible under the installed CRD', async ({ page 
   const options = await project.locator('option').evaluateAll(entries =>
     entries.map(entry => (entry as HTMLOptionElement).value).filter(Boolean))
   expect(options.length).toBeGreaterThan(0)
-  await project.selectOption(options.includes('configiq-nathans') ? 'configiq-nathans' : options[0]!)
+  await project.selectOption(options.includes('configiq') ? 'configiq' : options[0]!)
 
   await site.locator('#deploy-name').fill('embed-e2e')
   await site.locator('#deploy-modelUri').fill('pvc://models/Qwen3-0.6B')

@@ -49,7 +49,7 @@ Against a live cluster (never in CI), with read-only plus dry-run writes only:
 
 ```bash
 npm run build
-kubectl proxy --kubeconfig ~/psap/kubeconfig-psap-janus --port 8001 &
+kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
 JANUS_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
   --config=playwright.embedded.config.ts embedded-live
 ```

@@ -130,7 +130,7 @@ function answerKubernetes(res: ServerResponse, state: DashboardState, method: st
     return
   }
   if (method === 'GET' && pathname === '/apis/project.openshift.io/v1/projects') {
-    sendJson(res, 200, { items: state.denied ? [] : [{ metadata: { name: 'configiq-nathans' } }] })
+    sendJson(res, 200, { items: state.denied ? [] : [{ metadata: { name: 'configiq' } }] })
     return
   }
   if (pathname.startsWith(`${API}/`)) {

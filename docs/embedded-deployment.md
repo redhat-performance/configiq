@@ -1,4 +1,4 @@
-# Embedded deployment mode
+# Embedded deployment
 
 > **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
@@ -6,14 +6,13 @@
 > dashboard applies that object as it received it; it renders nothing and maps
 > no limits.
 
-Parallelism support decisions and exact combination tracking:
-[`rhoai-parallelism-matrix.yaml`](rhoai-parallelism-matrix.yaml).
-Future version-scoped metadata tracking:
-[`rhoai-versioned-metadata-issue.md`](rhoai-versioned-metadata-issue.md)
-(unpublished issue draft).
-Catalog request duplication and upstream-error discussion:
-[`rhoai-catalog-request-burst-issue.md`](rhoai-catalog-request-burst-issue.md)
-(unpublished issue draft).
+Supported layouts are the ones the renderer can express: aggregated
+tensor/pipeline/data parallelism and disaggregated prefill/decode, with expert
+parallelism only where the evaluated limits describe it. Anything else is
+refused with a reason rather than mapped. Layout decisions, version-scoped
+compatibility metadata and the catalog request amplification problem are
+tracked as [issue 389](https://github.com/redhat-performance/configiq/issues/389)
+and [issue 388](https://github.com/redhat-performance/configiq/issues/388).
 
 One ConfigIQ UI codebase serves the public website and every dashboard that
 embeds it. Whether a dashboard is attached is runtime configuration and a
@@ -137,15 +136,11 @@ renderer with a reason. The browser does not map expert fields or decide whether
 a model is dense: that judgement belongs to the evaluated limits and to the
 object the service renders from them.
 
-This makes the AISimulators deployment service a dependency of every deployment.
-The public `https://aisimulators.configiq.dev` build is not being updated for
-this work, so Janus uses a private full copy of AISimulators instead. The
-Deployment, ClusterIP Service, rollout and rollback steps are in
-[`integrations/janus-aisimulators/README.md`](../integrations/janus-aisimulators/README.md).
-Only the Janus web `AISIMULATORS_GATEWAY_URL` points at that internal Service;
-the public simulator and `AICOSTINGS_GATEWAY_URL` remain unchanged. Any other
-deployment still talking to the public simulator gets the capability-gap
-message until that service is updated.
+This makes the AISimulators deployment service a dependency of every deployment:
+the object is rendered there, not in the browser. This repository does not ship
+that service; point `AISIMULATORS_GATEWAY_URL` at a deployment of it. A service
+that predates the `llminferenceservice` target refuses the request explicitly,
+and the dialog reports that refusal instead of offering a different target.
 
 The dashboard deployment asks the service for the model's architecture facts
 beside an evaluated answer, and a saved comparison records them, but no review
@@ -254,7 +249,7 @@ cannot run on macOS or a CI runner, so `deploy-artifact.json` is a captured
 The same harness forwards to a live API server for a read-only run:
 
 ```bash
-kubectl proxy --kubeconfig ~/psap/kubeconfig-psap-janus --port 8001 &
+kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
 JANUS_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
   --config=playwright.embedded.config.ts embedded-live
 ```
@@ -342,12 +337,12 @@ against Janus as `system:admin`:
 
 - The capability probe read discovery, the project list and the per-project
   access reviews, and answered `deploy: true` in about a second.
-- Review posted the object the renderer produced to
-  `namespaces/configiq-nathans/llminferenceservices?dryRun=All&fieldValidation=Strict`
-  and the API server accepted it, so the rendered object is admissible under the
-  installed `serving.kserve.io/v1alpha2` CRD with the calling user's
-  permissions.
-- `configiq-nathans` held no `LLMInferenceService` before or after the run. The
+- Review posted the object the renderer produced to the create collection of a
+  project the caller could create in, as
+  `.../llminferenceservices?dryRun=All&fieldValidation=Strict`, and the API
+  server accepted it, so the rendered object is admissible under the installed
+  `serving.kserve.io/v1alpha2` CRD with the calling user's permissions.
+- The target project held no `LLMInferenceService` before or after the run. The
   proxy forwards only reads, access reviews and dry runs.
 - The adapter's posts were exactly one dry run plus access reviews; nothing was
   persisted.
@@ -491,5 +486,4 @@ pending. No cluster-action record was made (the user declined); this is
 integration verification documentation only.
 
 The December 4 digests above remain the rollback baseline for the web and
-plugin. Deployment and rollback commands are in
-[`integrations/janus-aisimulators/README.md`](../integrations/janus-aisimulators/README.md).
+plugin.

@@ -47,8 +47,8 @@ async function openDialog(page: Page, overrides: Record<string, SiteOverride> = 
 
 /** State the platform assumptions the captured artifact was rendered with. */
 async function fillAssumptions(site: FrameLocator): Promise<void> {
-  await expect(site.locator('#deploy-project')).toContainText('configiq-nathans')
-  await site.locator('#deploy-project').selectOption('configiq-nathans')
+  await expect(site.locator('#deploy-project')).toContainText('configiq')
+  await site.locator('#deploy-project').selectOption('configiq')
   await site.locator('#deploy-name').fill('qwen3-06b')
   await site.locator('#deploy-modelUri').fill('pvc://models/Qwen3-0.6B')
   await site.locator('#deploy-nodeSelector').fill('{"nvidia.com/gpu.product":"NVIDIA-H200"}')
@@ -71,7 +71,7 @@ test('reviews the object the service rendered, with its checks and warnings', as
   expect(api.posts['/api/deploy']).toMatchObject({
     target: 'llminferenceservice',
     system: 'smoke-gpu',
-    namespace: 'configiq-nathans',
+    namespace: 'configiq',
     name_prefix: 'qwen3-06b',
     model: { uri: 'pvc://models/Qwen3-0.6B' },
     node_selector: { 'nvidia.com/gpu.product': 'NVIDIA-H200' },
@@ -107,7 +107,7 @@ test('creates the reviewed object and reports readiness separately', async ({ pa
   await site.getByRole('button', { name: 'Create deployment' }).click()
 
   // Creation is reported as an address, never as a running deployment.
-  await expect(site.getByText(/Created configiq-nathans\/qwen3-06b-qwen3-0-6b-agg/)).toBeVisible()
+  await expect(site.getByText(/Created configiq\/qwen3-06b-qwen3-0-6b-agg/)).toBeVisible()
   await expect(site.getByText(/Readiness is not yet confirmed/)).toBeVisible()
 
   // The body posted to the cluster is the reviewed object, byte for byte: the

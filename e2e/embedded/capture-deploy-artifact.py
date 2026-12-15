@@ -83,7 +83,7 @@ def main(destination: str) -> int:
         isl=1024,
         osl=128,
         concurrency=1,
-        namespace="configiq-nathans",
+        namespace="configiq",
         name_prefix="qwen3-06b",
         model={"uri": "pvc://models/Qwen3-0.6B", "weight_bytes": 1_610_612_736},
         node_selector={"nvidia.com/gpu.product": "NVIDIA-H200"},
