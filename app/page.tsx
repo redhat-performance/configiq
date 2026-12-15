@@ -20,10 +20,27 @@ import {
 } from "@patternfly/react-icons";
 import Link from "next/link";
 import { useSettings } from "@/contexts/SettingsContext";
+import { useCapabilities } from "@/lib/hooks/useCapabilities";
 import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import styles from "./page.module.css";
 
-const tools = [
+interface ToolCard {
+  title: string;
+  description: string;
+  href: string;
+  icon: React.ReactNode;
+  /**
+   * Whether the page reads prices from a pricing service.
+   *
+   * Such a page is only offered when this deployment has one: without it the
+   * comparison opens empty, and there is nothing here that could evaluate the
+   * workload instead. The capability reply carries the reason, and Settings
+   * shows it.
+   */
+  requiresPricing?: boolean;
+}
+
+const tools: ToolCard[] = [
   {
     title: "Recommend sizing",
     description:
@@ -51,6 +68,7 @@ const tools = [
       "Model cost savings between cloud, on-premise, and hybrid GPU deployment strategies.",
     href: "/hybrid-savings",
     icon: <HybridSavingsIcon />,
+    requiresPricing: true,
   },
   {
     title: "GPU explorer",
@@ -80,7 +98,13 @@ const costingsTools = [
 
 export default function HomePage() {
   const { costingsEnabled } = useSettings();
-  const visibleTools = costingsEnabled ? [...tools, ...costingsTools] : tools;
+  const capabilities = useCapabilities();
+  // An unanswered probe counts as available, so a deployment whose capabilities
+  // could not be read keeps its links; only a stated absence removes one.
+  const pricedTools = tools.filter(
+    (tool) => capabilities.costings.available || tool.requiresPricing !== true,
+  );
+  const visibleTools = costingsEnabled ? [...pricedTools, ...costingsTools] : pricedTools;
 
   return (
     <>
