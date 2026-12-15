@@ -5,33 +5,49 @@ import { useEmbed } from '@/contexts/EmbedContext';
 import { sitePathSchema } from '../../shared/embed-protocol/protocol';
 
 /**
+ * How long a framed page waits for the console's path offer after it answered
+ * without one, before deciding the console has no navigation to offer.
+ *
+ * The offer follows the reply as a separate message, so a console that has
+ * entries answers both almost together. The wait only matters for a console
+ * that will never send an offer — one that predates per-tool routes.
+ */
+export const CHROME_REVEAL_MS = 400;
+
+/**
  * Let the dashboard own the chrome and the navigation, when it has one to own.
  *
  * The console offers the site paths it has an entry for. With entries, the site
  * renders its content and nothing else, and a cross-tool link is handed to the
- * console so its route — not the frame — moves. Without entries (a bundle that
- * predates this, or a console that listed none), the site keeps its own
- * masthead and sidebar: framing alone must not take away the only way to reach
- * another page.
+ * console so its route — not the frame — moves. A framed page hides its chrome
+ * before the first paint, so it never shows a navigation it is about to drop,
+ * and gets that chrome back when the console turns out to have no entries:
+ * framing alone must not take away the only way to reach another page.
  *
  * Nothing here grants anything: deployment controls are gated by the pinned
  * capability handshake, and this only reacts to a path the dashboard offered.
  */
 export function FramedNavigation() {
-  const { paths, navigate } = useEmbed();
+  const { paths, answered, navigate } = useEmbed();
 
-  // Presentation only, and only while the console has entries. It is an
-  // attribute rather than a prop so the stylesheet owns the layout, and it is
-  // removed again if the console stops answering.
+  // Presentation only, so the stylesheet owns the layout and this only sets
+  // attributes. `data-framed` is already on the document from the pre-paint
+  // script; this decides whether the site's own chrome comes back.
   useEffect(() => {
     const root = document.documentElement;
-    if (paths.length === 0) {
-      delete root.dataset.consoleNav;
+    if (paths.length > 0) {
+      delete root.dataset.standaloneChrome;
+      root.dataset.consoleNav = '1';
       return;
     }
-    root.dataset.consoleNav = '1';
-    return () => { delete root.dataset.consoleNav; };
-  }, [paths]);
+    delete root.dataset.consoleNav;
+    if (!answered) return;
+    // It answered and offered nothing: reveal the site's own navigation, after
+    // a grace period so a console whose offer is one message behind its reply
+    // does not flash a second chrome in between.
+    const timer = setTimeout(() => { root.dataset.standaloneChrome = '1'; }, CHROME_REVEAL_MS);
+    return () => { clearTimeout(timer); };
+  }, [answered, paths]);
 
   useEffect(() => {
     if (paths.length === 0) return;

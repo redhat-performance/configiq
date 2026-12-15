@@ -3,7 +3,7 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FramedNavigation } from './FramedNavigation';
+import { CHROME_REVEAL_MS, FramedNavigation } from './FramedNavigation';
 
 const embed = vi.hoisted(() => ({ useEmbed: vi.fn() }));
 vi.mock('@/contexts/EmbedContext', () => embed);
@@ -19,15 +19,19 @@ beforeEach(() => {
   root = createRoot(host);
   navigate.mockReset();
   window.history.replaceState({}, '', '/docs/user-scenarios');
+  delete document.documentElement.dataset.consoleNav;
+  delete document.documentElement.dataset.standaloneChrome;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.useRealTimers();
   delete document.documentElement.dataset.consoleNav;
+  delete document.documentElement.dataset.standaloneChrome;
 });
 
-async function show(paths: string[]) {
-  embed.useEmbed.mockReturnValue({ paths, navigate });
+async function show(paths: string[], answered = true) {
+  embed.useEmbed.mockReturnValue({ paths, answered, navigate });
   await act(async () => root.render(<FramedNavigation />));
 }
 
@@ -46,19 +50,35 @@ async function clickLink(href: string, init: MouseEventInit = {}) {
 describe('framed navigation', () => {
   it('leaves a page without entries entirely alone', async () => {
     await show([]);
-    expect(document.documentElement.dataset.consoleNav).toBeUndefined();
     const event = await clickLink('/predict');
     expect(navigate).not.toHaveBeenCalled();
     // The frame's own link handler still runs, so the page keeps working.
     expect(event.defaultPrevented).toBe(false);
   });
 
-  it('renders content only once the dashboard advertises an entry', async () => {
+  it('claims nothing before the dashboard answers', async () => {
+    await show([], false);
+    // The pre-paint script already hid the chrome; an unanswered handshake is
+    // not a reason to reveal it again.
+    expect(document.documentElement.dataset.consoleNav).toBeUndefined();
+    expect(document.documentElement.dataset.standaloneChrome).toBeUndefined();
+  });
+
+  it('gives the chrome back when the dashboard offers no entries', async () => {
+    vi.useFakeTimers();
     await show(['/', '/predict']);
     expect(document.documentElement.dataset.consoleNav).toBe('1');
-    // A console that stops answering gives the site its chrome back.
+    expect(document.documentElement.dataset.standaloneChrome).toBeUndefined();
+    // The console went quiet, or predates per-tool routes: the site's own
+    // sidebar is the only way to reach another tool, so it comes back.
     await show([]);
     expect(document.documentElement.dataset.consoleNav).toBeUndefined();
+    await act(async () => { vi.advanceTimersByTime(CHROME_REVEAL_MS); });
+    expect(document.documentElement.dataset.standaloneChrome).toBe('1');
+    // And an offer that arrives late takes it away again.
+    await show(['/', '/predict']);
+    expect(document.documentElement.dataset.standaloneChrome).toBeUndefined();
+    expect(document.documentElement.dataset.consoleNav).toBe('1');
   });
 
   it('hands an advertised cross-tool link to the console', async () => {

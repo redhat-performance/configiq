@@ -46,15 +46,25 @@ navigation; a second header saying "ConfigIQ" above a page that already says
 ConfigIQ is noise, and *Open in new tab* was the only reason the authorization
 paragraph existed.
 
-**The site hides its own chrome only when the console offers entries, as
-presentation only.** `FramedNavigation` sets `data-console-nav` on `<html>` when
-the `navigation:offer` message lists at least one path; `app/globals.css` then removes the
-masthead, sidebar and the main container's insets, and the attribute is removed
-again if the console stops answering. Framing alone is not enough, because a
-console that lists no entries — an older bundle, or one that registered a
-single opaque page — cannot route to another tool, and the site's sidebar would
-then be the only way to reach one. It grants nothing: deployment controls
-remain gated by the pinned capability handshake, never by this attribute.
+**The site hides its own chrome before the first paint, and gets it back if the
+console has nothing to offer, as presentation only.** The root layout sets
+`data-framed` on `<html>` when `window.top !== window.self`; `app/globals.css`
+removes the masthead, sidebar and the main container's insets while that
+attribute is present and `data-standalone-chrome` is not. Hiding early is what
+makes the frame look like a page of the console rather than a second site: the
+first version of this waited for the handshake to hide, and every page load and
+every console navigation flashed the site's own masthead and sidebar for as
+long as the reply took. Waiting was the careful choice, but a whole second of
+someone else's chrome is worse than a moment of none.
+
+The reveal is what keeps that honest. `FramedNavigation` sets
+`data-standalone-chrome` once the dashboard has answered and offered no path —
+after a short grace, so the offer that follows a reply as a separate message
+does not flicker — and clears it again if an offer arrives later. A console that
+lists no entries — an older bundle, or one that registered a single opaque page
+— cannot route to another tool, so the site's sidebar is the only way to reach
+one and must come back. Neither attribute grants anything: deployment controls
+remain gated by the pinned capability handshake.
 
 **A link the console has an entry for is the console's navigation.** The
 console offers the site paths it routed in a `navigation:offer` message, sent
@@ -115,10 +125,10 @@ other.
 - The site's pages are reachable at their own URLs and in the console; the
   chrome difference is cosmetic and reversible, and a direct visit still gets
   the full site.
-- Hiding the chrome waits for the handshake, so a framed page can show its own
-  rail for the fraction of a second before the reply arrives. That was the price
-  of not hiding navigation the console does not provide; a pre-paint rule would
-  have had to assume the console has entries before it said so.
+- Hiding the chrome is a guess made from framing alone, and a console with no
+  entries therefore shows a frame without the site's navigation for the moment
+  before `data-standalone-chrome` lands. That is the price of a flash-free
+  frame; the reveal is the part that keeps the guess from being final.
 - An older bundle that lists no entries keeps today's behaviour: the site's own
   sidebar stays, and links move the frame rather than the console. Nothing
   breaks, and upgrading the plugin is what gains the console-owned navigation.

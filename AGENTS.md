@@ -213,8 +213,9 @@ schema.
 - The dashboard owns the navigation. `plugin/src/tools.ts` is one row per tool
   and `extensions.ts` derives its entry and route from that row; do not add a
   plugin header, menu or breadcrumb that duplicates the console's. The framed
-  site hides its own chrome with a `data-console-nav` attribute, set only while
-  the console advertises entries — presentation only, never authority.
+  site hides its own chrome before the first paint (`data-framed`) and gives it
+  back (`data-standalone-chrome`) when the console offers no entries —
+  presentation only, never authority.
 - A cross-tool link moves the console, not the frame, and only for a path the
   console offered after the capability reply (`navigation:offer`). Everything
   else stays inside the frame. Never widen the capability reply itself — it is
