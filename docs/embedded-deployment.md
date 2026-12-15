@@ -101,9 +101,10 @@ bundle that predates per-tool routes therefore still gets the site's own
 navigation, because framing alone must not take away the only way to reach
 another page. Both attributes are **presentation only**: they grant no
 capability, and deployment controls still require the pinned handshake below.
-Framing without a handshake shows the site's chrome again after the handshake
-goes unanswered, and offers no cluster controls, which is the same authority
-that page had before.
+Framing without a handshake shows the site's chrome again once the framer
+question is settled — a reply that offers nothing, a handshake that goes
+unanswered, or a deployment that is not configured for embedding at all — and
+offers no cluster controls, which is the same authority that page had before.
 
 A cross-tool link inside the page is the console's navigation when the console
 has an entry for it. The site intercepts a same-origin anchor click whose

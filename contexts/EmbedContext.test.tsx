@@ -19,6 +19,12 @@ function DeployControl() {
   return canDeploy ? <button>Deploy to OpenShift AI</button> : null;
 }
 
+/** Whether the framer question is settled, which decides framed chrome. */
+function Answered() {
+  const { answered } = useEmbed();
+  return <span data-answered={answered ? 'true' : 'false'} />;
+}
+
 /** Links the page would hand to the dashboard that owns the navigation. */
 function NavigationControl({ path }: { path: string }) {
   const { navigate } = useEmbed();
@@ -55,6 +61,31 @@ async function render(config: unknown, status = 200) {
     </EmbedProvider>,
   ));
 }
+
+async function renderAnswered(config: unknown, status = 200): Promise<string | null | undefined> {
+  // A fresh tree per case: the provider's setup runs once on mount, so reusing
+  // the instance would answer with the previous configuration's state.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(config, { status })));
+  await act(async () => root.render(<EmbedProvider><Answered /></EmbedProvider>));
+  return host.querySelector('[data-answered]')?.getAttribute('data-answered');
+}
+
+it('settles the framer question when there is no dashboard to talk to', async () => {
+  // A framed page whose deployment is not embed-capable, or whose
+  // configuration cannot be read, must not stay hidden behind a console that
+  // will never answer: the stylesheet keys the site's chrome on this.
+  expect(await renderAnswered({ mode: 'standalone' })).toBe('true');
+  expect(await renderAnswered({ error: 'unavailable' }, 503)).toBe('true');
+  expect(await renderAnswered({ mode: 'embedded', dashboardOrigins: ['*'] })).toBe('true');
+  // An embedded deployment that has not heard back yet is still pending.
+  expect(await renderAnswered(embedded)).toBe('false');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(host.querySelector('[data-answered]')?.getAttribute('data-answered')).toBe('false');
+  await act(async () => update({ origin: dashboard, capabilities: { deploy: false } }));
+  expect(host.querySelector('[data-answered]')?.getAttribute('data-answered')).toBe('true');
+});
 
 it('never renders deployment controls in standalone mode, even inside an iframe', async () => {
   await render({ mode: 'standalone' });

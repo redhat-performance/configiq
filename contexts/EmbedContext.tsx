@@ -31,9 +31,10 @@ const EmbedContext = createContext<{
 export function EmbedProvider({ children }: { children: ReactNode }) {
   const [state, setSession] = useState<{
     session: { origin: string; capabilities: EmbedCapabilities } | null;
-    // Whether the dashboard has replied, successfully or by going quiet. A page
-    // that has not heard from its framer yet is not the same as one whose
-    // framer offers nothing.
+    // Whether the framer question is settled: a dashboard has replied, gone
+    // quiet, or this deployment turned out not to talk to one at all. A page
+    // still waiting is not the same as one whose framer offers nothing, and the
+    // difference decides whether a framed page gets its own chrome back.
     answered: boolean;
   }>({ session: null, answered: false });
   const session = state.session;
@@ -41,12 +42,23 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const abort = new AbortController();
     let disconnect: (() => void) | undefined;
+    const settle = () => {
+      if (!abort.signal.aborted) setSession(current => ({ ...current, answered: true }));
+    };
     async function connect() {
       try {
         const response = await fetch('/api/integration', { cache: 'no-store', signal: abort.signal });
-        if (!response.ok) return;
+        if (!response.ok) {
+          // An unreadable configuration is settled, not pending: no dashboard
+          // can be reached from this page, so its own chrome has to come back.
+          settle();
+          return;
+        }
         const config = embedConfigSchema.parse(await response.json());
-        if (config.mode !== 'embedded' || window.parent === window) return;
+        if (config.mode !== 'embedded' || window.parent === window) {
+          settle();
+          return;
+        }
         const { connectDashboard } = await import('@/lib/embed/bridge');
         if (!abort.signal.aborted) {
           disconnect = connectDashboard(config.dashboardOrigins, next => {
@@ -55,6 +67,7 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         // Fail closed: public pages and sizing still work without integration.
+        settle();
       }
     }
     void connect();
