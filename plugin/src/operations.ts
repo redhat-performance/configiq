@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import {
-  operationSchema, type RenderedManifest,
+  operationSchema, REVIEW_TTL_MS, type EmbedCapabilities, type RenderedManifest,
 } from '../../shared/embed-protocol/protocol';
 
 const resourceName = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 const object = z.object({}).catchall(z.unknown());
 const api = '/apis/serving.kserve.io/v1alpha2';
 const collection = (namespace: string) => `${api}/namespaces/${namespace}/llminferenceservices`;
+
+/**
+ * How long a capability answer is reused.
+ *
+ * The page re-probes every 15 s for as long as it is framed, and each probe
+ * otherwise costs a discovery read, a project list and up to two access reviews
+ * per project. A short cache keeps that bounded without making a granted
+ * permission take longer than a page refresh to appear.
+ */
+const CAPABILITY_TTL_MS = 30_000;
 
 /**
  * Runs only in dashboard context, using the dashboard's current-user proxy.
@@ -19,6 +29,8 @@ const collection = (namespace: string) => `${api}/namespaces/${namespace}/llminf
  */
 export function createDeploymentOperations(request: typeof fetch = fetch) {
   const reviews = new Map<string, { manifest: RenderedManifest; expires: number }>();
+  let capabilities: { at: number; value: EmbedCapabilities } | null = null;
+  let capabilitiesInFlight: Promise<EmbedCapabilities> | null = null;
   async function call(path: string, body?: unknown) {
     const response = await request(`/api/k8s${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -61,9 +73,22 @@ export function createDeploymentOperations(request: typeof fetch = fetch) {
     return eligible;
   }
   return {
-    async capabilities() {
-      try { return { deploy: (await projects(true)).length > 0 }; }
-      catch { return { deploy: false }; }
+    async capabilities(): Promise<EmbedCapabilities> {
+      if (capabilities !== null && Date.now() - capabilities.at < CAPABILITY_TTL_MS) {
+        return capabilities.value;
+      }
+      capabilitiesInFlight ??= (async () => {
+        try {
+          const value = { deploy: (await projects(true)).length > 0 };
+          capabilities = { at: Date.now(), value };
+          return value;
+        } catch {
+          // An unavailable access-review service cannot enable deployment, and
+          // a transient failure is not remembered: the next probe retries.
+          return { deploy: false };
+        }
+      })().finally(() => { capabilitiesInFlight = null; });
+      return capabilitiesInFlight;
     },
     async execute(raw: unknown): Promise<unknown> {
       const operation = operationSchema.parse(raw);
@@ -77,7 +102,7 @@ export function createDeploymentOperations(request: typeof fetch = fetch) {
         await call(`${collection(manifest.metadata.namespace)}?dryRun=All&fieldValidation=Strict`, manifest);
         if (reviews.size >= 20) throw new Error('Too many pending reviews. Wait for older reviews to expire.');
         const reviewId = crypto.randomUUID();
-        reviews.set(reviewId, { manifest, expires: Date.now() + 300_000 });
+        reviews.set(reviewId, { manifest, expires: Date.now() + REVIEW_TTL_MS });
         return {
           reviewId,
           manifest,

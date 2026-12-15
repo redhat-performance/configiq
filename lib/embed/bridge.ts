@@ -82,6 +82,9 @@ export function connectDashboard(
   };
   const probe = () => {
     pending = crypto.randomUUID();
+    // Clear the previous timer: an answer that arrives just after a refresh
+    // must not let the older timer report the dashboard as gone.
+    clearTimeout(timeout);
     timeout = setTimeout(() => {
       pending = null;
       onSession(null);
