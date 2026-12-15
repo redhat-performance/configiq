@@ -333,7 +333,9 @@ jobs:
           set -euo pipefail
           docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
             smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
-          docker exec smoke-aisimulators-arm64 \
+          # The script is not in the image, so its own directory is on `sys.path`
+          # and not the image's `/app`, where the service package lives.
+          docker exec --env PYTHONPATH=/app smoke-aisimulators-arm64 \
             /opt/venv/bin/python /tmp/smoke_deploy_gate.py
 
       - name: Container logs
