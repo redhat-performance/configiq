@@ -36,7 +36,8 @@ export interface DeployTargetRequirement {
  * resolves; it never means the contents were checked.
  */
 export interface ModelSourceInfo {
-  id: 'pvc' | 'oci' | 's3' | 'hf'
+  /** The uri scheme, exactly as the service advertises it. */
+  id: string
   acquisition: 'mount' | 'copy'
   verifiable: boolean
   description: string
@@ -195,9 +196,8 @@ function parseRequires(value: unknown): DeployTargetRequirement[] {
 function parseModelSources(value: unknown): ModelSourceInfo[] {
   if (!Array.isArray(value)) return []
   return value.filter(isRecord).flatMap((item): ModelSourceInfo[] => {
-    const id = item.id
-    const acquisition = item.acquisition
-    if (id !== 'pvc' && id !== 'oci' && id !== 's3' && id !== 'hf') return []
+    const { id, acquisition } = item
+    if (typeof id !== 'string' || id.length === 0) return []
     if (acquisition !== 'mount' && acquisition !== 'copy') return []
     return [{
       id,

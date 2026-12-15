@@ -228,6 +228,25 @@ describe('fetchDeployTargets', () => {
     expect(targets[1].unavailableReason).toBe('the pinned source tree is not installed')
   })
 
+  it('keeps every model-source scheme the service advertises', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      targets: [{
+        id: 't', available: true,
+        model_sources: [
+          { id: 'pvc', acquisition: 'mount', verifiable: true },
+          { id: 'git', acquisition: 'copy', verifiable: false, description: 'A checkout.' },
+        ],
+      }],
+    })))
+
+    const [target] = await fetchDeployTargets()
+
+    // The dialog lists what the target accepts; a scheme this build has never
+    // heard of is still a capability the service may have, not a typo to drop.
+    expect(target!.modelSources.map(source => source.id)).toEqual(['pvc', 'git'])
+    expect(target!.modelSources[1]!.acquisition).toBe('copy')
+  })
+
   it('reads the service default without requiring it', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
       targets: [
