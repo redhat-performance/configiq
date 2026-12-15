@@ -14,9 +14,11 @@ under the signed-in user.
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.0 \
-  --namespace cp-configiq --create-namespace \
-  --set image.tag=plugin-v0.2.0
+  --namespace cp-configiq --create-namespace
 ```
+
+The image tag defaults to the chart's `appVersion` (the bundle version), so it
+is not set here; pass `--set image.tag=<version>` only to pin a different one.
 
 Then make the site trust this Dashboard. The embedded deployment needs the
 Dashboard's origin in `CONFIGIQ_EMBED_ORIGINS`; without it the page sizes
