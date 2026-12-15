@@ -22,6 +22,17 @@ const input = {
 const gate = { minRecords: 100, minTestAuc: 0.7, minTestF1: 0.3, minConcurrencyLevels: 5 }
 const coverage = { records: 600, concurrencyLevels: [1, 2, 4, 8, 16], concurrencyLevelCount: 5, backendVersions: ['vLLM-0.10.2'], backends: ['vllm'] }
 
+/** Coverage that records every support dimension the current schema allows. */
+const richCoverage = {
+  ...coverage,
+  backendVersions: ['vLLM-0.24.0'],
+  workloads: [
+    { isl: 1000, osl: 1000, turns: 1 },
+    { isl: 8000, osl: 1000, turns: 1 },
+  ],
+  tensorParallelSizes: [1, 2, 4],
+}
+
 function registryWith(pairs: unknown[], approvedModels: string[] = ['org/model']) {
   return JSON.stringify({ schemaVersion: 2, gate, approvedModels, pairs })
 }
@@ -78,6 +89,67 @@ describe('POST /api/tested-models/classify', () => {
     expect(fetchMock).toHaveBeenCalledWith('http://host.containers.internal:8000/v2/models/model__h200/infer', expect.objectContaining({ method: 'POST' }))
   })
 
+  it('reports measured support separately from the classifier probability', async () => {
+    mockBundle(registryWith([{ ...validatedPair, coverage: richCoverage }]), drawableDashboard)
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json({ outputs: [{ data: [0.9] }] })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const insideInput = {
+      ...input,
+      effective: {
+        ...input.effective,
+        concurrency: 8,
+        isl: 1000,
+        osl: 1000,
+        tp_size: 4,
+      },
+    }
+    const response = await POST(new Request('http://localhost/api/tested-models/classify', { method: 'POST', body: JSON.stringify(insideInput) }))
+    expect(await response.json()).toMatchObject({
+      status: 'within_validated_range',
+      confidence: 0.9,
+      support: {
+        level: 'measured',
+        distance: 0,
+        drivers: [],
+        exact_workload_measured: true,
+        ranges: {
+          concurrency: { min: 1, max: 16 },
+          sequence_length: { min: 2000, max: 9000 },
+          tensor_parallel: { min: 1, max: 4 },
+        },
+      },
+    })
+  })
+
+  it('returns a concurrency driver at twice the measured maximum', async () => {
+    mockBundle(registryWith([{ ...validatedPair, coverage: richCoverage }]), drawableDashboard)
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json({ outputs: [{ data: [0.9] }] })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await POST(new Request('http://localhost/api/tested-models/classify', { method: 'POST', body: JSON.stringify(input) }))
+    const body = await response.json()
+    // The classifier band still comes from Triton; support comes from coverage.
+    expect(body).toMatchObject({ status: 'within_validated_range', confidence: 0.9 })
+    expect(body.support).toEqual({
+      level: 'far_extrapolation',
+      distance: 1,
+      drivers: [{
+        dimension: 'concurrency',
+        requested: 32,
+        measuredMin: 1,
+        measuredMax: 16,
+        ratio: 2,
+      }],
+      ranges: {
+        concurrency: { min: 1, max: 16 },
+        sequence_length: { min: 2000, max: 9000 },
+        tensor_parallel: { min: 1, max: 4 },
+      },
+      exact_workload_measured: false,
+    })
+  })
+
   it('returns a graph link without calling Triton for a measured pair without an envelope', async () => {
     mockBundle(registryWith([{
       ...validatedPair,
@@ -98,6 +170,15 @@ describe('POST /api/tested-models/classify', () => {
       dashboard_available: true,
     })
     expect(body.reasons[0]).toContain('no classifier passes the validation gate')
+    // No validated envelope means no support statement, even though coverage
+    // ranges are present.
+    expect(body.support).toEqual({
+      level: 'unknown',
+      distance: null,
+      drivers: [],
+      ranges: {},
+      exact_workload_measured: null,
+    })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

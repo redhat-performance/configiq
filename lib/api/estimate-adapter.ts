@@ -10,6 +10,7 @@
 
 import type { EstimatePhase, InferenceConfigResult } from '@/lib/gpu-math/inference-config/types'
 import { parseEngineSection } from '@/lib/api/engine'
+import { parseModelInfo } from '@/lib/api/model-info'
 
 const GB = 1_073_741_824
 
@@ -383,6 +384,7 @@ export async function fetchEstimateAsInferenceResult(
     simulator,
     engine_version: reportedEngineVersion,
     engine: parseEngineSection(data.engine),
+    modelInfo: parseModelInfo(data.model_info),
     memory_available: memoryAvailable,
     mode: isDisagg ? 'disagg' : 'agg',
     disagg,

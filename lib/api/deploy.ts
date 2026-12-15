@@ -19,6 +19,30 @@ export class DeployError extends Error {
   }
 }
 
+/** One API a target needs in the deploy cluster, checked by discovery. */
+export interface DeployTargetRequirement {
+  group: string
+  version: string
+  resource: string
+  purpose: string
+}
+
+/**
+ * One model-source scheme a target accepts.
+ *
+ * `acquisition` is what the runtime does with the uri: `mount` attaches the
+ * storage and reads it in place, `copy` copies the object into the pod at
+ * startup. `verifiable` means a cluster-side preflight can confirm the source
+ * resolves; it never means the contents were checked.
+ */
+export interface ModelSourceInfo {
+  /** The uri scheme, exactly as the service advertises it. */
+  id: string
+  acquisition: 'mount' | 'copy'
+  verifiable: boolean
+  description: string
+}
+
 /** One target the service can render, with its pins and availability. */
 export interface DeployTargetInfo {
   id: string
@@ -35,6 +59,10 @@ export interface DeployTargetInfo {
   unavailableReason: string | null
   artifactSchemaVersion: string
   experimental: boolean
+  /** APIs the target needs; an unresolvable one makes it unavailable here. */
+  requires: DeployTargetRequirement[]
+  /** Model-source schemes the target accepts, with their acquisition class. */
+  modelSources: ModelSourceInfo[]
   /** True when the service marks this as the default target. */
   isDefault?: boolean
 }
@@ -70,6 +98,11 @@ export interface DeployArtifact {
   checks: DeployCheck[]
   warnings: string[]
   files: DeployFile[]
+  /**
+   * The single Kubernetes object the artifact creates, when the target renders
+   * one. Apply this value directly; never parse a file to rebuild it.
+   */
+  manifest: Record<string, unknown> | null
 }
 
 /**
@@ -93,10 +126,45 @@ export interface DeployRequestInput {
   allowEngineVersionMismatch?: boolean
   servedModelName?: string | null
   modelConfigData?: Record<string, unknown> | null
+  /**
+   * Where the deployed service reads the model. Only a target whose catalog
+   * entry advertises `modelSources` accepts it; the service refuses it
+   * elsewhere rather than ignoring it.
+   */
+  model?: { uri: string; weightBytes?: number | null } | null
+  /**
+   * Node labels each model-server pod must match. A deployment assumption, not
+   * an estimate: it is how the caller pins the GPU model the run was sized for.
+   */
+  nodeSelector?: Record<string, string> | null
+  /** CPU cores per model-server replica. Omitted means the platform decides. */
+  cpuCores?: number | null
+  /** Host memory per model-server replica, in GiB. Not GPU memory. */
+  memoryGib?: number | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * A validation error list, as FastAPI states it.
+ *
+ * The service rejects an out-of-range or malformed field with a list of
+ * `{loc, msg}` entries rather than one sentence. Joining the first few keeps
+ * the field name in the message the dialog shows, instead of collapsing a
+ * specific refusal into a generic failure.
+ */
+function validationMessage(value: unknown): string | null {
+  if (!Array.isArray(value)) return null
+  const messages = value.filter(isRecord).flatMap((item): string[] => {
+    if (typeof item.msg !== 'string' || item.msg.length === 0) return []
+    const location = Array.isArray(item.loc)
+      ? item.loc.filter((part): part is string => typeof part === 'string').join('.')
+      : ''
+    return [location ? `${location}: ${item.msg}` : item.msg]
+  })
+  return messages.length > 0 ? messages.slice(0, 3).join('\n') : null
 }
 
 function errorMessage(payload: unknown, fallback: string): { code: string; message: string } {
@@ -111,6 +179,8 @@ function errorMessage(payload: unknown, fallback: string): { code: string; messa
     if (typeof payload.detail === 'string' && payload.detail.length > 0) {
       return { code: 'DEPLOY_FAILED', message: payload.detail }
     }
+    const validation = validationMessage(payload.detail)
+    if (validation) return { code: 'DEPLOY_FAILED', message: validation }
     if (typeof payload.message === 'string' && payload.message.length > 0) {
       return { code: 'DEPLOY_FAILED', message: payload.message }
     }
@@ -127,6 +197,35 @@ async function readError(res: Response, fallback: string): Promise<DeployError> 
   }
   const { code, message } = errorMessage(payload, fallback)
   return new DeployError(code, message)
+}
+
+function parseRequires(value: unknown): DeployTargetRequirement[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).flatMap((item): DeployTargetRequirement[] => {
+    if (typeof item.group !== 'string' || typeof item.version !== 'string'
+      || typeof item.resource !== 'string') return []
+    return [{
+      group: item.group,
+      version: item.version,
+      resource: item.resource,
+      purpose: typeof item.purpose === 'string' ? item.purpose : '',
+    }]
+  })
+}
+
+function parseModelSources(value: unknown): ModelSourceInfo[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).flatMap((item): ModelSourceInfo[] => {
+    const { id, acquisition } = item
+    if (typeof id !== 'string' || id.length === 0) return []
+    if (acquisition !== 'mount' && acquisition !== 'copy') return []
+    return [{
+      id,
+      acquisition,
+      verifiable: item.verifiable === true,
+      description: typeof item.description === 'string' ? item.description : '',
+    }]
+  })
 }
 
 function parseTargets(payload: unknown): DeployTargetInfo[] {
@@ -155,6 +254,8 @@ function parseTargets(payload: unknown): DeployTargetInfo[] {
       unavailableReason: typeof raw.unavailable_reason === 'string' ? raw.unavailable_reason : null,
       artifactSchemaVersion: typeof raw.artifact_schema_version === 'string' ? raw.artifact_schema_version : '',
       experimental: raw.experimental === true,
+      requires: parseRequires(raw.requires),
+      modelSources: parseModelSources(raw.model_sources),
       isDefault: raw.is_default === true,
     }
   }).filter(target => target.id.length > 0)
@@ -238,6 +339,7 @@ function parseArtifact(payload: unknown): DeployArtifact {
       ? payload.warnings.filter((warning): warning is string => typeof warning === 'string')
       : [],
     files,
+    manifest: isRecord(payload.manifest) ? payload.manifest : null,
   }
 }
 
@@ -261,6 +363,28 @@ export function buildDeployRequestBody(input: DeployRequestInput): Record<string
     body.served_model_name = input.servedModelName.trim()
   }
   if (input.modelConfigData != null) body.model_config_data = input.modelConfigData
+  if (input.model != null && input.model.uri.trim().length > 0) {
+    const model: Record<string, unknown> = { uri: input.model.uri.trim() }
+    const weightBytes = input.model.weightBytes
+    if (weightBytes != null && Number.isSafeInteger(weightBytes) && weightBytes > 0) {
+      model.weight_bytes = weightBytes
+    }
+    body.model = model
+  }
+  // An empty selector permits any node, which is the same as stating none, so
+  // it is omitted. A label with an empty value is kept: Kubernetes permits it
+  // and it matches nodes that carry the label with no value, so dropping it
+  // would silently widen the constraint the caller stated.
+  const selector = Object.entries(input.nodeSelector ?? {}).map(
+    ([key, value]) => [key.trim(), value.trim()],
+  )
+  if (selector.length > 0) body.node_selector = Object.fromEntries(selector)
+  if (input.cpuCores != null && Number.isFinite(input.cpuCores) && input.cpuCores > 0) {
+    body.cpu_cores = input.cpuCores
+  }
+  if (input.memoryGib != null && Number.isSafeInteger(input.memoryGib) && input.memoryGib > 0) {
+    body.memory_gib = input.memoryGib
+  }
   return body
 }
 

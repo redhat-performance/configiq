@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CanonicalClassifierInput, ClassifierPrediction } from '@/lib/tested-models/types'
+import type { MeasuredSupport } from '@/lib/tested-models/support'
 import { TestedPerformanceFeedback } from './TestedPerformanceFeedback'
 
 vi.mock('next/link', () => ({
@@ -203,6 +204,57 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
     // The overlay would land on an empty chart, so the snapshot is suppressed.
     expect(url.searchParams.get('predThroughput')).toBeNull()
     expect(host.textContent).toContain('View pair details')
+  })
+
+  it('shows how far the request is from measured coverage', async () => {
+    const support: MeasuredSupport = {
+      level: 'far_extrapolation',
+      distance: 1,
+      drivers: [{
+        dimension: 'concurrency',
+        requested: 64,
+        measuredMin: 1,
+        measuredMax: 32,
+        ratio: 2,
+      }],
+      ranges: { concurrency: { min: 1, max: 32 } },
+      exact_workload_measured: false,
+    }
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{ ...prediction, support }}
+        predictionInput={input}
+      />,
+    )
+
+    // Confidence and coverage are separate: the classifier can be confident
+    // while the request sits far outside measured coverage.
+    expect(host.textContent).toContain('87% confidence')
+    expect(host.textContent).toContain('Measured concurrency 1–32.')
+    expect(host.textContent).toContain('Your concurrency (64) is 2× the measured maximum (32).')
+  })
+
+  it('does not imply a latency target is met by a throughput envelope', async () => {
+    const sloInput: CanonicalClassifierInput = {
+      ...input,
+      request: { ...input.request, target_ttft_ms: 500 },
+    }
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={prediction}
+        predictionInput={sloInput}
+      />,
+    )
+
+    expect(host.textContent).toContain(
+      'does not confirm that a TTFT, TPOT, or latency target is met',
+    )
+  })
+
+  it('omits the SLO caveat when no latency target is set', async () => {
+    await mount(<TestedPerformanceFeedback prediction={prediction} predictionInput={input} />)
+
+    expect(host.textContent).not.toContain('TTFT, TPOT, or latency target')
   })
 
   it('still shows reasons that add detail beyond the status message', async () => {

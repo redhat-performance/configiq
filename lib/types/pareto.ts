@@ -3,6 +3,7 @@
 // browser must not synthesize topology or performance data.
 
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 
 export type CandidateStatus =
   | 'feasible'
@@ -221,6 +222,8 @@ export type FrontierState =
        * the measured frontier is unaffected.
        */
       front: DecisionFrontReport | null
+      /** Architecture facts resolved for the swept model, when requested. */
+      modelInfo?: ModelInfo | null
     }
   | { status: 'unavailable'; reason: string }
   | { status: 'error'; message: string }

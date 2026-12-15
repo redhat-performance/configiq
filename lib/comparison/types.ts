@@ -1,4 +1,5 @@
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 
 /**
  * The comparison set: result snapshots a reader chose to keep.
@@ -119,6 +120,14 @@ export interface ComparisonEntryBase {
   backendVersion: string | null
   topology: ComparisonTopology
   figures: ComparisonFigures
+  /**
+   * Architecture facts the run reported, when it asked for them.
+   *
+   * Optional so a snapshot saved before the include existed stays readable.
+   * Null means the run requested none or reported them unavailable; it is never
+   * filled from a different result.
+   */
+  modelInfo?: ModelInfo | null
   /**
    * The evaluated limits this snapshot can render a deployment from.
    *

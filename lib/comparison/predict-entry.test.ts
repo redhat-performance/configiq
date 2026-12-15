@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import { buildPredictEntry } from './predict-entry'
 
 /** An evaluated engine section, as `include=engine` reports one. */
@@ -214,5 +215,19 @@ describe('buildPredictEntry', () => {
     const entry = buildPredictEntry({ ...base, result: result({ engine: null }) })
 
     expect(entry.deployment).toBeNull()
+  })
+
+  it('records the run\'s own architecture facts when it reported them', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: true,
+      isMoe: true,
+      architecture: 'LlamaMoeForCausalLM',
+      source: 'supplied-config',
+      reason: null,
+    }
+    const entry = buildPredictEntry({ ...base, result: result(), modelInfo })
+
+    expect(entry.modelInfo).toEqual(modelInfo)
   })
 })

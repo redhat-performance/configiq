@@ -72,6 +72,7 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
 
 /**
@@ -231,7 +232,6 @@ interface AccordionSection {
 }
 
 export default function Performance() {
-  console.log('Performance component mounting');
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
   const costings = useCostings(costingsEnabled, pricingSource);
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
@@ -902,9 +902,6 @@ export default function Performance() {
     let cancelled = false;
     const fetchConfig = async () => {
       setIsFetchingConfig(true);
-      console.log('🔄 Fetching config from HuggingFace for:', model);
-      console.log('🔑 HF Token:', hfToken ? `Provided (${hfToken.substring(0, 7)}...)` : 'Not provided');
-
       const result = await fetchModelConfig(model, hfToken);
 
       // Ignore a response for a model the user has since moved away from — the
@@ -918,14 +915,12 @@ export default function Performance() {
         setTestErrorCode(null);
         setTestErrorSubject(null);
         setIsUsingFallback(false);
-        console.log('✅ Fetched HF config:', result.config);
       } else {
         // Fetch failed - will use fallback estimation
         setHfConfig(null);
         setHfConfigModel('');
         setIsUsingFallback(true);
         setFallbackReason(result.error || 'Unknown error');
-        console.warn('⚠️ Failed to fetch HF config, will use estimation:', result.error);
       }
 
       setIsFetchingConfig(false);
@@ -1256,6 +1251,12 @@ export default function Performance() {
         ? 'The inputs changed after this result; recalculate so the artifact matches them.'
         : null;
 
+  // The model config belongs to the request that produced the displayed
+  // result, not to the form. It travels in the same snapshot the classifier
+  // uses, so a model or config edit after the request started cannot change
+  // the facts the deployment resolves.
+  const deployModelConfigData = testClassifierInput?.model_config ?? null;
+
   const buildComparisonEntry = () => {
     if (testResult == null || isCalculating || inputsDirty) return null;
     return buildPredictEntry({
@@ -1278,6 +1279,7 @@ export default function Performance() {
       cloudRatePerHour: gpuPricePerHour,
       hardwareCostUsd: catalogGpuForPricing?.hardware_cost_usd ?? null,
       result: testResult,
+      modelInfo: testResult.modelInfo ?? null,
       deploymentModelConfigData: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
     });
   };
@@ -1695,6 +1697,15 @@ export default function Performance() {
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
             />
+            <ClusterDeployButton
+              engine={testResult?.engine ?? null}
+              system={gpu}
+              isl={testISL}
+              osl={testOSL}
+              concurrency={testConcurrentUsers}
+              disabledReason={deployDisabledReason}
+              modelConfigData={deployModelConfigData}
+            />
             {deploymentEnabled && (
               <DeployArtifactButton
                 engine={testResult?.engine ?? null}
@@ -1702,7 +1713,7 @@ export default function Performance() {
                 isl={testISL}
                 osl={testOSL}
                 concurrency={testConcurrentUsers}
-                modelConfigData={needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null}
+                modelConfigData={deployModelConfigData}
                 disabledReason={deployDisabledReason}
               />
             )}
@@ -2757,4 +2768,3 @@ export default function Performance() {
     </div>
   );
 }
-

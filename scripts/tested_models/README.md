@@ -79,6 +79,7 @@ validate_artifacts.py  # Verify bundle and schema integrity
 build_registry.py      # Generate the tested-model registry
 build_dashboard.py     # Generate dashboard data
 compare_registry.py    # Summarize a new bundle against the deployed registry
+audit_coverage.py      # Report coverage, validation status, and preset gaps
 ```
 
 The scripts are intentionally kept independent of the ConfigIQ web runtime.
@@ -108,6 +109,19 @@ the approved source environment:
 
 ```bash
 uv run --group tested-models python scripts/tested_models/publish_ground_truth.py
+```
+
+## Coverage audit
+
+`audit_coverage.py` reads a downloaded manifest and a built registry and prints
+a Markdown report: per-pair records, concurrency range, measured workload
+shapes, tensor-parallel widths, gate reasons, plus which approved models and
+workload presets have no measured pair or shape. It trains nothing and writes
+nothing unless `--output` is given, so it is safe to run against a published
+bundle when deciding what to measure next.
+
+```bash
+uv run --group tested-models python scripts/tested_models/audit_coverage.py
 ```
 
 ## Stage 5: performance envelope classifiers

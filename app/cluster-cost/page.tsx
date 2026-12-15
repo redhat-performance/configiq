@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import styles from './cluster-cost.module.css'
 import { fetchAllProviders, getEffectiveRate, loadUserOverrides, setUserOverride, clearUserOverride, loadSelectedGpus, saveSelectedGpu, type Provider } from '@/lib/pricing/providerPricing'
 import { useCostings, resolveCloudRate, type CostingsData } from '@/lib/hooks/useCostings'
+import { useCapabilities } from '@/lib/hooks/useCapabilities'
 import { useSettings } from '@/contexts/SettingsContext'
 import Link from 'next/link'
 import { useCostAssumptions } from '@/contexts/CostAssumptionsContext'
@@ -487,6 +488,7 @@ export default function ClusterCostPage() {
   const { overrides: sharedOverrides } = useCostAssumptions()
   const { costingsEnabled, preferredCloudProvider, pricingSource } = useSettings()
   const costings = useCostings(costingsEnabled, pricingSource)
+  const capabilities = useCapabilities()
 
   const DEFAULT_CLUSTER = (): Cluster => ({
     id: Date.now(),
@@ -812,6 +814,14 @@ export default function ClusterCostPage() {
     <div style={{ padding: '16px 24px 0' }}>
       <h1 style={{ fontFamily: 'var(--display, sans-serif)', fontSize: 30, fontWeight: 700, letterSpacing: '-0.01em', margin: '8px 0 4px' }}>Cluster cost</h1>
     </div>
+    {costingsEnabled && !capabilities.costings.available && (
+      <div style={{ margin: '12px 24px 0', padding: '10px 14px', borderLeft: '3px solid #c9190b', background: '#fdf7f7', fontSize: 13, lineHeight: 1.5, color: '#3c3f42' }}>
+        <strong>Live pricing is unavailable here.</strong>{' '}
+        {capabilities.costings.reason ?? 'This deployment has no pricing service configured.'}{' '}
+        The figures below use the built-in fallback rates in the override panel, so treat them
+        as illustrative rather than as current prices.
+      </div>
+    )}
     <div className={styles.content} ref={contentRef}>
       {/* LEFT PANEL */}
       <div className={`${styles.lp} ${styles.panel}`} style={{ width: cols[0], flexShrink: 0 }}>

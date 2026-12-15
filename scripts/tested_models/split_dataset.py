@@ -13,6 +13,7 @@ from stage5_common import (
     aggregate_measurements,
     configuration_group,
     normalize_features,
+    pair_id_of,
     read_manifest,
 )
 
@@ -71,7 +72,7 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     summary = {"seed": args.seed, "pairs": {}}
     for frame in read_manifest(args.manifest):
-        pair = str(frame["pair_id"].iloc[0])
+        pair = pair_id_of(frame)
         frame = frame.copy()
         features = normalize_features(frame)
         frame["configuration_group"] = configuration_group(frame, features)

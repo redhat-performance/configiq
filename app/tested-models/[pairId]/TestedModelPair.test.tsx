@@ -94,6 +94,11 @@ const pair: PublicRegistryPair = {
     concurrencyLevelCount: 3,
     backendVersions: ['vLLM-0.24.0'],
     backends: ['vllm'],
+    workloads: [
+      { isl: 1000, osl: 1000, turns: 1 },
+      { isl: 8000, osl: 1000, turns: 5 },
+    ],
+    tensorParallelSizes: [1, 2],
   },
   diagnostics: { trainingStatus: 'trained', reasons: [] },
   metrics: { test: { roc_auc: 0.91, f1: 0.8, precision: 0.82, recall: 0.78 } },
@@ -209,15 +214,15 @@ async function waitFor(predicate: () => boolean, label = 'condition') {
   }
 }
 
-async function mount(search = '') {
+async function mount(search = '', pairOverride: PublicRegistryPair = pair) {
   navigation.search = search
   window.history.replaceState(
     {},
     '',
-    `/tested-models/${pair.id}${search ? `?${search}` : ''}`,
+    `/tested-models/${pairOverride.id}${search ? `?${search}` : ''}`,
   )
   await act(async () => {
-    root.render(<TestedModelPair pair={pair} gate={gate} dataset={null} />)
+    root.render(<TestedModelPair pair={pairOverride} gate={gate} dataset={null} />)
   })
   await waitFor(() => host.querySelectorAll('[data-testid="chart-line"]').length > 0, 'chart lines')
 }
@@ -295,6 +300,51 @@ describe('TestedModelPair throughput chart', () => {
     await clickGoBack()
     expect(router.back).not.toHaveBeenCalled()
     expect(router.push).toHaveBeenCalledWith(`/tested-models?model=${encodeURIComponent(pair.modelId)}`)
+  })
+
+  it('shows only the measured coverage ranges the bundle records', async () => {
+    await mount()
+
+    const text = host.textContent ?? ''
+    expect(text).toContain('Measured coverage')
+    expect(text).toContain('Concurrency')
+    expect(text).toContain('1 – 40')
+    expect(text).toContain('Sequence length')
+    expect(text).toContain('2k – 9k')
+    expect(text).toContain('Tensor parallel')
+    expect(text).toContain('1, 2')
+    expect(text).not.toContain('Support never guesses an unrecorded range')
+  })
+
+  it('omits unrecorded ranges instead of inferring them from the chart', async () => {
+    const liveBundlePair: PublicRegistryPair = {
+      ...pair,
+      coverage: {
+        ...pair.coverage!,
+        workloads: undefined,
+        tensorParallelSizes: undefined,
+      },
+    }
+    await mount('', liveBundlePair)
+
+    const text = host.textContent ?? ''
+    expect(text).toContain('Concurrency')
+    expect(text).not.toContain('Sequence length 2k')
+    expect(text).not.toContain('Tensor parallel 1')
+    expect(text).toContain('Not recorded in this bundle: Sequence length and Tensor parallel.')
+    expect(text).toContain('Support never guesses an unrecorded range')
+  })
+
+  it('names a single unrecorded dimension', async () => {
+    const noTensor: PublicRegistryPair = {
+      ...pair,
+      coverage: { ...pair.coverage!, tensorParallelSizes: undefined },
+    }
+    await mount('', noTensor)
+
+    const text = host.textContent ?? ''
+    expect(text).toContain('Not recorded in this bundle: Tensor parallel.')
+    expect(text).not.toContain('Sequence length and Tensor parallel')
   })
 
   it('draws one line per tensor-parallel width for the default workload', async () => {

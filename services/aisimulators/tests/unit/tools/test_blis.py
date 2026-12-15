@@ -1090,26 +1090,27 @@ def test_disagg_documents_reject_missing_fabric():
         build_documents(request)
 
 
-#: The document `blis version --json` prints for the pinned build: the build's
-#: identity plus one record per engine kind it runs.
+#: The document `blis version --json` prints for the pinned release image: the
+#: release image is built without VCS stamping, so the build identity is
+#: `unknown`, and there is one record per engine kind it runs.
 VERSION_DOCUMENT = {
-    "inference_sim": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
-    "substrate": "v0.22.0+3e95d7f80876d332f933ba42283cbcecd4d77fd3",
+    "inference_sim": "unknown",
+    "substrate": "unknown",
     "engines": [
         {
             "kind": "sglang",
             "version": "1.0.0+c4af57ff93f3",
-            "commit": "c4af57ff93f3",
+            "commit": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
             "kernel_behaviour_version": "1.0.0+c4af57ff93f3",
-            "kernel_behaviour_commit": "c4af57ff93f3",
+            "kernel_behaviour_commit": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
             "roles": ["colocated", "prefill", "decode"],
         },
         {
             "kind": "vllm",
-            "version": "0.34.0+0fda86a35419",
-            "commit": "0fda86a35419",
-            "kernel_behaviour_version": "0.31.0",
-            "kernel_behaviour_commit": "0a1b2c3d4e",
+            "version": "0.35.0+3b3ffc977c2a",
+            "commit": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+            "kernel_behaviour_version": "0.35.0+3b3ffc977c2a",
+            "kernel_behaviour_commit": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
             "roles": ["colocated", "prefill", "decode"],
         },
     ],
@@ -1139,8 +1140,11 @@ def test_read_engines_asks_version_for_its_json_document(monkeypatch):
     vllm = engines[1]
     # The kernel-behaviour release is what a benchmark is comparable with; the
     # engine's own version is provenance beside it, not a substitute for it.
-    assert (vllm.modeled_version, vllm.modeled_commit) == ("0.31.0", "0a1b2c3d4e")
-    assert vllm.build_version == "0.34.0+0fda86a35419"
+    assert (vllm.modeled_version, vllm.modeled_commit) == (
+        "0.35.0+3b3ffc977c2a",
+        "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+    )
+    assert vllm.build_version == "0.35.0+3b3ffc977c2a"
     assert vllm.roles == ("colocated", "prefill", "decode")
 
 

@@ -24,6 +24,7 @@ import {
   type ComparisonResultEntry,
 } from './types'
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 
 function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
@@ -214,6 +215,45 @@ describe('parseComparisonDocument', () => {
 
     expect(parsed.ok).toBe(true)
     if (parsed.ok) expect(parsed.document.entries[0].deployment).toBeUndefined()
+  })
+
+  it('keeps reported model facts through a round trip', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: true,
+      isMoe: true,
+      architecture: 'LlamaMoeForCausalLM',
+      source: 'supplied-config',
+      reason: null,
+    }
+    const original = document([entry({ modelInfo })])
+
+    const result = importComparison(exportComparisonJson(original))
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.document.entries[0].modelInfo).toEqual(modelInfo)
+  })
+
+  it('accepts a snapshot saved before model facts were recorded', () => {
+    const parsed = parseComparisonDocument(document([entry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].modelInfo).toBeUndefined()
+  })
+
+  it('keeps an unavailable model-facts answer rather than dropping it', () => {
+    const modelInfo: ModelInfo = {
+      model: 'org/custom-model',
+      available: false,
+      isMoe: null,
+      architecture: null,
+      source: null,
+      reason: 'The model config could not be pinned.',
+    }
+    const parsed = parseComparisonDocument(document([entry({ modelInfo })]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].modelInfo).toEqual(modelInfo)
   })
 
   it('accepts a run that reported no engine limits as a null deployment', () => {

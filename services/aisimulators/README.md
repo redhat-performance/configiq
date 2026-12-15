@@ -5,8 +5,8 @@ SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
-here — it is installed as a single wheel published by the Red Hat fork's GitHub
-Releases. That one `aisim` wheel bundles the Rust-compiled core and exposes
+here — it is installed as per-platform wheels published by the Red Hat fork's
+GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
 the `aisimulate` and `aisimulate_core` APIs used by this service.
 
 ## Endpoints
@@ -26,20 +26,21 @@ the `aisimulate` and `aisimulate_core` APIs used by this service.
 | POST | `/deploy` | Deployable artifact rendered from an evaluated `engine` section |
 
 `/recommend`, `/predict`, and `/estimate` accept an `include` query parameter for
-optional sections (`config`, `memory`, `engine`, `debug`); `/memory` accepts
-`debug`. See [Engine limits](#engine-limits-includeengine) for `engine`,
-[deployment artifacts](#deployment-artifacts-deploy) for `/deploy`, and
-[Replay artifacts](#replay-artifacts-includedebug) for `debug`.
+optional sections (`config`, `memory`, `engine`, `model_info`, `debug`);
+`/memory` accepts `debug`. See [Engine limits](#engine-limits-includeengine) for
+`engine`, [model architecture facts](#model-architecture-facts-includemodel_info)
+for `model_info`, [deployment artifacts](#deployment-artifacts-deploy) for
+`/deploy`, and [Replay artifacts](#replay-artifacts-includedebug) for `debug`.
 
 Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
 ## Run with the container (recommended)
 
-The `aisim` wheel ships only for `linux/amd64` (manylinux x86_64), so the
-container is the portable way to run this service. The build context is the
-repository root so the image can pull in the shared `configiq-py` package and
-the repository `LICENSE`; pass the Containerfile with `-f` and build for
-`linux/amd64` (emulated on Apple Silicon):
+The `aisim` wheels ship for `linux/amd64` (manylinux x86_64) and `linux/arm64`
+(manylinux aarch64), so the container is the portable way to run this service on
+either architecture. The build context is the repository root so the image can
+pull in the shared `configiq-py` package and the repository `LICENSE`; pass the
+Containerfile with `-f` and the platform that matches your host:
 
 ```bash
 docker build --platform linux/amd64 \
@@ -47,6 +48,9 @@ docker build --platform linux/amd64 \
 docker run --rm -p 7860:7860 aisimulators
 curl http://localhost:7860/systems
 ```
+
+Use `--platform linux/arm64` on an arm64 host (or to emulate it on an amd64
+host).
 
 The image also exposes the simulator CLIs at stable paths, plus the inputs the
 deployment render gate needs:
@@ -58,7 +62,10 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at the v0.22.0 release commit. That release carries
+BLIS is copied from its published multi-arch release image, pinned by tag and
+index digest in the Containerfile
+(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine release and its roles),
@@ -71,21 +78,21 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The image builds the commit the tag names
-(`inference-sim/inference-sim@3e95d7f8`), so the binary carries them.
-Upstream has not published its v0.22.0 container image yet. When it does, the
-build stage returns to that published multi-arch image
-(`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
-binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. This release build reports `v0.22.0` (with the leading `v`) beside
-the pinned commit; the build fails if `blis version --json` reports a version
-other than the one the image states. Every pull request builds that pin and
-reads it with
-`scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
-aggregated and disaggregated predictions before the adapter can be paired with
-a build it cannot read; when the build publishes the catalog document schema,
-the gate also validates the catalog report against it. See
-`docs/RELEASE_PROCESS.md` for what it covers.
+(the catalog document schema). The release is reported as `v0.25.0` (with the
+leading `v`) beside the pinned commit
+(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
+stamping, so the binary itself reports no release, and the image's OCI
+`version`/`revision` labels (with the tag and digest in the Containerfile) are
+what the pin proves. The service reports the release and commit from
+`BLIS_VERSION` and `BLIS_COMMIT`. Every pull request pulls that pinned image and
+reads its binary with `scripts/smoke_blis_pin.py`, which checks the image
+labels, the version report, the catalog, and aggregated and disaggregated
+predictions before the adapter can be paired with a build it cannot read; when
+the build publishes the catalog document schema, the gate also validates the
+catalog report against it. That gate runs on amd64, so a second CI job builds
+this Containerfile natively on an arm64 runner and starts it, which exercises
+the index's arm64 binary and the SDK's aarch64 wheel. See
+`docs/RELEASE_PROCESS.md` for what the gate covers.
 
 BLIS v0.19 and later embed their catalog and coefficient registry in the binary
 and refuse the external clones earlier releases read, so a run takes neither
@@ -281,11 +288,141 @@ configuration, not a starting point for a new one.
 |---|---|---|
 | `dynamo-dgd` | NVIDIA Dynamo | One `DynamoGraphDeployment` (aggregated: `VllmWorker`; disaggregated: `VllmPrefillWorker` + `VllmDecodeWorker`) |
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
+| `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
 
 `llm-d` is the service default: its catalog entry carries `is_default: true`
 so a client with no saved choice does not have to infer one from catalog order.
 A default the deployment marks unavailable is not usable, and a client falls
 back to the first available target.
+
+### Serving resources (`llminferenceservice`)
+
+This target renders the platform's own serving resource instead of a bundle. It
+needs no vendored tree and no `kustomize`, so it is available wherever the
+service runs. Its catalog entry states what a client must check before offering
+it, instead of hard-coding a product or a release:
+
+- `requires` names the API the target creates the resource with
+  (`serving.kserve.io/v1alpha2` `llminferenceservices`). A client resolves it by
+  discovery; an unresolvable one makes the target unavailable there.
+- `model_sources` lists the accepted model uri schemes with their acquisition
+  class. `pvc://` and `oci://` are mounted, `s3://` and `hf://` are copied in at
+  startup, and only `pvc` is `verifiable` — a preflight can confirm the claim
+  exists, never that the path inside it does.
+
+Two values are deliberately not invented:
+
+- **The image is left unset.** The target pins no engine release, so the
+  platform's serving template selects the image and the artifact reports that
+  the runtime version is unknown at render time. An `image` override is refused
+  unless `allow_engine_version_mismatch` is set, because this service cannot
+  check that the image runs the evaluated release. A requested image is
+  rendered on every pool.
+- **The startup probe is derived, or omitted.** With `model.weight_bytes` the
+  budget is twice the weight read at a conservative 100 MiB/s, floored at 60 s
+  and capped at 3600 s; `startup_probe_seconds` overrides it and is recorded as
+  caller-supplied. A rendered probe checks the model server's own `/health`
+  endpoint on port 8000 at the platform's probe cadence, because a budget alone
+  is not a probe a container can run. Without a weight size no probe is
+  rendered, and the artifact says startup is unbounded rather than guessing a
+  budget.
+
+The rendered resource always states `resources.requests` and `limits` for the
+accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
+controller does not derive a GPU request from `spec.parallelism`, so omitting it
+produces a pod that starts without a device.
+
+CPU, host memory and node placement are different: they are deployment
+decisions, not simulator estimates. `cpu_cores`, `memory_gib` and
+`node_selector` are rendered verbatim onto every pool when the caller states
+them, and left unset — for the platform's serving template to decide — when they
+are omitted. The checks and provenance report which of the two happened, so a
+reader can tell an assumption from a measurement.
+
+Request shapes this target refuses, with a reason, rather than approximating:
+
+- an evaluated backend that is not the one the target renders, whose argument
+  vocabulary the rendered flags belong to;
+- no `model.uri`, or a scheme it does not advertise;
+- `pipeline_parallel_size`, `data_parallel_size`, or a context-parallel width
+  beyond 1 (it places tensor parallelism on one pod per replica);
+- expert tensor parallelism that differs from tensor parallelism, or expert
+  parallelism beyond 1;
+- a replica count or topology the run marks `not-modeled`, which the target must
+  state (serving limits marked `not-modeled` are omitted so the engine's own
+  default applies);
+- an `extra_args` flag that restates a limit the section already states, or an
+  `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
+- a stated `router` policy: the resource leaves routing to the platform's
+  serving template, so a policy the run routed with would not be installed;
+- `model` or `startup_probe_seconds` sent to a target that resolves the model
+  from the engine section, and `node_selector`, `cpu_cores` or `memory_gib` sent
+  to a target that renders its own pod template.
+
+`manifest` in the response is the object itself, alongside the same YAML in
+`files`. A client applies the object it was given; it never parses the file to
+rebuild one.
+
+### Model architecture facts (`include=model_info`)
+
+`POST /recommend` and `POST /predict` accept `include=model_info`. The answer
+then carries a `model_info` section resolved from the same normalized model
+config the evaluated run used, so a client that assembles its own manifest does
+not need a second classifier or a model-name rule:
+
+```json
+{
+  "model": "Qwen/Qwen3-32B",
+  "available": true,
+  "is_moe": false,
+  "architecture": "Qwen3ForCausalLM",
+  "source": "resolved",
+  "reason": null
+}
+```
+
+`is_moe: false` means the model has no expert layers, so expert tensor/expert
+parallelism values do not apply and must not be mapped. `is_moe: true` means
+they do apply; whether a particular expert layout is deployable remains the
+client's mapping decision. The answer never changes tensor parallelism and is
+not a sizing result.
+
+`source` names where the config came from: `resolved` when the config ships
+inside the service image for that model id (a bundled catalog model), and
+`supplied-config` when the request's `model_config_data` was authoritative. The
+model id is resolved as a Hugging Face repository id.
+
+The facts are classified once, from the config the evaluation is handed, so
+they describe the run rather than a later lookup. A config this request cannot
+pin is never classified a second time and claimed equal. That covers a model id
+whose config would be fetched from the model hub at evaluation time, and a
+local checkpoint directory, whose files can change between the metadata read and
+the evaluation (or between forked workers). Both report `available: false` with
+a reason asking the caller to supply `model_config_data`.
+
+The selected simulator's own inputs are the limit: BLIS prices its own embedded
+catalog graph, so a supplied `model_config_data` is not what it evaluates. The
+section is explicitly unavailable for BLIS rather than reporting facts the run
+does not use.
+
+A model this deployment cannot resolve, or a config that states no
+architecture, does not fail the sizing answer. The section then reports
+`available: false`, with `is_moe`, `architecture`, and `source` null and a
+`reason` naming the cause. It is never reported as dense. That is a
+classification failure, separate from the evaluation itself: a request whose
+model the simulator refuses to evaluate still returns its own explicit error.
+A service image built before this include reports no section; clients must
+report that capability gap rather than infer an architecture.
+
+The SDK's `check_is_moe` verdict is authoritative. This section reports the
+same answer the renderer and scheduler use; it does not reinterpret
+`num_experts`, `topk`, or a hybrid layer pattern to overturn a successful dense
+answer. It makes no general claim that a config whose parser defaults absent
+expert metadata to zero is a complete dense checkpoint.
+
+The section is reported once, beside the evaluated answer, for every objective
+and for a Pareto sweep; it describes the request's model, not each candidate.
+Omitting the include leaves the field null.
 
 An llm-d bundle is self-contained: it carries the subtrees of llm-d v1.0.0
 (`378b42d18dabe0b9c4ced4e6f3670d93b52db08e`) that the overlay references,
@@ -377,6 +514,12 @@ otherwise the service prefers `kustomize` and falls back to `kubectl kustomize`.
 Without either, an llm-d render answers 503 rather than shipping unbuilt
 manifests. The image vendors the tree at `/opt/llm-d` and installs kustomize
 `5.7.1`; CI does the same before running the tests.
+
+`scripts/smoke_deploy_gate.py` renders both layouts with the pair the gate
+really uses, through the service's own command builder. CI runs it inside the
+arm64 image, which is the only job that starts that image: `/systems` answers
+whether or not the gate can build the vendored tree, so a missing vendor path or
+an unusable kustomize would otherwise reach a deployment host unnoticed.
 
 
 ## AISim backend versions
@@ -961,7 +1104,8 @@ returns `front.available=false` with the named reason rather than a substituted
 or fabricated prediction. A point the simulator did not simulate can still be
 placed by the artifact's fallback and is marked `estimated`.
 
-The v0.22.0 artifact records the configuration dimensions its training varied.
+The decision-stage artifact records the configuration dimensions its training
+varied.
 `blis front` therefore classifies each dimension along which a case's points
 differ: (a) varied in training, (b) not varied but carried by the simulator's
 upstream router or scheduler model, or (c) neither, which marks the verdicts
@@ -1046,33 +1190,30 @@ Bayesian sampler enables JAX x64 process-wide and is not the default.
 `SWEEP_SEED` defaults to 42. A one-GPU total window runs one aggregate trial,
 since it cannot contain a P/D deployment.
 
-The image sets `BLIS_BASE_TAG`, `BLIS_VERSION`, and `BLIS_COMMIT`. For a build
-from a pinned commit, `BLIS_BASE_TAG` is the upstream release it descends from
-and is what `/simulators`, `/backends`, and prediction provenance report as
-`version`/`simulator_version` (with the leading `v`). The build verifies only
-`BLIS_VERSION`, the pseudo-version `blis version` prints; it cannot prove that
-`BLIS_BASE_TAG` is the highest release tag the commit descends from, so a bump
-must set it explicitly. A release build sets `BLIS_VERSION` to its tag without
-the leading `v`; the runtime adds that prefix for display.
-`BLIS_COMMIT` is the git commit it was built from, reported as `revision` in
-`/simulators`. BLIS reads its embedded catalog and coefficient registry, so
-only its binary path is required:
+The image sets `BLIS_VERSION` and `BLIS_COMMIT` from the release image it copies.
+`BLIS_VERSION` is the release without the leading `v`, and is what
+`/simulators`, `/backends`, and prediction provenance report as
+`version`/`simulator_version` (with the leading `v`). The release image is built
+without VCS stamping, so its binary names no release; the build proves the
+binary runs and its reports parse, and `scripts/smoke_blis_pin.py` proves the
+image's OCI `version`/`revision` labels against the pin. `BLIS_COMMIT` is the
+commit the release tag points at, reported as `revision` in `/simulators`; the
+binary embeds no revision, so the image states it. BLIS reads its embedded
+catalog and coefficient registry, so only its binary path is required:
 
 ```bash
 blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
   --rate 10 --num-requests 100
 ```
 
-To move to a new BLIS build, bump `BLIS_COMMIT` (and `BLIS_GO_VERSION` when the
-commit's `go` directive moves), `BLIS_BASE_TAG` to the highest release tag the
-commit descends from, `BLIS_VERSION` to what `blis version` prints for it, and
+To move to a new BLIS release, bump `BLIS_IMAGE` to the new tag,
+`BLIS_IMAGE_DIGEST` to its multi-arch index digest, `BLIS_VERSION` to the release
+without the leading `v`, and `BLIS_COMMIT` to the commit the tag points at, plus
 `DEFAULT_BLIS_RELEASE` / `DEFAULT_BLIS_VERSION` / `DEFAULT_BLIS_COMMIT` in
 `tools/api_service/blis/runtime.py` together. The engine release the build models
 is reported by the binary, so no code names it. `BLIS_COMMIT` may be omitted only
 for the default build, whose commit the service resolves; another build without
-it reports no revision. When a release carries the commands, replace the build
-stage with its image and keep `BLIS_VERSION` the release tag without its
-leading `v`. See
+it reports no revision. See
 [docs/RELEASE_PROCESS.md](../../docs/RELEASE_PROCESS.md#bumping-blis).
 
 
@@ -1086,7 +1227,9 @@ suffix (`deploy-api-v<version>+<sha>`) recorded in the wheel's
 
 ## Local development
 
-The `aisim` wheel is amd64-only, so this works on a `linux/amd64` host:
+The `aisim` wheels are published for `linux/amd64` and `linux/arm64`, so this
+works on either Linux host; the `platform_system` / `platform_machine` markers
+in `pyproject.toml` select the matching wheel:
 
 ```bash
 cd services/aisimulators
@@ -1096,5 +1239,6 @@ uv run ruff check .
 uvicorn tools.api_service.app:app --reload --port 7860
 ```
 
-On other platforms (e.g. macOS/arm) the `aisim` wheel is not available; use
-the container instead.
+On other platforms (e.g. macOS) neither marker matches, so the dependency is
+skipped; musl-based Linux (e.g. Alpine) matches the marker but cannot install a
+`manylinux` wheel. Both cases use the container instead.

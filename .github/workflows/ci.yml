@@ -40,6 +40,114 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Lint the plugin chart
+        run: helm lint plugin/chart
+
+      # `helm lint` checks the chart's shape, not its output. These are the
+      # invariants a chart edit can quietly break and only a cluster would
+      # report: the container listens on the port its nginx configuration names,
+      # so `service.port` may move the Service but never the container; the
+      # registration entry the Dashboard reads must carry the port the Service
+      # actually answers on; and the ConfigMap must stay opt-out for an install
+      # that already owns it.
+      - name: Assert the plugin chart's rendered invariants
+        run: |
+          set -euo pipefail
+          render() { helm template configiq plugin/chart "$@"; }
+          render > /tmp/chart-default.yaml
+          render --set service.port=9000 > /tmp/chart-moved.yaml
+          render --set image.digest=sha256:0123 > /tmp/chart-digest.yaml
+          render --set registration.manage=false > /tmp/chart-unmanaged.yaml
+          render --set registration.remoteName=renamed > /tmp/chart-renamed.yaml
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+
+          def read(name):
+              return Path(f"/tmp/chart-{name}.yaml").read_text()
+
+
+          def registration(text):
+              """The entry's value, which is the JSON text the Chart renders."""
+              line = next(
+                  line for line in text.splitlines()
+                  if re.match(r"^  \w[\w-]*: \"", line)
+              )
+              # YAML quotes the string, and the string is JSON: decode it twice.
+              return json.loads(json.loads(line.split(": ", 1)[1]))
+
+
+          def objects(text):
+              return [part for part in text.split("\n---\n") if part.strip()]
+
+
+          def container_ports(text):
+              return re.findall(r"containerPort: (\d+)", text)
+
+
+          def service_ports(text):
+              service = next(
+                  part for part in objects(text)
+                  if re.search(r"^kind: Service$", part, re.M)
+              )
+              return re.findall(r"^      port: (\d+)$", service, re.M)
+
+
+          def config_map(text):
+              return [part for part in objects(text) if re.search(r"^kind: ConfigMap$", part, re.M)]
+
+
+          # The container listens on the port the image's nginx configuration
+          # names, whatever the Service is told.
+          default = read("default")
+          assert container_ports(default) == ["8080"], container_ports(default)
+          assert service_ports(default) == ["8080"], service_ports(default)
+          assert registration(default)["backend"]["service"]["port"] == 8080
+
+          # Moving the Service port moves the Service and the entry the Dashboard
+          # reads, and nothing else.
+          moved = read("moved")
+          assert container_ports(moved) == ["8080"], container_ports(moved)
+          assert service_ports(moved) == ["9000"], service_ports(moved)
+          assert registration(moved)["backend"]["service"]["port"] == 9000
+
+          # A digest pins the image; a tag rendered beside it would be ignored.
+          assert "image: ghcr.io/redhat-performance/configiq-plugin@sha256:0123" in read("digest")
+
+          # An install that already owns the ConfigMap renders only the workload,
+          # or two releases fight over one object.
+          assert config_map(read("unmanaged")) == []
+
+          # The chart owns exactly one key of that ConfigMap, kept on uninstall
+          # so removing this release cannot delete another plugin's entry.
+          entry = config_map(read("default"))
+          assert len(entry) == 1, len(entry)
+          assert "helm.sh/resource-policy: keep" in entry[0]
+          assert re.search(r"^  renamed: ", read("renamed"), re.M)
+          print("the plugin chart renders the ports, image and entry it documents")
+          PY
+
+      # The bundle imports the shared protocol the site validates with, so this
+      # also proves both sides of the embed still build together.
+      - name: Build the plugin bundle
+        run: |
+          npm ci --prefix plugin
+          CONFIGIQ_URL=https://configiq.example.com npm run build --prefix plugin
+
+      # The image is what a cluster runs, so it is built and started here under
+      # the chart's own memory limit. Without this a change to the image's
+      # process count only shows up as a pod that never becomes ready.
+      - name: Build and smoke the plugin image
+        run: |
+          docker build \
+            --file plugin/Containerfile \
+            --tag configiq-plugin:ci \
+            --build-arg CONFIGIQ_URL=https://configiq.example.com \
+            .
+          plugin/scripts/smoke-image.sh configiq-plugin:ci
+
       - name: Test
         run: npm test
 
@@ -63,6 +171,23 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Runs against the build above: the suite serves the site inside a
+      # dashboard iframe, so it needs production mode and the runtime embed
+      # configuration its own Playwright config supplies.
+      - name: Run embedded-deployment tests
+        run: npx playwright test --config=playwright.embedded.config.ts
+
+      - name: Upload embedded-deployment artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-embedded-${{ github.run_id }}
+          path: |
+            test-results/embedded/
+            playwright-report/embedded/
+          if-no-files-found: ignore
+          retention-days: 14
+
   aisimulators:
     name: aisimulators API — lint and test
     runs-on: ubuntu-latest
@@ -75,25 +200,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The BLIS pin smoke gate builds the pinned commit with the toolchain the
-      # Containerfile names, so read the pin rather than repeating its version
-      # here. The gate re-checks it, and runtime.py's defaults are unit-tested
-      # against the same file, so the three cannot drift apart.
-      - name: Read the BLIS pin's Go toolchain
-        id: blis-pin
-        run: |
-          set -euo pipefail
-          go_version=$(sed -n 's/^ARG BLIS_GO_VERSION=//p' services/aisimulators/Containerfile)
-          test -n "$go_version"
-          echo "go-version=$go_version" >> "$GITHUB_OUTPUT"
-
-      - name: Install the BLIS pin's Go toolchain
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ steps.blis-pin.outputs.go-version }}
-          # The pin has no go.sum at the repository root, so nothing to cache.
-          cache: false
-
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -102,7 +208,14 @@ jobs:
 
       - name: Install kustomize
         run: |
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz" \
+          # kustomize publishes one tarball per platform, named by GOARCH, and
+          # this job runs on whatever architecture the runner is.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
             | sudo tar -xz -C /usr/local/bin kustomize
           kustomize version
 
@@ -121,12 +234,125 @@ jobs:
         working-directory: services/aisimulators
         run: uv run pytest
 
-      # Build the pinned commit and read it the way the adapter does. This runs
-      # after the fast checks because it downloads and compiles BLIS, and before
-      # a pin bump can merge because it is in this always-run required job.
-      - name: Pin smoke (build and read the pinned BLIS)
+      # Pull the pinned release image and read its binary the way the adapter
+      # does. This runs after the fast checks because it downloads the image, and
+      # before a pin bump can merge because it is in this always-run required job.
+      - name: Pin smoke (pull and read the pinned BLIS)
         working-directory: services/aisimulators
         run: uv run python scripts/smoke_blis_pin.py
+
+  # Both platforms are published, and nothing else here builds the non-amd64
+  # image: the job above runs on an amd64 host, where the arch-marked SDK
+  # dependency installs nothing and the copied BLIS binary is the amd64 one.
+  # Build the arm64 image on an arm64 runner and start it, so a platform-specific
+  # break — an SDK wheel, the copied BLIS binary, kustomize, the pre-warmed
+  # dataset — fails the PR instead of a deployment host.
+  aisimulators-arm64:
+    name: aisimulators API — arm64 image
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build only, nothing is pushed. The build stage itself reads the copied
+      # BLIS binary's reports, so a failed copy or an unparsable report fails
+      # here too.
+      #
+      # `platforms` is explicit on purpose: with the docker-container driver the
+      # default platform is not the runner's, and the first run of this job
+      # built the amd64 variant on an arm64 runner — the Containerfile's
+      # TARGETARCH default then fetched an amd64 kustomize, which cannot run
+      # there. Naming linux/arm64 is what makes TARGETARCH (and the BLIS copy)
+      # resolve to the architecture this job exists to check.
+      - name: Build the image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/aisimulators/Containerfile
+          platforms: linux/arm64
+          load: true
+          tags: aisimulators:arm64
+          cache-from: type=gha,scope=aisimulators-arm64
+          cache-to: type=gha,mode=max,scope=aisimulators-arm64
+
+      # State the platform the build actually produced. Without this the first
+      # sign of a mis-targeted build is an unhelpful failure deep inside the
+      # container (an amd64 `kustomize` reports a shell syntax error, not an
+      # architecture mismatch).
+      - name: Check the image platform
+        run: |
+          set -euo pipefail
+          platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' aisimulators:arm64)
+          echo "built ${platform}"
+          test "${platform}" = "linux/arm64"
+
+      # /systems is the same endpoint the release smoke test uses: it reads the
+      # dataset the image pre-warmed at build time, so a wrong-architecture SDK
+      # or an unreadable composed root surfaces as a failed start.
+      - name: Smoke test the image
+        run: |
+          set -euo pipefail
+          docker run --detach --name smoke-aisimulators-arm64 \
+            --network host aisimulators:arm64
+          url="http://127.0.0.1:7860/systems"
+          for attempt in $(seq 1 60); do
+            if ! docker inspect --format '{{.State.Running}}' \
+                smoke-aisimulators-arm64 2>/dev/null | grep -q true; then
+              echo "::error::the image exited before it answered $url"
+              docker logs smoke-aisimulators-arm64 || true
+              exit 1
+            fi
+            if curl --fail --silent --show-error --max-time 5 "$url" >/dev/null; then
+              echo "the image answered $url after ${attempt} attempt(s)"
+              break
+            fi
+            sleep 2
+            if [ "$attempt" = 60 ]; then
+              echo "::error::the image never answered $url"
+              docker logs smoke-aisimulators-arm64 || true
+              exit 1
+            fi
+          done
+
+      # Prove the container really is arm64 and that both binaries in it are
+      # usable there: an amd64 wheel or binary would fail these, not pass under
+      # emulation on a runner of this architecture.
+      - name: Check the arm64 binaries
+        run: |
+          set -euo pipefail
+          docker exec smoke-aisimulators-arm64 uname -m | grep -qx aarch64
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/blis version --json \
+            | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+                'import json, sys; document = json.load(sys.stdin); assert document["engines"]'
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/blis catalog list --json \
+            | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+                'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
+          docker exec smoke-aisimulators-arm64 /usr/local/bin/kustomize version
+          docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
+            'import aisim, aisimulate, aisimulate_core; print("SDK modules import")'
+
+      # The deployment gate renders by shelling out to the image's own kustomize
+      # over the tree it vendors at build time. `kustomize version` proves the
+      # binary runs; this proves the pair the gate really uses renders both
+      # pinned layouts, through the service's own constants and command builder.
+      # This is the only job that starts the image, so it is the only place the
+      # image's gate can be checked.
+      - name: Render the pinned overlays with the image's gate
+        run: |
+          set -euo pipefail
+          docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
+            smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
+          # The script is not in the image, so its own directory is on `sys.path`
+          # and not the image's `/app`, where the service package lives.
+          docker exec --env PYTHONPATH=/app smoke-aisimulators-arm64 \
+            /opt/venv/bin/python /tmp/smoke_deploy_gate.py
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke-aisimulators-arm64 || true
 
   aicostings:
     name: aicostings API — lint and test
