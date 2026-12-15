@@ -18,7 +18,7 @@ vi.mock('@/lib/app-config', () => ({
 
 import { Settings } from './Settings'
 import { useSettings } from '@/contexts/SettingsContext'
-import { useCatalog } from '@/lib/hooks/useCatalog'
+import { useCatalog, type BackendOption } from '@/lib/hooks/useCatalog'
 import { useCapabilities } from '@/lib/hooks/useCapabilities'
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
@@ -374,6 +374,83 @@ describe('deployment target selector', () => {
 
     expect(host.textContent).toContain('No replacement target is available here.')
     expect(host.textContent).not.toContain('An available target is used instead')
+  })
+})
+
+describe('backend version picker', () => {
+  function backendOption(overrides: Partial<BackendOption>): BackendOption {
+    return {
+      id: 'vllm',
+      aisimulateId: 'vllm',
+      versions: [],
+      defaultVersion: null,
+      memoryFraction: null,
+      memoryFractionKind: 'of_total',
+      runtimeField: null,
+      systems: {},
+      systemDefaults: {},
+      versionSupport: {},
+      disaggregationRequiresFabric: false,
+      capacityOptions: { disaggregated: false },
+      ...overrides,
+    }
+  }
+
+  function catalogState(overrides: Partial<ReturnType<typeof useCatalog>>) {
+    vi.mocked(useCatalog).mockReturnValue({
+      ...vi.mocked(useCatalog)(),
+      ...overrides,
+    })
+  }
+
+  async function versionOptions() {
+    const toggle = host.querySelector<HTMLButtonElement>('#settings-backend-version-toggle')
+    expect(toggle).not.toBeNull()
+    await act(async () => { toggle!.click() })
+    return [...document.body.querySelectorAll('[role="option"]')]
+      .map(option => option.textContent?.trim() ?? '')
+  }
+
+  it('offers a modelled version that is also the default only once', async () => {
+    catalogState({
+      backendOptions: [backendOption({
+        versions: ['0.35.0+3b3ffc977c2a'],
+        defaultVersion: '0.35.0+3b3ffc977c2a',
+      })],
+    })
+    await render()
+
+    expect(await versionOptions()).toEqual(['Simulator default (0.35.0+3b3ffc977c2a)'])
+  })
+
+  it('keeps the default entry and offers versions that differ from it', async () => {
+    catalogState({
+      backendOptions: [backendOption({
+        versions: ['0.31.0', '0.32.0'],
+        defaultVersion: '0.31.0',
+      })],
+    })
+    await render()
+
+    expect(await versionOptions()).toEqual([
+      'Simulator default (0.31.0)',
+      '0.32.0',
+    ])
+  })
+
+  it('shows a saved pin equal to the default as the default choice', async () => {
+    settingsState({ backendVersion: '0.35.0+3b3ffc977c2a' })
+    catalogState({
+      backendOptions: [backendOption({
+        versions: ['0.35.0+3b3ffc977c2a'],
+        defaultVersion: '0.35.0+3b3ffc977c2a',
+      })],
+    })
+    await render()
+
+    const toggle = host.querySelector('#settings-backend-version-toggle')
+    expect(toggle?.textContent).toContain('Simulator default')
+    expect(toggle?.textContent).not.toContain('0.35.0')
   })
 })
 

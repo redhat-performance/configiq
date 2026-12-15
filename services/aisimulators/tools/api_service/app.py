@@ -5855,10 +5855,13 @@ def _blis_backends() -> dict[str, Any]:
     ``system_defaults`` are therefore empty rather than filled with invented
     per-system rows.
 
-    The version a client shows is the release whose serving behaviour the build's
-    kernel prices, read from the build itself. A build that predates that report
-    lists no versions, and the client must show the version as unreported rather
-    than fall back to the build's engine snapshot.
+    The version a client shows is the upstream tree whose serving behaviour the
+    build's kernel prices, read from the build itself. Its identifier can carry a
+    commit suffix because the build may price a tree ahead of the last tagged
+    release, so it is one build rather than a menu of releases: the entry lists
+    that single value and reports it as the default too. A build that predates
+    that report lists no versions, and the client must show the version as
+    unreported rather than fall back to the build's engine snapshot.
     """
     backends: list[dict[str, Any]] = []
     for engine in _blis_engines():

@@ -469,10 +469,12 @@ def _provenance(
 
 
 def _modeled_engine_release(resolved: _ResolvedRequest) -> str | None:
-    """The release the build models for the selected engine kind, when it says.
+    """The upstream tree the build models for the selected engine kind, when it says.
 
-    A build that cannot report its engines names no release, and nothing here
-    invents one.
+    The report identifies the tree and commit the build's kernel behaviour was
+    recorded from, which can be ahead of the last tagged release and is not
+    necessarily a released version a client could select. A build that cannot
+    report its engines names no release, and nothing here invents one.
     """
     if resolved.engine is not None and resolved.engine.modeled_version:
         return resolved.engine.modeled_version
@@ -480,15 +482,18 @@ def _modeled_engine_release(resolved: _ResolvedRequest) -> str | None:
 
 
 def _reported_engine_version(result: dict[str, Any], resolved: _ResolvedRequest) -> str | None:
-    """The engine release whose serving behaviour a run of the selected kind priced.
+    """The engine tree whose serving behaviour a run of the selected kind priced.
 
     The build's own engine report is the answer: its ``modeled_version`` is by
-    definition the release the kernel's behaviour encodes for that kind, and it
-    is per kind. A run's kernel assumptions can also disclose a release, but that
+    definition the tree the kernel's behaviour encodes for that kind, and it is
+    per kind. That identifier can be a build of the tree rather than a tagged
+    release, so it is reported as provenance; a client must not read it as the
+    tag of a released version that can be selected independently. A run's kernel
+    assumptions can also disclose an identifier, but that
     disclosure names the latency kernel's shared behaviour and not this kind's
-    release, so it is used only for a build that cannot report its engines. The
-    build's engine snapshot is neither: it is provenance, not a release a
-    benchmark can be compared against.
+    tree, so it is used only for a build that cannot report its engines. The
+    build's engine snapshot is neither: it is provenance, not the tree its
+    benchmarked behaviour was recorded from.
     """
     modeled = _modeled_engine_release(resolved)
     if modeled is not None:
