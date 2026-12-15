@@ -1,8 +1,12 @@
 const path = require('path');
 const webpack = require('webpack');
 
-const url = new URL(process.env.CONFIGIQ_URL);
-if (url.protocol !== 'https:' || url.origin !== process.env.CONFIGIQ_URL) {
+const configured = process.env.CONFIGIQ_URL;
+if (!configured) {
+  throw new Error('CONFIGIQ_URL is required: one bundle frames one exact ConfigIQ origin.');
+}
+const url = new URL(configured);
+if (url.protocol !== 'https:' || url.origin !== configured) {
   throw new Error('CONFIGIQ_URL must be an exact HTTPS origin.');
 }
 
