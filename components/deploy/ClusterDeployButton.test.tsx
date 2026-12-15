@@ -325,6 +325,24 @@ it('asks the service to render the object, then reviews, submits and reads statu
   });
 });
 
+it('sends the user to the project when a submission fails, and never retries it', async () => {
+  const accepted = adapter.request.getMockImplementation()!;
+  adapter.request.mockImplementation(async operation => {
+    if (operation.action === 'submit') throw new Error('Adapter response timed out.');
+    return accepted(operation);
+  });
+  await open();
+  await click('Review deployment');
+  await act(async () => (document.getElementById('deploy-confirm') as HTMLInputElement).click());
+  await click('Create deployment');
+
+  // A lost answer may still have created the object, so the dialog reports the
+  // project to look in and offers no second create.
+  expect(document.body.textContent).toContain('Check models/example in the dashboard for a new deployment');
+  expect(hasButton('Create deployment')).toBe(false);
+  expect(reviewCalls()).toHaveLength(1);
+});
+
 it('forwards the platform assumptions the dialog states', async () => {
   await open();
   await input('deploy-nodeSelector', '{"nvidia.com/gpu.product":"NVIDIA-H200"}');

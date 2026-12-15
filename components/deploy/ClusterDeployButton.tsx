@@ -231,7 +231,8 @@ function DeploymentDialog({
       {disabledReason && <Alert isInline variant="warning" title={disabledReason} />}
       {error && <Alert isInline variant="danger" title={error} />}
       {submitted && !receipt && <Alert isInline variant="warning"
-        title={`Submission attempted. Check ${namespace}/${values.name} in the dashboard before creating another deployment.`} />}
+        title={`Submission attempted. Check ${namespace}${values.name.trim() ? `/${values.name.trim()}` : ''} `
+          + 'in the dashboard for a new deployment before creating another one.'} />}
       {!submitted && <Form>
         {projectsLoading && <Alert isInline variant="info" title="Loading permitted projects." />}
         {projectsError && <Alert isInline variant="danger" title="Could not load permitted projects.">
