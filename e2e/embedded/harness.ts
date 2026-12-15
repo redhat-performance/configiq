@@ -325,9 +325,11 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
         if (host === '127.0.0.1') { proxyToSite(res, req, appPort, raw); return }
         sendText(res, 404, `The harness does not serve the host ${host}.`)
       } catch (error) {
-        // A stack trace here would describe this machine's paths; the harness is
-        // only ever read by the test that drove it.
-        sendText(res, 500, error instanceof Error ? error.message : String(error))
+        // The answer says nothing about the failure: a caught error can carry
+        // this machine's paths, and the page only needs to know it failed. The
+        // test runner shows the detail on its own console.
+        console.error('The embedded harness could not answer a request:', error)
+        sendText(res, 500, 'The embedded harness could not answer this request.')
       }
     }
   }
