@@ -88,7 +88,10 @@ reads its binary with `scripts/smoke_blis_pin.py`, which checks the image
 labels, the version report, the catalog, and aggregated and disaggregated
 predictions before the adapter can be paired with a build it cannot read; when
 the build publishes the catalog document schema, the gate also validates the
-catalog report against it. See `docs/RELEASE_PROCESS.md` for what it covers.
+catalog report against it. That gate runs on amd64, so a second CI job builds
+this Containerfile natively on an arm64 runner and starts it, which exercises
+the index's arm64 binary and the SDK's aarch64 wheel. See
+`docs/RELEASE_PROCESS.md` for what the gate covers.
 
 BLIS v0.19 and later embed their catalog and coefficient registry in the binary
 and refuse the external clones earlier releases read, so a run takes neither
