@@ -12,7 +12,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -59,29 +59,35 @@ function freshState(): DashboardState {
 /** A throwaway certificate covering both host names the harness serves. */
 function certificate(): { key: string; cert: string } {
   const dir = mkdtempSync(join(tmpdir(), 'configiq-embed-tls-'))
-  const config = join(dir, 'openssl.cnf')
-  writeFileSync(config, [
-    '[req]',
-    'distinguished_name=dn',
-    'x509_extensions=v3',
-    'prompt=no',
-    '[dn]',
-    'CN=localhost',
-    '[v3]',
-    'subjectAltName=DNS:localhost,IP:127.0.0.1',
-    'basicConstraints=CA:TRUE',
-    '',
-  ].join('\n'))
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', join(dir, 'key.pem'),
-    '-out', join(dir, 'cert.pem'),
-    '-days', '1',
-    '-config', config,
-  ], { stdio: 'pipe' })
-  return {
-    key: readFileSync(join(dir, 'key.pem'), 'utf8'),
-    cert: readFileSync(join(dir, 'cert.pem'), 'utf8'),
+  try {
+    const config = join(dir, 'openssl.cnf')
+    writeFileSync(config, [
+      '[req]',
+      'distinguished_name=dn',
+      'x509_extensions=v3',
+      'prompt=no',
+      '[dn]',
+      'CN=localhost',
+      '[v3]',
+      'subjectAltName=DNS:localhost,IP:127.0.0.1',
+      'basicConstraints=CA:TRUE',
+      '',
+    ].join('\n'))
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', join(dir, 'key.pem'),
+      '-out', join(dir, 'cert.pem'),
+      '-days', '1',
+      '-config', config,
+    ], { stdio: 'pipe' })
+    // The certificate is read into memory and the throwaway key never stays on
+    // disk, even when `openssl` fails part-way through.
+    return {
+      key: readFileSync(join(dir, 'key.pem'), 'utf8'),
+      cert: readFileSync(join(dir, 'cert.pem'), 'utf8'),
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
