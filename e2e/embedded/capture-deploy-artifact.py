@@ -1,10 +1,9 @@
 """Regenerate deploy-artifact.json: the `POST /deploy` body the suite replays.
 
-The simulator wheel is Linux-only, so the renderer cannot run on macOS or a CI
-runner. The embedded suite therefore stubs `/api/deploy` with a captured
-response rather than a hand-written object: this script calls the service's own
-functions, with the request the dialog sends, and writes exactly the JSON the
-endpoint would answer with.
+The service is Python and the suite is JavaScript, so the embedded suite stubs
+`/api/deploy` with a captured response rather than a hand-written object: this
+script calls the service's own functions, with the request the dialog sends, and
+writes exactly the JSON the endpoint would answer with.
 
 Run it with an interpreter that can import the deploy modules, from the
 repository root:

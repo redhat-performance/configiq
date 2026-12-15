@@ -8,9 +8,9 @@ import { evaluate, siteFrame, stubSite } from './site'
  *
  * This is the only run that proves the object the browser sends is admissible
  * under the cluster's installed CRD, and that the adapter's calls work with a
- * real token rather than a stub. It never creates anything: the renderer is
- * still a fixture (its wheel is Linux-only), and the harness forwards only
- * reads and `dryRun=All` writes, refusing everything else with 403.
+ * real token rather than a stub. It never creates anything: the renderer's
+ * answer is a captured fixture, and the harness forwards only reads and
+ * `dryRun=All` writes, refusing everything else with 403.
  *
  * Run it against a kubectl proxy, never in CI:
  *

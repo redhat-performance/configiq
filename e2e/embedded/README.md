@@ -33,8 +33,9 @@ The site's `/api/*` endpoints are fulfilled by Playwright, exactly as
 `e2e/smoke.spec.ts` does. `deploy-artifact.json` is a **captured** response: it
 was produced by calling the service's own `render_llmisvc` with the request this
 suite's dialog sends, not written by hand, and
-`capture-deploy-artifact.py` regenerates it. The simulator cannot run here (its
-wheel is Linux-only), so the renderer's output has to be replayed.
+`capture-deploy-artifact.py` regenerates it. The renderer is Python and this
+suite is JavaScript, so its output is captured and replayed rather than
+re-rendered in the test.
 
 Everything else is real: the handshake, the origin rule, the schema validation,
 the review token, the dry-run call, the manifest the dashboard posts, and the
