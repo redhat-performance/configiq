@@ -113,3 +113,8 @@ creates only the release namespace. It is part of the Dashboard install.
 helm lint plugin/chart
 helm template configiq-plugin plugin/chart --namespace cp-configiq
 ```
+
+CI also asserts what the chart renders, because `helm lint` only checks its
+shape: the container port stays 8080 when `service.port` moves, the registration
+entry names the port the Service answers on, a digest pins the image, and
+`registration.manage=false` renders no ConfigMap.
