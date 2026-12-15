@@ -2,7 +2,8 @@
 #
 # The image is built from `plugin/Containerfile` with the site URL baked into
 # the bundle at build time (webpack `DefinePlugin`), so one image serves exactly
-# one ConfigIQ deployment. There is no value here that reroutes it.
+# one ConfigIQ deployment. There is no value here that reroutes it; `tag` picks
+# which build, and therefore which site, this release installs.
 
 image:
   repository: ghcr.io/redhat-performance/configiq-plugin

@@ -26,6 +26,9 @@ under [Co-tenancy and uninstall](#co-tenancy-and-uninstall).
 
 The image tag defaults to the chart's `appVersion` (the bundle version), so it
 is not set here; pass `--set image.tag=<version>` only to pin a different one.
+The bundle compiles the site URL it frames, so the tag also selects which site
+the page shows: a release image frames the public site, and `--set image.tag=dev`
+frames the dev site, whose APIs a build from `main` is written against.
 
 Then make the site trust this Dashboard. The embedded deployment needs the
 Dashboard's origin in `CONFIGIQ_EMBED_ORIGINS`; without it the page sizes

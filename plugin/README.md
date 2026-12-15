@@ -38,6 +38,26 @@ CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
 `CONFIGIQ_URL` is compiled into the bundle, so one build serves exactly one
 ConfigIQ deployment. The output is a static `dist/`.
 
+The published images follow that rule:
+
+| Tag | Frames | Published by |
+| --- | --- | --- |
+| `:dev` | `https://configiq.dev`, or the `CONFIGIQ_URL_DEV` repository variable | every push to `main` that touches the plugin |
+| `:<bundle version>` | `https://configiq.io`, or the `CONFIGIQ_URL` repository variable | a `plugin-v*` tag |
+| `:sha-<commit>` | whatever the build was given | every run |
+
+A release frames the public site; a build from `main` frames the dev site, whose
+APIs it is written against. That matters for what a build can do: the deployment
+controls appear only where the framed site already serves them, so the dev image
+is the one to test against a site whose deployment carries a change before it is
+released publicly. Select the image with `image.tag=dev` (see
+[`chart/README.md`](chart/README.md)).
+
+A one-off build for one site uses `workflow_dispatch` with `site_url` (and
+optionally `promote_tag`). It publishes the immutable `sha-<commit>` tag and
+does not move `dev`, because a build for someone else's site is not the dev
+site.
+
 ## Install
 
 The chart is the supported entry point; it deploys the bundle and registers it
@@ -70,6 +90,10 @@ the bundle image. The tag must equal the chart version, and the chart's
 bundle version, because that is the tag the chart selects when `image.tag` is
 empty; the chart's own version is a separate sequence, so publishing the image
 under it would leave the chart's default install pointing at nothing.
+
+The image a release publishes frames the public site. To try a build from `main`
+against the dev site before a release, set `image.tag=dev`; the two images are
+different builds, because the site URL is compiled in.
 
 ## Tests
 
