@@ -181,7 +181,8 @@ That gate runs on an amd64 host, so it reads the amd64 half of the index: the
 `aisimulators API — arm64 image` CI job builds the same Containerfile natively
 on an arm64 runner, starts it, and checks the container is `aarch64` with a
 working `blis`, `kustomize`, and SDK import. Both halves of the pinned index are
-therefore exercised on every pull request.
+therefore exercised on every pull request, and the arm64 job is one of the
+required checks that gate a merge (see `scripts/required-checks.mjs`).
 
 To move to a new BLIS build:
 
