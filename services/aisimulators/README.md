@@ -315,8 +315,11 @@ Two values are deliberately not invented:
 - **The startup probe is derived, or omitted.** With `model.weight_bytes` the
   budget is twice the weight read at a conservative 100 MiB/s, floored at 60 s
   and capped at 3600 s; `startup_probe_seconds` overrides it and is recorded as
-  caller-supplied. Without a weight size no probe is rendered, and the artifact
-  says startup is unbounded rather than guessing a budget.
+  caller-supplied. A rendered probe checks the model server's own `/health`
+  endpoint on port 8000 at the platform's probe cadence, because a budget alone
+  is not a probe a container can run. Without a weight size no probe is
+  rendered, and the artifact says startup is unbounded rather than guessing a
+  budget.
 
 The rendered resource always states `resources.requests` and `limits` for the
 accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
@@ -337,8 +340,9 @@ Request shapes this target refuses, with a reason, rather than approximating:
   beyond 1 (it places tensor parallelism on one pod per replica);
 - expert tensor parallelism that differs from tensor parallelism, or expert
   parallelism beyond 1;
-- a serving limit the run marks `not-modeled` where the target must state a
-  value;
+- a replica count or topology the run marks `not-modeled`, which the target must
+  state (serving limits marked `not-modeled` are omitted so the engine's own
+  default applies);
 - an `extra_args` flag that restates a limit the section already states, or an
   `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
 - `model` or `startup_probe_seconds` sent to a target that resolves the model

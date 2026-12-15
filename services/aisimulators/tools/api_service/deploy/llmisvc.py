@@ -40,6 +40,11 @@ KIND = "LLMInferenceService"
 #: Probe cadence. Ten seconds matches the platform's own serving template, so
 #: the artifact does not ask for a tighter watch than the platform keeps.
 PROBE_PERIOD_SECONDS = 10
+#: The model server's own health endpoint, as the platform's serving template
+#: probes it. A startup probe states a handler as well as a budget: a budget
+#: alone is not a probe a container can run.
+MODEL_SERVER_HEALTH_PATH = "/health"
+MODEL_SERVER_PORT = 8000
 
 #: The rate the startup budget assumes for reading the model. A cluster read is
 #: usually faster and object storage can be slower, so the budget errs toward
@@ -298,7 +303,13 @@ def _container(
     }
     if startup_seconds is not None:
         container["startupProbe"] = {
+            "httpGet": {
+                "path": MODEL_SERVER_HEALTH_PATH,
+                "port": MODEL_SERVER_PORT,
+                "scheme": "HTTPS",
+            },
             "periodSeconds": PROBE_PERIOD_SECONDS,
+            "timeoutSeconds": 1,
             "failureThreshold": _failure_threshold(startup_seconds),
         }
     env = _role_env(role_name, role, args)
@@ -489,6 +500,12 @@ def build_manifest(
             "Pod placement, CPU and host memory are deployment assumptions rendered as "
             "you stated them. The evaluator did not estimate them, so a capacity plan "
             "that ignores them is incomplete."
+        )
+    else:
+        warnings.append(
+            "No node selector, CPU or host memory was stated, so the platform's serving "
+            "template decides pod placement and resources. This artifact cannot say what "
+            "those defaults are."
         )
     return manifest, checks, warnings
 

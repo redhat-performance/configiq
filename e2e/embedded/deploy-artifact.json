@@ -127,7 +127,7 @@
   "files": [
     {
       "path": "manifest.yaml",
-      "contents": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: qwen3-06b-qwen3-0-6b-agg\n  namespace: configiq\n  labels:\n    app.kubernetes.io/managed-by: configiq\nspec:\n  model:\n    name: Qwen/Qwen3-0.6B\n    uri: pvc://models/Qwen3-0.6B\n  parallelism:\n    tensor: 1\n  replicas: 1\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - name: main\n      resources:\n        limits:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n        requests:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n      volumeMounts:\n      - name: dshm\n        mountPath: /dev/shm\n      startupProbe:\n        periodSeconds: 10\n        failureThreshold: 6\n      env:\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --max-model-len 40960 --max-num-seqs 256 --max-num-batched-tokens 8192\n          --block-size 16 --gpu-memory-utilization 0.9 --enable-prefix-caching --no-enable-chunked-prefill\n          --kv-cache-dtype auto\n    volumes:\n    - name: dshm\n      emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n    nodeSelector:\n      nvidia.com/gpu.product: NVIDIA-H200\n",
+      "contents": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: qwen3-06b-qwen3-0-6b-agg\n  namespace: configiq\n  labels:\n    app.kubernetes.io/managed-by: configiq\nspec:\n  model:\n    name: Qwen/Qwen3-0.6B\n    uri: pvc://models/Qwen3-0.6B\n  parallelism:\n    tensor: 1\n  replicas: 1\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - name: main\n      resources:\n        limits:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n        requests:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n      volumeMounts:\n      - name: dshm\n        mountPath: /dev/shm\n      startupProbe:\n        httpGet:\n          path: /health\n          port: 8000\n          scheme: HTTPS\n        periodSeconds: 10\n        timeoutSeconds: 1\n        failureThreshold: 6\n      env:\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --max-model-len 40960 --max-num-seqs 256 --max-num-batched-tokens 8192\n          --block-size 16 --gpu-memory-utilization 0.9 --enable-prefix-caching --no-enable-chunked-prefill\n          --kv-cache-dtype auto\n    volumes:\n    - name: dshm\n      emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n    nodeSelector:\n      nvidia.com/gpu.product: NVIDIA-H200\n",
       "mode": 420
     },
     {
@@ -185,7 +185,13 @@
               }
             ],
             "startupProbe": {
+              "httpGet": {
+                "path": "/health",
+                "port": 8000,
+                "scheme": "HTTPS"
+              },
               "periodSeconds": 10,
+              "timeoutSeconds": 1,
               "failureThreshold": 6
             },
             "env": [

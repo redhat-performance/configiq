@@ -423,6 +423,16 @@ def test_stated_assumptions_are_reported_as_assumptions_not_estimates():
     assert "8 GiB host memory per replica" in text
 
 
+def test_unstated_platform_assumptions_are_reported_instead_of_implied():
+    _files, checks, warnings, manifest = render()
+
+    assert "nodeSelector" not in manifest["spec"]["template"]
+    assert "cpu" not in container(manifest)["resources"]["limits"]
+    check = next(item for item in checks if item["id"] == "platform-assumptions")
+    assert check["status"] == "skipped"
+    assert any("platform's serving template decides" in warning for warning in warnings)
+
+
 # ─── Startup budget ──────────────────────────────────────────────────────────
 
 def test_the_startup_budget_is_derived_from_the_weight_size():
@@ -431,7 +441,12 @@ def test_the_startup_budget_is_derived_from_the_weight_size():
     assert "1610612736 bytes" in basis
     manifest = _build(render())[0]
     probe = container(manifest)["startupProbe"]
-    assert probe == {"periodSeconds": PROBE_PERIOD_SECONDS, "failureThreshold": 6}
+    assert probe == {
+        "httpGet": {"path": "/health", "port": 8000, "scheme": "HTTPS"},
+        "periodSeconds": PROBE_PERIOD_SECONDS,
+        "timeoutSeconds": 1,
+        "failureThreshold": 6,
+    }
 
 
 def test_a_large_model_gets_a_longer_budget():
@@ -451,6 +466,14 @@ def test_a_caller_supplied_budget_wins_and_is_recorded():
     assert "caller" in basis
     manifest = _build(render(startup_probe_seconds=300))[0]
     assert container(manifest)["startupProbe"]["failureThreshold"] == 30
+
+
+def test_the_startup_probe_states_the_endpoint_it_checks():
+    # A budget without a handler is not a probe a container can run, so a
+    # rendered probe names the model server's own health endpoint.
+    probe = container(_build(render(startup_probe_seconds=120))[0])["startupProbe"]
+    assert probe["httpGet"] == {"path": "/health", "port": 8000, "scheme": "HTTPS"}
+    assert probe["failureThreshold"] == 12
 
 
 def test_no_weight_size_renders_no_probe_and_says_so():
