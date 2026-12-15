@@ -4,6 +4,7 @@ import type { CanonicalClassifierInput, ClassifierStatus } from '@/lib/tested-mo
 import { modelStatus, readTestedModelsRegistry, type RegistryPair } from '@/lib/tested-models/registry'
 import { isDashboardAvailable } from '@/lib/tested-models/dashboard'
 import { testedModelsFilterHref, testedPairHref } from '@/lib/tested-models/links'
+import { assessSupport, unknownSupport } from '@/lib/tested-models/support'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +27,9 @@ function unavailable(reasons: string[], status: ClassifierStatus = 'validation_u
     dashboard_href: null,
     dashboard_available: false,
     boundary_href: null,
+    // No verdict means no support statement: a measured-only pair, an
+    // unsupported backend, or an unavailable classifier is all `unknown`.
+    support: unknownSupport(),
     ...extra,
   })
 }
@@ -122,6 +126,10 @@ export async function POST(request: Request) {
       dashboard_href: dashboardHref,
       dashboard_available: dashboardAvailable,
       boundary_href: boundaryHref,
+      // Coverage is independent of the Triton probability: the classifier band
+      // says how confident the envelope is, support says how far the request
+      // sits from the measured data.
+      support: assessSupport(input, pair.coverage),
     })
   } catch {
     return unavailable(
