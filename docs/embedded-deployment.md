@@ -189,7 +189,7 @@ plugin manifest.
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.0 \
+  --version 0.1.1 \
   --namespace cp-configiq --create-namespace \
   --take-ownership
 ```

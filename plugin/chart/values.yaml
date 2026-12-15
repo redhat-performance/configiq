@@ -23,6 +23,10 @@ service:
   # Service targets that regardless of this value.
   port: 8080
 
+# A static bundle: a fixed two-worker nginx keeps this footprint flat whatever
+# the node's core count, so these defaults are the real budget rather than a
+# guess. The release workflow starts the image under this memory limit, so an
+# image that outgrows it fails there instead of looping in a cluster.
 resources:
   requests:
     cpu: 10m

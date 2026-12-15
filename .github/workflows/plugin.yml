@@ -126,33 +126,10 @@ jobs:
           cache-from: type=gha,scope=configiq-plugin
           cache-to: type=gha,mode=max,scope=configiq-plugin
 
-      # A static bundle is either served or it is not: no gateway, no
-      # credentials, nothing to configure at runtime.
+      # The same check pull-request CI runs, so an image that outgrows the
+      # chart's default footprint fails on the branch rather than in a cluster.
       - name: Smoke test the served bundle
-        run: |
-          set -euo pipefail
-          image="${{ steps.tags.outputs.candidate }}"
-          docker run --detach --name smoke-plugin --network host "$image"
-          for attempt in $(seq 1 30); do
-            if ! docker inspect --format '{{.State.Running}}' smoke-plugin 2>/dev/null | grep -q true; then
-              echo "::error::${image} exited before serving remoteEntry.js"
-              docker logs smoke-plugin || true
-              exit 1
-            fi
-            if curl --fail --silent --show-error --max-time 5 \
-                http://127.0.0.1:8080/remoteEntry.js > /dev/null; then
-              echo "${image} served remoteEntry.js after ${attempt} attempt(s)"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::${image} never served remoteEntry.js"
-          docker logs smoke-plugin || true
-          exit 1
-
-      - name: Stop the smoke container
-        if: always()
-        run: docker stop smoke-plugin 2>/dev/null || true
+        run: plugin/scripts/smoke-image.sh "${{ steps.tags.outputs.candidate }}"
 
       # A tag is a promise about a version. Three files state it, so check they
       # agree before the release image moves: promotion under a bundle version
