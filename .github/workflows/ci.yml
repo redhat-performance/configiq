@@ -136,6 +136,18 @@ jobs:
           npm ci --prefix plugin
           CONFIGIQ_URL=https://configiq.example.com npm run build --prefix plugin
 
+      # The image is what a cluster runs, so it is built and started here under
+      # the chart's own memory limit. Without this a change to the image's
+      # process count only shows up as a pod that never becomes ready.
+      - name: Build and smoke the plugin image
+        run: |
+          docker build \
+            --file plugin/Containerfile \
+            --tag configiq-plugin:ci \
+            --build-arg CONFIGIQ_URL=https://configiq.example.com \
+            .
+          plugin/scripts/smoke-image.sh configiq-plugin:ci
+
       - name: Test
         run: npm test
 
