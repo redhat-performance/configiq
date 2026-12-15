@@ -187,7 +187,8 @@ def test_simulators_endpoint_lists_identity_label_description_and_version():
     }
     assert all(isinstance(version, str) and version for version in versions.values())
     # Releases carry the leading `v` their upstream tags use. BLIS reports the
-    # release a pinned commit descends from, not the pseudo-version it prints.
+    # release its image labels state; the release image is built without VCS
+    # stamping, so the binary itself names no release.
     assert all(version.startswith("v") for version in versions.values())
     # Each simulator also reports the git commit of the artifact it runs, so
     # the footer can identify the build rather than only the release.

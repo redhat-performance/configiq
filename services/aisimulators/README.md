@@ -5,8 +5,8 @@ SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
-here — it is installed as a single wheel published by the Red Hat fork's GitHub
-Releases. That one `aisim` wheel bundles the Rust-compiled core and exposes
+here — it is installed as per-platform wheels published by the Red Hat fork's
+GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
 the `aisimulate` and `aisimulate_core` APIs used by this service.
 
 ## Endpoints
@@ -36,11 +36,11 @@ Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
 ## Run with the container (recommended)
 
-The `aisim` wheel ships only for `linux/amd64` (manylinux x86_64), so the
-container is the portable way to run this service. The build context is the
-repository root so the image can pull in the shared `configiq-py` package and
-the repository `LICENSE`; pass the Containerfile with `-f` and build for
-`linux/amd64` (emulated on Apple Silicon):
+The `aisim` wheels ship for `linux/amd64` (manylinux x86_64) and `linux/arm64`
+(manylinux aarch64), so the container is the portable way to run this service on
+either architecture. The build context is the repository root so the image can
+pull in the shared `configiq-py` package and the repository `LICENSE`; pass the
+Containerfile with `-f` and the platform that matches your host:
 
 ```bash
 docker build --platform linux/amd64 \
@@ -48,6 +48,9 @@ docker build --platform linux/amd64 \
 docker run --rm -p 7860:7860 aisimulators
 curl http://localhost:7860/systems
 ```
+
+Use `--platform linux/arm64` on an arm64 host (or to emulate it on an amd64
+host).
 
 The image also exposes the simulator CLIs at stable paths, plus the inputs the
 deployment render gate needs:
@@ -59,7 +62,10 @@ deployment render gate needs:
 /opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
-BLIS is built from source at the v0.22.0 release commit. That release carries
+BLIS is copied from its published multi-arch release image, pinned by tag and
+index digest in the Containerfile
+(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine release and its roles),
@@ -72,21 +78,21 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The image builds the commit the tag names
-(`inference-sim/inference-sim@3e95d7f8`), so the binary carries them.
-Upstream has not published its v0.22.0 container image yet. When it does, the
-build stage returns to that published multi-arch image
-(`ghcr.io/inference-sim/blis:vX.Y.Z`, pinned by index digest), which keeps the
-binary exactly the artifact upstream tested and removes the Go toolchain from
-this build. This release build reports `v0.22.0` (with the leading `v`) beside
-the pinned commit; the build fails if `blis version --json` reports a version
-other than the one the image states. Every pull request builds that pin and
-reads it with
-`scripts/smoke_blis_pin.py`, which checks the version report, the catalog, and
-aggregated and disaggregated predictions before the adapter can be paired with
-a build it cannot read; when the build publishes the catalog document schema,
-the gate also validates the catalog report against it. See
-`docs/RELEASE_PROCESS.md` for what it covers.
+(the catalog document schema). The release is reported as `v0.25.0` (with the
+leading `v`) beside the pinned commit
+(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
+stamping, so the binary itself reports no release, and the image's OCI
+`version`/`revision` labels (with the tag and digest in the Containerfile) are
+what the pin proves. The service reports the release and commit from
+`BLIS_VERSION` and `BLIS_COMMIT`. Every pull request pulls that pinned image and
+reads its binary with `scripts/smoke_blis_pin.py`, which checks the image
+labels, the version report, the catalog, and aggregated and disaggregated
+predictions before the adapter can be paired with a build it cannot read; when
+the build publishes the catalog document schema, the gate also validates the
+catalog report against it. That gate runs on amd64, so a second CI job builds
+this Containerfile natively on an arm64 runner and starts it, which exercises
+the index's arm64 binary and the SDK's aarch64 wheel. See
+`docs/RELEASE_PROCESS.md` for what the gate covers.
 
 BLIS v0.19 and later embed their catalog and coefficient registry in the binary
 and refuse the external clones earlier releases read, so a run takes neither
@@ -1092,7 +1098,8 @@ returns `front.available=false` with the named reason rather than a substituted
 or fabricated prediction. A point the simulator did not simulate can still be
 placed by the artifact's fallback and is marked `estimated`.
 
-The v0.22.0 artifact records the configuration dimensions its training varied.
+The decision-stage artifact records the configuration dimensions its training
+varied.
 `blis front` therefore classifies each dimension along which a case's points
 differ: (a) varied in training, (b) not varied but carried by the simulator's
 upstream router or scheduler model, or (c) neither, which marks the verdicts
@@ -1177,33 +1184,30 @@ Bayesian sampler enables JAX x64 process-wide and is not the default.
 `SWEEP_SEED` defaults to 42. A one-GPU total window runs one aggregate trial,
 since it cannot contain a P/D deployment.
 
-The image sets `BLIS_BASE_TAG`, `BLIS_VERSION`, and `BLIS_COMMIT`. For a build
-from a pinned commit, `BLIS_BASE_TAG` is the upstream release it descends from
-and is what `/simulators`, `/backends`, and prediction provenance report as
-`version`/`simulator_version` (with the leading `v`). The build verifies only
-`BLIS_VERSION`, the pseudo-version `blis version` prints; it cannot prove that
-`BLIS_BASE_TAG` is the highest release tag the commit descends from, so a bump
-must set it explicitly. A release build sets `BLIS_VERSION` to its tag without
-the leading `v`; the runtime adds that prefix for display.
-`BLIS_COMMIT` is the git commit it was built from, reported as `revision` in
-`/simulators`. BLIS reads its embedded catalog and coefficient registry, so
-only its binary path is required:
+The image sets `BLIS_VERSION` and `BLIS_COMMIT` from the release image it copies.
+`BLIS_VERSION` is the release without the leading `v`, and is what
+`/simulators`, `/backends`, and prediction provenance report as
+`version`/`simulator_version` (with the leading `v`). The release image is built
+without VCS stamping, so its binary names no release; the build proves the
+binary runs and its reports parse, and `scripts/smoke_blis_pin.py` proves the
+image's OCI `version`/`revision` labels against the pin. `BLIS_COMMIT` is the
+commit the release tag points at, reported as `revision` in `/simulators`; the
+binary embeds no revision, so the image states it. BLIS reads its embedded
+catalog and coefficient registry, so only its binary path is required:
 
 ```bash
 blis run --scenarios "$BLIS_SCENARIOS" --scenario generated-scenario.yaml \
   --rate 10 --num-requests 100
 ```
 
-To move to a new BLIS build, bump `BLIS_COMMIT` (and `BLIS_GO_VERSION` when the
-commit's `go` directive moves), `BLIS_BASE_TAG` to the highest release tag the
-commit descends from, `BLIS_VERSION` to what `blis version` prints for it, and
+To move to a new BLIS release, bump `BLIS_IMAGE` to the new tag,
+`BLIS_IMAGE_DIGEST` to its multi-arch index digest, `BLIS_VERSION` to the release
+without the leading `v`, and `BLIS_COMMIT` to the commit the tag points at, plus
 `DEFAULT_BLIS_RELEASE` / `DEFAULT_BLIS_VERSION` / `DEFAULT_BLIS_COMMIT` in
 `tools/api_service/blis/runtime.py` together. The engine release the build models
 is reported by the binary, so no code names it. `BLIS_COMMIT` may be omitted only
 for the default build, whose commit the service resolves; another build without
-it reports no revision. When a release carries the commands, replace the build
-stage with its image and keep `BLIS_VERSION` the release tag without its
-leading `v`. See
+it reports no revision. See
 [docs/RELEASE_PROCESS.md](../../docs/RELEASE_PROCESS.md#bumping-blis).
 
 
@@ -1217,7 +1221,9 @@ suffix (`deploy-api-v<version>+<sha>`) recorded in the wheel's
 
 ## Local development
 
-The `aisim` wheel is amd64-only, so this works on a `linux/amd64` host:
+The `aisim` wheels are published for `linux/amd64` and `linux/arm64`, so this
+works on either Linux host; the `platform_system` / `platform_machine` markers
+in `pyproject.toml` select the matching wheel:
 
 ```bash
 cd services/aisimulators
@@ -1227,5 +1233,6 @@ uv run ruff check .
 uvicorn tools.api_service.app:app --reload --port 7860
 ```
 
-On other platforms (e.g. macOS/arm) the `aisim` wheel is not available; use
-the container instead.
+On other platforms (e.g. macOS) neither marker matches, so the dependency is
+skipped; musl-based Linux (e.g. Alpine) matches the marker but cannot install a
+`manylinux` wheel. Both cases use the container instead.
