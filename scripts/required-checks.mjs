@@ -56,6 +56,40 @@ function unquote(value) {
 }
 
 /**
+ * Drop a trailing `# comment` from a scalar's value.
+ *
+ * YAML only starts a comment at a `#` that begins the line or follows
+ * whitespace, and never inside a quoted scalar, so `name: tag#2` and
+ * `name: "deps #2"` keep their hashes. Reading the comment as part of the name
+ * would compare a check that does not exist.
+ */
+function stripComment(value) {
+  let quote = null
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]
+    if (quote !== null) {
+      if (quote === '"' && character === '\\') index += 1
+      else if (character === quote) {
+        // A single-quoted scalar escapes its quote by doubling it.
+        if (quote === "'" && value[index + 1] === "'") index += 1
+        else quote = null
+      }
+      continue
+    }
+    if (character === '"' || character === "'") quote = character
+    else if (character === '#' && (index === 0 || /\s/.test(value[index - 1]))) {
+      return value.slice(0, index)
+    }
+  }
+  return value
+}
+
+/** The scalar after `name:`, without quotes or a trailing comment. */
+function scalar(value) {
+  return unquote(stripComment(value))
+}
+
+/**
  * The `jobs.<id>.name` values of a workflow, which is what GitHub reports as
  * the check context. Step names live deeper and the workflow's own `name:` is
  * above `jobs:`, so both are ignored.
@@ -89,7 +123,7 @@ export function jobNames(text) {
     if (indent !== jobIndent + 2) continue
 
     const match = /^name:\s*(.+?)\s*$/.exec(body)
-    if (match !== null) names.push(unquote(match[1]))
+    if (match !== null) names.push(scalar(match[1]))
   }
 
   return names

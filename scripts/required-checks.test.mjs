@@ -46,6 +46,32 @@ permissions:
     expect(jobNames(withTail)).toHaveLength(2)
   })
 
+  it('drops a trailing comment from a job name', () => {
+    const commented = CI.replace(
+      '    name: "aisimulators API — arm64 image"',
+      '    name: "aisimulators API — arm64 image" # required',
+    )
+    expect(jobNames(commented)[1]).toBe('aisimulators API — arm64 image')
+  })
+
+  it('keeps a hash that belongs to the name', () => {
+    // A `#` starts a comment only at the start of the value or after a space,
+    // and never inside quotes, so these are names rather than truncated ones.
+    const cases = [
+      ['tag#2', 'tag#2'],
+      ['"deps #2"  # the second one', 'deps #2'],
+      ["'deps #2' # the second one", 'deps #2'],
+      // An escaped quote does not end the scalar, so the comment is stripped
+      // and the hash stays. Unescaping the value is out of scope: a job name
+      // that needs a backslash is not one this file can resolve anyway.
+      ['"deps \\" #2" # a comment', 'deps \\" #2'],
+    ]
+    for (const [value, expected] of cases) {
+      const source = CI.replace('    name: "aisimulators API — arm64 image"', `    name: ${value}`)
+      expect(jobNames(source)[1]).toBe(expected)
+    }
+  })
+
   it('names a real job for every check that comes from a workflow', () => {
     const jobs = new Set(workflowJobNames())
     const stale = jobContexts().filter(check => !jobs.has(check))
