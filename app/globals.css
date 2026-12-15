@@ -500,3 +500,30 @@ code, pre, .pf-v6-u-font-family-mono {
 .pf-v6-c-switch__label {
   font-size: 13px;
 }
+
+/* The dashboard owns the masthead and the navigation, so the page renders its
+   content and nothing else. Set only while the dashboard advertises the pages it
+   has an entry for: without entries the site's own sidebar is the only way to
+   reach another tool, and framing alone must not hide it. It grants nothing —
+   deployment controls still require the pinned handshake. */
+html[data-console-nav] .pf-v6-c-masthead {
+  display: none;
+}
+
+html[data-console-nav] .pf-v6-c-page {
+  grid-template-areas: "main";
+  grid-template-columns: 1fr;
+}
+
+html[data-console-nav] .pf-v6-c-page__sidebar {
+  display: none;
+}
+
+html[data-console-nav] .pf-v6-c-page__main-container {
+  --pf-v6-c-page__main-container--MarginInlineStart: 0;
+  --pf-v6-c-page__main-container--MarginInlineEnd: 0;
+  --pf-v6-c-page__main-container--MaxHeight: none;
+  --pf-v6-c-page__main-container--BorderRadius: 0;
+  --pf-v6-c-page__main-container--BorderBlockStartWidth: 0;
+  --pf-v6-c-page__main-container--BorderBlockEndWidth: 0;
+}

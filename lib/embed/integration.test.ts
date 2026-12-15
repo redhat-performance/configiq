@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '@/app/api/integration/route';
 import { readEmbedConfig } from './config';
-import { connectDashboard, CAPABILITY_REFRESH_MS, CAPABILITY_TIMEOUT_MS } from './bridge';
+import { connectDashboard, requestNavigation, CAPABILITY_REFRESH_MS, CAPABILITY_TIMEOUT_MS } from './bridge';
 import { attachConfigiqAdapter } from '../../plugin/src/adapter';
 import { CHANNEL } from '../../shared/embed-protocol/protocol';
 
@@ -30,7 +30,7 @@ function client(origins: string[] = [dashboard]) {
   const send = (overrides: MessageEventInit = {}) => events.dispatchEvent(
     new MessageEvent('message', { origin: dashboard, source: parent, data, ...overrides }),
   );
-  return { parent, changed, data, send };
+  return { events, parent, changed, data, send };
 }
 
 describe('runtime embed configuration', () => {
@@ -122,6 +122,35 @@ describe('child capability handshake', () => {
     expect(changed).toHaveBeenLastCalledWith(null);
     send();
     expect(changed).toHaveBeenLastCalledWith(null);
+  });
+
+  it("takes the console's navigation offer only from the dashboard that pinned it", () => {
+    const { events, parent, changed, data, send } = client([dashboard, secondDashboard]);
+    const offer = { channel: CHANNEL, type: 'navigation:offer', paths: ['/', '/docs'] };
+    const offerFrom = (overrides: MessageEventInit = {}) => events.dispatchEvent(
+      new MessageEvent('message', { origin: dashboard, source: parent, data: offer, ...overrides }),
+    );
+    // An offer is not a handshake: it identifies no framer, so it cannot pin one
+    // or open deployment controls by itself.
+    offerFrom();
+    expect(changed).not.toHaveBeenCalled();
+    send();
+    expect(changed).toHaveBeenLastCalledWith({ origin: dashboard, capabilities: { deploy: true } });
+    // Only the pinned dashboard can add to what the page already agreed to.
+    offerFrom({ source: window });
+    offerFrom({ origin: secondDashboard });
+    offerFrom({ data: { ...offer, paths: ['https://example.com'] } });
+    offerFrom({ data: { ...data } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    offerFrom();
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true, paths: ['/', '/docs'] },
+    });
+    // A later offer replaces the list rather than accumulating it.
+    offerFrom({ data: { ...offer, paths: [] } });
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true, paths: [] },
+    });
   });
 
   it('never connects when opened top-level and cleans up listeners/timers', () => {
@@ -218,15 +247,82 @@ describe('parent adapter', () => {
     expect(getCapabilities).not.toHaveBeenCalled();
     send(configiq, child);
     await Promise.resolve();
-    expect(child.postMessage).toHaveBeenLastCalledWith({
+    expect(child.postMessage).toHaveBeenCalledWith({
       channel: CHANNEL, type: 'capabilities:response', requestId: request.requestId,
       capabilities: { deploy: true },
+    }, configiq);
+    // The reply keeps the shape every deployed site validates; the entries are
+    // offered in a separate message a page that predates it ignores.
+    expect(child.postMessage).toHaveBeenLastCalledWith({
+      channel: CHANNEL, type: 'navigation:offer', paths: [],
     }, configiq);
     getCapabilities.mockRejectedValueOnce(new Error('Access review unavailable'));
     send(configiq, child);
     await Promise.resolve();
-    expect(child.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      capabilities: { deploy: false },
+    expect(child.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      capabilities: expect.objectContaining({ deploy: false }),
     }), configiq);
+  });
+});
+
+describe('framed navigation', () => {
+  /** The adapter over a frame, with the entries a console would advertise. */
+  function framed(entries: readonly string[] = ['/', '/predict']) {
+    const events = new EventTarget();
+    const child = { postMessage: vi.fn() } as unknown as Window;
+    const onNavigate = vi.fn();
+    cleanups.push(attachConfigiqAdapter({
+      frame: { contentWindow: child } as HTMLIFrameElement,
+      configiqOrigin: configiq, getCapabilities: async () => ({ deploy: true }),
+      entries, onNavigate, hostWindow: events as unknown as Window,
+    }));
+    const send = (message: unknown, source: Window = child, origin = configiq) => events.dispatchEvent(
+      new MessageEvent('message', { origin, source, data: message }),
+    );
+    const navigate = (path: unknown) => send({
+      channel: CHANNEL, type: 'navigate:request', path,
+    });
+    return { child, onNavigate, send, navigate };
+  }
+
+  it('advertises its entries, then moves only to one of them from its own frame', () => {
+    const { child, onNavigate, send, navigate } = framed();
+    const request = { channel: CHANNEL, type: 'capabilities:request', requestId: crypto.randomUUID() };
+    send(request);
+    return Promise.resolve().then(() => {
+      expect(child.postMessage).toHaveBeenCalledWith({
+        channel: CHANNEL, type: 'capabilities:response', requestId: request.requestId,
+        capabilities: { deploy: true },
+      }, configiq);
+      expect(child.postMessage).toHaveBeenLastCalledWith({
+        channel: CHANNEL, type: 'navigation:offer', paths: ['/', '/predict'],
+      }, configiq);
+      navigate('/predict');
+      expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/predict');
+      // Not an entry: a stale page alongside a newer console, or a guess.
+      navigate('/settings');
+      navigate('https://example.com');
+      navigate('/predict#done');
+      // Right shape, wrong frame or wrong origin.
+      send({ channel: CHANNEL, type: 'navigate:request', path: '/predict' }, window);
+      send({ channel: CHANNEL, type: 'navigate:request', path: '/predict' }, child, dashboard);
+      expect(onNavigate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('sends nothing from a page that is not framed or names another origin', () => {
+    const top = { postMessage: vi.fn() } as unknown as Window;
+    Object.assign(top, { parent: top });
+    expect(requestNavigation(dashboard, '/predict', top, top)).toBe(false);
+    const parent = { postMessage: vi.fn() } as unknown as Window;
+    const child = { postMessage: vi.fn() } as unknown as Window;
+    for (const path of ['https://example.com', '//example.com', '/../settings', '/docs#x']) {
+      expect(requestNavigation(dashboard, path, child, parent)).toBe(false);
+    }
+    expect(parent.postMessage).not.toHaveBeenCalled();
+    expect(requestNavigation(dashboard, '/predict', child, parent)).toBe(true);
+    expect(parent.postMessage).toHaveBeenCalledExactlyOnceWith({
+      channel: CHANNEL, type: 'navigate:request', path: '/predict',
+    }, dashboard);
   });
 });

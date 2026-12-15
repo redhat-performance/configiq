@@ -325,7 +325,12 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
           return
         }
         if (dashboard) {
-          if (path === '/' || path.startsWith('/?')) { sendText(res, 200, site, 'text/html; charset=utf-8'); return }
+          // The console is a single page app: every routed URL under the
+          // plugin's prefix is the same document, exactly as the dashboard
+          // serves its own routes.
+          if (path === '/' || path.startsWith('/?') || path === '/configiq' || path.startsWith('/configiq/')) {
+            sendText(res, 200, site, 'text/html; charset=utf-8'); return
+          }
           if (path === '/client.js') { sendText(res, 200, client, 'text/javascript; charset=utf-8'); return }
           sendText(res, 404, `The harness does not serve ${path} on the dashboard origin.`)
           return
