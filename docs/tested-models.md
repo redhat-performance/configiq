@@ -400,6 +400,17 @@ shape caveats are published as `diagnostics.warnings` for both validated and
 measured pairs, while `diagnostics.reasons` stays a direct mirror of the
 quality gate so a caveat is never mistaken for a gate failure.
 
+Envelope labels are fitted from throughput, efficiency, latency, and curvature.
+A run is an envelope failure when it completes no successful requests, reports
+no throughput, or fails more than 5% of its attempted requests
+(`errored / (errored + successful)`). Healthy measurements commonly report
+about 1% client or overload errors while still producing a usable throughput
+point; genuinely failed runs sit far above the ceiling. The ceiling is recorded
+as `error_rate_ceiling` in `label-rules.json` and in each classifier's recorded
+label rules. The 5% value separates the observed healthy and overloaded
+regimes; it is not an SLO and does not make `within_tested_region` a latency
+guarantee.
+
 `legacy_mvp.py` remains only as a migration reference. It is not part of the
 production build and must not be used to publish artifacts.
 

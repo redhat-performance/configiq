@@ -55,6 +55,43 @@ def test_labels_reject_a_split_without_aggregate_measurements() -> None:
         label_data.label_pair(frame, frame, frame)
 
 
+def _single_run_frame(**overrides) -> pd.DataFrame:
+    row = {
+        "model_id": "model", "accelerator": "H200", "tp": 1,
+        "isl": 1000, "osl": 1000, "turns": 1, "concurrency": 10,
+        "measured rps": 2.0, "output_tok/sec": 2000.0,
+        "errored_requests": 0, "successful_requests": 1000,
+    }
+    row.update(overrides)
+    return pd.DataFrame([row])
+
+
+def test_labels_accept_a_small_error_share() -> None:
+    frame = _single_run_frame(errored_requests=1, successful_requests=999)
+
+    labeled, rules = label_data.label_pair(frame, frame, frame)
+
+    assert labeled["train"]["label_failure"].tolist() == [0]
+    assert labeled["train"]["within_tested_region"].tolist() == [1]
+    assert rules["error_rate_ceiling"] == 0.05
+
+
+def test_labels_flag_an_error_dominated_run() -> None:
+    frame = _single_run_frame(errored_requests=600, successful_requests=400)
+
+    labeled, _ = label_data.label_pair(frame, frame, frame)
+
+    assert labeled["train"]["label_failure"].tolist() == [1]
+
+
+def test_labels_flag_a_run_with_no_successful_requests() -> None:
+    frame = _single_run_frame(errored_requests=0, successful_requests=0)
+
+    labeled, _ = label_data.label_pair(frame, frame, frame)
+
+    assert labeled["train"]["label_failure"].tolist() == [1]
+
+
 def test_labeling_skips_a_pair_without_aggregate_rows_and_removes_stale_files(tmp_path, monkeypatch) -> None:
     pair = "model__h200"
     manifest = tmp_path / "manifest.json"
