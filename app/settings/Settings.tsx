@@ -21,7 +21,7 @@ export function Settings() {
     simulator, setSimulator,
     costingsEnabled, setCostingsEnabled,
     deploymentEnabled, setDeploymentEnabled,
-    deploymentTarget, setDeploymentTarget,
+    deploymentTarget, setDeploymentTarget, defaultDeploymentTarget,
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
   const capabilities = useCapabilities();
@@ -30,11 +30,20 @@ export function Settings() {
     isLoading: deployTargetsLoading,
     error: deployTargetsError,
   } = useDeployTargets(deploymentEnabled);
-  // The service owns the default. Only a target it marks as the default may be
+  // The service owns its default. Only a target it marks as the default may be
   // called one; catalog order is never presented as a service choice.
-  const defaultDeployTargetName = React.useMemo(
+  const serviceDefaultDeployTargetName = React.useMemo(
     () => deployTargets?.find(target => target.isDefault && target.available)?.name ?? null,
     [deployTargets],
+  );
+  // A deployment may start framed pages on a target of its own. Say that only
+  // when the catalog offers it here, because the select would then show it as
+  // the value of the empty option.
+  const configuredDeployTargetName = React.useMemo(
+    () => (defaultDeploymentTarget == null
+      ? null
+      : deployTargets?.find(target => target.id === defaultDeploymentTarget && target.available)?.name ?? null),
+    [deployTargets, defaultDeploymentTarget],
   );
   const deployTargetCatalogEmpty = deployTargets != null && deployTargets.length === 0;
   const unavailableSavedTarget = React.useMemo(
@@ -55,14 +64,17 @@ export function Settings() {
   // Only promise a replacement when the catalog has one: an empty catalog, or
   // one where every target is unavailable, cannot stand in for the saved one.
   const replacementDeployTarget = React.useMemo(() => {
-    if (defaultDeployTargetName != null) {
-      return `The service default (${defaultDeployTargetName}) is used instead until you pick another target.`;
+    if (configuredDeployTargetName != null) {
+      return `The deployment default (${configuredDeployTargetName}) is used instead until you pick another target.`;
+    }
+    if (serviceDefaultDeployTargetName != null) {
+      return `The service default (${serviceDefaultDeployTargetName}) is used instead until you pick another target.`;
     }
     if (deployTargets?.some(target => target.available) === true) {
       return 'An available target is used instead until you pick another target.';
     }
     return 'No replacement target is available here.';
-  }, [defaultDeployTargetName, deployTargets]);
+  }, [configuredDeployTargetName, serviceDefaultDeployTargetName, deployTargets]);
   const support = simulatorSupport[simulator];
   // The selectable backends are the union the service reports, so a simulator
   // that supports a backend the default one does not can still be used.
@@ -471,11 +483,13 @@ export function Settings() {
                     disabled={deployTargetsLoading || deployTargets == null || deployTargetCatalogEmpty}
                   >
                     <option value="">
-                      {defaultDeployTargetName
-                        ? `Service default (${defaultDeployTargetName})`
-                        : deployTargetCatalogEmpty
-                          ? 'No targets available'
-                          : 'First available target'}
+                      {configuredDeployTargetName
+                        ? `Default (${configuredDeployTargetName})`
+                        : serviceDefaultDeployTargetName
+                          ? `Service default (${serviceDefaultDeployTargetName})`
+                          : deployTargetCatalogEmpty
+                            ? 'No targets available'
+                            : 'First available target'}
                     </option>
                     {(deployTargets ?? []).map(target => (
                       <option key={target.id} value={target.id} disabled={!target.available}>

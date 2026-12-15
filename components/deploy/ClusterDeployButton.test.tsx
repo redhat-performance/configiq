@@ -13,7 +13,10 @@ vi.mock('@/lib/api/deploy', async importOriginal => {
   };
 });
 
-const settings = vi.hoisted(() => ({ deploymentTarget: null as string | null }));
+const settings = vi.hoisted(() => ({
+  deploymentTarget: null as string | null,
+  defaultDeploymentTarget: null as string | null,
+}));
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => settings }));
 
 const adapter = vi.hoisted(() => ({ canDeploy: true, request: vi.fn() }));
@@ -115,6 +118,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   resetDeployTargetsCache();
   settings.deploymentTarget = null;
+  settings.defaultDeploymentTarget = null;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -286,6 +290,18 @@ it('explains when no project permits deployment', async () => {
   expect(document.body.textContent)
     .toContain('No projects currently permit deployment creation and status access.');
   expect(projectOptions()).toEqual([]);
+});
+
+it('starts from the deployment default when the reader saved no target', async () => {
+  settings.defaultDeploymentTarget = 'llminferenceservice';
+  fetchTargets.mockResolvedValue([
+    target({ id: 'llm-d', name: 'llm-d', isDefault: true }),
+    target({ id: 'llminferenceservice' }),
+  ]);
+  await open();
+  await click('Review deployment');
+
+  expect(renderArtifact).toHaveBeenCalledWith(expect.objectContaining({ target: 'llminferenceservice' }));
 });
 
 it('asks the service to render the object, then reviews, submits and reads status', async () => {

@@ -39,6 +39,7 @@ beforeEach(() => {
     costingsEnabled: false,
     deploymentEnabled: false,
     deploymentTarget: null,
+    defaultDeploymentTarget: null,
     preferredCloudProvider: null,
     pricingSource: 'merged',
     setDefaultModel: vi.fn(),
@@ -249,6 +250,67 @@ describe('deployment target selector', () => {
     expect(host.textContent).toContain('retired-target')
     expect(host.textContent).toContain('is not offered by this service anymore')
     expect(host.textContent).toContain('The service default (llm-d) is used instead')
+  })
+
+  it('names the deployment default when the deployment configures one', async () => {
+    settingsState({ deploymentEnabled: true, defaultDeploymentTarget: 'llminferenceservice' })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [
+        deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
+        deployTarget({ id: 'llminferenceservice', name: 'LLMInferenceService' }),
+      ],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    expect([...(select?.options ?? [])][0].textContent).toBe('Default (LLMInferenceService)')
+    // The configured default is not a saved choice, so nothing is overridden.
+    expect(select?.value).toBe('')
+  })
+
+  it('falls back to the service default when the configured one is not offered', async () => {
+    settingsState({ deploymentEnabled: true, defaultDeploymentTarget: 'not-in-catalog' })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true })],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    const select = host.querySelector<HTMLSelectElement>('#settings-deployment-target')
+    expect([...(select?.options ?? [])][0].textContent).toBe('Service default (llm-d)')
+  })
+
+  it('names the deployment default when replacing an unavailable saved target', async () => {
+    settingsState({
+      deploymentEnabled: true,
+      deploymentTarget: 'dynamo',
+      defaultDeploymentTarget: 'llminferenceservice',
+    })
+    vi.mocked(useDeployTargets).mockReturnValue({
+      targets: [
+        deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
+        deployTarget({ id: 'llminferenceservice', name: 'LLMInferenceService' }),
+        deployTarget({
+          id: 'dynamo',
+          name: 'Dynamo',
+          available: false,
+          unavailableReason: 'no source tree',
+        }),
+      ],
+      isLoading: false,
+      error: null,
+    })
+    await render()
+    await openDeploymentSection()
+
+    expect(host.textContent).toContain(
+      'The deployment default (LLMInferenceService) is used instead until you pick another target.',
+    )
   })
 
   it('shows a catalog error and invents no target', async () => {

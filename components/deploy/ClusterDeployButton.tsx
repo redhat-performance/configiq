@@ -147,10 +147,10 @@ function DeploymentDialog({
   onClose: () => void;
 }) {
   const { request } = useEmbed();
-  const { deploymentTarget } = useSettings();
+  const { deploymentTarget, defaultDeploymentTarget } = useSettings();
   const { targets } = useDeployTargets();
   const usable = (targets ?? []).filter(target => target.available);
-  const activeTarget = usable.find(entry => entry.id === resolveDeployTargetId(usable, deploymentTarget)) ?? null;
+  const activeTarget = usable.find(entry => entry.id === resolveDeployTargetId(usable, deploymentTarget, defaultDeploymentTarget)) ?? null;
   const acceptedSources = (activeTarget?.modelSources ?? [])
     .map(source => `${source.id} (${source.acquisition})`);
   const modelUriHelp = acceptedSources.length > 0
@@ -219,7 +219,7 @@ function DeploymentDialog({
   /** The target this deployment renders, or an explicit reason it cannot. */
   function selectedTarget(): DeployTargetInfo {
     const usable = (targets ?? []).filter(target => target.available);
-    const id = resolveDeployTargetId(usable, deploymentTarget);
+    const id = resolveDeployTargetId(usable, deploymentTarget, defaultDeploymentTarget);
     const target = usable.find(entry => entry.id === id);
     if (target == null) {
       throw new Error('No deployment target is available from this page. Choose one in Settings.');

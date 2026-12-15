@@ -228,6 +228,7 @@ const makeSettings = (
   costingsEnabled,
   deploymentEnabled: false,
   deploymentTarget: null,
+  defaultDeploymentTarget: null,
   preferredCloudProvider: 'aws.us-east-1',
   pricingSource: 'aicostings',
   setDefaultModel: vi.fn(),

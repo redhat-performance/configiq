@@ -509,6 +509,35 @@ describe('resolveDeployTargetId', () => {
     expect(resolveDeployTargetId(targets, null)).toBe('b')
   })
 
+  it('starts from the deployment default when the reader saved none', () => {
+    const targets = [
+      target({ id: 'a' }),
+      target({ id: 'b', isDefault: true }),
+      target({ id: 'c' }),
+    ]
+
+    expect(resolveDeployTargetId(targets, null, 'c')).toBe('c')
+  })
+
+  it('keeps a saved target ahead of the deployment default', () => {
+    const targets = [target({ id: 'a' }), target({ id: 'b', isDefault: true }), target({ id: 'c' })]
+
+    expect(resolveDeployTargetId(targets, 'a', 'c')).toBe('a')
+  })
+
+  it('drops a deployment default this service does not offer or cannot use', () => {
+    const targets = [
+      target({ id: 'missing-in-catalog' }),
+      target({ id: 'b', isDefault: true }),
+      target({ id: 'c', available: false, unavailableReason: 'no source tree' }),
+    ]
+
+    // A configured default is a suggestion: the catalog decides what exists.
+    expect(resolveDeployTargetId(targets, null, 'c')).toBe('b')
+    expect(resolveDeployTargetId(targets, null, 'not-listed')).toBe('b')
+    expect(resolveDeployTargetId([], null, 'c')).toBeNull()
+  })
+
   it('uses service order when no default is advertised', () => {
     const targets = [target({ id: 'a' }), target({ id: 'b' })]
 
