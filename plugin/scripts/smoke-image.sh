@@ -48,9 +48,15 @@ for attempt in $(seq 1 30); do
 done
 
 docker exec "$name" sh -c 'grep -qx "worker_processes 2;" /etc/nginx/nginx.conf'
-running="$(docker exec "$name" sh -c 'ps -eo comm | grep -cx nginx' || true)"
-echo "serving with ${running:-unknown} nginx process(es)"
-if [ "${running:-0}" -gt 3 ]; then
+# A failed count is a failure: the container just served a request, so it is
+# either running nginx or something is wrong enough to stop the release.
+if ! running="$(docker exec "$name" sh -c 'ps -eo comm | grep -cx nginx')"; then
+  echo "::error::could not count nginx processes in ${image}"
+  docker logs "$name" || true
+  exit 1
+fi
+echo "serving with ${running} nginx process(es)"
+if [ "$running" -gt 3 ]; then
   echo "::error::the image spawns one worker per core (${running} nginx processes)"
   exit 1
 fi
