@@ -94,28 +94,41 @@ Published containers:
 
 ## Bumping the simulation SDK
 
-The `aisimulators` and `aicostings` services install the **aisim** SDK as a
-single unified wheel from the Red Hat `redhat-performance/aisimulate` fork's
-GitHub Release assets — not PyPI. The distribution is named `aisim`, while the
-import packages keep their historical names: the services import the
-`aisimulate` / `aisimulate_core` namespaces (`aisimulators` directly for
-sizing; `aicostings` indirectly via `configiq.systems` for the GPU catalog). It
-is referenced by **exact download URL** rather than `name==version`, because
-the wheel is published only via the fork's Release (never PyPI); a direct URL
-forces pip to install that exact artifact. The requirement name must match the
-wheel metadata (`aisim @ …/aisim-<version>-…whl`), or the install is rejected.
+The `aisimulators` and `aicostings` services install the **aisim** SDK from the
+Red Hat `redhat-performance/aisimulate` fork's GitHub Release assets — not PyPI.
+The distribution is named `aisim`, while the import packages keep their
+historical names: the services import the `aisimulate` / `aisimulate_core`
+namespaces (`aisimulators` directly for sizing; `aicostings` indirectly via
+`configiq.systems` for the GPU catalog). Each service lists one requirement per
+Linux architecture, referenced by **exact download URL** rather than
+`name==version`, because the wheels are published only via the fork's Release
+(never PyPI); a direct URL forces pip to install that exact artifact. The
+requirement name must match the wheel metadata (`aisim @ …/aisim-<version>-…whl`),
+or the install is rejected.
 
-To move to a new SDK build, update the single `aisim @ …` wheel URL — keep it
+Both requirements carry markers so the resolver picks one per target:
+`…x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'` and
+`…aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'`.
+The wheels are `manylinux_2_28` `abi3` builds, so a host needs Linux with glibc
+2.28 or newer and CPython 3.11 or newer to install one. Hosts that match
+neither marker — macOS (including Intel, which reports `x86_64`) and Windows —
+skip the SDK, and musl-based Linux (Alpine) matches the marker but cannot
+install a manylinux wheel; all of those must use the container.
+
+To move to a new SDK build, update both `aisim @ …` wheel URLs — keep them
 **identical in both files** — in `[project.dependencies]`, then regenerate each
 `uv.lock` (`uv lock`):
 
 1. `services/aisimulators/pyproject.toml`
 2. `services/aicostings/pyproject.toml`
 
-The URL points at a specific `deploy-api-v<version>+<hash>` release asset (the
+The URLs point at specific `deploy-api-v<version>+<hash>` release assets (the
 `+` in the tag is URL-encoded as `%2B`); never the rolling `deploy-api-latest`,
-so rebuilds are reproducible. The wheel is produced by the fork's
-`deploy-api-wheels.yml` workflow on its `deploy/api` branch.
+so rebuilds are reproducible. The wheels are produced by the fork's
+`deploy-api-wheels.yml` workflow on its `deploy/api` branch, which builds
+`manylinux_2_28_x86_64` and `manylinux_2_28_aarch64` and refuses to publish
+unless both are present. Bump the two URLs in the same commit whenever the
+release changes, so the architectures never drift.
 
 > **Note:** the aisim wheel pulls in a large JAX/optimization dependency
 > stack (jax, jaxlib, optax, google-vizier, tfp-nightly) as base dependencies,
