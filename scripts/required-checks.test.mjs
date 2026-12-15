@@ -61,6 +61,9 @@ permissions:
       ['tag#2', 'tag#2'],
       ['"deps #2"  # the second one', 'deps #2'],
       ["'deps #2' # the second one", 'deps #2'],
+      // An apostrophe in a plain scalar is text, not the start of a quoted
+      // scalar, so the comment after it is still a comment.
+      ["Don't break # note", "Don't break"],
       // An escaped quote does not end the scalar, so the comment is stripped
       // and the hash stays. Unescaping the value is out of scope: a job name
       // that needs a backslash is not one this file can resolve anyway.

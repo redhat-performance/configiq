@@ -59,8 +59,10 @@ function unquote(value) {
  * Drop a trailing `# comment` from a scalar's value.
  *
  * YAML only starts a comment at a `#` that begins the line or follows
- * whitespace, and never inside a quoted scalar, so `name: tag#2` and
- * `name: "deps #2"` keep their hashes. Reading the comment as part of the name
+ * whitespace, and a quote only starts a quoted scalar as the value's first
+ * character — an apostrophe in a plain scalar is text. So `tag#2`,
+ * `"deps #2"`, and `Don't break` keep their hashes and apostrophes while
+ * `Don't break # note` loses the note. Reading the note as part of the name
  * would compare a check that does not exist.
  */
 function stripComment(value) {
@@ -76,7 +78,7 @@ function stripComment(value) {
       }
       continue
     }
-    if (character === '"' || character === "'") quote = character
+    if (index === 0 && (character === '"' || character === "'")) quote = character
     else if (character === '#' && (index === 0 || /\s/.test(value[index - 1]))) {
       return value.slice(0, index)
     }
