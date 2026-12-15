@@ -13,13 +13,40 @@ import {
   renderDeployArtifact, resolveDeployTargetId, type DeployArtifact, type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
-import { renderedManifestSchema } from '@/shared/embed-protocol/protocol';
+import { renderedManifestSchema, REVIEW_TTL_MS } from '@/shared/embed-protocol/protocol';
 import { FieldHelp } from '@/components/ui/FieldHelp';
 
 const reviewSchema = z.object({
   reviewId: z.string().uuid(), manifest: z.unknown(), warnings: z.array(z.string()),
 });
 const receiptSchema = z.object({ namespace: z.string(), name: z.string(), uid: z.string() });
+const nodeSelectorSchema = z.record(z.string(), z.string());
+
+/**
+ * The node selector as the service accepts it.
+ *
+ * The field is free text because the labels are the user's cluster's, but an
+ * unparsable value should say what is wrong instead of arriving as a service
+ * rejection. An empty field means "any node", which is the empty object.
+ */
+function parseNodeSelector(value: string): Record<string, string> {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error(
+      'Node selector must be a JSON object of string labels, for example '
+      + '{"nvidia.com/gpu.product":"NVIDIA-H200"}. Leave it empty to accept any node.',
+    );
+  }
+  const result = nodeSelectorSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error('Node selector keys and values must both be strings.');
+  }
+  return result.data;
+}
 
 const fields = {
   name: 'Deployment name',
@@ -31,13 +58,46 @@ const fields = {
 } as const;
 
 const help: Record<keyof typeof fields, string> = {
-  name: 'A new Kubernetes name: lowercase letters, numbers and hyphens, up to 63 characters. Existing resources are never overwritten.',
-  modelUri: 'Where the deployed service reads the model, as scheme://location. The accepted schemes and whether each is mounted or copied are listed by the deployment service for the selected target; this dialog does not decide them.',
+  name: 'A new Kubernetes name prefix: lowercase letters, numbers and hyphens, up to 40 characters. Leave it empty to derive one from the model and mode. Existing resources are never overwritten.',
+  modelUri: 'Where the deployed service reads the model, as scheme://location. The schemes this target accepts, and whether each is mounted or copied, are listed beside the field by the deployment service; this dialog does not decide them.',
   image: 'Leave empty to let the platform serving template choose the image. An image you type must be one you verified runs the evaluated engine release, which is why the opt-in below is required.',
   nodeSelector: 'A JSON object of node labels every model-server pod must match, for example the GPU model the run was sized on. An empty object permits any node.',
   cpu: 'CPU cores requested and limited for each model-server replica. A deployment assumption, not an estimate.',
   memoryGi: 'Host memory requested and limited for each model-server replica, in GiB. This is not GPU memory.',
 };
+
+/**
+ * A name the service will accept as this deployment's prefix.
+ *
+ * The service validates the same way and would refuse; checking here says what
+ * is wrong instead of returning a generic render failure.
+ */
+function parseNamePrefix(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (!/^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/.test(trimmed) || trimmed.length > 40) {
+    throw new Error(
+      'Deployment name must be lowercase letters, numbers and hyphens, at most 40 '
+      + 'characters, or empty to derive one from the model.',
+    );
+  }
+  return trimmed;
+}
+
+/** A positive number the user stated, or null when the field is left empty. */
+function parsePositive(value: string, label: string, whole: boolean): number | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  const parsed = Number(trimmed);
+  const valid = Number.isFinite(parsed) && parsed > 0 && (!whole || Number.isSafeInteger(parsed));
+  if (!valid) {
+    throw new Error(
+      `${label} must be a positive ${whole ? 'whole number' : 'number'}, or empty to let `
+      + 'the platform decide.',
+    );
+  }
+  return parsed;
+}
 
 function describeError(error: unknown, fallback = 'Deployment request failed.') {
   return error instanceof z.ZodError
@@ -86,6 +146,16 @@ function DeploymentDialog({
   const { request } = useEmbed();
   const { deploymentTarget } = useSettings();
   const { targets } = useDeployTargets();
+  const usable = (targets ?? []).filter(target => target.available);
+  const activeTarget = usable.find(entry => entry.id === resolveDeployTargetId(usable, deploymentTarget)) ?? null;
+  const acceptedSources = (activeTarget?.modelSources ?? [])
+    .map(source => `${source.id} (${source.acquisition})`);
+  const modelUriHelp = acceptedSources.length > 0
+    ? `${help.modelUri} This target accepts: ${acceptedSources.join(', ')}.`
+    : help.modelUri;
+  const modelUriPlaceholder = activeTarget
+    ? `${activeTarget.modelSources[0]?.id ?? 'scheme'}://…`
+    : 'scheme://location';
   const [projects, setProjects] = useState<string[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectsLoading, setProjectsLoading] = useState(true);
@@ -94,7 +164,9 @@ function DeploymentDialog({
   const [namespace, setNamespace] = useState('');
   const [values, setValues] = useState({
     name: '',
-    modelUri: `hf://${engine.model}`,
+    // No default source: which schemes this target accepts, and whether each is
+    // mounted or copied, is the service's answer, not this dialog's assumption.
+    modelUri: '',
     image: '',
     nodeSelector: '{}',
     cpu: '',
@@ -177,11 +249,13 @@ function DeploymentDialog({
         </FormGroup>
         {(Object.keys(fields) as Array<keyof typeof fields>).map(key =>
           <FormGroup key={key} label={fields[key]} fieldId={`deploy-${key}`}
-            isRequired={key !== 'image'} labelHelp={<FieldHelp label={fields[key]} body={help[key]} />}>
+            isRequired={key === 'modelUri'}
+            labelHelp={<FieldHelp label={fields[key]} body={key === 'modelUri' ? modelUriHelp : help[key]} />}>
             {key === 'nodeSelector'
               ? <TextArea id={`deploy-${key}`} value={values[key]} isDisabled={busy} rows={3}
                 onChange={(_, value) => { setValues(previous => ({ ...previous, [key]: value })); invalidate(); }} />
               : <TextInput id={`deploy-${key}`} value={values[key]} isDisabled={busy}
+                placeholder={key === 'modelUri' ? modelUriPlaceholder : undefined}
                 onChange={(_, value) => {
                   setValues(previous => ({ ...previous, [key]: value }));
                   if (key === 'image' && value.trim().length === 0) setImageVerified(false);
@@ -204,6 +278,10 @@ function DeploymentDialog({
         <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(review.manifest, null, 2)}</pre>
         {!submitted && <Checkbox id="deploy-confirm" label="I reviewed this manifest and the deployment assumptions."
           isChecked={confirmed} isDisabled={busy} onChange={(_, value) => setConfirmed(value)} />}
+        {!submitted && <p>
+          {`A review can be submitted for about ${Math.round(REVIEW_TTL_MS / 60_000)} minutes. `
+            + 'After that, review again so the dashboard validates a fresh copy.'}
+        </p>}
       </>}
       {receipt && <>
         <Alert isInline variant="success" title={`Created ${receipt.namespace}/${receipt.name}. Readiness is not yet confirmed.`} />
@@ -215,6 +293,7 @@ function DeploymentDialog({
     </ModalBody>
     <ModalFooter>
       {!submitted && <Button isDisabled={busy || !!disabledReason || !namespace
+        || values.modelUri.trim().length === 0
         || values.image.trim().length > 0 && !imageVerified}
         onClick={() => void run(async () => {
           invalidate();
@@ -225,14 +304,14 @@ function DeploymentDialog({
           // and the model location; it never assembles a serving resource.
           const rendered = await renderDeployArtifact({
             target: target.id, engine, system, isl, osl, concurrency,
-            namespace, namePrefix: values.name.trim() || null,
+            namespace, namePrefix: parseNamePrefix(values.name),
             image: values.image.trim() || null,
             allowEngineVersionMismatch: imageVerified,
             modelConfigData,
             model: { uri: values.modelUri.trim() },
-            nodeSelector: JSON.parse(values.nodeSelector) as Record<string, string>,
-            cpuCores: values.cpu.trim() ? Number(values.cpu) : null,
-            memoryGib: values.memoryGi.trim() ? Number(values.memoryGi) : null,
+            nodeSelector: parseNodeSelector(values.nodeSelector),
+            cpuCores: parsePositive(values.cpu, 'CPU cores per replica', false),
+            memoryGib: parsePositive(values.memoryGi, 'Memory GiB per replica', true),
           });
           setArtifact(rendered);
           if (rendered.manifest == null) {

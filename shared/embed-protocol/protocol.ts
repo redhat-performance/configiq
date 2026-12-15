@@ -2,6 +2,16 @@ import { z } from 'zod';
 
 export const CHANNEL = 'configiq.embed/v1';
 
+/**
+ * How long a review token stays usable.
+ *
+ * The dashboard keeps the reviewed object in memory and refuses to create from
+ * it after this window, so a dialog left open cannot create something the user
+ * reviewed against stale assumptions. Stated here because the dialog tells the
+ * user how long their review lasts.
+ */
+export const REVIEW_TTL_MS = 300_000;
+
 const resourceName = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 
 /**

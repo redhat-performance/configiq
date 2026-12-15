@@ -206,6 +206,7 @@ async function open(renderedEngine: EngineSection | null = engine()) {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await input('deploy-name', 'example');
+  await input('deploy-modelUri', 'pvc://models/Qwen/Qwen3-32B');
 }
 
 it('keeps the real deployment button absent in standalone mode', async () => {
@@ -302,7 +303,7 @@ it('asks the service to render the object, then reviews, submits and reads statu
     namePrefix: 'example',
     image: null,
     allowEngineVersionMismatch: false,
-    model: { uri: 'hf://Qwen/Qwen3-32B' },
+    model: { uri: 'pvc://models/Qwen/Qwen3-32B' },
     nodeSelector: {},
     cpuCores: null,
     memoryGib: null,
@@ -397,4 +398,79 @@ it('explains when no target is available to render a deployment', async () => {
   expect(document.body.textContent).toContain('No deployment target is available');
   expect(renderArtifact).not.toHaveBeenCalled();
   expect(reviewCalls()).toHaveLength(0);
+});
+
+it('requires a model location instead of choosing a source for the user', async () => {
+  await renderButton();
+  await click('Deploy to OpenShift AI');
+  await act(async () => {
+    const select = document.getElementById('deploy-project') as HTMLSelectElement;
+    select.value = 'models';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await input('deploy-name', 'example');
+
+  expect(button('Review deployment').disabled).toBe(true);
+  // The accepted schemes come from the service, so the field says which ones
+  // this target takes rather than assuming one.
+  const field = document.getElementById('deploy-modelUri') as HTMLInputElement;
+  expect(field.getAttribute('placeholder')).toBe('pvc://…');
+
+  await input('deploy-modelUri', 'pvc://models/Qwen/Qwen3-32B');
+  expect(button('Review deployment').disabled).toBe(false);
+});
+
+it('rejects a node selector that is not JSON, without asking the service', async () => {
+  await open();
+  await input('deploy-nodeSelector', 'nvidia.com/gpu.product=NVIDIA-H200');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('must be a JSON object of string labels');
+  expect(renderArtifact).not.toHaveBeenCalled();
+  expect(reviewCalls()).toHaveLength(0);
+});
+
+it('rejects node selector values that are not strings', async () => {
+  await open();
+  await input('deploy-nodeSelector', '{"nvidia.com/gpu": 1}');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('keys and values must both be strings');
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('rejects a deployment name Kubernetes would not accept, without asking the service', async () => {
+  await open();
+  await input('deploy-name', 'Qwen 3');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('Deployment name must be lowercase letters');
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('rejects a CPU value that is not a positive number', async () => {
+  await open();
+  await input('deploy-cpu', '8 cores');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('CPU cores per replica must be a positive number');
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('rejects a memory value that is not a whole number of GiB', async () => {
+  await open();
+  await input('deploy-memoryGi', '1.5');
+  await click('Review deployment');
+
+  expect(document.body.textContent).toContain('Memory GiB per replica must be a positive whole number');
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('sends unstated platform assumptions as absent, so the service can report them', async () => {
+  await open();
+  await click('Review deployment');
+
+  expect(renderArtifact).toHaveBeenCalledWith(
+    expect.objectContaining({ nodeSelector: {}, cpuCores: null, memoryGib: null }),
+  );
 });
