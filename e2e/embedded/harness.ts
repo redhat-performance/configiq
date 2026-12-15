@@ -223,7 +223,7 @@ function liveTarget(pathname: string, searchParams: URLSearchParams): LiveTarget
  * review is a query even though it is posted. Everything else is refused.
  */
 function proxyToCluster(
-  res: ServerResponse, janus: string, method: string, path: string, raw: Buffer,
+  res: ServerResponse, proxyBase: string, method: string, path: string, raw: Buffer,
 ): void {
   const { pathname, searchParams } = new URL(path, 'http://stub')
   const target = liveTarget(pathname, searchParams)
@@ -236,7 +236,7 @@ function proxyToCluster(
     sendJson(res, 403, { message: `The live harness refuses ${method} ${pathname}; only reads, access reviews and dry runs are forwarded.` })
     return
   }
-  const upstream = httpRequest(`${janus}${target.url}`, {
+  const upstream = httpRequest(`${proxyBase}${target.url}`, {
     method,
     headers: { Accept: 'application/json', ...(raw.length > 0 ? { 'Content-Type': 'application/json', 'Content-Length': raw.length } : {}) },
   }, response => {
@@ -282,7 +282,7 @@ export interface HarnessOptions {
 /**
  * Start the harness.
  *
- * `JANUS_PROXY_URL` switches the dashboard's Kubernetes calls from the stub to
+ * `KUBE_API_PROXY_URL` switches the dashboard's Kubernetes calls from the stub to
  * a kubectl proxy. It is only read here, and the forwarding rule above refuses
  * every write that is not a dry run, so a live run cannot create anything.
  */
@@ -293,7 +293,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   const parentOrigin = `https://localhost:${port}`
   const siteOrigin = `https://127.0.0.1:${port}`
   const untrustedOrigin = `https://127.0.0.1:${untrustedHttpPort}`
-  const janus = process.env.JANUS_PROXY_URL?.replace(/\/+$/, '') ?? null
+  const proxyBase = process.env.KUBE_API_PROXY_URL?.replace(/\/+$/, '') ?? null
 
   const site = readFileSync(join(process.cwd(), 'e2e/embedded/parent.html'), 'utf8')
     .replaceAll('{{SITE_URL}}', siteOrigin)
@@ -320,7 +320,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
             try { body = JSON.parse(raw.toString('utf8')) as unknown } catch { body = null }
           }
           state.calls.push({ method, path: rest, body })
-          if (janus) proxyToCluster(res, janus, method, rest, raw)
+          if (proxyBase) proxyToCluster(res, proxyBase, method, rest, raw)
           else answerKubernetes(res, state, method, rest, body)
           return
         }

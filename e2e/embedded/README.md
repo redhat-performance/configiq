@@ -52,11 +52,11 @@ Against a live cluster (never in CI), with read-only plus dry-run writes only:
 ```bash
 npm run build
 kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
-JANUS_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
+KUBE_API_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
   --config=playwright.embedded.config.ts embedded-live
 ```
 
 The proxy handler forwards only reads, access reviews (a query that happens to be
 posted) and `dryRun=All` writes, and answers everything else with 403, so the
 live run cannot create anything even if a spec tried. It is skipped when
-`JANUS_PROXY_URL` is unset, which is how CI runs.
+`KUBE_API_PROXY_URL` is unset, which is how CI runs.

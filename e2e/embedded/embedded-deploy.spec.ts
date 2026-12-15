@@ -15,7 +15,7 @@ import { deployedManifest } from './site-fixtures'
 
 let harness: Harness
 
-test.skip(Boolean(process.env.JANUS_PROXY_URL), 'The harness is proxying a live API server.')
+test.skip(Boolean(process.env.KUBE_API_PROXY_URL), 'The harness is proxying a live API server.')
 
 test.beforeAll(async () => {
   harness = await startHarness()

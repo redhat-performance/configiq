@@ -253,7 +253,7 @@ The same harness forwards to a live API server for a read-only run:
 
 ```bash
 kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
-JANUS_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
+KUBE_API_PROXY_URL=http://127.0.0.1:8001 npx playwright test \
   --config=playwright.embedded.config.ts embedded-live
 ```
 
@@ -315,7 +315,7 @@ Proposed considerations for that discussion:
 ### Pending live checks
 
 1. When GPU capacity is available, verify create, scheduling, runtime readiness
-   and inference on Janus. The live dry-run is automated in
+   and inference on a real cluster. The live dry-run is automated in
    `e2e/embedded/embedded-live.spec.ts` and documented above; create is not.
 2. Extend the resource mapper for hardware profiles and topologies beyond the
    tensor-parallel aggregated and disaggregated layouts it renders today.
@@ -326,16 +326,17 @@ Proposed considerations for that discussion:
 ## Verification record
 
 The records below describe the earlier browser-rendered review and the images
-that carry it, at
-`quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq`. They remain valid as
-evidence for the handshake, `dryRun=All&fieldValidation=Strict` review, RBAC
-projection and live lifecycle they describe; the review payload has since moved
-to the object the service renders.
+that carry it, in a private registry that is not published. Digests are kept so
+a holder of those images can identify the build; the registry path is not part
+of the record. They remain valid as evidence for the handshake,
+`dryRun=All&fieldValidation=Strict` review, RBAC projection and live lifecycle
+they describe; the review payload has since moved to the object the service
+renders.
 
 ### 2026-12-14 embedded review against the live CRD
 
 `e2e/embedded/embedded-live.spec.ts` ran in Chromium through `kubectl proxy`
-against Janus as `system:admin`:
+against a development cluster as `system:admin`:
 
 - The capability probe read discovery, the project list and the per-project
   access reviews, and answered `deploy: true` in about a second.
@@ -349,13 +350,13 @@ against Janus as `system:admin`:
 - The adapter's posts were exactly one dry run plus access reviews; nothing was
   persisted.
 
-### Janus live verification, 2026-12-04
+### 2026-12-04 live verification
 
-Verified from csb-woowee in Chrome on December 4, 2026 (host date; December 5
-UTC). Both `cp-configiq` Deployments had one updated, available and Ready
-replica. The web runtime then used the superseded `CONFIGIQ_MODE` configuration
-and trusted `https://rh-ai.apps.psap-de-h200-cluster.ibm.rhperfscale.org`. The
-existing OAuth protection and external backend URLs remain in use.
+Verified in Chrome on December 4, 2026 (host date; December 5 UTC). Both
+`cp-configiq` Deployments had one updated, available and Ready replica. The web
+runtime then used the superseded `CONFIGIQ_MODE` configuration and trusted
+`https://rh-ai.apps.example.com`. The existing OAuth protection and external
+backend URLs remain in use.
 
 | Component | Tag | Deployed digest |
 | --- | --- | --- |
@@ -379,7 +380,7 @@ Chrome verified:
 - No create requests attempted, no observed Authorization headers to the web
   origin, and no browser page errors on the successful run.
 
-The user confirmed Janus had no free GPUs. Verification stopped before submit.
+The cluster had no free GPUs. Verification stopped before submit.
 The named preview `cp-configiq/configiq-aggregated-dryrun` was confirmed absent.
 Admission does not prove that the selected runtime image matches the evaluated
 vLLM version, that resources will schedule, or that inference will succeed.
@@ -400,14 +401,13 @@ Observed limitations:
   Explicitly selecting H200 from the loaded catalog allowed the successful
   prediction run. This external-catalog behavior remains unresolved.
 
-Sanitized local evidence on csb-woowee:
+Sanitized local evidence:
 `/tmp/opencode/configiq-browser/rhoai-live-result.json` and
 `/tmp/opencode/configiq-browser/rhoai-live-review.png`.
 
 ### 2026-12-06 private API build
 
-The parent built and pushed three images to
-`quay.io/rh-ee-thibrahi/rhoai-community-plugin-configiq`:
+The parent built and pushed three images to the same private registry:
 
 | Component | Digest |
 | --- | --- |
@@ -432,7 +432,7 @@ The `configiq-aisimulators` Deployment and ClusterIP Service, the web image and
 the plugin image all rolled out successfully. The deployed web completed a live
 recommend dry run (request `size_ddb7d7f8d585`): `Qwen/Qwen3-32B` sized at
 2 GPUs, 1 replica, TP2/ETP1/EP1; all catalog calls returned 200; the dashboard
-dry run returned 200 in `thibrahi-dev`; the review rendered. The run produced no
+dry run returned 200 in a developer project; the review rendered. The run produced no
 page errors, no web authorization headers, and no creates.
 
 This confirmed the sizing, catalog, model-facts and review dry-run path on

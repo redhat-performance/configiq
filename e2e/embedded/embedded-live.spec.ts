@@ -15,14 +15,14 @@ import { evaluate, siteFrame, stubSite } from './site'
  * Run it against a kubectl proxy, never in CI:
  *
  *   kubectl proxy --kubeconfig "$KUBECONFIG" --port 8001 &
- *   JANUS_PROXY_URL=http://127.0.0.1:8001 npm run test:e2e:embedded -- embedded-live
+ *   KUBE_API_PROXY_URL=http://127.0.0.1:8001 npm run test:e2e:embedded -- embedded-live
  *
  * Afterwards, confirm nothing was created:
  *
  *   kubectl get llminferenceservices -n configiq
  */
 
-test.skip(!process.env.JANUS_PROXY_URL, 'Set JANUS_PROXY_URL to a kubectl proxy to run this.')
+test.skip(!process.env.KUBE_API_PROXY_URL, 'Set KUBE_API_PROXY_URL to a kubectl proxy to run this.')
 
 let harness: Harness
 

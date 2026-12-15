@@ -16,7 +16,7 @@ let harness: Harness
 
 // The stub suite asserts what the fixtures answer. Forwarding to a live API
 // server is a different run, with its own spec.
-test.skip(Boolean(process.env.JANUS_PROXY_URL), 'The harness is proxying a live API server.')
+test.skip(Boolean(process.env.KUBE_API_PROXY_URL), 'The harness is proxying a live API server.')
 
 test.beforeAll(async () => {
   harness = await startHarness()
