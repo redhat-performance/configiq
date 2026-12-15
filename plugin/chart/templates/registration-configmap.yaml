@@ -24,8 +24,11 @@ kind: ConfigMap
 metadata:
   name: {{ .Values.registration.configMapName }}
   namespace: {{ .Values.registration.namespace }}
-  labels:
-    {{- include "configiq-plugin.labels" . | nindent 4 }}
+  {{- /*
+    No release labels: the Dashboard install owns this object, and this chart
+    only contributes one key. The annotation below is what keeps that key from
+    taking the other plugins' entries with it on uninstall.
+  */}}
   annotations:
     # Kept on uninstall so removing this release cannot delete another
     # plugin's entry. Delete the `configiq` key yourself when decommissioning.
