@@ -188,14 +188,17 @@ plugin manifest.
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.0 \
-  --namespace cp-configiq --create-namespace
+  --namespace cp-configiq --create-namespace \
+  --take-ownership
 ```
 
 The chart's registration key must match the bundled remote name (`configiq`),
 and the site must list the dashboard's origin in `CONFIGIQ_EMBED_ORIGINS` or the
-page will size without offering deployment. Because the ConfigMap is shared, the
-chart merges its key instead of replacing the object and documents the
-`--take-ownership` / `registration.manage=false` choices in
+page will size without offering deployment. Because the ConfigMap is shared and
+the Dashboard install created it, the release has to adopt it: `--take-ownership`
+(Helm 3.17+) does that, and `--set registration.manage=false` installs the
+workload only and prints the entry to apply yourself. The chart merges its key
+rather than replacing the object; the trade-offs are in
 [`plugin/chart/README.md`](../plugin/chart/README.md).
 
 ## Air-gapped installs

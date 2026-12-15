@@ -14,8 +14,15 @@ under the signed-in user.
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.0 \
-  --namespace cp-configiq --create-namespace
+  --namespace cp-configiq --create-namespace \
+  --take-ownership            # Helm 3.17+; see below
 ```
+
+The Dashboard install creates the shared `community-plugins-config` before any
+community plugin registers in it, so this release finds a ConfigMap it does not
+own. Either let it adopt that object with `--take-ownership`, or install with
+`--set registration.manage=false` and add the entry yourself; the reasons are
+under [Co-tenancy and uninstall](#co-tenancy-and-uninstall).
 
 The image tag defaults to the chart's `appVersion` (the bundle version), so it
 is not set here; pass `--set image.tag=<version>` only to pin a different one.
