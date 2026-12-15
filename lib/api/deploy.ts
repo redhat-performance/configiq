@@ -264,19 +264,26 @@ function parseTargets(payload: unknown): DeployTargetInfo[] {
 /**
  * Resolve which target a view should select.
  *
- * Order: a saved target the catalog still offers, then the service default,
- * then the first available target. The service owns the default, so this
- * helper never names one; when no target advertises `is_default` (an older
- * service build) it falls back to service order without inventing an id.
+ * Order: a saved target the catalog still offers, then the deployment's own
+ * default if it offers one, then the service default, then the first available
+ * target. The catalog decides whether any of them exists and is available
+ * here, so a default this service does not offer is dropped rather than
+ * invented. When no target advertises `is_default` (an older service build)
+ * the fallback is service order, still without inventing an id.
  */
 export function resolveDeployTargetId(
   targets: readonly DeployTargetInfo[],
   savedId: string | null | undefined,
+  defaultId?: string | null,
 ): string | null {
   const saved = savedId
     ? targets.find(target => target.id === savedId && target.available)
     : undefined
   if (saved) return saved.id
+  const configured = defaultId
+    ? targets.find(target => target.id === defaultId && target.available)
+    : undefined
+  if (configured) return configured.id
   const preferred = targets.find(target => target.isDefault && target.available)
   if (preferred) return preferred.id
   return targets.find(target => target.available)?.id ?? null

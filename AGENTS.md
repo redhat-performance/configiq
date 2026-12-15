@@ -221,6 +221,11 @@ schema.
   else stays inside the frame. Never widen the capability reply itself — it is
   validated strictly by sites that are already deployed. See
   [docs/decisions/2026-12-15-plugin-native-navigation.md](docs/decisions/2026-12-15-plugin-native-navigation.md).
+- A framed page may start from the deployment's `embeddedDefaults` in
+  `public/config.json` instead of the site defaults. Those are defaults only: a
+  saved preference wins, the simulator and target catalogs decide whether a
+  configured value exists, and the block grants no capability. Never move a
+  capability flag into it.
 
 ## Generic frontend requirement
 

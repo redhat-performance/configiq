@@ -15,7 +15,10 @@ vi.mock('@/lib/api/deploy', async importOriginal => {
   };
 });
 
-const settings = vi.hoisted(() => ({ deploymentTarget: null as string | null }));
+const settings = vi.hoisted(() => ({
+  deploymentTarget: null as string | null,
+  defaultDeploymentTarget: null as string | null,
+}));
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => settings,
 }));
@@ -165,6 +168,7 @@ beforeEach(() => {
   vi.mocked(fetchDeployTargets).mockResolvedValue([target()]);
   resetDeployTargetsCache();
   settings.deploymentTarget = null;
+  settings.defaultDeploymentTarget = null;
 });
 
 afterEach(async () => {
@@ -475,6 +479,33 @@ describe('DeployArtifactButton', () => {
 
     expect(document.body.textContent).toContain('Some targets are unavailable here');
     expect(document.body.textContent).toContain('the pinned source tree is not installed');
+  });
+
+  it('starts from the deployment default when the reader saved no target', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path', isDefault: true }),
+      target({ id: 'llminferenceservice', name: 'LLMInferenceService' }),
+    ]);
+    settings.defaultDeploymentTarget = 'llminferenceservice';
+    await renderButton();
+    await openDialog();
+
+    const select = document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select?.value).toBe('llminferenceservice');
+  });
+
+  it('keeps a saved target ahead of the deployment default', async () => {
+    vi.mocked(fetchDeployTargets).mockResolvedValue([
+      target({ id: 'llm-d', name: 'llm-d well-lit path' }),
+      target({ id: 'llminferenceservice', name: 'LLMInferenceService', isDefault: true }),
+    ]);
+    settings.deploymentTarget = 'llm-d';
+    settings.defaultDeploymentTarget = 'llminferenceservice';
+    await renderButton();
+    await openDialog();
+
+    const select = document.querySelector<HTMLSelectElement>('#deploy-target');
+    expect(select?.value).toBe('llm-d');
   });
 
   it('selects the service default rather than the first target in service order', async () => {

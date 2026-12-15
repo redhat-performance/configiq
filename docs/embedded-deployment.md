@@ -124,6 +124,33 @@ The rationale, including why the site is not served a wildcard route and why
 framing detection is allowed to decide presentation but not authority, is in
 [`docs/decisions/2026-12-15-plugin-native-navigation.md`](decisions/2026-12-15-plugin-native-navigation.md).
 
+## Defaults for plugin pages
+
+A deployment can give its framed pages different starting assumptions from the
+same site visited directly. `public/config.json` carries an `embeddedDefaults`
+block:
+
+```json
+"embeddedDefaults": {
+  "simulator": "blis",
+  "deploymentEnabled": true,
+  "deploymentTarget": "llminferenceservice"
+}
+```
+
+`SettingsProvider` reads the block only when the document is framed, and only
+for values the reader has never saved. A saved preference always wins. The
+configured simulator applies only when `GET /simulators` lists that id, and a
+configured deployment target is used only while the target catalog offers it
+and marks it available; otherwise the catalog's own default applies, so a page
+never starts on a value it cannot select or that the service would refuse. The
+site does not write a profile value to storage, so visiting it directly
+afterwards still starts from the site's own defaults.
+
+The block is initial input, not authority. The deployment-artifact switch is a
+preference; the control that reaches a cluster still renders nothing without
+the pinned capability handshake below, whatever this block says.
+
 ## Rendering rule
 
 A deployment control renders **null**, not a disabled placeholder, unless a
