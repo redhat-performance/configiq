@@ -2,6 +2,7 @@
 // All TypeScript interfaces for vLLM/llm-d configuration
 
 import type { EngineSection } from '@/lib/api/engine'
+import type { ModelInfo } from '@/lib/api/model-info'
 import type { HFModelConfig } from '@/lib/huggingface/fetch-config'
 
 export interface InferenceRequest {
@@ -167,6 +168,8 @@ export interface InferenceConfigResult {
    * a reconstructed default.
    */
   engine?: EngineSection | null
+  /** Architecture facts the run resolved, when the API returned them. */
+  modelInfo?: ModelInfo | null
   diagnostics: {
     nvidia_smi_watch: string
     dcgm_metrics: string[]

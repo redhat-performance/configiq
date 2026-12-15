@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
 import { classifyUpstreamStatus } from '@/lib/api/upstream-errors'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
+import { embeddingEnabled } from '@/lib/embed/config'
 
 const DEPRECATION_HEADERS = {
   Deprecation: '@1790208000',
@@ -43,7 +44,18 @@ export async function handlePredict(
   if (metricRoute === 'predict') recordModelRequest('predict', model)
 
   const { searchParams } = new URL(req.url)
-  const include = searchParams.get('include')
+  const requested = (searchParams.get('include') ?? '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+  // An embedded deployment records the model's architecture facts beside a
+  // saved run. The server's configuration owns that include, so the browser
+  // sends only the sections it renders and standalone behaviour is unchanged.
+  const includes = new Set(requested)
+  if (embeddingEnabled({ CONFIGIQ_EMBED_ORIGINS: process.env.CONFIGIQ_EMBED_ORIGINS })) {
+    includes.add('model_info')
+  }
+  const include = [...includes].join(',')
   const gatewayUrl = include
     ? `${baseUrl}/predict?include=${encodeURIComponent(include)}`
     : `${baseUrl}/predict`

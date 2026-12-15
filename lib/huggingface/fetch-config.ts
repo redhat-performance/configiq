@@ -1,10 +1,18 @@
 /**
- * HuggingFace API Integration
- * Fetches model config.json from HuggingFace Hub
+ * Model config lookup, through this deployment's own route.
+ *
+ * The request goes to `/api/hf-config`, which resolves the configured model
+ * source server-side. The browser must not call a public model hub directly:
+ * an install whose hub is a mirror, or which has none, would otherwise be
+ * decided by the visitor's network rather than by the operator's configuration,
+ * and a page that needs a config would hang before reporting anything.
+ *
+ * The route is the only place that knows a hub URL. This module keeps the
+ * result shape its callers already handle.
  */
 
 export interface HFModelConfig {
-  // Common fields across all models
+  // Common fields across models
   model_type?: string
   architectures?: string[]
   hidden_size?: number
@@ -55,23 +63,46 @@ export interface FetchResult {
   source: 'cache' | 'huggingface' | 'catalog'
 }
 
+/** The route answers a rejected lookup with `{ error, message }`. */
+interface ConfigErrorPayload {
+  error?: 'gated' | 'not_found' | 'network_error' | 'invalid_model_id' | 'unconfigured'
+  message?: string
+}
+
+const REQUEST_TIMEOUT_MS = 15_000
+
 // In-memory cache to avoid repeated fetches
 const configCache = new Map<string, HFModelConfig>()
 
+/** A repository of pre-quantised weights has no `config.json` to read. */
+function looksQuantized(modelId: string): boolean {
+  const lowered = modelId.toLowerCase()
+  return lowered.includes('gguf') || lowered.includes('-ggml')
+}
+
+function failureMessage(payload: ConfigErrorPayload | null, modelId: string, status: number): string {
+  if (payload?.error === 'not_found' && looksQuantized(modelId)) {
+    return `This appears to be a GGUF/quantized model repository. GGUF repos don't have config.json. `
+      + `Please use the original base model instead (e.g. "google/gemma-2-12b-it" instead of `
+      + `"unsloth/gemma-4-12b-it-GGUF").`
+  }
+  if (payload?.message) return payload.message
+  if (payload?.error === 'gated') return 'Model is gated or private. Add an access token above for accurate results.'
+  if (status === 404) return 'Model not found on the configured model hub. Check the model name spelling.'
+  return `Model configuration unavailable (HTTP ${status}). Using estimated config.`
+}
+
 /**
- * Fetch model config.json from HuggingFace Hub
+ * Fetch a model's `config.json` through the deployment's model-config route.
  *
- * @param modelId - HuggingFace model ID (e.g., "meta-llama/Llama-3.1-70B-Instruct")
- * @param hfToken - Optional HuggingFace API token for gated models
- * @returns Model configuration object
+ * @param modelId - Model id in `owner/name` form
+ * @param hfToken - Optional access token, forwarded for gated models
  */
 export async function fetchModelConfig(
   modelId: string,
   hfToken?: string
 ): Promise<FetchResult> {
-  // Check cache first
   if (configCache.has(modelId)) {
-    console.log('📦 Using cached config for', modelId)
     return {
       success: true,
       config: configCache.get(modelId)!,
@@ -79,88 +110,32 @@ export async function fetchModelConfig(
     }
   }
 
-  // Construct HuggingFace API URL
-  const url = `https://huggingface.co/${modelId}/resolve/main/config.json`
-
-  console.log('🔄 Fetching config from HuggingFace:', url)
+  const headers: HeadersInit = { Accept: 'application/json' }
+  if (hfToken?.trim()) headers['x-hf-token'] = hfToken.trim()
 
   try {
-    const headers: HeadersInit = {
-      'Accept': 'application/json'
-    }
-
-    // Add authorization header if token provided
-    if (hfToken && hfToken.trim()) {
-      headers['Authorization'] = `Bearer ${hfToken}`
-      console.log('✅ Authorization header added to request')
-    } else {
-      console.log('⚠️ No token - requesting as public (gated models will fail)')
-    }
-
-
-    const response = await fetch(url, {
+    const response = await fetch(`/api/hf-config?model=${encodeURIComponent(modelId)}`, {
       method: 'GET',
       headers,
-      // Add timeout
-      signal: AbortSignal.timeout(10000) // 10 second timeout
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     })
 
-    console.log('📥 Response status:', response.status, response.statusText)
-    console.log('📥 Response headers:', {
-      'content-type': response.headers.get('content-type'),
-      'x-repo-commit': response.headers.get('x-repo-commit'),
-      'x-error-code': response.headers.get('x-error-code'),
-      'x-error-message': response.headers.get('x-error-message')
-    })
+    const payload = await response.json().catch(() => null) as
+      | ({ config?: HFModelConfig } & ConfigErrorPayload)
+      | null
 
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
-        console.error('❌ 401/403 Unauthorized - Token is missing or invalid')
-        console.error('   Token was provided:', hfToken ? 'Yes' : 'No')
-        console.error('   Token starts with hf_:', hfToken ? hfToken.startsWith('hf_') : 'N/A')
-        return {
-          success: false,
-          error: 'Model is gated or private. Add HuggingFace token above for accurate results.',
-          source: 'huggingface'
-        }
-      } else if (response.status === 404) {
-        // Check if this is a GGUF repo (common mistake)
-        if (modelId.toLowerCase().includes('gguf') || modelId.toLowerCase().includes('-ggml')) {
-          return {
-            success: false,
-            error: `This appears to be a GGUF/quantized model repository. GGUF repos don't have config.json. Please use the original base model instead (e.g., "google/gemma-2-12b-it" instead of "unsloth/gemma-4-12b-it-GGUF").`,
-            source: 'huggingface'
-          }
-        }
-        return {
-          success: false,
-          error: `Model not found on HuggingFace. Check model name spelling.`,
-          source: 'huggingface'
-        }
-      } else {
-        return {
-          success: false,
-          error: `HuggingFace API error (${response.status}). Using estimated config.`,
-          source: 'huggingface'
-        }
+    if (!response.ok || !payload?.config) {
+      return {
+        success: false,
+        error: failureMessage(payload, modelId, response.status),
+        source: 'huggingface'
       }
     }
 
-    // Parse JSON, handling invalid literals (Infinity, -Infinity, NaN)
-    // Some HF configs use JavaScript literals instead of valid JSON
-    const text = await response.text()
-    const sanitized = text
-      .replace(/:\s*Infinity\b/g, ': 1e308')        // Infinity → very large number
-      .replace(/:\s*-Infinity\b/g, ': -1e308')      // -Infinity → very small number
-      .replace(/:\s*NaN\b/g, ': null')              // NaN → null
-      .replace(/,\s*Infinity\b/g, ', 1e308')        // Array: [0.0, Infinity]
-      .replace(/,\s*-Infinity\b/g, ', -1e308')      // Array: [-Infinity, 0.0]
-      .replace(/,\s*NaN\b/g, ', null')              // Array: [NaN, 1.0]
+    const config = payload.config
 
-    const config: HFModelConfig = JSON.parse(sanitized)
-
-    // Validate that it's actually a model config
-    // Accept if has model_type/architectures OR SSM-specific fields
+    // Validate that it's actually a model config. Accept if it has the standard
+    // architecture fields, or the SSM-specific ones that stand in for them.
     const hasStandardFields = config.model_type || config.architectures
     const hasSsmFields = config.ssm_cfg != null || config.d_model != null
 
@@ -172,26 +147,19 @@ export async function fetchModelConfig(
       }
     }
 
-    // Cache the result
     configCache.set(modelId, config)
-
-    console.log('✅ Successfully fetched config for', modelId)
-    console.log('   Architecture:', config.architectures?.[0] || config.model_type)
-    console.log('   Layers:', config.num_hidden_layers)
-    console.log('   Hidden size:', config.hidden_size)
 
     return {
       success: true,
       config,
       source: 'huggingface'
     }
-
   } catch (error) {
     if (error instanceof Error) {
-      if (error.name === 'AbortError') {
+      if (error.name === 'AbortError' || error.name === 'TimeoutError') {
         return {
           success: false,
-          error: 'Request timeout - HuggingFace took too long to respond. Try again.',
+          error: 'Request timeout - the model hub took too long to respond. Try again.',
           source: 'huggingface'
         }
       }
@@ -237,7 +205,7 @@ export function extractParamCount(config: HFModelConfig): number {
   const attention_params = 4 * hidden_size * hidden_size
   const ffn_params = 2 * hidden_size * intermediate_size
   const layer_params = attention_params + ffn_params
-  const total_params = embedding_params + (num_hidden_layers * layer_params) + embedding_params
+  const total_params = embedding_params * 2 + (num_hidden_layers * layer_params)
 
   return total_params
 }
@@ -247,5 +215,4 @@ export function extractParamCount(config: HFModelConfig): number {
  */
 export function clearConfigCache() {
   configCache.clear()
-  console.log('🗑️ Cleared HuggingFace config cache')
 }

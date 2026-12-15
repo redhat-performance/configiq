@@ -1,3 +1,4 @@
+import type { ModelInfo } from '../api/model-info'
 import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
@@ -27,6 +28,8 @@ export interface PredictEntryInput {
   cloudRatePerHour: number | null
   hardwareCostUsd: number | null
   result: InferenceConfigResult
+  /** Architecture facts this run reported, when it asked for them. */
+  modelInfo?: ModelInfo | null
   /** The model's config.json when the evaluation supplied one. */
   deploymentModelConfigData?: Record<string, unknown> | null
   /** Overrides for tests; the page uses the current time and a fresh id. */
@@ -82,6 +85,7 @@ export function buildPredictEntry({
   cloudRatePerHour,
   hardwareCostUsd,
   result,
+  modelInfo = null,
   deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
@@ -127,6 +131,7 @@ export function buildPredictEntry({
     workload,
     topology: topologyFor(result),
     figures,
+    modelInfo,
     deployment: result.engine
       ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }
       : null,

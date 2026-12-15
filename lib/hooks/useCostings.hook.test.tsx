@@ -212,6 +212,24 @@ it('never renders full-scope infrastructure in a models-only consumer', async ()
   expect(view.renders.every(data => data.gpuCloudRates.size === 0 && data.gpuHardwareCosts.size === 0)).toBe(true)
 })
 
+it('reports the proxy reason instead of a bare status code', async () => {
+  const view = await harness(true, 'openrouter', 'models')
+  reply = () => Response.json(
+    {
+      status: 'failed',
+      error: {
+        code: 'COSTINGS_UNCONFIGURED',
+        message: 'This deployment has no pricing service configured (AICOSTINGS_GATEWAY_URL is unset).',
+      },
+    },
+    { status: 503 },
+  )
+
+  await view.render(true, 'merged', 'models')
+
+  expect(view.state.error).toContain('AICOSTINGS_GATEWAY_URL')
+})
+
 it('preserves last-good values during refresh failures and automatically recovers', async () => {
   const view = await harness()
   const previousModels = view.state.models

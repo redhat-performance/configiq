@@ -109,7 +109,8 @@ app/                  Next.js App Router pages
     gpus/             GET — GPU catalog via AISimulators /systems
     catalog/          GET — combined systems, models, backends, and network-fabrics catalog
     estimate/         POST — compatibility alias for predict
-    hf-config/        GET — Hugging Face model config lookup
+    hf-config/        GET — model config lookup against the configured hub
+    capabilities/     GET — which optional services this deployment configured
     health/           GET — health check
     costings/         Pricing-service proxies
     metrics/          Application metrics

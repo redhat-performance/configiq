@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { recordErrorCode } from '@/lib/otel-metrics'
+import { hfConfigAvailability, hfHubBaseUrl } from '@/lib/api/optional-services'
 
-const HF_BASE = 'https://huggingface.co'
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 interface HFConfigResponse {
@@ -12,7 +12,7 @@ interface HFConfigResponse {
 }
 
 interface HFErrorResponse {
-  error:   'gated' | 'not_found' | 'network_error' | 'invalid_model_id'
+  error:   'gated' | 'not_found' | 'network_error' | 'invalid_model_id' | 'unconfigured'
   message: string
 }
 
@@ -40,8 +40,20 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   const token = req.headers.get('x-hf-token') ?? undefined
   const warnings: string[] = []
 
+  // No default host. A deployment without a model-config source cannot read a
+  // config at all, and says so instead of reaching for the public hub, which an
+  // air-gapped install cannot resolve.
+  const hub = hfHubBaseUrl()
+  if (!hub) {
+    recordErrorCode('/api/hf-config', 'unconfigured', 503)
+    return NextResponse.json(
+      { error: 'unconfigured', message: hfConfigAvailability().reason ?? 'No model-config source is configured.' },
+      { status: 503 }
+    )
+  }
+
   // ── Step 1: fetch config.json ──────────────────────────────────────────────
-  const configUrl = `${HF_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/raw/main/config.json`
+  const configUrl = `${hub}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/raw/main/config.json`
   let configRes: Response
 
   try {
@@ -49,7 +61,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   } catch {
     recordErrorCode('/api/hf-config', 'network_error', 503)
     return NextResponse.json(
-      { error: 'network_error', message: 'Could not reach HuggingFace. Check your network connection.' },
+      { error: 'network_error', message: 'Could not reach the model hub. Check your network connection.' },
       { status: 503 }
     )
   }
@@ -57,7 +69,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   if (configRes.status === 403 || configRes.status === 401) {
     recordErrorCode('/api/hf-config', 'gated', 403)
     return NextResponse.json(
-      { error: 'gated', message: 'This model is gated. Provide a HuggingFace access token to continue.' },
+      { error: 'gated', message: 'This model is gated or private. Provide an access token to continue.' },
       { status: 403 }
     )
   }
@@ -65,7 +77,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   if (configRes.status === 404) {
     recordErrorCode('/api/hf-config', 'not_found', 404)
     return NextResponse.json(
-      { error: 'not_found', message: `Model "${modelId}" was not found on HuggingFace.` },
+      { error: 'not_found', message: `Model "${modelId}" was not found on the configured model hub.` },
       { status: 404 }
     )
   }
@@ -73,18 +85,29 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   if (!configRes.ok) {
     recordErrorCode('/api/hf-config', 'network_error', 502)
     return NextResponse.json(
-      { error: 'network_error', message: `HuggingFace returned HTTP ${configRes.status} for config.json` },
+      { error: 'network_error', message: `The model hub returned HTTP ${configRes.status} for config.json` },
       { status: 502 }
     )
   }
 
   let config: Record<string, unknown>
   try {
-    config = await configRes.json() as Record<string, unknown>
+    // Some published configs use JavaScript literals where JSON requires a
+    // number. Rewrite them rather than rejecting a config the model itself
+    // loads, so this route accepts what the serving engine accepts.
+    const text = await configRes.text()
+    const sanitized = text
+      .replace(/:\s*Infinity\b/g, ': 1e308')
+      .replace(/:\s*-Infinity\b/g, ': -1e308')
+      .replace(/:\s*NaN\b/g, ': null')
+      .replace(/,\s*Infinity\b/g, ', 1e308')
+      .replace(/,\s*-Infinity\b/g, ', -1e308')
+      .replace(/,\s*NaN\b/g, ', null')
+    config = JSON.parse(sanitized) as Record<string, unknown>
   } catch {
     recordErrorCode('/api/hf-config', 'network_error', 502)
     return NextResponse.json(
-      { error: 'network_error', message: 'config.json from HuggingFace could not be parsed as JSON.' },
+      { error: 'network_error', message: 'config.json from the model hub could not be parsed as JSON.' },
       { status: 502 }
     )
   }
@@ -100,7 +123,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   )
 
   // ── Step 2: weight bytes from safetensors.index.json ──────────────────────
-  const indexUrl = `${HF_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/resolve/main/model.safetensors.index.json`
+  const indexUrl = `${hub}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/resolve/main/model.safetensors.index.json`
   let weightBytes: number | null = null
   let weightSource: HFConfigResponse['weightSource'] = 'estimated'
 
@@ -127,7 +150,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
   // ── Step 3: weight bytes from HF API (fallback) ───────────────────────────
   if (weightBytes === null) {
     try {
-      const apiUrl = `${HF_BASE}/api/models/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
+      const apiUrl = `${hub}/api/models/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
       const apiRes = await hfFetch(apiUrl, token)
       if (apiRes.ok) {
         const meta = await apiRes.json() as Record<string, unknown>
@@ -151,7 +174,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<HFConfigRespon
 
   if (weightBytes === null) {
     warnings.push(
-      'Could not retrieve weight size from HuggingFace. ' +
+      'Could not retrieve weight size from the model hub. ' +
       'An approximate formula will be used — confidence is lower for quantized or MoE models.'
     )
   }

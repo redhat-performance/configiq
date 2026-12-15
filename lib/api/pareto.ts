@@ -5,6 +5,7 @@ import type {
   FrontierSweep,
 } from '../types/pareto'
 import type { DebugRecord } from '../debug/types'
+import type { ModelInfo } from './model-info'
 import { formatApiError, parseFrontierBody } from '../pareto/parse'
 
 export interface FrontierResponse {
@@ -15,6 +16,8 @@ export interface FrontierResponse {
   front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug: DebugRecord | null
+  /** Architecture facts resolved for the swept model, when requested. */
+  modelInfo?: ModelInfo | null
 }
 
 /** A failed Pareto request, carrying the status and body for the Debug panel. */

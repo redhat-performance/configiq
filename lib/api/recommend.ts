@@ -1,5 +1,6 @@
 import type { RecommendRequest } from './schemas'
 import { parseEngineSection, type EngineSection } from './engine'
+import { parseModelInfo, type ModelInfo } from './model-info'
 import { gatewayTimeoutSeconds } from './timeout'
 import { classifyUpstreamStatus } from './upstream-errors'
 import type {
@@ -250,6 +251,11 @@ export interface RecommendResult {
    */
   engine?: EngineSection | null
   /**
+   * Architecture facts the run resolved from its model config, when the API
+   * returned `include=model_info`. Null means the run did not ask for them.
+   */
+  modelInfo?: ModelInfo | null
+  /**
    * Quantization the chosen configuration resolved, when it reported one.
    * Null names an unreported mode, not a default.
    */
@@ -399,7 +405,7 @@ export function baseRequestPayload(request: RecommendRequest): Record<string, un
 
 export async function callRecommend(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<RecommendResponse> {
   const requestId = generateRequestId()
   const startTime = performance.now()
@@ -439,7 +445,8 @@ export async function callRecommend(
     // optional include flag; the sizing result renders that value directly.
     // `debug` adds the commands and input files that reproduce the answer, so
     // the Debug panel can show them beside the request and response.
-    const recommendUrl = `${baseUrl}/recommend?include=memory,engine,debug`
+    const include = ['memory', 'engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    const recommendUrl = `${baseUrl}/recommend?include=${include.join(',')}`
     response = await fetch(recommendUrl, {
       method: 'POST',
       headers: {
@@ -864,6 +871,7 @@ function parseRecommendPayload(
     memoryAvailable,
     engineVersion,
     engine: parseEngineSection(best.engine),
+    modelInfo: parseModelInfo(rawData.model_info),
     precision,
     metadata: {
       modelPath: request.model_path,
@@ -951,6 +959,8 @@ export interface ParetoResult {
   front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug?: DebugRecord | null
+  /** Architecture facts resolved for the swept model, when requested. */
+  modelInfo?: ModelInfo | null
 }
 
 export interface ParetoErrorResponse {
@@ -967,7 +977,7 @@ export type ParetoResponse = ParetoResult | ParetoErrorResponse
  */
 export async function callPareto(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<ParetoResponse> {
   // Whether a simulator can sweep a frontier is its own capability. The caller
   // gates the action on the catalog's `objectives`; an unsupported request is
@@ -1013,7 +1023,8 @@ export async function callPareto(
   }
   let response: Response
   try {
-    response = await fetch(`${baseUrl}/recommend?include=engine,debug`, {
+    const include = ['engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    response = await fetch(`${baseUrl}/recommend?include=${include.join(',')}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ ...basePayload, objective: 'pareto' }),
@@ -1081,6 +1092,7 @@ export async function callPareto(
     sweep: parsed.sweep,
     front: parsed.front,
     debug: parsed.debug,
+    modelInfo: parsed.modelInfo,
   }
 }
 

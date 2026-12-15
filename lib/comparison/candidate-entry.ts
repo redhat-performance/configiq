@@ -1,4 +1,5 @@
 import type { EngineField, EngineRole } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import { displayCandidateName } from '../pareto/format'
 import type { Candidate, CandidateTopology } from '../types/pareto'
 import { comparisonCost } from './cost'
@@ -112,6 +113,8 @@ export interface CandidateEntryInput {
   cloudRatePerHour: number | null
   hardwareCostUsd: number | null
   candidate: Candidate
+  /** Architecture facts the sweep reported for this model, when requested. */
+  modelInfo?: ModelInfo | null
   /** The model's config.json when the sweep supplied one. */
   deploymentModelConfigData?: Record<string, unknown> | null
   /** Overrides for tests; the page uses the current time and a fresh id. */
@@ -131,6 +134,7 @@ export function buildCandidateEntry({
   cloudRatePerHour,
   hardwareCostUsd,
   candidate,
+  modelInfo = null,
   deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
@@ -179,6 +183,7 @@ export function buildCandidateEntry({
     },
     topology: comparisonTopology(candidate),
     figures,
+    modelInfo,
     deployment: candidate.engine
       ? { engine: candidate.engine, modelConfigData: deploymentModelConfigData ?? null }
       : null,

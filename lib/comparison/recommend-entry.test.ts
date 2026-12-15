@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RecommendResult } from '../api/recommend'
 import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import { buildRecommendEntry, sizingGoalFrom } from './recommend-entry'
 
 /** An evaluated engine section, as `include=engine` reports one. */
@@ -256,6 +257,20 @@ describe('buildRecommendEntry', () => {
     const entry = buildRecommendEntry({ ...base, result: result({ engine: null }) })
 
     expect(entry.deployment).toBeNull()
+  })
+
+  it('records the run\'s own architecture facts when it reported them', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: true,
+      isMoe: false,
+      architecture: 'LlamaForCausalLM',
+      source: 'resolved',
+      reason: null,
+    }
+    const entry = buildRecommendEntry({ ...base, result: result(), modelInfo })
+
+    expect(entry.modelInfo).toEqual(modelInfo)
   })
 
   it('says a precision was not reported rather than assuming a default', () => {

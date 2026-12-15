@@ -1,4 +1,5 @@
 import type { RecommendResult } from '../api/recommend'
+import type { ModelInfo } from '../api/model-info'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
@@ -135,6 +136,8 @@ export interface RecommendEntryInput {
   cloudRatePerHour: number | null
   hardwareCostUsd: number | null
   result: RecommendResult
+  /** Architecture facts this run reported, when it asked for them. */
+  modelInfo?: ModelInfo | null
   /** The model's config.json when the run supplied one. */
   deploymentModelConfigData?: Record<string, unknown> | null
   /** Overrides for tests; the page uses the current time and a fresh id. */
@@ -163,6 +166,7 @@ export function buildRecommendEntry({
   cloudRatePerHour,
   hardwareCostUsd,
   result,
+  modelInfo = null,
   deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
@@ -218,6 +222,7 @@ export function buildRecommendEntry({
     },
     topology: topologyFor(result),
     figures,
+    modelInfo,
     deployment: result.engine
       ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }
       : null,

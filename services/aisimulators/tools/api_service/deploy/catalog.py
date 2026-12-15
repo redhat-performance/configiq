@@ -76,6 +76,50 @@ ARTIFACT_SCHEMA_VERSION = "1"
 #: catalog order, which only reflects how the targets are declared here.
 DEFAULT_TARGET_ID = "llm-d"
 
+#: Model-source schemes a serving-resource target accepts. The scheme decides
+#: the acquisition class, and the class decides what a preflight can promise and
+#: what bounds a startup. `verifiable` means only that a cluster-side check can
+#: confirm the source resolves; no entry claims the contents were verified.
+MODEL_SOURCES: tuple[dict[str, object], ...] = (
+    {
+        "id": "pvc",
+        "acquisition": "mount",
+        "verifiable": True,
+        "description": (
+            "A persistent volume claim, mounted and read in place. A preflight can "
+            "confirm the claim exists and is bound; the path inside it is not listed."
+        ),
+    },
+    {
+        "id": "oci",
+        "acquisition": "mount",
+        "verifiable": False,
+        "description": (
+            "An OCI image, mounted by the platform's model-car runtime. A preflight "
+            "cannot read the image, so the source is reported as declared."
+        ),
+    },
+    {
+        "id": "s3",
+        "acquisition": "copy",
+        "verifiable": False,
+        "description": (
+            "An object-storage prefix, copied into the pod at startup. The copy "
+            "needs the bucket reachable from the cluster and any credentials the "
+            "platform is configured with."
+        ),
+    },
+    {
+        "id": "hf",
+        "acquisition": "copy",
+        "verifiable": False,
+        "description": (
+            "A Hugging Face repository, copied into the pod at startup. A private "
+            "repository needs credentials the platform is configured with."
+        ),
+    },
+)
+
 
 def _service_root() -> Path:
     # deploy/catalog.py -> deploy -> api_service -> tools -> aisimulators
@@ -119,6 +163,11 @@ class DeployTarget:
     backends: tuple[str, ...]
     engine_versions: tuple[str, ...]
     pins: dict[str, str] = field(default_factory=dict)
+    requires: tuple[dict[str, str], ...] = ()
+    model_sources: tuple[dict[str, object], ...] = ()
+    #: The accelerator resource a target that renders pod resources requests.
+    #: A target that renders no pod resources leaves this unused.
+    gpu_resource: str = "nvidia.com/gpu"
 
     def unavailable_reason(self) -> str | None:
         if self.kind == "llm-d":
@@ -146,6 +195,8 @@ class DeployTarget:
             "unavailable_reason": reason,
             "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
             "experimental": True,
+            "requires": [dict(item) for item in self.requires],
+            "model_sources": [dict(item) for item in self.model_sources],
             "is_default": self.id == DEFAULT_TARGET_ID,
         }
 
@@ -189,5 +240,37 @@ TARGETS: dict[str, DeployTarget] = {
             "gateway_api_inference_extension": GAIE_VERSION,
             "leader_worker_set": LWS_VERSION,
         },
+    ),
+    "llminferenceservice": DeployTarget(
+        id="llminferenceservice",
+        name="LLMInferenceService",
+        description=(
+            "One serving.kserve.io/v1alpha2 LLMInferenceService, ready for the "
+            "platform's own serving controller. Aggregated limits render "
+            "spec.template; disaggregated limits render spec.template plus "
+            "spec.prefill. This target pins no engine release, so it leaves the "
+            "model-server image unset and the platform runtime applies."
+        ),
+        kind="llminferenceservice",
+        modes=("agg", "disagg"),
+        backends=("vllm",),
+        # No engine release is pinned: the platform's serving template selects the
+        # image, and this service cannot state its version at render time.
+        engine_versions=(),
+        pins={
+            "deployment_target": "llminferenceservice",
+            "api": "serving.kserve.io/v1alpha2",
+            "engine": "platform default (not pinned by this target)",
+            "accelerator_resource": "nvidia.com/gpu",
+        },
+        requires=(
+            {
+                "group": "serving.kserve.io",
+                "version": "v1alpha2",
+                "resource": "llminferenceservices",
+                "purpose": "creates the serving resource the platform reconciles",
+            },
+        ),
+        model_sources=MODEL_SOURCES,
     ),
 }

@@ -15,6 +15,7 @@ import type {
   FrontierSweep,
 } from '../types/pareto'
 import { parseEngineSection } from '../api/engine'
+import { parseModelInfo, type ModelInfo } from '../api/model-info'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
 
 const CANDIDATE_STATUSES: ReadonlySet<string> = new Set([
@@ -318,6 +319,7 @@ export function parseFrontierBody(
   sweep: FrontierSweep | null
   front: DecisionFrontReport | null
   debug: DebugRecord | null
+  modelInfo: ModelInfo | null
 } | null {
   if (!isRecord(value)) return null
   const simulator = typeof value.simulator === 'string' && value.simulator.trim().length > 0
@@ -335,6 +337,9 @@ export function parseFrontierBody(
     sweep: parseSweep(value.sweep),
     front: parseDecisionFront(value.front),
     debug: parseDebugRecord(value.debug),
+    // The service sends `model_info`; a same-origin route that already parsed
+    // the result re-serializes it as `modelInfo`.
+    modelInfo: parseModelInfo(value.model_info ?? value.modelInfo),
   }
 }
 

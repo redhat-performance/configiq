@@ -18,6 +18,7 @@ export default defineConfig([
     '.next/**',
     '.next-dev/**',
     'node_modules/**',
+    'plugin/dist/**',
     'coverage/**',
     'playwright-report/**',
     'test-results/**',

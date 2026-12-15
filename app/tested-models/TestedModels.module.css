@@ -138,6 +138,11 @@
   color: var(--t2);
   font: 400 12.5px var(--sans);
 }
+.rangeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
 
 /* ---------- panels ---------- */
 .panel {

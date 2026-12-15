@@ -50,6 +50,8 @@ export interface BenchmarkResolution {
   versionFallback: { value: string; message: string } | null
 }
 
+export type PreferredWorkloadField = 'isl' | 'osl' | 'tp'
+
 /** Filter keys the resolver may repair; the others are never rewritten. */
 const REPAIRABLE_KEYS = ['accelerator', 'isl', 'osl', 'tp'] as const
 
@@ -109,6 +111,33 @@ export function acceleratorNamesMatch(left: string, right: string): boolean {
   return containsNameToken(leftName, rightName) || containsNameToken(rightName, leftName)
 }
 
+/** Display-only prefixes a catalogue may put before the part it names. */
+const DISPLAY_PREFIX_TOKENS = new Set(['nvidia', 'amd', 'intel'])
+
+function withoutDisplayPrefix(label: string): string {
+  const tokens = label.split(/\s+/).filter(Boolean)
+  while (tokens.length > 1 && DISPLAY_PREFIX_TOKENS.has(tokens[0])) tokens.shift()
+  return tokens.join(' ')
+}
+
+/**
+ * Whether two accelerator labels differ only by a display prefix.
+ *
+ * `acceleratorNamesMatch` is deliberately looser so a measured `H200` still
+ * finds the catalogue's `NVIDIA H200 SXM`. The page must not use that looseness
+ * to *silence* a repair, though: `H100` and `NVIDIA H100 NVL 94GB` are different
+ * parts, and the reader needs to see that the measurements came from the other
+ * one. Only a vendor prefix is treated as the same part here.
+ */
+export function acceleratorLabelsAreSamePart(left: string, right: string): boolean {
+  // Fixed English catalogue labels: lower-casing must not depend on the
+  // runtime locale, or `Intel` becomes `ıntel` under tr-TR and stops matching.
+  const leftName = withoutDisplayPrefix(left.trim().toLowerCase())
+  const rightName = withoutDisplayPrefix(right.trim().toLowerCase())
+  if (!leftName || !rightName) return false
+  return leftName === rightName
+}
+
 /**
  * Pick a measured accelerator that can stand in for the requested one.
  *
@@ -163,7 +192,11 @@ function repairReason(field: BenchmarkFilterKey, from: string, to: string, subje
  * Accelerator and numeric workload dimensions are repaired to the nearest
  * measured value so changing one input never clears the rest.
  */
-export function resolveBenchmarkFilters(rows: DatasetRow[], requested: BenchmarkFilters): BenchmarkResolution {
+export function resolveBenchmarkFilters(
+  rows: DatasetRow[],
+  requested: BenchmarkFilters,
+  preferredWorkloadField?: PreferredWorkloadField,
+): BenchmarkResolution {
   const filters: BenchmarkFilters = { ...requested }
   const adjustments: BenchmarkAdjustment[] = []
   let versionFallback: BenchmarkResolution['versionFallback'] = null
@@ -202,19 +235,22 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
   const repairPool = rowsForPin.length > 0 ? rowsForPin : rowsForModel
 
   if (filters.accelerator) {
-    const repaired = nearestAccelerator(repairPool, filters.accelerator)
-    if (repaired && repaired !== filters.accelerator) {
+    const requestedAccelerator = filters.accelerator
+    const repaired = nearestAccelerator(repairPool, requestedAccelerator)
+    if (repaired && repaired !== requestedAccelerator) {
       const pin = filters.backendVersion
         ? `${filters.backend ? `${filters.backend} ` : ''}${filters.backendVersion}`
         : filters.backend
-      adjustments.push({
-        field: 'accelerator',
-        from: filters.accelerator,
-        to: repaired,
-        reason: pin
-          ? `${filters.model} has no ${pin} benchmark rows on ${filters.accelerator}; using ${repaired}, which does.`
-          : repairReason('accelerator', filters.accelerator, repaired, filters.model),
-      })
+      if (!acceleratorLabelsAreSamePart(repaired, requestedAccelerator)) {
+        adjustments.push({
+          field: 'accelerator',
+          from: requestedAccelerator,
+          to: repaired,
+          reason: pin
+            ? `${filters.model} has no ${pin} benchmark rows on ${requestedAccelerator}; using ${repaired}, which does.`
+            : repairReason('accelerator', requestedAccelerator, repaired, filters.model),
+        })
+      }
       filters.accelerator = repaired
     }
   }
@@ -285,7 +321,16 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
   // value cannot hide the rows that would have repaired this one.
   let pool = rowsForBackend
   if (filters.backendVersion) pool = filterRows(pool, { backendVersion: filters.backendVersion })
-  for (const key of REPAIRABLE_KEYS) {
+  // Keep the workload field the user changed when the requested combination is
+  // not measured. The other workload dimensions can then repair to a valid row.
+  const repairOrder: readonly BenchmarkFilterKey[] = preferredWorkloadField === 'isl'
+    ? ['accelerator', 'isl', 'osl', 'tp']
+    : preferredWorkloadField === 'osl'
+      ? ['accelerator', 'osl', 'isl', 'tp']
+      : preferredWorkloadField === 'tp'
+        ? ['accelerator', 'tp', 'isl', 'osl']
+        : REPAIRABLE_KEYS
+  for (const key of repairOrder) {
     if (key === 'accelerator' || !filters[key]) continue
     const repaired = nearestMeasuredValue(benchmarkFilterValues(pool, key), filters[key])
     if (!repaired) continue
@@ -309,7 +354,7 @@ export function resolveBenchmarkFilters(rows: DatasetRow[], requested: Benchmark
  *
  * Models always list the whole dataset so the model is never narrowed away by
  * a stale GPU. Accelerators list every system measured for the chosen model.
- * The remaining keys list what the resolved selection leaves available.
+ * ISL, OSL, and TP options narrow against the other selected workload fields.
  */
 export function benchmarkOptions(
   rows: DatasetRow[],

@@ -211,6 +211,24 @@ function sourceAppliesToScope(
   return scope !== 'models'
 }
 
+/**
+ * The reason a costings request failed, preferring what the proxy said.
+ *
+ * The proxy distinguishes "no pricing service in this deployment" from "the
+ * pricing service did not answer", and both from a timeout. Collapsing that to
+ * a status code would throw away the only part a user can act on.
+ */
+async function costingsFailure(response: Response, endpoint: string): Promise<Error> {
+  try {
+    const body = await response.json() as { error?: { message?: unknown } }
+    const message = body?.error?.message
+    if (typeof message === 'string' && message.trim().length > 0) return new Error(message)
+  } catch {
+    // Empty or non-JSON body: the status is all there is to report.
+  }
+  return new Error(`${endpoint} ${response.status}`)
+}
+
 async function fetchCostings(source: PricingSource, scope: CostingsScope): Promise<CostingsResult> {
   const wantsModels = scope !== 'systems'
   const wantsSystems = scope !== 'models'
@@ -220,8 +238,8 @@ async function fetchCostings(source: PricingSource, scope: CostingsScope): Promi
     fetch('/api/costings/health'),
   ])
 
-  if (modelsRes && !modelsRes.ok) throw new Error(`/models ${modelsRes.status}`)
-  if (systemsRes && !systemsRes.ok) throw new Error(`/systems ${systemsRes.status}`)
+  if (modelsRes && !modelsRes.ok) throw await costingsFailure(modelsRes, '/models')
+  if (systemsRes && !systemsRes.ok) throw await costingsFailure(systemsRes, '/systems')
 
   const modelsData = modelsRes ? parseHostedModels(await modelsRes.json()) : null
   const systemsData = systemsRes ? await systemsRes.json() : { systems: [] }
