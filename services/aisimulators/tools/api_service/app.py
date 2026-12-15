@@ -5653,27 +5653,20 @@ def _capture_model(req: Any, includes: set[str], simulator: str) -> _ModelCaptur
             path=req.model_path,
             info=_model_info_from_path(req.model_path, req.model_path, "resolved"),
         )
-    if os.path.isdir(req.model_path):
-        return _ModelCapture(
-            model=req.model_path,
-            path=req.model_path,
-            info=_unavailable_model_info(
-                req.model_path,
-                "This model path is a local directory whose files can change "
-                "between reading these facts and evaluating the run, so the "
-                "config cannot be pinned to the answer. Supply model_config_data "
-                "to bind them to a config this service hands the simulator.",
-            ),
-        )
+    # Whether the path names a directory or an identifier to fetch is decided
+    # by the simulator at evaluation time. Deciding it here would mean probing
+    # a path the caller chose, which turns this answer into a filesystem oracle;
+    # either way the config is not a file this service ships or was handed, so
+    # it cannot be pinned to these facts.
     return _ModelCapture(
         model=req.model_path,
         path=req.model_path,
         info=_unavailable_model_info(
             req.model_path,
-            "The model config for this identifier is fetched at evaluation "
-            "time, so the evaluated config cannot be pinned to these facts. "
-            "Supply model_config_data to bind them to a config this service "
-            "hands the simulator.",
+            "This model path is a local directory whose files can change, or an "
+            "identifier whose config is fetched at evaluation time, so the config "
+            "cannot be pinned to these facts. Supply model_config_data to bind "
+            "them to a config this service hands the simulator.",
         ),
     )
 
