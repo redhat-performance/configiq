@@ -102,8 +102,17 @@ results. Do not add new sizing formulas to `lib/gpu-math/`.
 
 The `main` branch is protected. Nobody can push to it directly — all changes go through a pull request that requires:
 
-- CI to pass (type-check + lint + build)
+- Every required check to pass: `Frontend — test, type-check, lint, and build`, `aisimulators API — lint and test`, `aisimulators API — arm64 image`, `aicostings API — lint and test`, and `DCO`
 - At least one approving review from another engineer
+
+Those checks are a repository setting, not a file, so nothing in a pull request
+reviews them and a job that runs is not the same as a job that gates a merge.
+`scripts/required-checks.mjs` is the record: it lists the checks, and
+`node scripts/required-checks.mjs` compares the list with the repository (exit
+1 on drift) while `--apply` writes it. Writing needs admin, so it is a
+maintainer command, not a CI step. Renaming a CI job without adding the new name
+there fails `scripts/required-checks.test.mjs` in the frontend suite, because
+branch protection would otherwise keep waiting on a context that never reports.
 
 ### Step-by-step
 
