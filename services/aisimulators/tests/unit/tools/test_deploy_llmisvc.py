@@ -153,7 +153,7 @@ def test_target_pins_no_engine_release():
 # ─── Aggregated shape ────────────────────────────────────────────────────────
 
 def test_aggregated_limits_render_one_container_without_a_prefill_pool():
-    manifest, checks, warnings = _build(render())
+    manifest, _checks, _warnings = _build(render())
     assert manifest["apiVersion"] == "serving.kserve.io/v1alpha2"
     assert manifest["kind"] == "LLMInferenceService"
     assert "prefill" not in manifest["spec"]
@@ -169,7 +169,7 @@ def test_aggregated_limits_render_one_container_without_a_prefill_pool():
 
 
 def _build(result):
-    files, checks, warnings, manifest = result
+    _files, checks, warnings, manifest = result
     return manifest, checks, warnings
 
 
@@ -498,7 +498,7 @@ def test_no_weight_size_renders_no_probe_and_says_so():
     seconds, basis = startup_budget(payload)
     assert seconds is None
     assert "no model weight size" in basis
-    files, checks, warnings, manifest = render_llmisvc(payload, TARGET)
+    _files, checks, warnings, manifest = render_llmisvc(payload, TARGET)
     assert "startupProbe" not in container(manifest)
     probe_check = next(item for item in checks if item["id"] == "startup-probe")
     assert probe_check["status"] == "skipped"
@@ -508,7 +508,7 @@ def test_no_weight_size_renders_no_probe_and_says_so():
 # ─── Sources and provenance ──────────────────────────────────────────────────
 
 def test_a_copied_source_is_reported_as_unverifiable_and_warned_about():
-    files, checks, warnings, _ = render_llmisvc(
+    _files, checks, warnings, _ = render_llmisvc(
         request(model={"uri": "hf://Qwen/Qwen3-0.6B", "weight_bytes": 1}), TARGET
     )
     source_check = next(item for item in checks if item["id"] == "model-source")

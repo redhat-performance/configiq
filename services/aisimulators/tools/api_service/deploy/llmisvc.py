@@ -31,7 +31,7 @@ from typing import Any
 import yaml
 
 from ..engine_models import EngineField, EngineRole, EngineSection
-from .catalog import DeployTarget, MODEL_SOURCES
+from .catalog import MODEL_SOURCES, DeployTarget
 from .engine import DeployUnsupportedRequest, flag_name, roles_for_mode
 
 API_VERSION = "serving.kserve.io/v1alpha2"
