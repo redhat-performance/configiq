@@ -100,6 +100,27 @@ jobs:
         if: always()
         run: docker stop smoke-plugin 2>/dev/null || true
 
+      # A tag is a promise about a version. Three files state it, so check they
+      # agree before the release image moves: promotion under a bundle version
+      # that an already-published chart selects would change what that chart
+      # installs, and a mistyped tag would do it before the chart job noticed.
+      - name: Check the tag agrees with the chart and bundle
+        if: startsWith(github.ref, 'refs/tags/plugin-v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#plugin-v}"
+          chart="$(sed -n 's/^version: *//p' plugin/chart/Chart.yaml)"
+          app="$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' plugin/chart/Chart.yaml)"
+          bundle="$(node -p "require('./plugin/package.json').version")"
+          test "$tag" = "$chart" || {
+            echo "::error::tag plugin-v$tag does not match Chart.yaml version $chart"
+            exit 1
+          }
+          test "$app" = "$bundle" || {
+            echo "::error::Chart.yaml appVersion $app does not match plugin/package.json version $bundle"
+            exit 1
+          }
+
       - name: Promote the tested digest
         if: steps.tags.outputs.promote != ''
         run: |
@@ -122,24 +143,6 @@ jobs:
       - name: Lint
         run: helm lint plugin/chart
 
-      # A tag is a promise about a version. Three files state it, so check they
-      # agree before anything is published under that tag.
-      - name: Check the tag agrees with the chart and bundle
-        if: startsWith(github.ref, 'refs/tags/plugin-v')
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF_NAME#plugin-v}"
-          chart="$(sed -n 's/^version: *//p' plugin/chart/Chart.yaml)"
-          app="$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' plugin/chart/Chart.yaml)"
-          bundle="$(node -p "require('./plugin/package.json').version")"
-          test "$tag" = "$chart" || {
-            echo "::error::tag plugin-v$tag does not match Chart.yaml version $chart"
-            exit 1
-          }
-          test "$app" = "$bundle" || {
-            echo "::error::Chart.yaml appVersion $app does not match plugin/package.json version $bundle"
-            exit 1
-          }
 
       - name: Package
         run: helm package plugin/chart --destination dist
