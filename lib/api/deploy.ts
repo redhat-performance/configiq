@@ -132,8 +132,6 @@ export interface DeployRequestInput {
    * elsewhere rather than ignoring it.
    */
   model?: { uri: string; weightBytes?: number | null } | null
-  /** Caller-supplied startup budget; the service records it as such. */
-  startupProbeSeconds?: number | null
   /**
    * Node labels each model-server pod must match. A deployment assumption, not
    * an estimate: it is how the caller pins the GPU model the run was sized for.
@@ -372,10 +370,6 @@ export function buildDeployRequestBody(input: DeployRequestInput): Record<string
       model.weight_bytes = weightBytes
     }
     body.model = model
-  }
-  if (input.startupProbeSeconds != null
-    && Number.isSafeInteger(input.startupProbeSeconds) && input.startupProbeSeconds >= 10) {
-    body.startup_probe_seconds = input.startupProbeSeconds
   }
   // An empty selector permits any node, which is the same as stating none, so
   // it is omitted rather than sent as a directive the service would drop.
