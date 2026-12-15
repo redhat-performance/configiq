@@ -127,12 +127,23 @@ jobs:
           cache-to: type=gha,mode=max,scope=configiq-plugin
 
       # A static bundle is either served or it is not: no gateway, no
-      # credentials, nothing to configure at runtime.
+      # credentials, nothing to configure at runtime. It is started under the
+      # memory limit the chart gives it by default, because the image is what
+      # has to fit that budget: on a core-heavy host one worker per core ran
+      # past it and the pod was killed before it served anything, which no test
+      # here noticed while the runner had few cores.
       - name: Smoke test the served bundle
         run: |
           set -euo pipefail
           image="${{ steps.tags.outputs.candidate }}"
-          docker run --detach --name smoke-plugin --network host "$image"
+          limit="$(awk '/^resources:/{f=1} f&&/^  limits:/{l=1} l&&/memory:/{print $2; exit}' plugin/chart/values.yaml)"
+          case "$limit" in
+            *Mi) limit="${limit%Mi}m" ;;
+            *) echo "::error::chart memory limit '$limit' is not in Mi"; exit 1 ;;
+          esac
+          echo "starting ${image} with the chart's ${limit} limit"
+          docker run --detach --name smoke-plugin --network host \
+            --memory "$limit" "$image"
           for attempt in $(seq 1 30); do
             if ! docker inspect --format '{{.State.Running}}' smoke-plugin 2>/dev/null | grep -q true; then
               echo "::error::${image} exited before serving remoteEntry.js"
@@ -149,6 +160,20 @@ jobs:
           echo "::error::${image} never served remoteEntry.js"
           docker logs smoke-plugin || true
           exit 1
+
+      # The limit above is only reproducible if the process count is a property
+      # of the image rather than of whatever host it lands on.
+      - name: Check the worker count does not follow the host's cores
+        run: |
+          set -euo pipefail
+          docker exec smoke-plugin sh -c \
+            'grep -qx "worker_processes 2;" /etc/nginx/nginx.conf'
+          running="$(docker exec smoke-plugin sh -c 'ps -eo comm | grep -cx nginx' || true)"
+          echo "serving with ${running:-?} nginx process(es) on $(nproc) core(s)"
+          if [ "${running:-0}" -gt 3 ]; then
+            echo "::error::the image spawns one worker per core (${running} nginx processes)"
+            exit 1
+          fi
 
       - name: Stop the smoke container
         if: always()
