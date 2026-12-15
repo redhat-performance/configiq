@@ -94,6 +94,10 @@ test('keeps its own navigation when the console advertises no entries', async ({
   await page.goto(`${harness.parentOrigin}/?entries=`)
   await expect(page.locator('#nav a')).toHaveCount(0)
   const site = siteFrame(page)
+  // The chrome is hidden before the first paint; once the console answers with
+  // no entries it comes back, because the site's sidebar is then the only way
+  // to reach another tool.
+  await expect(site.locator('html')).toHaveAttribute('data-standalone-chrome', '1')
   await expect(site.locator('.pf-v6-c-page__sidebar')).toBeVisible()
   await expect(site.locator('html')).not.toHaveAttribute('data-console-nav', '1')
 })

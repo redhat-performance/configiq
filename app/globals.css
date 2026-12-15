@@ -501,25 +501,26 @@ code, pre, .pf-v6-u-font-family-mono {
   font-size: 13px;
 }
 
-/* The dashboard owns the masthead and the navigation, so the page renders its
-   content and nothing else. Set only while the dashboard advertises the pages it
-   has an entry for: without entries the site's own sidebar is the only way to
-   reach another tool, and framing alone must not hide it. It grants nothing —
-   deployment controls still require the pinned handshake. */
-html[data-console-nav] .pf-v6-c-masthead {
+/* The dashboard owns the masthead and the navigation, so a framed page renders
+   its content and nothing else. `data-framed` is set before the first paint, so
+   the frame never flashes a second navigation; `data-standalone-chrome` brings
+   it back when the dashboard turns out to offer no entries, because then the
+   site's own sidebar is the only way to reach another tool. Presentation only —
+   deployment controls always require the pinned handshake. */
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-masthead {
   display: none;
 }
 
-html[data-console-nav] .pf-v6-c-page {
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page {
   grid-template-areas: "main";
   grid-template-columns: 1fr;
 }
 
-html[data-console-nav] .pf-v6-c-page__sidebar {
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page__sidebar {
   display: none;
 }
 
-html[data-console-nav] .pf-v6-c-page__main-container {
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page__main-container {
   --pf-v6-c-page__main-container--MarginInlineStart: 0;
   --pf-v6-c-page__main-container--MarginInlineEnd: 0;
   --pf-v6-c-page__main-container--MaxHeight: none;

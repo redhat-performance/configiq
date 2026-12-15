@@ -78,6 +78,17 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={`${redHatDisplay.variable} ${redHatText.variable} ${redHatMono.variable}`}>
+        {/* Before the shell is painted: a framed document hides its own chrome,
+            because a dashboard is almost certainly about to replace it, and a
+            second navigation appearing and vanishing is worse than none for a
+            moment. Presentation only — `FramedNavigation` gives the chrome back
+            when the dashboard offers no entries, and deployment controls always
+            require the pinned handshake. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: "if (window.top !== window.self) document.documentElement.dataset.framed = '1';",
+          }}
+        />
         <RecommendProvider>
           <SettingsProvider>
             <CostAssumptionsProvider>

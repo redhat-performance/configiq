@@ -91,15 +91,18 @@ and the route from it under a `ConfigIQ` section nested inside
 no title, no buttons, no explanation, because the console already supplies
 those and a second header only makes the plugin look bolted on.
 
-When the console advertises at least one entry, the site hides its own masthead
-and sidebar: `FramedNavigation` sets `data-console-nav` on `<html>` and the
-stylesheet drops the shell. The attribute clears again if the console stops
-answering, and it is never set for a console that lists no entries — a bundle
-that predates per-tool routes still gets the site's own navigation, because
-framing alone must not take away the only way to reach another page. It is
-**presentation only**: it grants no capability, and deployment controls still
-require the pinned handshake below. Framing without a handshake therefore keeps
-the site's chrome and offers no cluster controls, which is the same authority
+A framed page hides its own masthead and sidebar before the first paint: the
+root layout sets `data-framed` on `<html>` when `window.top !== window.self`,
+so the frame never shows a navigation that is about to be replaced. The chrome
+comes back when the console turns out to have nothing to replace it with —
+`FramedNavigation` sets `data-standalone-chrome` after the dashboard answers
+without offering any path, and clears it again if an offer arrives later. A
+bundle that predates per-tool routes therefore still gets the site's own
+navigation, because framing alone must not take away the only way to reach
+another page. Both attributes are **presentation only**: they grant no
+capability, and deployment controls still require the pinned handshake below.
+Framing without a handshake shows the site's chrome again after the handshake
+goes unanswered, and offers no cluster controls, which is the same authority
 that page had before.
 
 A cross-tool link inside the page is the console's navigation when the console

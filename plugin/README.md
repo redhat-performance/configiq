@@ -37,11 +37,11 @@ The section nests under `Community plugins`, so *ConfigIQ* expands in place
 rather than adding a second top-level group.
 
 The plugin draws no header and no menu of its own: the console supplies the
-title and the navigation, and the page is the frame. The framed site hides its
-own masthead and sidebar only while the console advertises entries: a console
-that lists none keeps the site's own navigation, because framing alone must not
-take away the only way to reach another tool. The attribute is presentation
-only — deployment controls still require the handshake.
+title and the navigation, and the page is the frame. A framed site hides its own
+masthead and sidebar before the first paint, and gets them back when the console
+offers no entries: a console that lists none keeps the site's own navigation,
+because framing alone must not take away the only way to reach another tool.
+Both are presentation only — deployment controls still require the handshake.
 
 When the site links to a path the console has an entry for, it asks the console
 to navigate instead of moving the frame: the console offers those paths in a
