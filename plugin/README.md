@@ -64,9 +64,12 @@ Three files state a version and the release workflow checks they agree:
 | `chart/Chart.yaml` | `version` (chart) | 0.1.0 |
 | `chart/Chart.yaml` | `appVersion` (bundle) | 0.2.0 |
 
-A `plugin-v<version>` tag publishes the bundle image tagged `<version>` and the
-chart package to the OCI repository. The tag must equal the chart version, and
-the chart's `appVersion` must equal the bundle version.
+A `plugin-v<version>` tag publishes the chart package to the OCI repository and
+the bundle image. The tag must equal the chart version, and the chart's
+`appVersion` must equal the bundle version. The image is published under the
+bundle version, because that is the tag the chart selects when `image.tag` is
+empty; the chart's own version is a separate sequence, so publishing the image
+under it would leave the chart's default install pointing at nothing.
 
 ## Tests
 

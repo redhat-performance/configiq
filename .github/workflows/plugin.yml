@@ -39,7 +39,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Every build lands under an immutable candidate tag; the moving tag is
-      # promoted only after the image answers for its bundle.
+      # promoted only after the image answers for its bundle. A release is
+      # promoted under the bundle version, which is what the chart selects when
+      # `image.tag` is empty; the chart's own `version` is a separate sequence,
+      # so promoting under it would publish an image no default install asks for.
       - name: Tags
         id: tags
         run: |
@@ -48,8 +51,8 @@ jobs:
           {
             echo "candidate=$image:sha-${GITHUB_SHA::12}"
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-              echo "release=${GITHUB_REF_NAME#plugin-v}"
-              echo "promote=$image:${GITHUB_REF_NAME#plugin-v}"
+              bundle="$(node -p "require('./plugin/package.json').version")"
+              echo "promote=$image:$bundle"
             elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
               echo "promote=$image:dev"
             fi
@@ -108,6 +111,9 @@ jobs:
   chart:
     name: Lint, verify and push the chart
     runs-on: ubuntu-latest
+    # The chart's default image is the bundle version, so publishing it before
+    # that image exists would release a chart whose default install cannot pull.
+    needs: bundle
     if: github.repository == 'redhat-performance/configiq'
 
     steps:
