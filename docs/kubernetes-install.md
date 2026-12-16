@@ -84,6 +84,7 @@ for it.
 | `image.digest` | unset | When set, `tag` is ignored. |
 | `site.aisimulatorsUrl` | the release's own Service | Point at a shared AISimulators instead of running one. |
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
+| `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. |
 | `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
 | `site.costingsUrl` | unset | `AICOSTINGS_GATEWAY_URL`. Unset reports the feature unavailable. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
@@ -147,8 +148,9 @@ before a deployment from the page can become Ready is in
 
 `helm upgrade` replaces the site and sizing pods; the Route host and the
 Dashboard entry are unchanged. An upgrade with `--reuse-values` keeps the old
-release's values, so pass `--set route.timeout=120s` there if the release was
-installed before that value existed. Removing the release deletes the site and
+release's values, so pass `--set route.timeout=120s` and `--set
+aisimulators.resources.limits.memory=8Gi` there if the release was installed
+before those values existed. Removing the release deletes the site and
 the sizing service. The plugin release is separate: its Service and its `configiq`
 key in `community-plugins-config` stay, so the Dashboard keeps offering the page
 and the frame then loads a site that is no longer there. Remove the key when

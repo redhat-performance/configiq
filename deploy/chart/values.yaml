@@ -65,7 +65,12 @@ aisimulators:
       cpu: 200m
       memory: 512Mi
     limits:
-      memory: 2Gi
+      # A Pareto sweep runs the simulator in child processes, and the service
+      # starts one only while its host-memory budget lasts. At 2Gi a sweep still
+      # answers 200 but evaluates nothing, marking every candidate
+      # resource-limited; one sweep peaks near 1.1GiB resident, so this leaves
+      # room for a few concurrent users as well as the sweep itself.
+      memory: 8Gi
 
 route:
   enabled: true

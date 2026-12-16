@@ -139,4 +139,14 @@ assert.match(
   /haproxy\.router\.openshift\.io\/timeout: "?300s"?/,
 )
 
+// A sweep runs the simulator in child processes and stops starting them once
+// the sizing workload's memory budget is spent: below roughly 4Gi it answers
+// 200 with nothing evaluated. Keep a default above that floor, and keep the
+// value overridable.
+assert.match(defaults, /limits:\n\s+memory: 8Gi/)
+assert.match(
+  render(['--set', 'aisimulators.resources.limits.memory=12Gi']),
+  /limits:\n\s+memory: 12Gi/,
+)
+
 console.log('the site chart renders the names, probes, route timeout and sizing endpoint it documents')
