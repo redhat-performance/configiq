@@ -548,6 +548,22 @@ a `RuntimeError`; it is a client-actionable rejection, not a service failure.
 Those endpoints keep the SDK's diagnostic as the detail rather than replacing it
 with a generic sentence.
 
+A workload the selected hardware cannot hold is also a 422, never a 500. The
+SDK reports both cases as expected `NoResultsError` outcomes: the model does not
+fit in GPU memory for any parallel config (`InsufficientMemoryError`), or the
+requested batch exceeds KV-cache capacity for all of them
+(`KVCacheCapacityError`). The service keeps the SDK's diagnostic as `detail` and
+adds a machine-readable `code` beside it, so a client stops matching English:
+
+- `INSUFFICIENT_MEMORY` — the model's weights and runtime state do not fit.
+- `KV_CACHE_CAPACITY` — the requested batch does not fit the KV cache.
+
+Both carry `gpu_retriable: true`: more GPUs mean more aggregate memory and
+KV-cache capacity, and a smaller batch can also resolve the KV-cache case. The
+classification matches the exception type in-process and the supervised worker's
+message when the SDK crosses a process boundary. Any other unexpected failure
+remains a 500.
+
 ### MoE / FFN width resolution
 
 AISim validates that `tp_size * attention_dp_size * cp_size` equals

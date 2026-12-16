@@ -61,6 +61,8 @@ const ERROR_CATEGORIES = new Set([
   'network_error',
   'not_found',
   'OOM',
+  'OOM_KV_CACHE',
+  'OOM_MODEL',
   'UNHANDLED_ERROR',
   'validation_error',
 ]);
