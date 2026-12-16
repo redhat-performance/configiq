@@ -14,7 +14,7 @@ under the signed-in user.
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.2 \
-  --namespace cp-configiq --create-namespace \
+  --namespace configiq --create-namespace \
   --take-ownership            # Helm 3.17+; see below
 ```
 
@@ -50,7 +50,7 @@ Module Federation remote name; the value says where its bundle is served:
     "remoteEntry": "/remoteEntry.js",
     "authorize": false,
     "tls": false,
-    "service": { "name": "configiq-ui", "namespace": "cp-configiq", "port": 8080 }
+    "service": { "name": "configiq-plugin", "namespace": "configiq", "port": 8080 }
   }
 }
 ```
@@ -114,7 +114,7 @@ creates only the release namespace. It is part of the Dashboard install.
 
 ```bash
 helm lint plugin/chart
-helm template configiq-plugin plugin/chart --namespace cp-configiq
+helm template configiq-plugin plugin/chart --namespace configiq
 ```
 
 CI also asserts what the chart renders, because `helm lint` only checks its

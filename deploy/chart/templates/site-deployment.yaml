@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "configiq.siteName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.siteName" . }}
+    app.kubernetes.io/component: site
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "configiq.siteName" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        checksum/values: {{ .Values | toJson | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        app.kubernetes.io/name: {{ include "configiq.siteName" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: configiq
+        app.kubernetes.io/component: site
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # The site reads no cluster API. Deployment actions run in the framing
+      # Dashboard, under the signed-in user, over the embed protocol.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: site
+          image: {{ include "configiq.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          env:
+            - name: AISIMULATORS_GATEWAY_URL
+              value: {{ default (printf "http://%s:%v" (include "configiq.aisimulatorsName" .) .Values.aisimulators.service.port) .Values.site.aisimulatorsUrl | quote }}
+            - name: CONFIGIQ_EMBED_ORIGINS
+              value: {{ join "," .Values.site.embedOrigins | quote }}
+            {{- if .Values.site.costingsUrl }}
+            - name: AICOSTINGS_GATEWAY_URL
+              value: {{ .Values.site.costingsUrl | quote }}
+            {{- end }}
+            {{- if .Values.site.hfBaseUrl }}
+            - name: HF_BASE_URL
+              value: {{ .Values.site.hfBaseUrl | quote }}
+            {{- end }}
+            # Both are writable scratch space inside the container. Next.js
+            # writes nothing else, and the image runs as a non-root user.
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            {{- with .Values.site.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.site.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.site.existingSecret }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

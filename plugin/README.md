@@ -95,7 +95,7 @@ in the dashboard's plugin ConfigMap:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.2 --namespace cp-configiq --create-namespace \
+  --version 0.1.2 --namespace configiq --create-namespace \
   --take-ownership   # the Dashboard install created the shared ConfigMap first
 ```
 

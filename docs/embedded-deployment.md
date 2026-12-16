@@ -265,10 +265,14 @@ one installer-owned ConfigMap, `community-plugins-config` in
 each value says where that remote's bundle is served. There is no separate
 plugin manifest.
 
+The site this plugin frames is installed separately: `deploy/chart` runs the
+site and its AISimulators service. See
+[Installing ConfigIQ on Kubernetes](kubernetes-install.md).
+
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.2 \
-  --namespace cp-configiq --create-namespace \
+  --namespace configiq --create-namespace \
   --take-ownership
 ```
 
