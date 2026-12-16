@@ -142,9 +142,10 @@ The chart version and the image tag are separate:
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.3 -n configiq --reuse-values
 
-# Change the image the chart selects.
+# Change the image the chart selects, and pull it rather than a cached copy.
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.3 -n configiq --reuse-values --set image.tag=dev
+  --version 0.1.3 -n configiq --reuse-values \
+  --set image.tag=dev --set image.pullPolicy=Always
 ```
 
 When `image.tag` is empty the chart uses `appVersion`. A release image is

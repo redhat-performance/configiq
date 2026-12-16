@@ -95,11 +95,12 @@ flowchart LR
 | Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
 | Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
 
-The site imports nothing from `plugin/`; the plugin imports only `shared/` and
-its own `src/`. The deployment gate is `canDeploy` from the pinned capability
-reply, not the standalone Deployment artifacts setting. The object to create is
-rendered by `POST /deploy` in AISimulators, reviewed through the dashboard
-proxy, and submitted unchanged. See
+The site imports nothing from `plugin/` in shipped code; its embed tests import
+the adapter on purpose, to prove the seam without a dashboard. The plugin
+imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
+pinned capability reply, not the standalone Deployment artifacts setting. The
+object to create is rendered by `POST /deploy` in AISimulators, reviewed through
+the dashboard proxy, and submitted unchanged. See
 [embedded-deployment.md](./embedded-deployment.md) for the message contract and
 [community-plugin.md](./community-plugin.md) for install and operations.
 

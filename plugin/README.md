@@ -105,7 +105,7 @@ The published images follow that rule:
 | --- | --- | --- |
 | `:dev` | `https://configiq.dev`, or the `CONFIGIQ_URL_DEV` repository variable | every push to `main` that touches the plugin |
 | `:<bundle version>` | `https://configiq.io`, or the `CONFIGIQ_URL` repository variable | a `plugin-v*` tag |
-| `:sha-<commit>-u<url>` | whatever the build was given | every run |
+| `:sha-<12 commit chars>-u<8 hex of the URL's SHA-256>` | whatever the build was given | every run |
 
 A release frames the public site; a build from `main` frames the dev site, whose
 APIs it is written against. That matters for what a build can do: the deployment
@@ -118,24 +118,32 @@ A one-off build for one site uses `workflow_dispatch` with `site_url` (and
 optionally `promote_tag`). It does not move `dev`, because a build for someone
 else's site is not the dev site.
 
-The candidate tag fingerprints the URL, `sha-<commit>-u<url>`, because the baked
-site is part of what the image is: one commit can be built for the dev site, the
-public site and someone's deployment, and those are three different bundles.
-Builds that share a URL share a tag, and rebuilding that bundle is idempotent.
+The candidate tag fingerprints the URL rather than spelling it out —
+`sha-<12 commit characters>-u<first 8 hex characters of the URL's SHA-256>` —
+because the baked site is part of what the image is: one commit can be built for
+the dev site, the public site and someone's deployment, and those are three
+different bundles. Builds that share a URL share a tag, and rebuilding that
+bundle is idempotent.
 
 ## Local development
 
-Against a local site:
-
 ```bash
-npm run dev                                      # site at http://localhost:3000
-CONFIGIQ_URL=http://localhost:3000 \
-  npm run build --prefix plugin
+npm run dev        # standalone site at http://localhost:3000
+npm run test:e2e:embedded   # the real seam, two origins, no image build
 ```
 
-The e2e harness is the practical way to exercise the bundle without a real
-dashboard: it stands up a parent origin, serves the site on a second origin, and
-runs the real adapter and operations module. See
+To build a bundle for a real deployment, name that deployment's exact HTTPS
+origin — the build refuses anything else, because the origin is compiled in:
+
+```bash
+CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
+```
+
+`npm run dev` is enough to work on the site alone. The e2e harness is the
+practical way to exercise the bundle without a real dashboard: it bundles the
+adapter with esbuild, stands up a parent origin, serves the site on a second
+origin and runs the real adapter and operations module, so it needs no
+`CONFIGIQ_URL` and no local TLS setup. See
 [`e2e/embedded/README.md`](../e2e/embedded/README.md).
 
 The release workflow builds the image and runs

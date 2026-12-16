@@ -145,8 +145,10 @@ docs/                 Guides, architecture docs and ADRs
 scripts/tested_models/ Tested-model dataset, classifier, and artifact pipeline
 ```
 
-The site imports nothing from `plugin/`; the plugin imports only `shared/`. That
-one-way boundary is what keeps one codebase deployable standalone or embedded.
+Shipped site code imports nothing from `plugin/`; the plugin imports only
+`shared/`. (The site's embed tests import the adapter deliberately, to exercise
+the seam without a dashboard.) That one-way boundary is what keeps one codebase
+deployable standalone or embedded.
 See [docs/community-plugin.md](docs/community-plugin.md).
 
 ## Contributing

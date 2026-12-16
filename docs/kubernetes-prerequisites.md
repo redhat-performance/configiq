@@ -20,9 +20,12 @@ configuration; substitute your own names where a placeholder appears.
 | NetworkPolicy allowing TCP 8080 from the dashboard namespace to the plugin pods | The dashboard proxies `/_mf/configiq` to the plugin Service | The remote loads as a blank frame |
 | A dashboard user who can list projects and create the target resource | The capability probe is a `SelfSubjectAccessReview` as that user | The Deploy control does not appear, or lists no projects |
 
-`AICOSTINGS_GATEWAY_URL` and `HF_BASE_URL` are optional. Unset means the cost
-and model-config features report themselves unavailable with a reason; they do
-not call a public host from a mirrored install.
+`AICOSTINGS_GATEWAY_URL` and `HF_BASE_URL` are optional. In images built after
+v0.5.2, unset means the cost and model-config features report themselves
+unavailable with a reason. Images built at v0.5.2 or earlier ignore
+`HF_BASE_URL` and read model config from the public Hub even when it is unset,
+so a mirrored install that must not reach the internet needs a newer image. See
+[air-gapped installs](kubernetes-install.md#air-gapped-installs).
 
 The site and plugin charts are described in
 [Installing ConfigIQ on Kubernetes](kubernetes-install.md) and
@@ -68,7 +71,7 @@ kubectl api-resources | grep -i llminferenceservice
 kubectl get crd | grep -i authpolicy
 
 # The Gateway the platform configuration names, and the controller conditions.
-kubectl get inferenceservice-config -A -o yaml | grep -A3 kserveIngressGateway
+kubectl get configmap inferenceservice-config -A -o yaml | grep -A3 kserveIngressGateway
 kubectl -n openshift-ingress get gateway
 kubectl get datasciencecluster -o yaml | grep -A20 'status:'
 ```

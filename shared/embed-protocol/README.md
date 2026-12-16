@@ -53,7 +53,8 @@ by the request's UUID; a mismatch is ignored.
   host, query, fragment, backslash or traversal. A console advertises the paths
   it can route; the site may only ask for one of those.
 - **The first valid reply pins the origin.** Both sides check the exact origin,
-  the frame or parent window, the schema and the request ID.
+  the frame or parent window and the schema. A message with a `requestId` must
+  also match the one that asked; the navigation messages carry none.
 - **A review expires.** `REVIEW_TTL_MS` is five minutes; submission consumes the
   review before the create call so a lost response cannot create twice.
 - **No fallback.** A failed or absent capability answer means no deployment
@@ -62,8 +63,10 @@ by the request's UUID; a mismatch is ignored.
 ## Changing the protocol
 
 1. Prefer a new message over a new field in `capabilities:response`.
-2. Update both sides and their tests in one change; the import graph makes a
-   one-sided change fail to compile.
+2. Update both sides and their tests in one change. A changed schema type
+   breaks the other side at compile time; a changed runtime rule, such as the
+   HTTPS check in `origin.ts`, does not, so review the tests as carefully as the
+   types.
 3. Update [`docs/embedded-deployment.md`](../../docs/embedded-deployment.md)
    and the message table above.
 4. Run `npm test` (the root suite includes `protocol.test.ts`) and

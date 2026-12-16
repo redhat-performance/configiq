@@ -66,9 +66,10 @@ Three boundaries matter:
    either. A deployment is a reviewed message, not a manifest assembled in the
    browser.
 3. **The protocol is shared, the code is not.** Both sides import
-   `shared/embed-protocol/`; the site never imports `plugin/`, and the plugin
-   imports only `shared/` from the site repository. That is why the channel
-   lives outside both.
+   `shared/embed-protocol/`; shipped site code never imports `plugin/`, and the
+   plugin imports only `shared/` from the site repository. (The site's embed
+   tests import the plugin adapter on purpose, to prove the seam without a
+   dashboard.) That is why the channel lives outside both.
 
 ## What the dashboard adds
 
@@ -98,14 +99,14 @@ sequenceDiagram
   participant S as "ConfigIQ site (iframe)"
   participant K as Kubernetes API
 
-  S->>D: capabilities:request (version, nonce)
+  S->>D: capabilities:request (request ID)
   D->>A: resolve capabilities
   A->>K: discovery, project list, access reviews
   K-->>A: what this user may do
   A-->>D: { deploy: boolean }
   D-->>S: capabilities:response
   D-->>S: navigation:offer (console paths)
-  Note over D,S: both sides validate origin, window, schema,<br/>version and correlation ID; the first valid reply pins the origin
+  Note over D,S: every message checks origin, window and schema;<br/>a response must also match its request ID. The first<br/>valid capability reply pins the origin.
   S->>D: navigate:request(path)
   D->>D: move the console route
   S->>D: deployment:review or deployment:submit
@@ -152,7 +153,7 @@ flowchart LR
   plugin["Plugin: plugin/, plugin/src"]
   site --> shared
   plugin --> shared
-  site -. "no imports either way" .- plugin
+  site -. "no imports either way<br/>(shipped code)" .- plugin
 ```
 
 ## Install path
@@ -182,10 +183,13 @@ verification.
 
 ```bash
 npm ci --prefix plugin
-CONFIGIQ_URL=http://localhost:3000 npm run build --prefix plugin
-npm run dev                     # site at http://localhost:3000
-npm run test:e2e:embedded       # build, then both origins in a real browser
+npm run dev                     # standalone site at http://localhost:3000
+npm run test:e2e:embedded       # the real seam: two origins and a browser
 ```
+
+A bundle is compiled for one exact HTTPS origin, so a local webpack build needs
+the deployment's URL, not `localhost`. The e2e harness needs neither: it bundles
+the adapter itself and serves both sides over TLS.
 
 The bundle needs Node 24, `plugin/` and `shared/embed-protocol/`; it does not
 build the site. For the full tool list, adapter details and image tags, see
@@ -198,15 +202,17 @@ the pinned handshake, the review dialog and a cross-tool link moving the console
 
 ## Release versions
 
-Two version sequences move independently:
+Two versions move independently:
 
 - **Chart version** (`plugin/chart/Chart.yaml` `version`) is the release tag:
   `plugin-v0.1.3` publishes chart `0.1.3`.
 - **Bundle version** (`plugin/package.json` and the chart's `appVersion`) is the
   image tag the chart selects when `image.tag` is empty.
 
-They must agree before a tag publishes. The workflow checks all three files,
-publishes the image under the bundle version, then publishes the chart. See
+They are separate sequences and need not match. Before a tag publishes, the
+workflow checks two pairs: the tag equals the chart version, and `appVersion`
+equals `plugin/package.json`. It then publishes the image under the bundle
+version and the chart under its own. See
 [plugin/README.md](../plugin/README.md#versions-and-release) and
 [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 

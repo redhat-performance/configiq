@@ -80,17 +80,17 @@ sequenceDiagram
   participant D as "Dashboard (parent)"
   participant K as Kubernetes API
 
-  S->>D: capabilities:request (version, nonce)
+  S->>D: capabilities:request (request ID)
   D->>K: discovery + projects + access reviews
   K-->>D: permissions for this user
   D-->>S: capabilities:response {deploy}
   D-->>S: navigation:offer(paths)
-  Note over S: first valid reply pins the origin
+  Note over S: first valid capability reply pins the origin
   S->>D: navigate:request(path)
   S->>D: deployment:request(review | submit | status)
   D->>K: /api/k8s as the signed-in user
   D-->>S: deployment:response
-  Note over S,D: every message checks origin, window,<br/>schema, version and request ID
+  Note over S,D: every message checks origin, window and schema;<br/>a response must also match its request ID
 ```
 
 The child accepts only a versioned response with the current request ID, from
@@ -281,8 +281,10 @@ and multi-node mappings require later implementations.
 | `deploy/chart/` | cluster | Helm chart: the site, its Route and the AISimulators service it sizes against |
 | `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
 
-The site imports nothing from `plugin/`; the plugin imports `shared/` and its
-own `src/`. That direction is the reason the protocol lives outside both.
+The site imports nothing from `plugin/` in shipped code; its embed tests import
+the adapter deliberately, to prove the seam without a dashboard. The plugin
+imports `shared/` and its own `src/`. That direction is the reason the protocol
+lives outside both.
 
 ## Build the thin plugin
 

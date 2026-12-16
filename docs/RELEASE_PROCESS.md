@@ -237,15 +237,18 @@ Two versions move independently:
 | `plugin/package.json` | `version` | Bundle version |
 | `plugin/chart/Chart.yaml` | `appVersion` | Bundle version the chart selects when `image.tag` is empty |
 
-The workflow checks that all three agree before it promotes anything, publishes
-the bundle image under the bundle version, then publishes the chart. Publishing
-the chart first would release an install whose default image does not exist.
+The workflow checks two pairs before it promotes anything: the release tag must
+equal `Chart.yaml` `version`, and `appVersion` must equal
+`plugin/package.json` `version`. The chart version and the bundle version are
+separate sequences and need not match. It publishes the bundle image under the
+bundle version, then publishes the chart. Publishing the chart first would
+release an install whose default image does not exist.
 
 A release image is built with the public site URL compiled in. To update a lab
 or a customer deployment that frames its own site, dispatch
 `plugin.yml` with `site_url` and `promote_tag`; that publishes an immutable
-`sha-<commit>-u<url>` image and promotes it to the named tag without moving
-`dev`.
+candidate tagged `sha-<12 commit characters>-u<first 8 hex characters of the
+URL's SHA-256>` and promotes it to the named tag without moving `dev`.
 
 After either the image or `community-plugins-config` changes, roll the
 dashboard: it samples the ConfigMap and proxies `/_mf/configiq` at start-up.

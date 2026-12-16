@@ -91,11 +91,19 @@ referrer, a query string or `window.parent`.
 
 ## Upgrade and remove
 
-`helm upgrade` replaces the site and sizing pods. The Route host and any
-dashboard entry are unchanged.
+`helm upgrade` replaces the site and sizing pods when it changes the pod
+template. The Route host and any dashboard entry are unchanged.
 
 ```bash
 helm upgrade configiq deploy/chart -n configiq --reuse-values
+```
+
+A moving tag does not change the template, so an upgrade that keeps
+`image.tag=dev` leaves the running pods on the image they already pulled. Roll
+them after the tag moves:
+
+```bash
+kubectl -n configiq rollout restart deploy/configiq-site
 ```
 
 Removing this release deletes the site, its Service and Route, and the sizing

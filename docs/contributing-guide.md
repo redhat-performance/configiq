@@ -99,8 +99,10 @@ services/               Python services: configiq-py, aisimulators, aicostings
 e2e/embedded/           Two-origin browser harness for the embed seam
 ```
 
-The site imports nothing from `plugin/`; the plugin imports only `shared/`. Keep
-that boundary: the protocol is the only code both sides share. See
+Shipped site code imports nothing from `plugin/`; the plugin imports only
+`shared/`, and the site's embed tests import the adapter deliberately to prove
+the seam. Keep that boundary: the protocol is the only code the two deployments
+share. See
 [community plugin](https://github.com/redhat-performance/configiq/blob/main/docs/community-plugin.md).
 
 The most important rule: **GPU math belongs in AISimulators**. Components call

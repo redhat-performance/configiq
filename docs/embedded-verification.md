@@ -57,7 +57,9 @@ Proposed considerations for that discussion:
 
 1. When GPU capacity is available, verify create, scheduling, runtime readiness
    and inference on a real cluster. The live dry-run is automated in
-   `e2e/embedded/embedded-live.spec.ts` and documented above; create is not.
+   `e2e/embedded/embedded-live.spec.ts`, and the review it exercises is described
+   in [the deployment flow](embedded-deployment.md#deployment-flow); create is
+   not.
 2. Extend the resource mapper for hardware profiles and topologies beyond the
    tensor-parallel aggregated and disaggregated layouts it renders today.
 3. Verify the framed site under the dashboard's real OAuth session: login

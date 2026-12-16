@@ -70,9 +70,11 @@ that frames the site and speaks a versioned `postMessage` channel:
 | Deployment UI | `components/deploy/` | Review dialog and the standalone artifact button |
 | Charts | `deploy/chart/`, `plugin/chart/` | Site and plugin workloads, Route and registration |
 
-The import direction is the design constraint: the site imports nothing from
-`plugin/`, and the plugin imports only `shared/`. The contract therefore lives
-outside both, and a protocol change breaks both in one compile.
+The import direction is the design constraint: shipped site code imports nothing
+from `plugin/`, and the plugin imports only `shared/`. (The site's embed tests
+import the adapter deliberately, to prove the seam without a dashboard.) The
+contract therefore lives outside both, and a protocol type change breaks both in
+one compile.
 
 The channel grants no cluster authority. The capability reply says whether the
 signed-in user may create a target resource; the object to create comes from the

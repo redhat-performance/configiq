@@ -48,11 +48,16 @@ does not already have.
 
 A dashboard may frame ConfigIQ without offering deployments, and the page then
 shows no cluster control at all. That is deliberate: the control appears only
-after the dashboard confirms that the deployment service is reachable and that
-your user may create the resource. A missing control is not a disabled button
-and not a browser problem. Ask the dashboard administrator whether that
-dashboard offers deployments and whether the site lists the dashboard's
-origin.
+after the dashboard confirms that it can reach the Kubernetes API for this user,
+that the user can list projects, and that the user may create and read the
+target resource in at least one of them. A missing control is not a disabled
+button and not a browser problem. Ask the dashboard administrator whether that
+dashboard offers deployments and whether the site lists the dashboard's origin.
+
+The dashboard does not test whether the deployment service can render your
+result; the framing page asks the service when you press **Review deployment**.
+A renderer that is down or refuses the layout therefore looks different: you get
+the Deploy control, and the dialog says why it cannot continue.
 
 The standalone **Deploy artifact** setting does not turn the framed control on
 or off. It controls the download offered when ConfigIQ runs on its own; the
