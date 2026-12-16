@@ -94,6 +94,23 @@ describe('POST /api/predict include forwarding', () => {
     })
   })
 
+  it('does not let wording turn a classifier refusal into an auth failure', async () => {
+    // "aggregated" contains "gated"; the stated code must still win.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
+      detail: 'The requested batch is too large in aggregated mode.',
+      code: 'KV_CACHE_CAPACITY',
+      gpu_retriable: true,
+    }, { status: 422 }))))
+
+    const response = await handlePredict(request('/api/predict'))
+
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'failed',
+      error: { code: 'OOM' },
+    })
+  })
+
   it('keeps a genuine service failure a service outage', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
       detail: 'internal error',

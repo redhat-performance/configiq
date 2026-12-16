@@ -49,6 +49,15 @@ export function isNoFitMessage(message: string): boolean {
   return NO_FIT_PHRASES.some(phrase => lower.includes(phrase))
 }
 
+/**
+ * The UI code for a refusal the upstream already classified, or undefined when
+ * the code is absent or unrecognized. A caller that must not lose the
+ * classification to a later wording fallback asks this directly.
+ */
+export function resourceRefusalCode(code: string | undefined): string | undefined {
+  return code === undefined ? undefined : RESOURCE_REFUSAL_CODES.get(code)
+}
+
 export function classifyUpstreamStatus(
   status: number,
   message: string,
@@ -59,10 +68,8 @@ export function classifyUpstreamStatus(
   if (status === 429) return 'AISIM_BUSY'
   if (status === 504) return 'AISIM_TIMEOUT'
   if (status >= 500) return 'AISIM_UNAVAILABLE'
-  if (context.code) {
-    const resourceRefusal = RESOURCE_REFUSAL_CODES.get(context.code)
-    if (resourceRefusal) return resourceRefusal
-  }
+  const resourceRefusal = resourceRefusalCode(context.code)
+  if (resourceRefusal) return resourceRefusal
   if (status === 422) {
     if (context.validation) return 'INVALID_REQUEST'
     return isNoFitMessage(message) ? 'AISIM_NO_CONFIGURATION' : 'AISIM_UNSUPPORTED'

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
-import { classifyUpstreamStatus } from '@/lib/api/upstream-errors'
+import { classifyUpstreamStatus, resourceRefusalCode } from '@/lib/api/upstream-errors'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
 import { embeddingEnabled } from '@/lib/embed/config'
 
@@ -96,12 +96,17 @@ export async function handlePredict(
         validation: Array.isArray(d?.detail),
         code: upstreamCode,
       })
-      // Older service builds classified no condition; keep the text fallbacks
-      // while they are still in circulation.
-      if (upstreamCode == null && (raw.includes('oom') || raw.includes('does not fit in gpu memory'))) code = 'OOM'
-      else if (raw.includes('moe_ep_size') || raw.includes('moe_tp_size') || raw.includes('moe models')) code = 'MOE_PARAMS_REQUIRED'
-      else if (res.status === 401 || raw.includes('authentication') || raw.includes('gated')) code = 'AUTH_REQUIRED'
-      else if (res.status === 404 || raw.includes('not found')) code = 'MODEL_NOT_FOUND'
+      // A refusal the service or a gateway classified is final. Older service
+      // builds classified no condition, so keep the wording fallbacks for those,
+      // but never let one overwrite a stated code: an incidental substring
+      // ("aggregated" holds "gated") must not turn a memory limit into an
+      // authentication problem.
+      if (!resourceRefusalCode(upstreamCode)) {
+        if (raw.includes('oom') || raw.includes('does not fit in gpu memory')) code = 'OOM'
+        else if (raw.includes('moe_ep_size') || raw.includes('moe_tp_size') || raw.includes('moe models')) code = 'MOE_PARAMS_REQUIRED'
+        else if (res.status === 401 || raw.includes('authentication') || raw.includes('gated')) code = 'AUTH_REQUIRED'
+        else if (res.status === 404 || raw.includes('not found')) code = 'MODEL_NOT_FOUND'
+      }
       recordErrorCode(route, code, res.status, model)
       return NextResponse.json(
         { status: 'failed', error: { code, message } },
