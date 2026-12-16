@@ -103,8 +103,14 @@ page's, because a light panel in dark mode needs dark ink. Helpers rendered
 inside a hero (the glossary "?" button) pick up `--gc-hero-text-3` from the
 `--t3` re-point in the hero class.
 
+Accent and success are part of the ladder too: in dark mode they sit on a light
+face, so they are darker than their page values and must clear 4.5:1 on both
+tile faces and on any tinted panel inside the hero. Do not copy `#0066cc` or
+`#3e8635` into the dark hero.
+
 `lib/hero-surface.test.ts` enforces both halves of that rule for
-`.tileDark`, `.heroDark` and `.hero` blocks.
+`.tileDark`, `.heroDark` and `.hero` blocks, and pins the dark accent/success
+contrast.
 
 ### Border Colors
 ```css
