@@ -70,22 +70,34 @@ export default function ConfigIQPage() {
   }, []);
 
   return (
-    <iframe
-      ref={frame}
-      title={`ConfigIQ — ${tool.label}`}
-      src={`${CONFIGIQ_URL}${tool.path}`}
-      referrerPolicy="no-referrer"
-      allow="clipboard-write"
+    <div
       style={{
-        display: 'block',
-        width: '100%',
-        height: 'calc(100dvh - 120px)',
+        display: 'flex',
+        flexDirection: 'column',
+        // The console's page area owns the height. Filling it keeps the frame
+        // flush with the surface around it, instead of guessing the console's
+        // chrome height and leaving a strip of its page area showing below.
+        height: '100%',
         minHeight: 480,
-        border: 0,
-        // No fill of its own: the host surface shows until the framed site paints,
-        // which is the right colour in either host theme.
-        background: 'transparent',
       }}
-    />
+    >
+      <iframe
+        ref={frame}
+        title={`ConfigIQ — ${tool.label}`}
+        src={`${CONFIGIQ_URL}${tool.path}`}
+        referrerPolicy="no-referrer"
+        allow="clipboard-write"
+        style={{
+          display: 'block',
+          width: '100%',
+          flex: '1 1 auto',
+          minHeight: 0,
+          border: 0,
+          // No fill of its own: the host surface shows until the framed site paints,
+          // which is the right colour in either host theme.
+          background: 'transparent',
+        }}
+      />
+    </div>
   );
 }
