@@ -25,6 +25,7 @@ from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from aisimulate_core.sdk.errors import InsufficientMemoryError, KVCacheCapacityError
 from tools.api_service import app as app_module
 from tools.api_service.app import MemoryBreakdown, app
 from tools.api_service.blis import runtime as blis_runtime
@@ -613,6 +614,59 @@ class TestRecommend:
         # The ladder exhausts every window and reports the range it searched,
         # rather than the last window's internal optimizer message.
         assert "No GPU configuration" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_insufficient_memory_returns_422_with_resource_code(self, mock_recommend):
+        mock_recommend.side_effect = InsufficientMemoryError(
+            "sweep_agg: no results — model does not fit in GPU memory for any "
+            "parallel config. Try increasing --total-gpus."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "INSUFFICIENT_MEMORY"
+        assert body["gpu_retriable"] is True
+        assert "does not fit in GPU memory" in body["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_kv_cache_capacity_returns_422_with_resource_code(self, mock_recommend):
+        mock_recommend.side_effect = KVCacheCapacityError(
+            "sweep_agg: no results — requested batch_size exceeds KV cache "
+            "capacity for all configs."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "KV_CACHE_CAPACITY"
+        assert body["gpu_retriable"] is True
+        assert "KV cache capacity" in body["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_wrapped_resource_refusal_returns_422(self, mock_recommend):
+        # The supervised worker re-raises an SDK refusal as a RuntimeError
+        # whose message starts with the class name. It is still the caller's
+        # answer, not a service failure.
+        mock_recommend.side_effect = RuntimeError(
+            "InsufficientMemoryError: sweep_agg: no results — model does not "
+            "fit in GPU memory for any parallel config."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "INSUFFICIENT_MEMORY"
+        assert resp.json()["detail"].startswith("sweep_agg:")
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_resource_refusal_without_class_name_returns_422(self, mock_recommend):
+        # When every config fails, the sweep re-raises a generic RuntimeError
+        # that carries only its own sentence. The refusal must stay a 422.
+        mock_recommend.side_effect = RuntimeError(
+            "sweep_agg: no results for any parallel configuration. Selected "
+            "exception: sweep_agg: no results — model does not fit in GPU "
+            "memory for any parallel config."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "INSUFFICIENT_MEMORY"
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_unexpected_error_returns_500(self, mock_recommend):
@@ -4824,6 +4878,22 @@ class TestEstimate:
 
         assert resp.status_code == 422
         assert "Accepted versions for a100_sxm/vllm" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_prediction")
+    def test_resource_refusal_is_a_client_answer_with_a_code(self, mock_estimate):
+        # A workload that cannot fit the hardware is the caller's answer, not a
+        # bare 500 that reads as a service outage.
+        mock_estimate.side_effect = InsufficientMemoryError(
+            "The model does not fit in GPU memory for any parallel config."
+        )
+
+        resp = client.post("/predict", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "INSUFFICIENT_MEMORY"
+        assert body["gpu_retriable"] is True
+        assert "does not fit in GPU memory" in body["detail"]
 
     @patch("tools.api_service.app._run_aisimulate_prediction")
     def test_unexpected_failure_is_still_a_server_error(self, mock_estimate):

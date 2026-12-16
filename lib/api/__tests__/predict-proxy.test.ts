@@ -55,4 +55,34 @@ describe('POST /api/predict include forwarding', () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://aisimulators.dev/predict')
   })
+
+  it('forwards a classified resource refusal as an actionable code', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
+      detail: 'sweep_agg: no results — model does not fit in GPU memory for any parallel config.',
+      code: 'INSUFFICIENT_MEMORY',
+      gpu_retriable: true,
+    }, { status: 422 }))))
+
+    const response = await handlePredict(request('/api/predict'))
+
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'failed',
+      error: { code: 'OOM' },
+    })
+  })
+
+  it('keeps a genuine service failure a service outage', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
+      detail: 'internal error',
+    }, { status: 500 }))))
+
+    const response = await handlePredict(request('/api/predict'))
+
+    expect(response.status).toBe(500)
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'failed',
+      error: { code: 'AISIM_UNAVAILABLE' },
+    })
+  })
 })

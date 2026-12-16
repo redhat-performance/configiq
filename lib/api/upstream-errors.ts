@@ -12,6 +12,18 @@
 export interface UpstreamErrorContext {
   /** The upstream returned a request-validation list instead of one message. */
   validation?: boolean
+  /** The service's machine-readable code, when the body carries one. */
+  code?: string
+}
+
+/**
+ * Refusals the service already classified as a workload that cannot fit the
+ * selected hardware. More GPUs or a smaller batch is the fix, so the UI treats
+ * them as the same actionable condition rather than a capability limit.
+ */
+const RESOURCE_REFUSAL_CODES: Record<string, string> = {
+  INSUFFICIENT_MEMORY: 'OOM',
+  KV_CACHE_CAPACITY: 'OOM',
 }
 
 /**
@@ -42,6 +54,9 @@ export function classifyUpstreamStatus(
   if (status === 429) return 'AISIM_BUSY'
   if (status === 504) return 'AISIM_TIMEOUT'
   if (status >= 500) return 'AISIM_UNAVAILABLE'
+  if (context.code && RESOURCE_REFUSAL_CODES[context.code]) {
+    return RESOURCE_REFUSAL_CODES[context.code]
+  }
   if (status === 422) {
     if (context.validation) return 'INVALID_REQUEST'
     return isNoFitMessage(message) ? 'AISIM_NO_CONFIGURATION' : 'AISIM_UNSUPPORTED'

@@ -85,12 +85,20 @@ export async function handlePredict(
       const error = d?.error as Record<string, unknown> | undefined
       const message = (error?.message ?? d?.detail ?? 'Unknown error').toString()
       const raw = message.toLowerCase()
-      // A request-validation failure arrives as a list of field errors; a
-      // capability or no-fit answer arrives as one sentence. Keep them apart.
+      // The service states the condition it classified; prefer that code over
+      // matching its English wording. A request-validation failure arrives as
+      // a list of field errors; a capability or no-fit answer arrives as one
+      // sentence. Keep them apart.
+      const upstreamCode = typeof d?.code === 'string'
+        ? d.code
+        : typeof error?.code === 'string' ? error.code : undefined
       let code = classifyUpstreamStatus(res.status, message, {
         validation: Array.isArray(d?.detail),
+        code: upstreamCode,
       })
-      if (raw.includes('oom') || raw.includes('does not fit in gpu memory')) code = 'OOM'
+      // Older service builds classified no condition; keep the text fallbacks
+      // while they are still in circulation.
+      if (upstreamCode == null && (raw.includes('oom') || raw.includes('does not fit in gpu memory'))) code = 'OOM'
       else if (raw.includes('moe_ep_size') || raw.includes('moe_tp_size') || raw.includes('moe models')) code = 'MOE_PARAMS_REQUIRED'
       else if (res.status === 401 || raw.includes('authentication') || raw.includes('gated')) code = 'AUTH_REQUIRED'
       else if (res.status === 404 || raw.includes('not found')) code = 'MODEL_NOT_FOUND'
