@@ -52,8 +52,10 @@ curl -s https://configiq.apps.example.com/api/integration
 `/api/capabilities` reports each optional service as available or unavailable
 **with the reason**, and `/api/integration` reports `standalone` or `embedded`
 plus the origins it trusts. Neither assumes a public host: an unset
-`AICOSTINGS_GATEWAY_URL` or `HF_BASE_URL` is an unconfigured feature, not a
-request to somebody else's service.
+`AICOSTINGS_GATEWAY_URL` is an unconfigured feature, not a request to somebody
+else's service. An image built after v0.5.2 treats an unset `HF_BASE_URL` the
+same way; released images through v0.5.2 hardcode the public Hub and still reach
+for it.
 
 ## Values that matter
 
@@ -127,9 +129,10 @@ in-cluster services or leave them unset:
   reported as unavailable.
 - `HF_BASE_URL` points model-config lookups at a mirror, but only an image built
   after v0.5.2 reads it; released images through v0.5.2 hardcode the public hub.
-  An air-gapped install that needs model-config lookups therefore uses
-  `image.tag=dev` or its own build from the same commit until the next release.
-  Unset stays unavailable, with no fallback to a public host.
+  An air-gapped install that needs a mirror, or the no-public-fallback behavior
+  below, therefore uses `image.tag=dev` or its own build from the same commit
+  until the next release. With an image built after v0.5.2, an unset value stays
+  unavailable rather than falling back to a public host.
 - The **plugin** image is the one artifact that cannot be reused: its bundle
   compiles the site URL, so an air-gapped install builds its own from
   `plugin/Containerfile` (see [embedded deployment](embedded-deployment.md#air-gapped-installs)).
