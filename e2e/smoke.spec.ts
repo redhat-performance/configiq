@@ -329,6 +329,8 @@ test('Settings enforces and persists simulator and backend selections', async ({
   await backend.selectOption('sglang')
 
   await page.getByRole('button', { name: 'Backend version' }).click()
+  // The default entry does not repeat the version the list itself offers.
+  await expect(page.getByRole('option', { name: 'Simulator default', exact: true })).toBeVisible()
   await page.getByRole('option', { name: 'smoke-sglang-1', exact: true }).click()
   await expect(backend).toHaveValue('sglang')
   await expect(page.getByRole('button', { name: 'Backend version' })).toHaveText('smoke-sglang-1')

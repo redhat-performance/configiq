@@ -134,6 +134,43 @@ describe('fetchFrontier', () => {
     expect(body).not.toHaveProperty('request_latency')
   })
 
+  it('keeps the model facts when the proxy re-serializes a parsed sweep', async () => {
+    const fetchMock = mockFetchOk({
+      ...FRONTIER_BODY,
+      modelInfo: {
+        model: 'Qwen/Qwen3-32B',
+        available: true,
+        isMoe: false,
+        architecture: 'Qwen3ForCausalLM',
+        source: 'resolved',
+        reason: null,
+      },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchFrontier({
+      model_path: 'Qwen/Qwen3-32B',
+      system: 'h200_sxm',
+      isl: 2048,
+      osl: 128,
+      sla_mode: 'enforce',
+      ttft: 1000,
+      tpot: 30,
+      target_concurrency: 8,
+      objective: 'min_gpus',
+      simulator: 'aisim',
+    })
+
+    expect(result.modelInfo).toEqual({
+      model: 'Qwen/Qwen3-32B',
+      available: true,
+      isMoe: false,
+      architecture: 'Qwen3ForCausalLM',
+      source: 'resolved',
+      reason: null,
+    })
+  })
+
   it('surfaces a service validation detail instead of a bare status', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false,

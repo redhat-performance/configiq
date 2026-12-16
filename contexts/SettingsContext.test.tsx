@@ -4,6 +4,11 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// The deployment's embedded profile is configuration, so a test switches it by
+// value rather than by rewriting the module.
+const configuration = vi.hoisted(() => ({ embeddedDefaults: {} as Record<string, unknown> }))
+const frame = vi.hoisted(() => ({ framed: false }))
+
 vi.mock('@/lib/app-config', () => ({
   loadAppConfig: async () => ({
     defaultModel: 'Qwen/Qwen3-32B',
@@ -11,6 +16,7 @@ vi.mock('@/lib/app-config', () => ({
     defaultOpenModel: 'Qwen/Qwen3-32B',
     defaultFrontierModel: 'claude-fable-5',
     defaultBackend: 'vllm',
+    embeddedDefaults: configuration.embeddedDefaults,
     approvedModels: [],
     huggingFaceModels: [],
     suggestedModelNames: [],
@@ -19,9 +25,14 @@ vi.mock('@/lib/app-config', () => ({
   }),
 }))
 
+vi.mock('@/lib/embed/framed', () => ({ isFramed: () => frame.framed }))
+
 vi.mock('@/lib/hooks/useCatalog', () => ({
   useCatalog: () => ({
-    simulators: [{ id: 'aisim', label: 'AISim', version: null, default: true }],
+    simulators: [
+      { id: 'aisim', label: 'AISim', version: null, default: true },
+      { id: 'blis', label: 'BLIS', version: null, default: false },
+    ],
     isLoading: false,
   }),
 }))
@@ -69,6 +80,8 @@ async function render() {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   localStorage.clear()
+  configuration.embeddedDefaults = {}
+  frame.framed = false
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -316,6 +329,93 @@ describe('Default system persistence', () => {
 
     expect(host.querySelector('output')!.textContent).toBe('a100_sxm')
     expect(localStorage.getItem(SYSTEM_KEY)).toBe('a100_sxm')
+  })
+})
+
+/** The settings a deployment's embedded profile can change. */
+function EmbeddedConsumer() {
+  const { hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget,
+    defaultDeploymentTarget } = useSettings()
+  return <output>{JSON.stringify({
+    hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget, defaultDeploymentTarget,
+  })}</output>
+}
+
+async function renderEmbedded() {
+  await act(async () => root.render(<SettingsProvider><EmbeddedConsumer /></SettingsProvider>))
+}
+
+describe('Embedded defaults', () => {
+  const DEPLOYMENT_ENABLED_KEY = 'settings_deployment_enabled'
+  const DEPLOYMENT_TARGET_KEY = 'settings_deployment_target'
+
+  beforeEach(() => {
+    configuration.embeddedDefaults = {
+      simulator: 'blis',
+      deploymentEnabled: true,
+      deploymentTarget: 'llminferenceservice',
+    }
+  })
+
+  it('starts a framed page on the profile without saving it as a choice', async () => {
+    // The plugin and the site itself are two front doors to one deployment.
+    // Neither default is a choice the reader made, so visiting the site
+    // directly afterwards must keep starting from the site's own defaults.
+    frame.framed = true
+    await renderEmbedded()
+
+    expect(state()).toMatchObject({
+      simulator: 'blis',
+      deploymentEnabled: true,
+      defaultDeploymentTarget: 'llminferenceservice',
+    })
+    expect(localStorage.getItem(SIMULATOR_KEY)).toBeNull()
+    expect(localStorage.getItem(DEPLOYMENT_ENABLED_KEY)).toBeNull()
+    expect(localStorage.getItem(DEPLOYMENT_TARGET_KEY)).toBeNull()
+  })
+
+  it('leaves a top-level visit on the site defaults', async () => {
+    await renderEmbedded()
+
+    expect(state()).toMatchObject({
+      simulator: 'aisim',
+      deploymentEnabled: false,
+      defaultDeploymentTarget: null,
+    })
+  })
+
+  it('keeps what the reader saved', async () => {
+    frame.framed = true
+    localStorage.setItem(SIMULATOR_KEY, 'aisim')
+    localStorage.setItem(DEPLOYMENT_ENABLED_KEY, 'false')
+    localStorage.setItem(DEPLOYMENT_TARGET_KEY, 'llm-d')
+    await renderEmbedded()
+
+    // The saved target is a separate field: it outranks the configured
+    // default when a dialog resolves one, but does not erase it.
+    expect(state()).toMatchObject({
+      simulator: 'aisim',
+      deploymentEnabled: false,
+      deploymentTarget: 'llm-d',
+      defaultDeploymentTarget: 'llminferenceservice',
+    })
+  })
+
+  it('drops a profile simulator the catalogue does not offer', async () => {
+    frame.framed = true
+    configuration.embeddedDefaults = { simulator: 'retired-simulator' }
+    await renderEmbedded()
+
+    // A page must never start on an id it cannot select.
+    expect(state().simulator).toBe('aisim')
+  })
+
+  it('reads the version pin for the simulator the profile rests on', async () => {
+    frame.framed = true
+    localStorage.setItem(`${VERSION_KEY}:blis`, '1.3.0')
+    await renderEmbedded()
+
+    expect(state()).toMatchObject({ simulator: 'blis', backendVersion: '1.3.0' })
   })
 })
 

@@ -6,8 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const settings = vi.hoisted(() => ({ costingsEnabled: false }));
 
+const capabilities = vi.hoisted(() => ({
+  costings: { available: true, reason: null as string | null },
+}));
+
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({ costingsEnabled: settings.costingsEnabled }),
+}));
+
+vi.mock('@/lib/hooks/useCapabilities', () => ({
+  useCapabilities: () => ({ costings: capabilities.costings }),
 }));
 
 import HomePage from './page';
@@ -19,6 +27,8 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   settings.costingsEnabled = false;
+  // The default mirrors the unknown answer: every service counts as available.
+  capabilities.costings = { available: true, reason: null };
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -65,6 +75,34 @@ describe('home page tools', () => {
       'Cluster cost',
       'Routing economics',
     ]);
+  });
+
+  it('hides Hybrid savings when this deployment has no pricing service', async () => {
+    capabilities.costings = {
+      available: false,
+      reason: 'This deployment has no pricing service configured.',
+    };
+    await render();
+
+    // The page compares priced options; offering it here would open an empty
+    // comparison. Hiding it is not a capability claim, so nothing stands in its
+    // place — the reason belongs to Settings, which shows it.
+    expect(cardTitles()).toEqual([
+      'Recommend sizing',
+      'Predict performance',
+      'KV cache calculator',
+      'GPU explorer',
+    ]);
+    expect(host.querySelector('a[href="/hybrid-savings"]')).toBeNull();
+  });
+
+  it('hides Hybrid savings even when the costings preference is saved on', async () => {
+    // The preference says what the reader wants, not what this deployment has.
+    settings.costingsEnabled = true;
+    capabilities.costings = { available: false, reason: null };
+    await render();
+
+    expect(cardTitles()).not.toContain('Hybrid savings');
   });
 
   it('uses the same Hybrid savings icon as the sidebar', async () => {

@@ -34,11 +34,16 @@ import uvicorn
 from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from aisimulate_core.sdk.backends.factory import get_backend
 from aisimulate_core.sdk.common import get_default_models
-from aisimulate_core.sdk.errors import NoFeasibleConfigError
+from aisimulate_core.sdk.errors import (
+    InsufficientMemoryError,
+    KVCacheCapacityError,
+    NoFeasibleConfigError,
+)
 from aisimulate_core.sdk.memory import estimate_kv_cache
 from aisimulate_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
 from aisimulate_core.sdk.utils import get_model_config_from_model_path
@@ -61,15 +66,21 @@ from .deploy import (
 )
 from .deploy import (
     DeployArtifact,
+    DeployModelFactsError,
     DeployRenderError,
     DeployRequest,
     DeployTarget,
     DeployTargetInfo,
     DeployTargetsResponse,
     DeployUnsupportedRequest,
+    ModelInfo,
+    resolve_model_facts,
 )
 from .deploy import (
     render_artifact as render_deploy_artifact,
+)
+from .deploy import (
+    render_llmisvc as render_llmisvc_artifact,
 )
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
 from .replay import ReplayRecorder, capture_into
@@ -1145,6 +1156,10 @@ class RecommendResponse(BaseModel):
     #: Present only when the request asked for `include=debug`: the commands and
     #: input files that reproduce this answer.
     debug: ReplayRecordResponse | None = None
+    #: Present only when the request asked for `include=model_info`: the model
+    #: architecture facts, or an explicit unavailable answer. Null when the run
+    #: did not ask for them.
+    model_info: ModelInfo | None = None
 
 
 class EstimateResponse(BaseModel):
@@ -1191,6 +1206,10 @@ class EstimateResponse(BaseModel):
     #: Present only when the request asked for `include=debug`: the commands and
     #: input files that reproduce this estimate.
     debug: ReplayRecordResponse | None = None
+    #: Present only when the request asked for `include=model_info`: the model
+    #: architecture facts, or an explicit unavailable answer. Null when the run
+    #: did not ask for them.
+    model_info: ModelInfo | None = None
 
 
 class MemoryRequest(BaseModel):
@@ -1420,6 +1439,33 @@ def _with_model_config(model_path: str, config_dict: dict | None):
     if not config_dict:
         return _noop_context(model_path)
     return _tempdir_context(model_path, config_dict)
+
+
+def _model_config_context(req: Any, effective_path: str | None):
+    """The request's captured model path, or today's per-call model context.
+
+    A captured path is the one immutable config source the whole request uses,
+    so evaluation and metadata cannot resolve the model twice. Without a
+    capture, each helper keeps its existing behaviour of opening the caller's
+    supplied config or reading the model id.
+    """
+    if effective_path is not None:
+        return _noop_context(effective_path)
+    return _with_model_config(req.model_path, req.model_config_data)
+
+
+def _request_memory_breakdown(
+    req: Any, effective_path: str | None, *args: Any, **kwargs: Any
+) -> MemoryBreakdown | None:
+    """Memory terms for the config this request evaluated.
+
+    ``effective_path`` is the captured model path when the request asked for
+    model facts. Without a capture, a supplied ``model_config_data`` is opened
+    for the call, so enrichment reads the caller's config instead of resolving
+    the original model id past it.
+    """
+    with _model_config_context(req, effective_path) as model_path:
+        return _build_memory_breakdown(model_path, *args, **kwargs)
 
 
 def _coerce_int(val: Any) -> int | None:
@@ -2440,7 +2486,7 @@ def _aisimulate_candidate_config(
         power_w=_metric(metrics, "power_w", "mean_power_w"),
         gemm=metrics.get("gemm") or engine.get("gemm_quant_mode"),
         kvcache=metrics.get("kvcache") or engine.get("kvcache_quant_mode"),
-        model=engine.get("model", req.model_path), system=engine.get("hardware", req.system),
+        model=req.model_path, system=engine.get("hardware", req.system),
         backend=engine.get("backend", req.backend), backend_version=engine.get("backend_version", req.backend_version),
         mode=mode,
     )
@@ -2450,8 +2496,11 @@ def _aisimulate_candidate_config(
     if include and "engine" in include:
         # The candidate carries the config it was evaluated with. Compiling it
         # is the same step the prediction path runs, so the limits below are the
-        # ones the reported metrics depend on.
-        config.engine = _engine_section_from_config(prediction, model=config.model or req.model_path)
+        # ones the reported metrics depend on. Compilation keeps the raw saved
+        # config, including any capture path the run was handed; the public
+        # engine and config identity stays the model the caller requested, as
+        # on the prediction and Pareto rows.
+        config.engine = _engine_section_from_config(prediction, model=req.model_path)
     return config
 
 
@@ -2855,6 +2904,7 @@ def _run_demand_windows(
     req: RecommendRequest,
     *,
     deadline: float | None = None,
+    effective_path: str | None = None,
 ) -> tuple[list[Any], SweepMeta]:
     """Run the demand GPU-window ladder and merge the measured ledger.
 
@@ -2911,6 +2961,7 @@ def _run_demand_windows(
                 max_trials_override=window_trials,
                 parallelism_override=window_parallelism,
                 candidate_timeout_override=window_timeout,
+                **_evaluation_kwargs(effective_path),
             )
         except Exception as exc:
             # The window is simply below the model's fit; the next, larger
@@ -2982,6 +3033,7 @@ def _run_min_gpus_windows(
     req: RecommendRequest,
     *,
     deadline: float | None = None,
+    effective_path: str | None = None,
 ) -> tuple[Any | None, SweepMeta]:
     """Run the min-GPU search over a service-resolved window ladder.
 
@@ -3019,6 +3071,7 @@ def _run_min_gpus_windows(
         req,
         configured=configured,
         deadline=min(deadline, time.monotonic() + _fit_discovery_budget_seconds()),
+        effective_path=effective_path,
     )
     floor = 1 if discovered is None else discovered
     ceiling = _effective_search_ceiling(configured, floor)
@@ -3078,6 +3131,7 @@ def _run_min_gpus_windows(
                 max_trials_override=window_trials,
                 parallelism_override=window_parallelism,
                 candidate_timeout_override=window_timeout,
+                **_evaluation_kwargs(effective_path),
             )
         except Exception as exc:
             # A window below the model's fit is the point of the ladder; any
@@ -3438,6 +3492,7 @@ def _discover_fit_floor(
     *,
     configured: int,
     deadline: float,
+    effective_path: str | None = None,
 ) -> int | None:
     """Smallest aggregated worker shape that holds one full-context sequence.
 
@@ -3461,7 +3516,7 @@ def _discover_fit_floor(
     max_num_tokens, max_batch_size, memory_fraction = _sweep_runtime_envelope(req.backend)
     while True:
         try:
-            with _with_model_config(req.model_path, req.model_config_data) as model_path:
+            with _model_config_context(req, effective_path) as model_path:
                 shapes = _capacity_shapes(
                     req,
                     model_path,
@@ -3503,7 +3558,11 @@ def _discover_fit_floor(
         budget *= 2
 
 
-def _pareto_auto_window(req: RecommendRequest) -> tuple[int, int]:
+def _pareto_auto_window(
+    req: RecommendRequest,
+    *,
+    effective_path: str | None = None,
+) -> tuple[int, int]:
     """Pick a Pareto GPU window from the model's own fit floor.
 
     A sweep should not start at one GPU and should not reach the server ceiling:
@@ -3525,6 +3584,7 @@ def _pareto_auto_window(req: RecommendRequest) -> tuple[int, int]:
         req,
         configured=configured,
         deadline=time.monotonic() + _fit_discovery_budget_seconds(),
+        effective_path=effective_path,
     )
     floor = 1 if discovered is None else discovered
     ceiling = _effective_search_ceiling(configured, floor)
@@ -4437,6 +4497,7 @@ def _run_capacity_recommendation(
     req: RecommendRequest,
     *,
     include: set[str],
+    effective_path: str | None = None,
 ) -> tuple[RecommendConfig, CapacityOutcome, SweepMeta, list[CapacityOption]]:
     """Size a deployment for ``target_concurrency`` sequences and rank options.
 
@@ -4455,7 +4516,7 @@ def _run_capacity_recommendation(
     explicit_top_n = "top_n" in getattr(req, "model_fields_set", set())
     option_count = int(req.top_n) if explicit_top_n else _CAPACITY_OPTION_DEFAULT_COUNT
 
-    with _with_model_config(req.model_path, req.model_config_data) as model_path:
+    with _model_config_context(req, effective_path) as model_path:
         backend_version = req.backend_version or resolve_backend_version(req.system, backend)
         shapes = _capacity_shapes(
             req,
@@ -4631,15 +4692,16 @@ def _run_aisimulate_recommendation(
     max_trials_override: int | None = None,
     parallelism_override: int | None = None,
     candidate_timeout_override: int | None = None,
+    effective_path: str | None = None,
 ):
     from aisimulate.recommend import run_recommendation
 
-    with _with_model_config(req.model_path, req.model_config_data) as effective_path:
+    with _model_config_context(req, effective_path) as model_path:
         return run_recommendation(
             _aisimulate_recommendation_config(
                 req,
                 window=window,
-                model_path=effective_path,
+                model_path=model_path,
                 max_trials_override=max_trials_override,
                 parallelism_override=parallelism_override,
                 candidate_timeout_override=candidate_timeout_override,
@@ -4650,23 +4712,32 @@ def _run_aisimulate_recommendation(
         )
 
 
-def _run_pareto_recommendation(req: RecommendRequest) -> tuple[Any, tuple[int, int]]:
+def _run_pareto_recommendation(
+    req: RecommendRequest, *, effective_path: str | None = None
+) -> tuple[Any, tuple[int, int]]:
     """Run a Pareto sweep from the model's own fit floor.
 
     The window is resolved inside the version-fallback closure so the preflight
     estimates KV capacity with the same backend version the sweep will use.
     Resolution is service-owned: the request carries no GPU bounds.
     """
-    window = _pareto_auto_window(req)
-    return _run_aisimulate_recommendation(req, window=window), window
+    window = _pareto_auto_window(req, **_evaluation_kwargs(effective_path))
+    return (
+        _run_aisimulate_recommendation(
+            req, window=window, **_evaluation_kwargs(effective_path)
+        ),
+        window,
+    )
 
 
-def _run_aisimulate_prediction(req: EstimateRequest, include: set[str]):
+def _run_aisimulate_prediction(
+    req: EstimateRequest, include: set[str], *, effective_path: str | None = None
+):
     from aisimulate.compiler import prediction_to_replay_spec
     from aisimulate.sweeper.replay import ReplayOutputRequirements
 
-    with _with_model_config(req.model_path, req.model_config_data) as effective_path:
-        prediction_req = req.model_copy(update={"model_path": effective_path})
+    with _model_config_context(req, effective_path) as model_path:
+        prediction_req = req.model_copy(update={"model_path": model_path})
         config = _aisimulate_prediction_config(prediction_req)
         recorder = active_recorder()
         if recorder is not None:
@@ -5312,8 +5383,51 @@ _PERF_DATA_GAP_MESSAGE = re.compile(
 
 _PERF_DATA_GAP_TYPES = frozenset({"EmpiricalNotImplementedError", "PerfDataNotAvailableError"})
 
+#: The SDK's expected resource refusals: the model does not fit in GPU memory
+#: for any parallel config, or the requested batch exceeds KV-cache capacity
+#: for all of them. They are ``NoResultsError`` subclasses, so an in-process
+#: call carries the type. The supervised worker re-raises one as a generic
+#: ``RuntimeError`` whose message starts with the class name, and the sweep can
+#: embed only its own sentence, so the text is matched as well.
+_RESOURCE_REFUSAL_MESSAGE = re.compile(
+    r"\bInsufficientMemoryError\b"
+    r"|\bKVCacheCapacityError\b"
+    r"|does not fit in GPU memory for any"
+    r"|model does not fit in GPU memory"
+    r"|exceeds KV[- ]cache capacity",
+    re.IGNORECASE,
+)
+
+#: The KV-cache half of a resource refusal names the resource it ran out of.
+_KV_CACHE_REFUSAL_MESSAGE = re.compile(
+    r"\bKVCacheCapacityError\b|KV[- ]cache capacity",
+    re.IGNORECASE,
+)
+
 #: The op query the estimator could not price, e.g. ``[32.0, 2048.0, 1.0]``.
 _SHAPE_QUERY = re.compile(r"at query=\[([^\]]*)\]")
+
+
+class _ClientError(HTTPException):
+    """An HTTP error that also carries a stable, machine-readable code.
+
+    FastAPI's default handler returns only ``detail``, so a client that needs
+    to act on the cause (add GPUs, reduce the batch) would have to match the
+    English diagnostic. ``code`` names the condition and ``gpu_retriable``
+    says whether more GPUs can resolve it.
+    """
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        detail: str,
+        code: str,
+        gpu_retriable: bool | None = None,
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+        self.gpu_retriable = gpu_retriable
 
 
 def _exception_chain_text(error: BaseException) -> str:
@@ -5394,6 +5508,26 @@ def _unwrapped_detail(msg: str) -> str:
     return re.sub(r"^[A-Za-z_][A-Za-z0-9_]*Error: ", "", msg, count=1)
 
 
+def _resource_refusal(e: Exception) -> _ClientError:
+    """Classify an expected resource refusal, keeping the SDK's diagnostic.
+
+    Both conditions mean the same thing to a caller — this workload does not
+    fit the selected hardware — and both are GPU-retriable: more GPUs means
+    more aggregate memory and KV-cache capacity. The code still distinguishes
+    which pool ran out, so a client can name it without parsing the message.
+    """
+    text = _exception_chain_text(e)
+    kv_cache = e.__class__.__name__ == "KVCacheCapacityError" or (
+        _KV_CACHE_REFUSAL_MESSAGE.search(text) is not None
+    )
+    return _ClientError(
+        status_code=422,
+        detail=_unwrapped_detail(str(e)),
+        code="KV_CACHE_CAPACITY" if kv_cache else "INSUFFICIENT_MEMORY",
+        gpu_retriable=True,
+    )
+
+
 def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, system: str) -> None:
     # A handler that already chose a status and detail (for example the
     # capacity enumeration's no-fit 422) must keep it; re-wrapping it as a 500
@@ -5405,6 +5539,14 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
     # version that no declared version can serve. Both are client-actionable.
     if isinstance(e, _PerfDataGap):
         raise HTTPException(status_code=422, detail=e.detail())
+    # The model does not fit in GPU memory for any parallel config, or the
+    # requested batch exceeds KV-cache capacity for all of them. Both are
+    # expected `NoResultsError` outcomes that more GPUs or a smaller batch can
+    # resolve, so they are a client answer, never a service failure.
+    if isinstance(e, (InsufficientMemoryError, KVCacheCapacityError)) or (
+        _RESOURCE_REFUSAL_MESSAGE.search(_exception_chain_text(e))
+    ):
+        raise _resource_refusal(e)
     # aisimulate's recommendation stack uses NoViableParallelConfig when a
     # bounded GPU window is too small to hold the model. That is an expected
     # no-result response (the caller may try a larger window), not a server
@@ -5476,6 +5618,161 @@ def _parse_include(include: str | None) -> set[str]:
     if not include:
         return set()
     return {s.strip().lower() for s in include.split(",")}
+
+
+@dataclass(frozen=True)
+class _ModelCapture:
+    """The one model config a request evaluates with, resolved once.
+
+    ``path`` is the exact model path the simulator is handed: the caller's model
+    id, or one config directory holding the caller's ``model_config_data``.
+    ``info`` is classified from that path before the run starts, and evaluation
+    receives the same path, so the answer's facts cannot drift from a later
+    input change or a second lookup.
+    """
+
+    model: str
+    path: str
+    info: ModelInfo
+    directory: Any = None
+
+    def close(self) -> None:
+        if self.directory is not None:
+            self.directory.cleanup()
+
+
+def _unavailable_model_info(model: str, reason: str) -> ModelInfo:
+    """An explicit unknown answer; never a dense default."""
+    return ModelInfo(model=model, available=False, reason=reason)
+
+
+def _model_info_from_path(model: str, path: str, source: str) -> ModelInfo:
+    """Classify one already-chosen config source into ``ModelInfo``.
+
+    The config is resolved here once and handed to ``resolve_model_facts``
+    as-is, so the SDK's MoE verdict is applied to this config rather than to a
+    fresh lookup of the model id.
+    """
+    try:
+        config = get_model_config_from_model_path(path)
+    except Exception as exc:
+        return _unavailable_model_info(model, str(exc))
+    try:
+        facts = resolve_model_facts(model, model_info=config)
+    except DeployModelFactsError as exc:
+        return _unavailable_model_info(model, str(exc))
+    except Exception as exc:  # pragma: no cover - reported as an explicit answer
+        logger.exception("model-info resolution failed for %s", model)
+        return _unavailable_model_info(
+            model, f"the model facts resolver failed: {exc}"
+        )
+    return ModelInfo(
+        model=model,
+        available=True,
+        is_moe=bool(facts.is_moe),
+        architecture=facts.architecture,
+        source=source,
+    )
+
+
+def _capture_model(req: Any, includes: set[str], simulator: str) -> _ModelCapture | None:
+    """Capture ``include=model_info`` facts before evaluation, once.
+
+    The facts are bound only when the evaluated config is an immutable input
+    this request controls:
+
+    * a caller-supplied ``model_config_data``, written to the one directory the
+      simulator and the facts both read;
+    * a model id whose config ships inside the simulator package, so every
+      process in the image reads the same packaged file.
+
+    A local checkpoint directory is not treated as immutable: its files can be
+    edited between the metadata read and the evaluation, and a forked worker
+    can read a different snapshot. A model id whose config is fetched from the
+    model hub during evaluation is not bound for the same reason. Both answer
+    "unavailable" with a reason asking for ``model_config_data``, rather than
+    claiming facts this request cannot pin to the run. A simulator that prices
+    its own embedded catalog graph, ignoring the request's model config, is
+    likewise unbound.
+    """
+    if "model_info" not in includes:
+        return None
+    if simulator == "blis":
+        return _ModelCapture(
+            model=req.model_path,
+            path=req.model_path,
+            info=_unavailable_model_info(
+                req.model_path,
+                "The selected simulator prices its own catalog model; the "
+                "request's model config was not its input, so architecture "
+                "facts cannot be bound to this run.",
+            ),
+        )
+    if req.model_config_data:
+        # Built exactly as ``_tempdir_context`` builds the evaluation directory,
+        # and handed to the evaluation as its model path, so both read the same
+        # files rather than resolving the model id a second time.
+        directory = tempfile.TemporaryDirectory()
+        path = directory.name
+        (Path(path) / "config.json").write_text(json.dumps(req.model_config_data))
+        return _ModelCapture(
+            model=req.model_path,
+            path=path,
+            info=_model_info_from_path(req.model_path, path, "supplied-config"),
+            directory=directory,
+        )
+    if req.model_path in _bundled_model_ids():
+        # The packaged config is part of this image, so it is the same file in
+        # every process and cannot change under the evaluation.
+        return _ModelCapture(
+            model=req.model_path,
+            path=req.model_path,
+            info=_model_info_from_path(req.model_path, req.model_path, "resolved"),
+        )
+    # Whether the path names a directory or an identifier to fetch is decided
+    # by the simulator at evaluation time. Deciding it here would mean probing
+    # a path the caller chose, which turns this answer into a filesystem oracle;
+    # either way the config is not a file this service ships or was handed, so
+    # it cannot be pinned to these facts.
+    return _ModelCapture(
+        model=req.model_path,
+        path=req.model_path,
+        info=_unavailable_model_info(
+            req.model_path,
+            "This model path is a local directory whose files can change, or an "
+            "identifier whose config is fetched at evaluation time, so the config "
+            "cannot be pinned to these facts. Supply model_config_data to bind "
+            "them to a config this service hands the simulator.",
+        ),
+    )
+
+
+def _bundled_model_ids() -> set[str]:
+    """Model ids whose config file ships inside the simulator package.
+
+    Those ids resolve to the same packaged ``config.json`` in every process, so
+    facts resolved before evaluation describe the config the run evaluated. Any
+    other id is fetched from the model hub at evaluation time, which cannot be
+    pinned. This is the SDK's own set: ``get_model_config_from_model_path`` uses
+    it to choose the packaged file, so the gate cannot drift from the loader.
+    """
+    from aisimulate_core.sdk.utils import DefaultHFModels
+
+    return DefaultHFModels
+
+
+def _model_info(capture: _ModelCapture | None) -> ModelInfo | None:
+    """The facts captured for this request, or None when not requested."""
+    return capture.info if capture is not None else None
+
+
+def _evaluation_kwargs(effective_path: str | None) -> dict[str, str]:
+    """``effective_path`` for an evaluation call, only when a config was captured.
+
+    Omitted rather than null so a request that did not ask for model facts keeps
+    the historical call shape that replacements and recorders already expect.
+    """
+    return {} if effective_path is None else {"effective_path": effective_path}
 
 
 def _replay_versions() -> dict[str, str | None]:
@@ -5588,6 +5885,19 @@ app = FastAPI(
     version="1.0.0",
 )
 
+
+@app.exception_handler(_ClientError)
+async def _client_error_response(_request: Request, exc: _ClientError) -> JSONResponse:
+    """Keep ``detail`` and add the refusal's code beside it.
+
+    ``detail`` stays the SDK's diagnostic so every existing reader keeps
+    working; ``code`` and ``gpu_retriable`` are additive.
+    """
+    body: dict[str, Any] = {"detail": exc.detail, "code": exc.code}
+    if exc.gpu_retriable is not None:
+        body["gpu_retriable"] = exc.gpu_retriable
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
 # Initialize OpenTelemetry (tracing + metrics + HTTP middleware) if the optional
 # extra is present.
 if _OBS:
@@ -5634,10 +5944,13 @@ def _blis_backends() -> dict[str, Any]:
     ``system_defaults`` are therefore empty rather than filled with invented
     per-system rows.
 
-    The version a client shows is the release whose serving behaviour the build's
-    kernel prices, read from the build itself. A build that predates that report
-    lists no versions, and the client must show the version as unreported rather
-    than fall back to the build's engine snapshot.
+    The version a client shows is the upstream tree whose serving behaviour the
+    build's kernel prices, read from the build itself. Its identifier can carry a
+    commit suffix because the build may price a tree ahead of the last tagged
+    release, so it is one build rather than a menu of releases: the entry lists
+    that single value and reports it as the default too. A build that predates
+    that report lists no versions, and the client must show the version as
+    unreported rather than fall back to the build's engine snapshot.
     """
     backends: list[dict[str, Any]] = []
     for engine in _blis_engines():
@@ -5812,10 +6125,11 @@ def post_recommend(
         default=None,
         examples=["config,memory"],
         description=(
-            "Comma-separated extras: config, memory, engine, debug. `engine` "
-            "returns the exact engine limits this answer evaluated; `debug` "
-            "returns the commands and input files that reproduce this answer, "
-            "inline in the response."
+            "Comma-separated extras: config, memory, engine, model_info, debug. "
+            "`engine` returns the exact engine limits this answer evaluated; "
+            "`model_info` returns the model's architecture facts, or an explicit "
+            "unavailable reason; `debug` returns the commands and input files "
+            "that reproduce this answer, inline in the response."
         ),
     ),
 ):
@@ -5826,7 +6140,183 @@ def post_recommend(
     _validate_prefix(req)
     includes = _parse_include(include)
     recorder = _new_recorder(req, endpoint="/recommend") if "debug" in includes else None
-    if req.simulator == "blis":
+    # One model capture per request: the facts are classified once, from the
+    # same config the evaluation below is handed.
+    capture = _capture_model(req, includes, req.simulator)
+    effective_path = capture.path if capture is not None else None
+    try:
+        if req.simulator == "blis":
+            pareto_slots = _pareto_slots() if req.objective == "pareto" else None
+            if pareto_slots is not None and not pareto_slots.acquire(blocking=False):
+                raise HTTPException(
+                    status_code=429,
+                    detail="A Pareto sweep is already running on this worker; retry shortly.",
+                    headers={"Retry-After": "5"},
+                )
+            try:
+                try:
+                    # Capacity is an enumeration, not one invocation: its probes are
+                    # not a replay anyone would run, so the record stays empty here
+                    # as it does for the AISim capacity branch.
+                    captured = None if req.objective == "concurrency_capacity" else recorder
+                    with capture_into(captured):
+                        outcome = _blis_recommend(
+                            req,
+                            include_memory="memory" in includes,
+                            include_engine="engine" in includes,
+                        )
+                except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
+                    _handle_blis_error(e)
+                except Exception as e:
+                    _common_error_handler(e, "recommend", req.model_path, req.backend, req.system)
+                summary = outcome.search_summary or {}
+                # BLIS enumerates its candidate grid instead of sampling it.
+                # Reporting that as a sweep keeps `sweep` present for both
+                # simulators without inventing a sampler identity.
+                sweep = SweepMeta(
+                    algorithm="enumerate",
+                    max_trials=summary.get("candidate_configurations"),
+                    evaluated=summary.get("evaluated_configurations"),
+                    budget_exhausted=bool(summary.get("budget_exhausted")),
+                    strict_sla=req.sla_mode == "enforce",
+                    window_min_gpus=1,
+                    window_max_gpus=summary.get("effective_max_gpus"),
+                    # BLIS reports the sizes its candidate grid reached in its own
+                    # search summary; mirror them into the shared sweep facts so a
+                    # client reads one field for both simulators.
+                    evaluated_gpus=_reported_evaluated_gpus(summary.get("evaluated_gpus")),
+                    configured_max_gpus=summary.get("configured_max_gpus"),
+                    effective_max_gpus=summary.get("effective_max_gpus"),
+                    # BLIS reports the modes its candidate grid covered in its own
+                    # search summary; mirror it into the shared sweep facts so a
+                    # client reads one field for both simulators.
+                    modes_searched=_reported_search_modes(summary.get("modes_searched")),
+                )
+                if req.objective == "pareto":
+                    candidates = [
+                        CandidateResponse.model_validate(candidate)
+                        for candidate in (getattr(outcome, "candidates", None) or [])
+                    ]
+                    if not candidates:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="No configuration meets the specified requirements.",
+                        )
+                    configs = [
+                        RecommendConfig.model_validate(config)
+                        for config in (outcome.configs or [])
+                    ]
+                    views = getattr(outcome, "views", None) or {
+                        "pareto_front": [],
+                        "top_n": [],
+                    }
+                    _record_selection(
+                        recorder,
+                        configs[0] if configs else None,
+                        mode=configs[0].mode if configs else "agg",
+                        detail=(
+                            f"{len(candidates)} candidates, "
+                            f"{len(views.get('pareto_front') or [])} on the frontier"
+                        ),
+                    )
+                    front = getattr(outcome, "front", None)
+                    return RecommendResponse(
+                        configs=configs,
+                        chosen_mode=configs[0].mode if configs else "agg",
+                        simulator="blis",
+                        search_summary=outcome.search_summary,
+                        candidates=candidates,
+                        views=CandidateViews.model_validate(views),
+                        front=(
+                            DecisionFrontReport.model_validate(front)
+                            if isinstance(front, dict)
+                            else None
+                        ),
+                        sweep=sweep,
+                        debug=_replay_record(recorder),
+                        model_info=_model_info(capture),
+                    )
+                if not outcome.configs:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="No configuration meets the specified requirements.",
+                    )
+                if req.objective == "concurrency_capacity":
+                    capacity = getattr(outcome, "capacity", None)
+                    if capacity is None:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="BLIS did not report a capacity outcome.",
+                        )
+                    capacity_config = RecommendConfig.model_validate(outcome.configs[0])
+                    _record_selection(
+                        recorder,
+                        capacity_config,
+                        mode=capacity_config.mode,
+                        detail=f"capacity for {req.target_concurrency} concurrent users",
+                    )
+                    return RecommendResponse(
+                        configs=[
+                            RecommendConfig.model_validate(config)
+                            for config in outcome.configs
+                        ],
+                        chosen_mode="agg",
+                        simulator="blis",
+                        search_summary=outcome.search_summary,
+                        capacity=CapacityOutcome.model_validate(vars(capacity)),
+                        sweep=sweep,
+                        debug=_replay_record(recorder),
+                        model_info=_model_info(capture),
+                    )
+                # A non-demand BLIS outcome (or a test double) may not carry a
+                # demand block at all.
+                blis_demand = getattr(outcome, "demand", None)
+                demand = (
+                    DemandOutcome(
+                        target_rps=blis_demand.target_rps,
+                        achieved_rps=blis_demand.achieved_rps,
+                        met=blis_demand.met,
+                        observed_concurrency=blis_demand.observed_concurrency,
+                        window_seconds=blis_demand.window_seconds,
+                        completed_requests=blis_demand.completed_requests,
+                        evaluated_configurations=blis_demand.evaluated_configurations,
+                        best_observed_rps=blis_demand.best_observed_rps,
+                        simulator="blis",
+                    )
+                    if blis_demand is not None
+                    else None
+                )
+                blis_configs = [
+                    RecommendConfig.model_validate(config)
+                    for config in outcome.configs
+                ]
+                _record_selection(
+                    recorder,
+                    blis_configs[0] if blis_configs else None,
+                    mode=str(outcome.configs[0].get("mode", "agg")),
+                    detail=(
+                        f"{demand.achieved_rps} rps of {demand.target_rps} demanded"
+                        if demand is not None
+                        else None
+                    ),
+                )
+                return RecommendResponse(
+                    configs=blis_configs,
+                    chosen_mode=str(outcome.configs[0].get("mode", "agg")),
+                    simulator="blis",
+                    search_summary=outcome.search_summary,
+                    demand=demand,
+                    sweep=sweep,
+                    debug=_replay_record(recorder),
+                    model_info=_model_info(capture),
+                )
+            finally:
+                if pareto_slots is not None:
+                    pareto_slots.release()
+
+        # A client abort cannot stop a synchronous sweep, so bound how many Pareto
+        # sweeps can occupy threadpool slots at once. Reject rather than queue: a
+        # queued request still holds its own worker thread.
         pareto_slots = _pareto_slots() if req.objective == "pareto" else None
         if pareto_slots is not None and not pareto_slots.acquire(blocking=False):
             raise HTTPException(
@@ -5834,441 +6324,291 @@ def post_recommend(
                 detail="A Pareto sweep is already running on this worker; retry shortly.",
                 headers={"Retry-After": "5"},
             )
+        demand: DemandOutcome | None = None
+        capacity: CapacityOutcome | None = None
+        capacity_options: list[CapacityOption] = []
+        result = None
+        window: tuple[int, int] | None = None
+        capacity_result: tuple[RecommendConfig, CapacityOutcome, SweepMeta, list[CapacityOption]] | None = None
+        fell_back_from: str | None = None
+        demand_records: list[Any] = []
+        sweep: SweepMeta | None = None
         try:
-            try:
-                # Capacity is an enumeration, not one invocation: its probes are
-                # not a replay anyone would run, so the record stays empty here
-                # as it does for the AISim capacity branch.
-                captured = None if req.objective == "concurrency_capacity" else recorder
-                with capture_into(captured):
-                    outcome = _blis_recommend(
+            if req.objective == "throughput_demand":
+                # Demand sizing cannot rely on the SDK's smallest-first search
+                # (min_gpus is rejected without an SLA), so the service walks a
+                # growing GPU window and stops at the first one that sustains
+                # the offered rate. One deadline covers every version attempt.
+                deadline = time.monotonic() + _demand_search_budget_seconds()
+                with capture_into(recorder):
+                    (demand_records, sweep), fell_back_from = _run_with_version_fallback(
                         req,
-                        include_memory="memory" in includes,
-                        include_engine="engine" in includes,
+                        lambda: _run_demand_windows(
+                            req, deadline=deadline, effective_path=effective_path
+                        ),
+                        deadline=deadline,
                     )
-            except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
-                _handle_blis_error(e)
-            except Exception as e:
-                _common_error_handler(e, "recommend", req.model_path, req.backend, req.system)
-            summary = outcome.search_summary or {}
-            # BLIS enumerates its candidate grid instead of sampling it.
-            # Reporting that as a sweep keeps `sweep` present for both
-            # simulators without inventing a sampler identity.
-            sweep = SweepMeta(
-                algorithm="enumerate",
-                max_trials=summary.get("candidate_configurations"),
-                evaluated=summary.get("evaluated_configurations"),
-                budget_exhausted=bool(summary.get("budget_exhausted")),
-                strict_sla=req.sla_mode == "enforce",
-                window_min_gpus=1,
-                window_max_gpus=summary.get("effective_max_gpus"),
-                # BLIS reports the sizes its candidate grid reached in its own
-                # search summary; mirror them into the shared sweep facts so a
-                # client reads one field for both simulators.
-                evaluated_gpus=_reported_evaluated_gpus(summary.get("evaluated_gpus")),
-                configured_max_gpus=summary.get("configured_max_gpus"),
-                effective_max_gpus=summary.get("effective_max_gpus"),
-                # BLIS reports the modes its candidate grid covered in its own
-                # search summary; mirror it into the shared sweep facts so a
-                # client reads one field for both simulators.
-                modes_searched=_reported_search_modes(summary.get("modes_searched")),
+            elif req.objective == "concurrency_capacity":
+                # Capacity is a deterministic enumeration over the aggregated
+                # search space: no SLA-free min-GPU sweep objective exists, so
+                # there is no window ladder or sampler to drive.
+                capacity_result, fell_back_from = _run_with_version_fallback(
+                    req,
+                    lambda: _run_capacity_recommendation(
+                        req, include=includes, effective_path=effective_path
+                    ),
+                )
+            elif req.objective == "pareto":
+                with capture_into(recorder):
+                    (result, window), fell_back_from = _run_with_version_fallback(
+                        req,
+                        lambda: _run_pareto_recommendation(
+                            req, effective_path=effective_path
+                        ),
+                    )
+            else:
+                # The service resolves the whole min-GPU window ladder from the
+                # model's fit floor; the request carries workload intent only. One
+                # deadline covers fit discovery, every window, and every version
+                # attempt, so a retry cannot exceed the gateway timeout.
+                deadline = time.monotonic() + _min_gpus_search_budget_seconds()
+                with capture_into(recorder):
+                    (result, sweep), fell_back_from = _run_with_version_fallback(
+                        req,
+                        lambda: _run_min_gpus_windows(
+                            req, deadline=deadline, effective_path=effective_path
+                        ),
+                        deadline=deadline,
+                    )
+        except Exception as e:
+            _common_error_handler(e, "recommend", req.model_path, req.backend, req.system)
+        finally:
+            if pareto_slots is not None:
+                pareto_slots.release()
+
+        if req.objective == "throughput_demand":
+            # Select the winner from the merged ledger instead of the SDK's
+            # throughput-per-GPU pick: cheapest config that actually sustained the
+            # target, or the best observed rate when none did.
+            target_rps = float(req.target_request_rate or 0.0)
+            winner, met, best_observed, measured = _select_demand_record(
+                demand_records, target_rps
             )
-            if req.objective == "pareto":
-                candidates = [
-                    CandidateResponse.model_validate(candidate)
-                    for candidate in (getattr(outcome, "candidates", None) or [])
-                ]
-                if not candidates:
-                    raise HTTPException(
-                        status_code=422,
-                        detail="No configuration meets the specified requirements.",
-                    )
-                configs = [
-                    RecommendConfig.model_validate(config)
-                    for config in (outcome.configs or [])
-                ]
-                views = getattr(outcome, "views", None) or {
-                    "pareto_front": [],
-                    "top_n": [],
-                }
-                _record_selection(
-                    recorder,
-                    configs[0] if configs else None,
-                    mode=configs[0].mode if configs else "agg",
-                    detail=(
-                        f"{len(candidates)} candidates, "
-                        f"{len(views.get('pareto_front') or [])} on the frontier"
-                    ),
-                )
-                front = getattr(outcome, "front", None)
-                return RecommendResponse(
-                    configs=configs,
-                    chosen_mode=configs[0].mode if configs else "agg",
-                    simulator="blis",
-                    search_summary=outcome.search_summary,
-                    candidates=candidates,
-                    views=CandidateViews.model_validate(views),
-                    front=(
-                        DecisionFrontReport.model_validate(front)
-                        if isinstance(front, dict)
-                        else None
-                    ),
-                    sweep=sweep,
-                    debug=_replay_record(recorder),
-                )
-            if not outcome.configs:
+            if winner is None:
                 raise HTTPException(
                     status_code=422,
-                    detail="No configuration meets the specified requirements.",
+                    detail="No feasible configuration completed the demand traffic.",
                 )
-            if req.objective == "concurrency_capacity":
-                capacity = getattr(outcome, "capacity", None)
-                if capacity is None:
+            demand = _demand_outcome(
+                winner,
+                target_rps=target_rps,
+                met=met,
+                best_observed_rps=best_observed,
+                evaluated=measured,
+            )
+            # The winner is a ledger record, not a `selected_candidates` entry, so
+            # it is converted through its flat `provenance.topology` rather than a
+            # prediction config the SDK may not keep on the ledger.
+            configs = [_demand_config_from_record(winner, req, include=includes)]
+        elif req.objective == "concurrency_capacity":
+            assert capacity_result is not None
+            configs = [capacity_result[0]]
+            capacity = capacity_result[1]
+            sweep = capacity_result[2]
+            capacity_options = capacity_result[3]
+        else:
+            assert result is not None
+            # A min-GPU answer must hold the concurrency it was asked to size; the
+            # helper leaves an open-loop or non-min_gpus selection unchanged.
+            candidates = _concurrency_qualified_candidates(result, req)[: req.top_n]
+            # Pareto returns the frontier via selected_candidates; the full ledger
+            # is in result.candidates. Fail only when the sweep found nothing.
+            if req.objective == "pareto":
+                if not result.candidates:
+                    raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
+            elif not candidates:
+                target = _concurrency_target(req)
+                if target is not None:
                     raise HTTPException(
                         status_code=422,
-                        detail="BLIS did not report a capacity outcome.",
+                        detail=(
+                            f"No configuration meets the specified requirements: none sustained "
+                            f"{target} concurrent users within the latency SLA. "
+                            "Raise the GPU ceiling or lower the target concurrency."
+                        ),
                     )
-                capacity_config = RecommendConfig.model_validate(outcome.configs[0])
-                _record_selection(
-                    recorder,
-                    capacity_config,
-                    mode=capacity_config.mode,
-                    detail=f"capacity for {req.target_concurrency} concurrent users",
-                )
-                return RecommendResponse(
-                    configs=[
-                        RecommendConfig.model_validate(config)
-                        for config in outcome.configs
-                    ],
-                    chosen_mode="agg",
-                    simulator="blis",
-                    search_summary=outcome.search_summary,
-                    capacity=CapacityOutcome.model_validate(vars(capacity)),
-                    sweep=sweep,
-                    debug=_replay_record(recorder),
-                )
-            # A non-demand BLIS outcome (or a test double) may not carry a
-            # demand block at all.
-            blis_demand = getattr(outcome, "demand", None)
-            demand = (
-                DemandOutcome(
-                    target_rps=blis_demand.target_rps,
-                    achieved_rps=blis_demand.achieved_rps,
-                    met=blis_demand.met,
-                    observed_concurrency=blis_demand.observed_concurrency,
-                    window_seconds=blis_demand.window_seconds,
-                    completed_requests=blis_demand.completed_requests,
-                    evaluated_configurations=blis_demand.evaluated_configurations,
-                    best_observed_rps=blis_demand.best_observed_rps,
-                    simulator="blis",
-                )
-                if blis_demand is not None
-                else None
+                raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
+            configs = [_aisimulate_candidate_config(candidate, req, include=includes) for candidate in candidates]
+            if req.objective == "pareto":
+                assert window is not None
+                sweep = _sweep_meta(result, req, window=window)
+
+        if fell_back_from and req.backend_version:
+            fallback_warning = (
+                f"No performance data for {req.backend} {fell_back_from} on {req.system}; "
+                f"used {req.backend_version}."
             )
-            blis_configs = [
-                RecommendConfig.model_validate(config)
-                for config in outcome.configs
-            ]
+            for cfg in configs:
+                cfg.warnings.insert(0, fallback_warning)
+        for index, cfg in enumerate(configs):
+            if req.objective == "concurrency_capacity":
+                # `_run_capacity_recommendation` already built the winning shape's
+                # extras, including `inclusive_tpot`. Rebuilding them here would
+                # drop attention-DP and MoE widths, disagree with the capacity
+                # block, and apply the TPOT transform twice to the primary config,
+                # which is shared with `capacity_options[0].config`.
+                continue
+            # The replay record explains the answer, so it carries the primary
+            # config's memory inputs. Alternatives are one tab each in the result;
+            # replaying them all would bury the chosen one.
+            replay_label = "Memory estimate" if index == 0 else None
+            if req.inclusive_tpot:
+                cfg.tpot = _inclusive_tpot(cfg.ttft, cfg.tpot, req.osl)
+            if cfg.prefill_config is not None or cfg.decode_config is not None:
+                for worker, context_length, role in (
+                    (cfg.prefill_config, req.prefill_max_seq_len or req.max_seq_len, "Prefill"),
+                    (cfg.decode_config, req.decode_max_seq_len or req.max_seq_len, "Decode"),
+                ):
+                    if worker and worker.tp and "memory" in includes:
+                        worker.memory_breakdown = _request_memory_breakdown(
+                            req, effective_path,
+                            req.system, req.backend, worker.backend_version,
+                            worker.tp, worker.pp or 1, req.isl, req.osl, worker.num_workers or 1,
+                            max_seq_len=context_length,
+                            replay_label=f"{role} memory" if index == 0 else None,
+                            replay_group=role,
+                            replay_recorder=recorder,
+                        )
+                if "memory" in includes and cfg.memory is None:
+                    cfg.memory = max(
+                        (
+                            memory_gb
+                            for worker in (cfg.prefill_config, cfg.decode_config)
+                            if worker is not None
+                            for memory_gb in [_memory_breakdown_gb(worker.memory_breakdown)]
+                            if memory_gb is not None
+                        ),
+                        default=None,
+                    )
+            else:
+                if "config" in includes:
+                    cfg.serving_config = _build_serving_config(
+                        req.backend, cfg.tp or 1, req.isl, req.osl,
+                        cfg.bs or req.target_concurrency or cfg.concurrency or 1, cfg.gemm, req.prefix,
+                        max_seq_len=req.max_seq_len, backend_version=cfg.backend_version,
+                    )
+                if "memory" in includes:
+                    cfg.memory_breakdown = _request_memory_breakdown(
+                        req, effective_path,
+                        req.system, req.backend, cfg.backend_version,
+                        cfg.tp or 1, cfg.pp or 1, req.isl, req.osl,
+                        cfg.bs or req.target_concurrency or cfg.concurrency or 1, max_seq_len=req.max_seq_len,
+                        replay_label=replay_label,
+                        replay_recorder=recorder,
+                    )
+                    if cfg.memory is None:
+                        cfg.memory = _memory_breakdown_gb(cfg.memory_breakdown)
+        chosen_mode = "disagg" if configs and configs[0].prefill_config is not None else "agg"
+        candidate_responses: list[CandidateResponse] = []
+        pareto_views: CandidateViews | None = None
+        if req.objective == "pareto":
+            transfer_modeled = req.kv_transfer_bandwidth_gb_per_second is not None
+            for record in result.candidates:
+                topology = dict(record.provenance.topology) if record.provenance else {}
+                is_disagg = topology.get("deployment_mode") == "disagg"
+                # Failed/timed-out records keep a disagg topology but have no replay
+                # metrics, so transfer delay was not actually modeled for them.
+                candidate_responses.append(
+                    _candidate_record_to_response(
+                        record,
+                        transfer_delay_modeled=is_disagg and transfer_modeled and bool(record.metrics),
+                        include=includes,
+                        model=req.model_path,
+                    )
+                )
+                # Each row can copy the command that reproduces that candidate.
+                # The SDK keeps the resolved config on the record; a record without
+                # one (a failed trial) simply has no row-level replay.
+                document = getattr(record, "prediction_config", None)
+                if recorder is not None and document:
+                    recorder.prediction(
+                        document,
+                        label=f"Candidate {record.candidate_id}",
+                        group="Candidates",
+                        candidate_id=record.candidate_id,
+                        include_memory_detail="memory" in includes,
+                    )
+            # ResultViews.pareto_front / top_n are plain candidate-ID string lists.
+            # Guard a missing view object: an SDK build may return no views.
+            if result.views is not None:
+                pareto_views = CandidateViews(
+                    pareto_front=list(result.views.pareto_front),
+                    top_n=list(result.views.top_n),
+                )
+        if req.objective == "throughput_demand":
             _record_selection(
                 recorder,
-                blis_configs[0] if blis_configs else None,
-                mode=str(outcome.configs[0].get("mode", "agg")),
+                configs[0] if configs else None,
+                mode=chosen_mode,
                 detail=(
                     f"{demand.achieved_rps} rps of {demand.target_rps} demanded"
                     if demand is not None
                     else None
                 ),
             )
-            return RecommendResponse(
-                configs=blis_configs,
-                chosen_mode=str(outcome.configs[0].get("mode", "agg")),
-                simulator="blis",
-                search_summary=outcome.search_summary,
-                demand=demand,
-                sweep=sweep,
-                debug=_replay_record(recorder),
-            )
-        finally:
-            if pareto_slots is not None:
-                pareto_slots.release()
-
-    # A client abort cannot stop a synchronous sweep, so bound how many Pareto
-    # sweeps can occupy threadpool slots at once. Reject rather than queue: a
-    # queued request still holds its own worker thread.
-    pareto_slots = _pareto_slots() if req.objective == "pareto" else None
-    if pareto_slots is not None and not pareto_slots.acquire(blocking=False):
-        raise HTTPException(
-            status_code=429,
-            detail="A Pareto sweep is already running on this worker; retry shortly.",
-            headers={"Retry-After": "5"},
-        )
-    demand: DemandOutcome | None = None
-    capacity: CapacityOutcome | None = None
-    capacity_options: list[CapacityOption] = []
-    result = None
-    window: tuple[int, int] | None = None
-    capacity_result: tuple[RecommendConfig, CapacityOutcome, SweepMeta, list[CapacityOption]] | None = None
-    fell_back_from: str | None = None
-    demand_records: list[Any] = []
-    sweep: SweepMeta | None = None
-    try:
-        if req.objective == "throughput_demand":
-            # Demand sizing cannot rely on the SDK's smallest-first search
-            # (min_gpus is rejected without an SLA), so the service walks a
-            # growing GPU window and stops at the first one that sustains
-            # the offered rate. One deadline covers every version attempt.
-            deadline = time.monotonic() + _demand_search_budget_seconds()
-            with capture_into(recorder):
-                (demand_records, sweep), fell_back_from = _run_with_version_fallback(
-                    req,
-                    lambda: _run_demand_windows(req, deadline=deadline),
-                    deadline=deadline,
-                )
-        elif req.objective == "concurrency_capacity":
-            # Capacity is a deterministic enumeration over the aggregated
-            # search space: no SLA-free min-GPU sweep objective exists, so
-            # there is no window ladder or sampler to drive.
-            capacity_result, fell_back_from = _run_with_version_fallback(
-                req, lambda: _run_capacity_recommendation(req, include=includes)
-            )
         elif req.objective == "pareto":
-            with capture_into(recorder):
-                (result, window), fell_back_from = _run_with_version_fallback(
-                    req, lambda: _run_pareto_recommendation(req)
-                )
-        else:
-            # The service resolves the whole min-GPU window ladder from the
-            # model's fit floor; the request carries workload intent only. One
-            # deadline covers fit discovery, every window, and every version
-            # attempt, so a retry cannot exceed the gateway timeout.
-            deadline = time.monotonic() + _min_gpus_search_budget_seconds()
-            with capture_into(recorder):
-                (result, sweep), fell_back_from = _run_with_version_fallback(
-                    req,
-                    lambda: _run_min_gpus_windows(req, deadline=deadline),
-                    deadline=deadline,
-                )
-    except Exception as e:
-        _common_error_handler(e, "recommend", req.model_path, req.backend, req.system)
+            _record_selection(
+                recorder,
+                configs[0] if configs else None,
+                mode=chosen_mode,
+                detail=(
+                    f"{len(candidate_responses)} candidates, "
+                    f"{len(pareto_views.pareto_front) if pareto_views else 0} on the frontier"
+                ),
+            )
+        elif req.objective != "concurrency_capacity":
+            _record_selection(
+                recorder,
+                configs[0] if configs else None,
+                mode=chosen_mode,
+                detail=(
+                    f"{sweep.evaluated} evaluated"
+                    if sweep is not None and sweep.evaluated is not None
+                    else None
+                ),
+            )
+        concurrency_target: ConcurrencyTarget | None = None
+        requested_concurrency = _concurrency_target(req)
+        if requested_concurrency is not None:
+            achieved_concurrency = configs[0].concurrency if configs else None
+            concurrency_target = ConcurrencyTarget(
+                requested=requested_concurrency,
+                achieved=achieved_concurrency,
+                met=(
+                    None
+                    if achieved_concurrency is None
+                    else _meets_concurrency_target(requested_concurrency, achieved_concurrency)
+                ),
+            )
+        return RecommendResponse(
+            configs=configs,
+            chosen_mode=chosen_mode,
+            simulator="aisim",
+            candidates=candidate_responses,
+            views=pareto_views,
+            demand=demand,
+            capacity=capacity,
+            capacity_options=capacity_options,
+            concurrency_target=concurrency_target,
+            sweep=sweep,
+            debug=_replay_record(recorder),
+            model_info=_model_info(capture),
+        )
     finally:
-        if pareto_slots is not None:
-            pareto_slots.release()
-
-    if req.objective == "throughput_demand":
-        # Select the winner from the merged ledger instead of the SDK's
-        # throughput-per-GPU pick: cheapest config that actually sustained the
-        # target, or the best observed rate when none did.
-        target_rps = float(req.target_request_rate or 0.0)
-        winner, met, best_observed, measured = _select_demand_record(
-            demand_records, target_rps
-        )
-        if winner is None:
-            raise HTTPException(
-                status_code=422,
-                detail="No feasible configuration completed the demand traffic.",
-            )
-        demand = _demand_outcome(
-            winner,
-            target_rps=target_rps,
-            met=met,
-            best_observed_rps=best_observed,
-            evaluated=measured,
-        )
-        # The winner is a ledger record, not a `selected_candidates` entry, so
-        # it is converted through its flat `provenance.topology` rather than a
-        # prediction config the SDK may not keep on the ledger.
-        configs = [_demand_config_from_record(winner, req, include=includes)]
-    elif req.objective == "concurrency_capacity":
-        assert capacity_result is not None
-        configs = [capacity_result[0]]
-        capacity = capacity_result[1]
-        sweep = capacity_result[2]
-        capacity_options = capacity_result[3]
-    else:
-        assert result is not None
-        # A min-GPU answer must hold the concurrency it was asked to size; the
-        # helper leaves an open-loop or non-min_gpus selection unchanged.
-        candidates = _concurrency_qualified_candidates(result, req)[: req.top_n]
-        # Pareto returns the frontier via selected_candidates; the full ledger
-        # is in result.candidates. Fail only when the sweep found nothing.
-        if req.objective == "pareto":
-            if not result.candidates:
-                raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
-        elif not candidates:
-            target = _concurrency_target(req)
-            if target is not None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"No configuration meets the specified requirements: none sustained "
-                        f"{target} concurrent users within the latency SLA. "
-                        "Raise the GPU ceiling or lower the target concurrency."
-                    ),
-                )
-            raise HTTPException(status_code=422, detail="No configuration meets the specified requirements.")
-        configs = [_aisimulate_candidate_config(candidate, req, include=includes) for candidate in candidates]
-        if req.objective == "pareto":
-            assert window is not None
-            sweep = _sweep_meta(result, req, window=window)
-
-    if fell_back_from and req.backend_version:
-        fallback_warning = (
-            f"No performance data for {req.backend} {fell_back_from} on {req.system}; "
-            f"used {req.backend_version}."
-        )
-        for cfg in configs:
-            cfg.warnings.insert(0, fallback_warning)
-    for index, cfg in enumerate(configs):
-        if req.objective == "concurrency_capacity":
-            # `_run_capacity_recommendation` already built the winning shape's
-            # extras, including `inclusive_tpot`. Rebuilding them here would
-            # drop attention-DP and MoE widths, disagree with the capacity
-            # block, and apply the TPOT transform twice to the primary config,
-            # which is shared with `capacity_options[0].config`.
-            continue
-        # The replay record explains the answer, so it carries the primary
-        # config's memory inputs. Alternatives are one tab each in the result;
-        # replaying them all would bury the chosen one.
-        replay_label = "Memory estimate" if index == 0 else None
-        if req.inclusive_tpot:
-            cfg.tpot = _inclusive_tpot(cfg.ttft, cfg.tpot, req.osl)
-        if cfg.prefill_config is not None or cfg.decode_config is not None:
-            for worker, context_length, role in (
-                (cfg.prefill_config, req.prefill_max_seq_len or req.max_seq_len, "Prefill"),
-                (cfg.decode_config, req.decode_max_seq_len or req.max_seq_len, "Decode"),
-            ):
-                if worker and worker.tp and "memory" in includes:
-                    worker.memory_breakdown = _build_memory_breakdown(
-                        req.model_path, req.system, req.backend, worker.backend_version,
-                        worker.tp, worker.pp or 1, req.isl, req.osl, worker.num_workers or 1,
-                        max_seq_len=context_length,
-                        replay_label=f"{role} memory" if index == 0 else None,
-                        replay_group=role,
-                        replay_recorder=recorder,
-                    )
-            if "memory" in includes and cfg.memory is None:
-                cfg.memory = max(
-                    (
-                        memory_gb
-                        for worker in (cfg.prefill_config, cfg.decode_config)
-                        if worker is not None
-                        for memory_gb in [_memory_breakdown_gb(worker.memory_breakdown)]
-                        if memory_gb is not None
-                    ),
-                    default=None,
-                )
-        else:
-            if "config" in includes:
-                cfg.serving_config = _build_serving_config(
-                    req.backend, cfg.tp or 1, req.isl, req.osl,
-                    cfg.bs or req.target_concurrency or cfg.concurrency or 1, cfg.gemm, req.prefix,
-                    max_seq_len=req.max_seq_len, backend_version=cfg.backend_version,
-                )
-            if "memory" in includes:
-                cfg.memory_breakdown = _build_memory_breakdown(
-                    req.model_path, req.system, req.backend, cfg.backend_version,
-                    cfg.tp or 1, cfg.pp or 1, req.isl, req.osl,
-                    cfg.bs or req.target_concurrency or cfg.concurrency or 1, max_seq_len=req.max_seq_len,
-                    replay_label=replay_label,
-                    replay_recorder=recorder,
-                )
-                if cfg.memory is None:
-                    cfg.memory = _memory_breakdown_gb(cfg.memory_breakdown)
-    chosen_mode = "disagg" if configs and configs[0].prefill_config is not None else "agg"
-    candidate_responses: list[CandidateResponse] = []
-    pareto_views: CandidateViews | None = None
-    if req.objective == "pareto":
-        transfer_modeled = req.kv_transfer_bandwidth_gb_per_second is not None
-        for record in result.candidates:
-            topology = dict(record.provenance.topology) if record.provenance else {}
-            is_disagg = topology.get("deployment_mode") == "disagg"
-            # Failed/timed-out records keep a disagg topology but have no replay
-            # metrics, so transfer delay was not actually modeled for them.
-            candidate_responses.append(
-                _candidate_record_to_response(
-                    record,
-                    transfer_delay_modeled=is_disagg and transfer_modeled and bool(record.metrics),
-                    include=includes,
-                    model=req.model_path,
-                )
-            )
-            # Each row can copy the command that reproduces that candidate.
-            # The SDK keeps the resolved config on the record; a record without
-            # one (a failed trial) simply has no row-level replay.
-            document = getattr(record, "prediction_config", None)
-            if recorder is not None and document:
-                recorder.prediction(
-                    document,
-                    label=f"Candidate {record.candidate_id}",
-                    group="Candidates",
-                    candidate_id=record.candidate_id,
-                    include_memory_detail="memory" in includes,
-                )
-        # ResultViews.pareto_front / top_n are plain candidate-ID string lists.
-        # Guard a missing view object: an SDK build may return no views.
-        if result.views is not None:
-            pareto_views = CandidateViews(
-                pareto_front=list(result.views.pareto_front),
-                top_n=list(result.views.top_n),
-            )
-    if req.objective == "throughput_demand":
-        _record_selection(
-            recorder,
-            configs[0] if configs else None,
-            mode=chosen_mode,
-            detail=(
-                f"{demand.achieved_rps} rps of {demand.target_rps} demanded"
-                if demand is not None
-                else None
-            ),
-        )
-    elif req.objective == "pareto":
-        _record_selection(
-            recorder,
-            configs[0] if configs else None,
-            mode=chosen_mode,
-            detail=(
-                f"{len(candidate_responses)} candidates, "
-                f"{len(pareto_views.pareto_front) if pareto_views else 0} on the frontier"
-            ),
-        )
-    elif req.objective != "concurrency_capacity":
-        _record_selection(
-            recorder,
-            configs[0] if configs else None,
-            mode=chosen_mode,
-            detail=(
-                f"{sweep.evaluated} evaluated"
-                if sweep is not None and sweep.evaluated is not None
-                else None
-            ),
-        )
-    concurrency_target: ConcurrencyTarget | None = None
-    requested_concurrency = _concurrency_target(req)
-    if requested_concurrency is not None:
-        achieved_concurrency = configs[0].concurrency if configs else None
-        concurrency_target = ConcurrencyTarget(
-            requested=requested_concurrency,
-            achieved=achieved_concurrency,
-            met=(
-                None
-                if achieved_concurrency is None
-                else _meets_concurrency_target(requested_concurrency, achieved_concurrency)
-            ),
-        )
-    return RecommendResponse(
-        configs=configs,
-        chosen_mode=chosen_mode,
-        simulator="aisim",
-        candidates=candidate_responses,
-        views=pareto_views,
-        demand=demand,
-        capacity=capacity,
-        capacity_options=capacity_options,
-        concurrency_target=concurrency_target,
-        sweep=sweep,
-        debug=_replay_record(recorder),
-    )
+        # Close only after evaluation and every response field is built, on
+        # success or error; the captured config is still read by enrichment.
+        if capture is not None:
+            capture.close()
 
 
 def _handle_blis_error(error: Exception) -> None:
@@ -6406,10 +6746,11 @@ def post_predict(
         default=None,
         examples=["config,memory"],
         description=(
-            "Comma-separated extras: config, memory, engine, debug. `engine` "
-            "returns the exact engine limits this answer evaluated; `debug` "
-            "returns the commands and input files that reproduce this answer, "
-            "inline in the response."
+            "Comma-separated extras: config, memory, engine, model_info, debug. "
+            "`engine` returns the exact engine limits this answer evaluated; "
+            "`model_info` returns the model's architecture facts, or an explicit "
+            "unavailable reason; `debug` returns the commands and input files "
+            "that reproduce this answer, inline in the response."
         ),
     ),
 ):
@@ -6427,238 +6768,252 @@ def post_predict(
     is_disagg = req.mode == "disagg"
     includes = _parse_include(include)
     recorder = _new_recorder(req, endpoint="/predict") if "debug" in includes else None
+    # One model capture per request: the facts are classified once, from the
+    # same config the evaluation below is handed.
+    capture = _capture_model(req, includes, req.simulator)
+    effective_path = capture.path if capture is not None else None
+    try:
+        # Resolve per-role parallelism, falling back to the top-level agg fields.
+        p_tp = req.prefill_tp_size or req.tp_size
+        p_pp = req.prefill_pp_size or req.pp_size
+        p_bs = req.prefill_batch_size or req.batch_size
+        p_workers = req.prefill_num_workers or 1
+        p_moe_tp = req.prefill_moe_tp_size or req.moe_tp_size
+        p_moe_ep = req.prefill_moe_ep_size or req.moe_ep_size
+        d_tp = req.decode_tp_size or req.tp_size
+        d_pp = req.decode_pp_size or req.pp_size
+        d_bs = req.decode_batch_size or req.batch_size
+        d_workers = req.decode_num_workers or 1
+        d_moe_tp = req.decode_moe_tp_size or req.moe_tp_size
+        d_moe_ep = req.decode_moe_ep_size or req.moe_ep_size
 
-    # Resolve per-role parallelism, falling back to the top-level agg fields.
-    p_tp = req.prefill_tp_size or req.tp_size
-    p_pp = req.prefill_pp_size or req.pp_size
-    p_bs = req.prefill_batch_size or req.batch_size
-    p_workers = req.prefill_num_workers or 1
-    p_moe_tp = req.prefill_moe_tp_size or req.moe_tp_size
-    p_moe_ep = req.prefill_moe_ep_size or req.moe_ep_size
-    d_tp = req.decode_tp_size or req.tp_size
-    d_pp = req.decode_pp_size or req.pp_size
-    d_bs = req.decode_batch_size or req.batch_size
-    d_workers = req.decode_num_workers or 1
-    d_moe_tp = req.decode_moe_tp_size or req.moe_tp_size
-    d_moe_ep = req.decode_moe_ep_size or req.moe_ep_size
-
-    if req.simulator == "aisim":
-        # Resolve the width pair the API asks the simulator to use, so the
-        # response reports exactly the layout that was evaluated.
-        p_moe_tp, p_moe_ep = _resolve_moe_widths(p_tp, req.attention_dp_size, p_moe_tp, p_moe_ep)
-        d_moe_tp, d_moe_ep = _resolve_moe_widths(d_tp, req.attention_dp_size, d_moe_tp, d_moe_ep)
-        agg_moe_tp, agg_moe_ep = _resolve_moe_widths(
-            req.tp_size, req.attention_dp_size, req.moe_tp_size, req.moe_ep_size
-        )
-        try:
-            with capture_into(recorder):
-                prediction, fell_back_from = _run_with_version_fallback(
-                    req, lambda: _run_aisimulate_prediction(req, includes)
-                )
-        except Exception as e:
-            _common_error_handler(e, "estimate", req.model_path, req.backend, req.system)
-    else:
-        # BLIS has no width invariant and consumes only the values it was
-        # given, so report those back unchanged.
-        agg_moe_tp, agg_moe_ep = req.moe_tp_size, req.moe_ep_size
-        fell_back_from = None
-        try:
-            with capture_into(recorder):
-                prediction = _blis_estimate(req)
-        except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
-            _handle_blis_error(e)
-        except Exception as e:
-            _common_error_handler(e, "estimate", req.model_path, req.backend, req.system)
-
-    tpot = _metric(prediction.summary, "tpot_ms", "mean_tpot_ms", "itl_ms")
-    if req.inclusive_tpot:
-        tpot = _inclusive_tpot(_metric(prediction.summary, "ttft_ms", "mean_ttft_ms"), tpot, req.osl)
-
-    request_latency_p50 = _metric(prediction.summary, "e2e_p50_ms", "median_e2e_latency_ms")
-    tpot_p50 = _metric(prediction.summary, "tpot_p50_ms", "median_tpot_ms", "median_itl_ms")
-    if req.inclusive_tpot:
-        # The inclusive TPOT of one request, (TTFT + TPOT x (osl - 1)) / osl, is its latency over
-        # osl, so its median is the median latency over osl (exact for a fixed output length).
-        # Without a median latency there is no inclusive median, and the raw one is not it.
-        tpot_p50 = request_latency_p50 / req.osl if request_latency_p50 is not None and req.osl > 0 else None
-
-    warnings = list(getattr(prediction, "warnings", []) or [])
-    if fell_back_from and req.backend_version:
-        warnings.insert(
-            0,
-            f"No performance data for {req.backend} {fell_back_from} on {req.system}; "
-            f"used {req.backend_version}.",
-        )
-
-    resp = EstimateResponse(
-        ttft=_metric(prediction.summary, "ttft_ms", "mean_ttft_ms") or 0.0,
-        tpot=tpot,
-        # The medians beside the means. BLIS names them `*_p50_ms`; AISim's summary
-        # spells the same statistic `median_*` (aisim/aiperf_metrics.py builds
-        # `median_ttft_ms`, `median_itl_ms`, `median_e2e_latency_ms`). A simulator
-        # that states none leaves them null; the caller then knows only the mean.
-        ttft_p50=_metric(prediction.summary, "ttft_p50_ms", "median_ttft_ms"),
-        tpot_p50=tpot_p50,
-        request_latency=_metric(prediction.summary, "e2e_latency_ms", "mean_e2e_latency_ms"),
-        request_latency_p50=request_latency_p50,
-        tokens_per_second=_metric(prediction.summary, "output_throughput_tok_s", "tokens_per_second"),
-        tokens_per_second_per_gpu=_per_gpu_throughput(
-            prediction.summary,
-            _prediction_total_gpus(prediction.summary, req),
-        ),
-        tokens_per_second_per_user=_per_user_throughput(prediction.summary, req.batch_size),
-        memory=None,
-        concurrency=req.batch_size,
-        tp=None if is_disagg else req.tp_size,
-        pp=None if is_disagg else req.pp_size,
-        dp=None if is_disagg else req.attention_dp_size,
-        moe_tp=None if is_disagg else agg_moe_tp,
-        moe_ep=None if is_disagg else agg_moe_ep,
-        system=req.system,
-        backend=req.backend,
-        backend_version=req.backend_version,
-        gemm=req.gemm_quant_mode,
-        kvcache=req.kvcache_quant_mode,
-        power_w=_metric(prediction.summary, "power_w"),
-        mode=req.mode,
-        simulator=req.simulator,
-        provenance=(
-            SimulatorProvenance.model_validate(prediction.provenance)
-            if getattr(prediction, "provenance", None)
-            else SimulatorProvenance(
-                simulator=req.simulator,
-                requested_model=req.model_path,
-                system=req.system,
-                engine_version=req.backend_version,
+        if req.simulator == "aisim":
+            # Resolve the width pair the API asks the simulator to use, so the
+            # response reports exactly the layout that was evaluated.
+            p_moe_tp, p_moe_ep = _resolve_moe_widths(p_tp, req.attention_dp_size, p_moe_tp, p_moe_ep)
+            d_moe_tp, d_moe_ep = _resolve_moe_widths(d_tp, req.attention_dp_size, d_moe_tp, d_moe_ep)
+            agg_moe_tp, agg_moe_ep = _resolve_moe_widths(
+                req.tp_size, req.attention_dp_size, req.moe_tp_size, req.moe_ep_size
             )
-        ),
-        warnings=warnings,
-    )
+            try:
+                with capture_into(recorder):
+                    prediction, fell_back_from = _run_with_version_fallback(
+                        req,
+                        lambda: _run_aisimulate_prediction(
+                            req, includes, **_evaluation_kwargs(effective_path)
+                        ),
+                    )
+            except Exception as e:
+                _common_error_handler(e, "estimate", req.model_path, req.backend, req.system)
+        else:
+            # BLIS has no width invariant and consumes only the values it was
+            # given, so report those back unchanged.
+            agg_moe_tp, agg_moe_ep = req.moe_tp_size, req.moe_ep_size
+            fell_back_from = None
+            try:
+                with capture_into(recorder):
+                    prediction = _blis_estimate(req)
+            except (BlisUnsupportedRequest, BlisCatalogError, BlisExecutionError) as e:
+                _handle_blis_error(e)
+            except Exception as e:
+                _common_error_handler(e, "estimate", req.model_path, req.backend, req.system)
 
-    if req.simulator == "blis":
-        if "config" in includes and getattr(prediction, "serving_config", None):
-            resp.serving_config = ServingConfig.model_validate(prediction.serving_config)
-        if is_disagg:
-            resp.prefill_config = WorkerConfig.model_validate(prediction.prefill_config)
-            resp.decode_config = WorkerConfig.model_validate(prediction.decode_config)
-        if "memory" in includes:
-            pools = [
-                _memory_pool(pool)
-                for pool in getattr(prediction, "memory_pools", ())
-            ]
-            if pools:
-                resp.memory_pools = pools
-                by_role = {pool.role: pool for pool in pools}
-                if is_disagg:
-                    # Each pool's memory is the memory of the worker that runs
-                    # it; the headline figure is the larger per-GPU peak.
-                    peaks: list[float] = []
-                    for worker, role in (
-                        (resp.prefill_config, "prefill"),
-                        (resp.decode_config, "decode"),
-                    ):
-                        pool = by_role.get(role)
-                        if worker is None or pool is None:
-                            continue
-                        worker.memory_pool = pool
-                        worker.memory_breakdown = _blis_pool_breakdown(pool)
-                        peak = _memory_breakdown_gb(worker.memory_breakdown)
-                        if peak is not None:
-                            worker.memory_gb = peak
-                            peaks.append(peak)
-                    resp.memory = max(peaks) if peaks else None
+        tpot = _metric(prediction.summary, "tpot_ms", "mean_tpot_ms", "itl_ms")
+        if req.inclusive_tpot:
+            tpot = _inclusive_tpot(_metric(prediction.summary, "ttft_ms", "mean_ttft_ms"), tpot, req.osl)
+
+        request_latency_p50 = _metric(prediction.summary, "e2e_p50_ms", "median_e2e_latency_ms")
+        tpot_p50 = _metric(prediction.summary, "tpot_p50_ms", "median_tpot_ms", "median_itl_ms")
+        if req.inclusive_tpot:
+            # The inclusive TPOT of one request, (TTFT + TPOT x (osl - 1)) / osl, is its latency over
+            # osl, so its median is the median latency over osl (exact for a fixed output length).
+            # Without a median latency there is no inclusive median, and the raw one is not it.
+            tpot_p50 = request_latency_p50 / req.osl if request_latency_p50 is not None and req.osl > 0 else None
+
+        warnings = list(getattr(prediction, "warnings", []) or [])
+        if fell_back_from and req.backend_version:
+            warnings.insert(
+                0,
+                f"No performance data for {req.backend} {fell_back_from} on {req.system}; "
+                f"used {req.backend_version}.",
+            )
+
+        resp = EstimateResponse(
+            ttft=_metric(prediction.summary, "ttft_ms", "mean_ttft_ms") or 0.0,
+            tpot=tpot,
+            # The medians beside the means. BLIS names them `*_p50_ms`; AISim's summary
+            # spells the same statistic `median_*` (aisim/aiperf_metrics.py builds
+            # `median_ttft_ms`, `median_itl_ms`, `median_e2e_latency_ms`). A simulator
+            # that states none leaves them null; the caller then knows only the mean.
+            ttft_p50=_metric(prediction.summary, "ttft_p50_ms", "median_ttft_ms"),
+            tpot_p50=tpot_p50,
+            request_latency=_metric(prediction.summary, "e2e_latency_ms", "mean_e2e_latency_ms"),
+            request_latency_p50=request_latency_p50,
+            tokens_per_second=_metric(prediction.summary, "output_throughput_tok_s", "tokens_per_second"),
+            tokens_per_second_per_gpu=_per_gpu_throughput(
+                prediction.summary,
+                _prediction_total_gpus(prediction.summary, req),
+            ),
+            tokens_per_second_per_user=_per_user_throughput(prediction.summary, req.batch_size),
+            memory=None,
+            concurrency=req.batch_size,
+            tp=None if is_disagg else req.tp_size,
+            pp=None if is_disagg else req.pp_size,
+            dp=None if is_disagg else req.attention_dp_size,
+            moe_tp=None if is_disagg else agg_moe_tp,
+            moe_ep=None if is_disagg else agg_moe_ep,
+            system=req.system,
+            backend=req.backend,
+            backend_version=req.backend_version,
+            gemm=req.gemm_quant_mode,
+            kvcache=req.kvcache_quant_mode,
+            power_w=_metric(prediction.summary, "power_w"),
+            mode=req.mode,
+            simulator=req.simulator,
+            provenance=(
+                SimulatorProvenance.model_validate(prediction.provenance)
+                if getattr(prediction, "provenance", None)
+                else SimulatorProvenance(
+                    simulator=req.simulator,
+                    requested_model=req.model_path,
+                    system=req.system,
+                    engine_version=req.backend_version,
+                )
+            ),
+            warnings=warnings,
+            model_info=_model_info(capture),
+        )
+
+        if req.simulator == "blis":
+            if "config" in includes and getattr(prediction, "serving_config", None):
+                resp.serving_config = ServingConfig.model_validate(prediction.serving_config)
+            if is_disagg:
+                resp.prefill_config = WorkerConfig.model_validate(prediction.prefill_config)
+                resp.decode_config = WorkerConfig.model_validate(prediction.decode_config)
+            if "memory" in includes:
+                pools = [
+                    _memory_pool(pool)
+                    for pool in getattr(prediction, "memory_pools", ())
+                ]
+                if pools:
+                    resp.memory_pools = pools
+                    by_role = {pool.role: pool for pool in pools}
+                    if is_disagg:
+                        # Each pool's memory is the memory of the worker that runs
+                        # it; the headline figure is the larger per-GPU peak.
+                        peaks: list[float] = []
+                        for worker, role in (
+                            (resp.prefill_config, "prefill"),
+                            (resp.decode_config, "decode"),
+                        ):
+                            pool = by_role.get(role)
+                            if worker is None or pool is None:
+                                continue
+                            worker.memory_pool = pool
+                            worker.memory_breakdown = _blis_pool_breakdown(pool)
+                            peak = _memory_breakdown_gb(worker.memory_breakdown)
+                            if peak is not None:
+                                worker.memory_gb = peak
+                                peaks.append(peak)
+                        resp.memory = max(peaks) if peaks else None
+                    else:
+                        pool = pools[0]
+                        resp.memory_breakdown = _blis_pool_breakdown(pool)
+                        resp.memory = _memory_breakdown_gb(resp.memory_breakdown)
                 else:
-                    pool = pools[0]
-                    resp.memory_breakdown = _blis_pool_breakdown(pool)
-                    resp.memory = _memory_breakdown_gb(resp.memory_breakdown)
-            else:
-                resp.memory_unavailable_reason = (
-                    "The selected simulator reported no pool memory for this run."
-                )
+                    resp.memory_unavailable_reason = (
+                        "The selected simulator reported no pool memory for this run."
+                    )
+            if "engine" in includes:
+                resp.engine = _engine_section_blis(prediction, model=req.model_path)
+            resp.debug = _replay_record(recorder)
+            return resp
+
         if "engine" in includes:
-            resp.engine = _engine_section_blis(prediction, model=req.model_path)
-        resp.debug = _replay_record(recorder)
-        return resp
+            # A prediction that carries no compiled spec (an unavailable run, or a
+            # test double) reports no limits rather than a reconstructed default.
+            resp.engine = _prediction_engine(prediction, model=req.model_path)
 
-    if "engine" in includes:
-        # A prediction that carries no compiled spec (an unavailable run, or a
-        # test double) reports no limits rather than a reconstructed default.
-        resp.engine = _prediction_engine(prediction, model=req.model_path)
+        if is_disagg:
+            # (p)/(d)memory are per-GPU peaks; the single figure is the worst case.
+            p_mem = None
+            d_mem = None
+            phase_mems = [m for m in (p_mem, d_mem) if m is not None]
+            if phase_mems:
+                resp.memory = max(phase_mems)
 
-    if is_disagg:
-        # (p)/(d)memory are per-GPU peaks; the single figure is the worst case.
-        p_mem = None
-        d_mem = None
-        phase_mems = [m for m in (p_mem, d_mem) if m is not None]
-        if phase_mems:
-            resp.memory = max(phase_mems)
+            gemm_q = req.gemm_quant_mode if req.gemm_quant_mode and req.gemm_quant_mode != "half" else None
+            kv_q = req.kvcache_quant_mode if req.kvcache_quant_mode and req.kvcache_quant_mode != "half" else None
+            want_memory = "memory" in includes
 
-        gemm_q = req.gemm_quant_mode if req.gemm_quant_mode and req.gemm_quant_mode != "half" else None
-        kv_q = req.kvcache_quant_mode if req.kvcache_quant_mode and req.kvcache_quant_mode != "half" else None
-        want_memory = "memory" in includes
-
-        resp.prefill_config = WorkerConfig(
-            tp=p_tp, pp=p_pp, moe_tp=p_moe_tp, moe_ep=p_moe_ep,
-            num_workers=p_workers, batch_size=p_bs, memory_gb=p_mem,
-            backend_version=resp.backend_version,
-        )
-        resp.decode_config = WorkerConfig(
-            tp=d_tp, pp=d_pp, moe_tp=d_moe_tp, moe_ep=d_moe_ep,
-            num_workers=d_workers, batch_size=d_bs, memory_gb=d_mem,
-            backend_version=resp.backend_version,
-        )
-
-        if want_memory:
-            # The decode pool may run on a different GPU system than prefill.
-            decode_sys = req.decode_system or req.system
-            with _with_model_config(req.model_path, req.model_config_data) as effective_path:
-                for worker, worker_sys, role in (
-                    (resp.prefill_config, req.system, "Prefill"),
-                    (resp.decode_config, decode_sys, "Decode"),
-                ):
-                    if worker and worker.tp:
-                        worker.memory_breakdown = _build_memory_breakdown(
-                            effective_path, worker_sys, req.backend, req.backend_version,
-                            worker.tp, worker.pp or 1, req.isl, req.osl,
-                            worker.batch_size or req.batch_size,
-                            gemm_q, kv_q, worker.moe_tp, worker.moe_ep,
-                            max_seq_len=(req.prefill_max_seq_len if worker is resp.prefill_config else req.decode_max_seq_len)
-                            or req.max_seq_len,
-                            memory_fraction=(req.prefill_gpu_memory_utilization if worker is resp.prefill_config else req.decode_gpu_memory_utilization)
-                            or req.gpu_memory_utilization,
-                            attention_dp=req.attention_dp_size,
-                            replay_label=f"{role} memory",
-                            replay_group=role,
-                            replay_recorder=recorder,
-                        )
-        resp.debug = _replay_record(recorder)
-        return resp
-
-    if "config" in includes:
-        resp.serving_config = _build_serving_config(
-            resp.backend or req.backend, req.tp_size, req.isl, req.osl,
-            req.batch_size, resp.gemm, req.prefix, max_seq_len=req.max_seq_len,
-            gpu_memory_utilization=req.gpu_memory_utilization, backend_version=req.backend_version,
-            max_num_seqs=req.max_num_seqs, enable_chunked_prefill=req.enable_chunked_prefill,
-            prefix_caching=req.prefix_caching,
-        )
-
-    if "memory" in includes:
-        with _with_model_config(req.model_path, req.model_config_data) as effective_path:
-            resp.memory_breakdown = _build_memory_breakdown(
-                effective_path, req.system, req.backend, req.backend_version,
-                req.tp_size, req.pp_size, req.isl, req.osl, req.batch_size,
-                req.gemm_quant_mode if req.gemm_quant_mode and req.gemm_quant_mode != "half" else None,
-                req.kvcache_quant_mode if req.kvcache_quant_mode and req.kvcache_quant_mode != "half" else None,
-                agg_moe_tp, agg_moe_ep, max_seq_len=req.max_seq_len,
-                memory_fraction=req.gpu_memory_utilization,
-                attention_dp=req.attention_dp_size,
-                replay_label="Memory estimate",
-                replay_recorder=recorder,
+            resp.prefill_config = WorkerConfig(
+                tp=p_tp, pp=p_pp, moe_tp=p_moe_tp, moe_ep=p_moe_ep,
+                num_workers=p_workers, batch_size=p_bs, memory_gb=p_mem,
+                backend_version=resp.backend_version,
+            )
+            resp.decode_config = WorkerConfig(
+                tp=d_tp, pp=d_pp, moe_tp=d_moe_tp, moe_ep=d_moe_ep,
+                num_workers=d_workers, batch_size=d_bs, memory_gb=d_mem,
+                backend_version=resp.backend_version,
             )
 
-    resp.debug = _replay_record(recorder)
-    return resp
+            if want_memory:
+                # The decode pool may run on a different GPU system than prefill.
+                decode_sys = req.decode_system or req.system
+                with _model_config_context(req, effective_path) as config_path:
+                    for worker, worker_sys, role in (
+                        (resp.prefill_config, req.system, "Prefill"),
+                        (resp.decode_config, decode_sys, "Decode"),
+                    ):
+                        if worker and worker.tp:
+                            worker.memory_breakdown = _build_memory_breakdown(
+                                config_path, worker_sys, req.backend, req.backend_version,
+                                worker.tp, worker.pp or 1, req.isl, req.osl,
+                                worker.batch_size or req.batch_size,
+                                gemm_q, kv_q, worker.moe_tp, worker.moe_ep,
+                                max_seq_len=(req.prefill_max_seq_len if worker is resp.prefill_config else req.decode_max_seq_len)
+                                or req.max_seq_len,
+                                memory_fraction=(req.prefill_gpu_memory_utilization if worker is resp.prefill_config else req.decode_gpu_memory_utilization)
+                                or req.gpu_memory_utilization,
+                                attention_dp=req.attention_dp_size,
+                                replay_label=f"{role} memory",
+                                replay_group=role,
+                                replay_recorder=recorder,
+                            )
+            resp.debug = _replay_record(recorder)
+            return resp
+
+        if "config" in includes:
+            resp.serving_config = _build_serving_config(
+                resp.backend or req.backend, req.tp_size, req.isl, req.osl,
+                req.batch_size, resp.gemm, req.prefix, max_seq_len=req.max_seq_len,
+                gpu_memory_utilization=req.gpu_memory_utilization, backend_version=req.backend_version,
+                max_num_seqs=req.max_num_seqs, enable_chunked_prefill=req.enable_chunked_prefill,
+                prefix_caching=req.prefix_caching,
+            )
+
+        if "memory" in includes:
+            with _model_config_context(req, effective_path) as config_path:
+                resp.memory_breakdown = _build_memory_breakdown(
+                    config_path, req.system, req.backend, req.backend_version,
+                    req.tp_size, req.pp_size, req.isl, req.osl, req.batch_size,
+                    req.gemm_quant_mode if req.gemm_quant_mode and req.gemm_quant_mode != "half" else None,
+                    req.kvcache_quant_mode if req.kvcache_quant_mode and req.kvcache_quant_mode != "half" else None,
+                    agg_moe_tp, agg_moe_ep, max_seq_len=req.max_seq_len,
+                    memory_fraction=req.gpu_memory_utilization,
+                    attention_dp=req.attention_dp_size,
+                    replay_label="Memory estimate",
+                    replay_recorder=recorder,
+                )
+
+        resp.debug = _replay_record(recorder)
+        return resp
+
+    finally:
+        # Close only after evaluation and every response field is built, on
+        # success or error; memory enrichment reads the captured config too.
+        if capture is not None:
+            capture.close()
 
 
 app.post("/predict", response_model=EstimateResponse)(post_predict)
@@ -7135,8 +7490,33 @@ def post_deploy(
     render either matches the measured configuration or fails explicitly.
     """
     target = _deploy_target(req.target)
+    unused = [
+        name
+        for name, value in (
+            ("model", req.model),
+            ("startup_probe_seconds", req.startup_probe_seconds),
+            ("node_selector", req.node_selector),
+            ("cpu_cores", req.cpu_cores),
+            ("memory_gib", req.memory_gib),
+        )
+        if value is not None
+    ]
+    if target.kind != "llminferenceservice" and unused:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"target {target.id!r} renders its own pod template, so it does not "
+                f"accept {', '.join(unused)}. Send those fields to a target that "
+                "renders the serving resource, or apply your own placement to the "
+                "artifact's output."
+            ),
+        )
     try:
-        files, checks, warnings = render_deploy_artifact(req, target)
+        manifest = None
+        if target.kind == "llminferenceservice":
+            files, checks, warnings, manifest = render_llmisvc_artifact(req, target)
+        else:
+            files, checks, warnings = render_deploy_artifact(req, target)
     except DeployUnsupportedRequest as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except DeployRenderError as exc:
@@ -7160,6 +7540,7 @@ def post_deploy(
         checks=checks,
         warnings=warnings,
         files=files,
+        manifest=manifest,
     )
     if format == "zip":
         return _deploy_zip(artifact, target)

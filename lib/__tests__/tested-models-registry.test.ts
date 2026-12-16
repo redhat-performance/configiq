@@ -48,6 +48,41 @@ describe('parseRegistry', () => {
     expect(registry.pairs[1].classifier).toBeUndefined()
   })
 
+  it('keeps optional coverage dimensions without inventing absent ones', () => {
+    const withOptional = parseRegistry({
+      schemaVersion: 2,
+      gate,
+      approvedModels: ['org/model'],
+      pairs: [{
+        ...validatedPair,
+        coverage: {
+          ...coverage,
+          workloads: [
+            { isl: 1000, osl: 1000, turns: 1 },
+            // A malformed entry is dropped rather than making the registry unreadable.
+            { isl: 'wide', osl: 1000, turns: 1 },
+            null,
+          ],
+          tensorParallelSizes: [1, 2, 4],
+        },
+      }],
+    })
+
+    expect(withOptional.pairs[0].coverage?.workloads).toEqual([
+      { isl: 1000, osl: 1000, turns: 1 },
+    ])
+    expect(withOptional.pairs[0].coverage?.tensorParallelSizes).toEqual([1, 2, 4])
+
+    const withoutOptional = parseRegistry({
+      schemaVersion: 2,
+      gate,
+      approvedModels: ['org/model'],
+      pairs: [validatedPair],
+    })
+    expect(withoutOptional.pairs[0].coverage).not.toHaveProperty('workloads')
+    expect(withoutOptional.pairs[0].coverage).not.toHaveProperty('tensorParallelSizes')
+  })
+
   it('keeps split warnings and the selection basis on diagnostics', () => {
     const registry = parseRegistry({
       schemaVersion: 2,

@@ -22,6 +22,20 @@ def test_training_reads_only_whole_run_summaries(tmp_path) -> None:
     assert frame["ttft_median"].iloc[0] == 100
 
 
+def test_training_ignores_rows_with_an_unrecorded_workload_shape(tmp_path) -> None:
+    source = tmp_path / "pair.parquet"
+    pd.DataFrame([
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 0, "osl": 0, "turn_index": None},
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 1000, "osl": 1000, "turn_index": None},
+    ]).to_parquet(source, index=False)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"pairs": [{"id": "model__h200", "model_id": "model", "path": str(source)}]}))
+
+    [frame] = read_manifest(manifest)
+
+    assert frame[["isl", "osl"]].values.tolist() == [[1000.0, 1000.0]]
+
+
 def test_split_is_deterministic_and_keeps_configuration_groups_together(tmp_path, monkeypatch) -> None:
     source_dir = tmp_path / "data" / "tested-models" / "datasets"
     source_dir.mkdir(parents=True)
@@ -50,6 +64,57 @@ def test_split_is_deterministic_and_keeps_configuration_groups_together(tmp_path
     assert not groups_by_split["train"] & groups_by_split["validation"]
     assert not groups_by_split["train"] & groups_by_split["test"]
     assert not groups_by_split["validation"] & groups_by_split["test"]
+
+
+def test_training_drops_a_recorded_zero_even_when_the_other_length_is_absent(tmp_path) -> None:
+    source = tmp_path / "pair.parquet"
+    pd.DataFrame([
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 0},
+        {"model_id": "model", "accelerator": "H200", "concurrency": 8, "isl": 1000},
+    ]).to_parquet(source, index=False)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"pairs": [{"id": "model__h200", "model_id": "model", "path": str(source)}]}))
+
+    [frame] = read_manifest(manifest)
+
+    # A recorded zero is unrecorded even when the other length column is
+    # missing; a positive length with no output length keeps the fallback.
+    assert frame["isl"].tolist() == [1000]
+
+
+def test_split_and_label_keep_a_pair_with_no_recorded_shape_out_of_training(tmp_path, monkeypatch) -> None:
+    import label_data
+
+    source = tmp_path / "model__h200.parquet"
+    pd.DataFrame([
+        {"model_id": "model", "accelerator": "H200", "tp": 1, "concurrency": 8, "isl": 0, "osl": 0},
+        {"model_id": "model", "accelerator": "H200", "tp": 1, "concurrency": 16, "isl": 0, "osl": 0},
+    ]).to_parquet(source, index=False)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"pairs": [{"id": "model__h200", "model_id": "model", "path": str(source)}]}))
+    split_dir = tmp_path / "splits"
+    labeled_dir = tmp_path / "labeled"
+
+    monkeypatch.setattr(sys, "argv", ["split_dataset.py", "--manifest", str(manifest), "--output-dir", str(split_dir)])
+    assert split_dataset.main() == 0
+    summary = json.loads((split_dir / "split-summary.json").read_text())
+    # The pair is still known, so a report can name it, but it contributes no
+    # rows to any split.
+    assert summary["pairs"]["model__h200"]["rows"] == 0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "label_data.py",
+            "--manifest", str(manifest),
+            "--split-dir", str(split_dir),
+            "--output-dir", str(labeled_dir),
+        ],
+    )
+    assert label_data.main() == 0
+    rules = json.loads((labeled_dir / "label-rules.json").read_text())
+    assert rules["model__h200"]["status"] == "skipped_no_aggregate_rows"
 
 
 def test_split_summary_records_per_version_family_support(tmp_path, monkeypatch) -> None:

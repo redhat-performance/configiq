@@ -10,6 +10,7 @@ const mockGetAppConfig = vi.mocked(getAppConfig)
 
 const BASE: AppConfig = {
   defaultBackend: '',
+  embeddedDefaults: {},
   defaultSystem: '',
   defaultModel: '',
   defaultOpenModel: '',

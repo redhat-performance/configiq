@@ -8,6 +8,7 @@ import { getAppConfig } from '@/lib/app-config';
 import { backendDisplayLabel } from '@/lib/backend-labels';
 import { savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { FieldHelp } from '@/components/ui/FieldHelp';
@@ -20,19 +21,29 @@ export function Settings() {
     simulator, setSimulator,
     costingsEnabled, setCostingsEnabled,
     deploymentEnabled, setDeploymentEnabled,
-    deploymentTarget, setDeploymentTarget,
+    deploymentTarget, setDeploymentTarget, defaultDeploymentTarget,
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
+  const capabilities = useCapabilities();
   const {
     targets: deployTargets,
     isLoading: deployTargetsLoading,
     error: deployTargetsError,
   } = useDeployTargets(deploymentEnabled);
-  // The service owns the default. Only a target it marks as the default may be
+  // The service owns its default. Only a target it marks as the default may be
   // called one; catalog order is never presented as a service choice.
-  const defaultDeployTargetName = React.useMemo(
+  const serviceDefaultDeployTargetName = React.useMemo(
     () => deployTargets?.find(target => target.isDefault && target.available)?.name ?? null,
     [deployTargets],
+  );
+  // A deployment may start framed pages on a target of its own. Say that only
+  // when the catalog offers it here, because the select would then show it as
+  // the value of the empty option.
+  const configuredDeployTargetName = React.useMemo(
+    () => (defaultDeploymentTarget == null
+      ? null
+      : deployTargets?.find(target => target.id === defaultDeploymentTarget && target.available)?.name ?? null),
+    [deployTargets, defaultDeploymentTarget],
   );
   const deployTargetCatalogEmpty = deployTargets != null && deployTargets.length === 0;
   const unavailableSavedTarget = React.useMemo(
@@ -53,14 +64,17 @@ export function Settings() {
   // Only promise a replacement when the catalog has one: an empty catalog, or
   // one where every target is unavailable, cannot stand in for the saved one.
   const replacementDeployTarget = React.useMemo(() => {
-    if (defaultDeployTargetName != null) {
-      return `The service default (${defaultDeployTargetName}) is used instead until you pick another target.`;
+    if (configuredDeployTargetName != null) {
+      return `The deployment default (${configuredDeployTargetName}) is used instead until you pick another target.`;
+    }
+    if (serviceDefaultDeployTargetName != null) {
+      return `The service default (${serviceDefaultDeployTargetName}) is used instead until you pick another target.`;
     }
     if (deployTargets?.some(target => target.available) === true) {
       return 'An available target is used instead until you pick another target.';
     }
     return 'No replacement target is available here.';
-  }, [defaultDeployTargetName, deployTargets]);
+  }, [configuredDeployTargetName, serviceDefaultDeployTargetName, deployTargets]);
   const support = simulatorSupport[simulator];
   // The selectable backends are the union the service reports, so a simulator
   // that supports a backend the default one does not can still be used.
@@ -85,6 +99,26 @@ export function Settings() {
     }
     return [...versions];
   }, [selectedBackend]);
+  const defaultBackendVersion = selectedBackend?.defaultVersion ?? null;
+  // Name the reported default in the entry only when the version list does not
+  // already show it. The blank entry and a concrete pin are different choices —
+  // blank follows the newest measured release, a pin fixes one — so the version
+  // stays selectable and only its repeated label goes away.
+  const unlistedDefaultVersion = defaultBackendVersion != null
+    && selectedVersions.includes(defaultBackendVersion)
+    ? null
+    : defaultBackendVersion;
+  const defaultVersionLabel = unlistedDefaultVersion
+    ? `Simulator default (${unlistedDefaultVersion})`
+    : 'Simulator default';
+  const versionHelpBody = React.useMemo(() => {
+    if (selectedVersions.length === 0) return 'The selected backend reports no versions.'
+    const namedDefault = unlistedDefaultVersion ? ` (${unlistedDefaultVersion})` : ''
+    if (!support) {
+      return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default and compare against the newest measured release; a concrete version pins that release.`
+    }
+    return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use the simulator's default${namedDefault} and compare against the newest measured release; a concrete version pins that release. The simulator reports the engine build it models; a deployment target's pinned build can differ.`
+  }, [selectedVersions, support, unlistedDefaultVersion]);
   const { validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
 
   const [hfReveal, setHfReveal] = React.useState(false);
@@ -251,7 +285,7 @@ export function Settings() {
             {simulatorSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
           </div>
           <div className={styles.fieldWrap}>
-            <div className={styles.backendField}>
+            <div className={`${styles.backendField} ${styles.simulatorField}`}>
               <label className={styles.fieldLabel} htmlFor="settings-simulator">Simulator</label>
               <select
                 id="settings-simulator"
@@ -312,19 +346,13 @@ export function Settings() {
                   Version
                   <FieldHelp
                     label="Version"
-                    body={
-                      selectedVersions.length > 0
-                        ? support
-                          ? `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use the simulator's default${selectedBackend?.defaultVersion ? ` (${selectedBackend.defaultVersion})` : ''}; Benchmark comparison then uses the newest release measured for the selected backend and GPU.`
-                          : `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default; Benchmark comparison then uses the newest measured release.`
-                        : 'The selected backend reports no versions.'
-                    }
+                    body={versionHelpBody}
                   />
                 </div>
                 <Select
                   id="settings-backend-version"
                   isOpen={versionOpen}
-                  selected={backendVersion || ''}
+                  selected={backendVersion}
                   onSelect={(_event, value) => {
                     if (value == null) return;
                     handleVersionChange(String(value));
@@ -348,9 +376,7 @@ export function Settings() {
                 >
                   <SelectList className={styles.versionList}>
                     <SelectOption value="" isSelected={!backendVersion}>
-                      {selectedBackend?.defaultVersion
-                        ? `Simulator default (${selectedBackend.defaultVersion})`
-                        : 'Simulator default'}
+                      {defaultVersionLabel}
                     </SelectOption>
                     {selectedVersions.map(version => (
                       <SelectOption key={version} value={version} isSelected={version === backendVersion}>
@@ -399,6 +425,7 @@ export function Settings() {
                   id="settings-costings-enabled"
                   label={costingsEnabled ? 'Enabled' : 'Disabled'}
                   isChecked={costingsEnabled}
+                  isDisabled={!capabilities.costings.available}
                   onChange={(_e, checked) => {
                     setCostingsEnabled(checked);
                     setCostingsSaved(true);
@@ -406,9 +433,10 @@ export function Settings() {
                   }}
                 />
               </div>
-              {costingsEnabled && (
-                <>
-                </>
+              {!capabilities.costings.available && (
+                <div className={styles.helperText}>
+                  {capabilities.costings.reason ?? 'This deployment has no pricing service configured.'}
+                </div>
               )}
             </div>
           )}
@@ -467,11 +495,13 @@ export function Settings() {
                     disabled={deployTargetsLoading || deployTargets == null || deployTargetCatalogEmpty}
                   >
                     <option value="">
-                      {defaultDeployTargetName
-                        ? `Service default (${defaultDeployTargetName})`
-                        : deployTargetCatalogEmpty
-                          ? 'No targets available'
-                          : 'First available target'}
+                      {configuredDeployTargetName
+                        ? `Default (${configuredDeployTargetName})`
+                        : serviceDefaultDeployTargetName
+                          ? `Service default (${serviceDefaultDeployTargetName})`
+                          : deployTargetCatalogEmpty
+                            ? 'No targets available'
+                            : 'First available target'}
                     </option>
                     {(deployTargets ?? []).map(target => (
                       <option key={target.id} value={target.id} disabled={!target.available}>

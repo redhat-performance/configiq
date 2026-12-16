@@ -132,7 +132,7 @@ export function DeployArtifactDialog({
   concurrency,
   modelConfigData,
 }: DeployArtifactDialogProps) {
-  const { deploymentTarget } = useSettings();
+  const { deploymentTarget, defaultDeploymentTarget } = useSettings();
   const {
     targets,
     isLoading: targetsLoading,
@@ -215,9 +215,9 @@ export function DeployArtifactDialog({
       return;
     }
     if (targets == null) return;
-    const automatic = resolveDeployTargetId(targets, deploymentTarget) || '';
+    const automatic = resolveDeployTargetId(targets, deploymentTarget, defaultDeploymentTarget) || '';
     setTargetId(current => (targetChosen && current !== '' ? current : automatic));
-  }, [isOpen, targets, deploymentTarget, targetChosen]);
+  }, [isOpen, targets, deploymentTarget, defaultDeploymentTarget, targetChosen]);
 
   // A render describes one target. When the effective target changes, the
   // checks and archive on screen belong to the old one, and work still in

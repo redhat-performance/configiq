@@ -17,7 +17,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from stage5_common import feature_matrix, read_manifest
+from stage5_common import feature_matrix, pair_id_of, read_manifest
 from xgboost import XGBClassifier
 
 WITHIN_THRESHOLD = 0.85
@@ -78,7 +78,7 @@ def main() -> int:
     split_summary_path = args.labeled_dir.parent / "splits" / "split-summary.json"
     split_summary = json.loads(split_summary_path.read_text()) if split_summary_path.exists() else {"pairs": {}}
     for source in read_manifest(args.manifest):
-        pair = str(source["pair_id"].iloc[0])
+        pair = pair_id_of(source)
         paths = {split: args.labeled_dir / f"{pair}.{split}.parquet" for split in ("train", "validation", "test")}
         version_support = split_summary["pairs"].get(pair, {}).get("versions", {})
         if not all(path.exists() for path in paths.values()):

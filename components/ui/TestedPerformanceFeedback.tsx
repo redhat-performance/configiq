@@ -9,6 +9,7 @@ import type {
   ClassifierPrediction,
 } from '@/lib/tested-models/types'
 import { testedPairHref, testedModelsFilterHref } from '@/lib/tested-models/links'
+import { supportNote } from '@/lib/tested-models/support'
 import { buildValidated } from '@/lib/deep-links/common'
 import { testedModelLink } from '@/lib/deep-links/tested-models'
 
@@ -141,6 +142,18 @@ export function TestedPerformanceFeedback({
   // A missing or stale dashboard means the reader cannot draw the graph. The
   // banner must not say otherwise just because the registry lists measurements.
   const dashboardUnavailable = prediction.dashboard_available === false
+  // Support is coverage, not confidence. It is shown only when the response
+  // carries a measured assessment; `unknown` stays silent.
+  const coverageNote = supportNote(prediction.support)
+  const requestTargets = predictionInput?.request
+  const hasLatencyTarget = [
+    requestTargets?.target_latency_ms,
+    requestTargets?.target_ttft_ms,
+    requestTargets?.target_tpot_ms,
+  ].some(value => typeof value === 'number' && value > 0)
+  const hasVerdict = prediction.status === 'within_validated_range'
+    || prediction.status === 'near_validated_boundary'
+    || prediction.status === 'outside_validated_range'
 
   const message = prediction.status === 'outside_validated_range'
     ? 'This configuration is outside the measured performance range for this model on this GPU system.'
@@ -183,6 +196,16 @@ export function TestedPerformanceFeedback({
         {headerRight}
       </div>
       <div style={{ color: '#3c3f42', fontSize: 14 }}>{message}</div>
+      {coverageNote && (
+        <div style={{ color: '#3c3f42', fontSize: 13, marginTop: 6 }}>
+          {coverageNote}
+        </div>
+      )}
+      {hasVerdict && hasLatencyTarget && (
+        <div style={{ color: '#3c3f42', fontSize: 13, marginTop: 6 }}>
+          The measured envelope is throughput-based. It does not confirm that a TTFT, TPOT, or latency target is met.
+        </div>
+      )}
       {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && prediction.status !== 'measured_no_envelope' && (
         <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: '#3c3f42', fontSize: 13 }}>
           {prediction.reasons.map(reason => <li key={reason}>{reason}</li>)}

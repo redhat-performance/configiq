@@ -161,6 +161,7 @@ paths:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
         - `engine` — the exact engine limits this answer evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
 
         Example: `POST /recommend?include=config,memory,engine`
@@ -170,10 +171,13 @@ paths:
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, engine, debug). `engine` returns the limits the reported
-            answer was evaluated with, and is the input `POST /deploy` renders
-            an artifact from. `debug` returns a `debug` record of the commands
-            and input files that reproduce the answer, inline in the response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported answer was evaluated with, and is the input `POST /deploy`
+            renders an artifact from. `model_info` returns the model's
+            architecture facts resolved from the same config, with an explicit
+            unavailable state instead of a dense assumption. `debug` returns a
+            `debug` record of the commands and input files that reproduce the
+            answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -191,7 +195,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecommendResponse'
         '422':
-          description: No feasible configuration found
+          description: |
+            No feasible configuration found, or a workload the hardware cannot
+            hold (the model does not fit in GPU memory, or the batch exceeds
+            KV-cache capacity). A resource refusal carries a stable `code` and
+            `gpu_retriable: true`; its detail keeps the SDK's diagnostic.
           content:
             application/json:
               schema:
@@ -268,6 +276,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -301,6 +312,7 @@ paths:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
         - `engine` — the exact engine limits this prediction evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
       parameters:
         - name: include
@@ -308,11 +320,13 @@ paths:
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, engine, debug). `engine` returns the limits the reported
-            prediction was evaluated with, and is the input `POST /deploy`
-            renders an artifact from. `debug` returns a `debug` record of the
-            commands and input files that reproduce the answer, inline in the
-            response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported prediction was evaluated with, and is the input
+            `POST /deploy` renders an artifact from. `model_info` returns the
+            model's architecture facts resolved from the same config, with an
+            explicit unavailable state instead of a dense assumption. `debug`
+            returns a `debug` record of the commands and input files that
+            reproduce the answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -335,6 +349,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -401,6 +418,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -1167,6 +1187,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this answer was evaluated with.
+            Null when the request did not ask for them.
 
     DemandOutcome:
       type: object
@@ -2503,6 +2531,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this prediction was evaluated
+            with. Null when the request did not ask for them.
 
     # ── Memory ─────────────────────────────────────────────────────────────
 
@@ -2906,6 +2942,57 @@ components:
 
     # ── Deployment ─────────────────────────────────────────────────────────
 
+    ModelInfo:
+      type: object
+      required: [model, available, is_moe, architecture, source, reason]
+      description: |
+        A model's architecture facts, classified once from the model config the
+        answer's evaluation was handed. Reported only when the request asked for
+        `include=model_info`.
+
+        The facts are available when the request supplied `model_config_data`,
+        or the model id is one whose config ships inside the service image.
+        A local checkpoint directory and an identifier whose config would be
+        fetched from the model hub at evaluation time both report unavailable
+        with a reason: those files can differ from what the run reads, so the
+        answer never claims facts it cannot bind. On BLIS the request's config
+        is not the simulator's input at all, so the facts are likewise
+        unavailable there.
+      properties:
+        model:
+          type: string
+          description: The model id the answer evaluated.
+          example: Qwen/Qwen3-32B
+        available:
+          type: boolean
+          description: |
+            Whether the config resolved to an architecture. False means the
+            facts are unknown and must not be treated as a dense model.
+        is_moe:
+          type: boolean
+          nullable: true
+          description: |
+            True when the model has expert layers, so expert tensor/expert
+            parallelism apply. False means those limits are inapplicable and
+            must not be mapped. Null when the facts are unavailable. Classified
+            from model config, never a name or expert-count rule.
+        architecture:
+          type: string
+          nullable: true
+          description: Architecture the resolved config states; null when unavailable.
+          example: Qwen3ForCausalLM
+        source:
+          type: [string, "null"]
+          enum: [resolved, supplied-config, null]
+          description: |
+            `resolved` when the config ships inside the service image (a bundled
+            model id), `supplied-config` when the request's `model_config_data`
+            was the input, null when the facts are unavailable.
+        reason:
+          type: string
+          nullable: true
+          description: Why the facts are unavailable, when `available` is false.
+
     DeployRequest:
       type: object
       required: [target, engine, system, isl, osl]
@@ -2972,6 +3059,68 @@ components:
             Render even when the target's pinned image runs a different engine
             release than the evaluated one. The mismatch is recorded in the
             artifact provenance and checked by `preflight.sh`.
+        model:
+          $ref: '#/components/schemas/ModelSpec'
+        startup_probe_seconds:
+          type: integer
+          nullable: true
+          minimum: 10
+          maximum: 3600
+          description: |
+            Caller-supplied startup budget. Overrides the target's derived
+            budget, and the provenance records it as caller-supplied.
+        node_selector:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+          description: |
+            Node labels each model-server pod must match. Rendered verbatim on
+            every pool of a target that renders the serving resource, and
+            refused by a target that does not. It is a deployment assumption:
+            pinning the GPU model the run was evaluated on is the caller's
+            statement, not something this service derives. An empty object is
+            the same as omitting it.
+        cpu_cores:
+          type: number
+          nullable: true
+          exclusiveMinimum: 0
+          maximum: 512
+          description: |
+            CPU cores requested and limited for each model-server replica. A
+            deployment assumption, not a simulator estimate; omitted means the
+            platform's own default applies.
+        memory_gib:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 8192
+          description: |
+            Host memory in GiB requested and limited for each model-server
+            replica. This is not GPU memory.
+
+    ModelSpec:
+      type: object
+      required: [uri]
+      description: |
+        Where the deployed service reads its model from. Only a target that
+        lists `model_sources` accepts this; a target that resolves the model
+        from the evaluated section refuses it rather than ignoring it.
+      properties:
+        uri:
+          type: string
+          pattern: '^(?:pvc|oci|s3|hf)://[^\s''"]+$'
+          description: |
+            `pvc://<claim>/<path>`, `oci://<image>`, `s3://<bucket>/<prefix>`,
+            or `hf://<org>/<model>`. The scheme must be one the target reports.
+        weight_bytes:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: |
+            Model weight size from the memory estimate. It bounds the startup
+            probe budget; when it is omitted no probe is rendered and the
+            artifact reports that startup is unbounded.
 
     DeployTargetInfo:
       type: object
@@ -2987,6 +3136,8 @@ components:
         - available
         - artifact_schema_version
         - experimental
+        - requires
+        - model_sources
         - is_default
       properties:
         id:
@@ -2999,7 +3150,7 @@ components:
         kind:
           type: string
           description: Renderer family the target uses.
-          enum: [llm-d, dynamo-dgd]
+          enum: [llm-d, dynamo-dgd, llminferenceservice]
         modes:
           type: array
           items:
@@ -3028,6 +3179,18 @@ components:
         experimental:
           type: boolean
           description: The artifact contract may change with the upstream release it pins.
+        requires:
+          type: array
+          description: |
+            APIs the target needs in the deploy cluster. A client checks each by
+            discovery; an unresolvable one makes the target unavailable there.
+          items:
+            $ref: '#/components/schemas/DeployTargetRequirement'
+        model_sources:
+          type: array
+          description: Model-source schemes the target accepts, with their acquisition class.
+          items:
+            $ref: '#/components/schemas/ModelSourceInfo'
         is_default:
           type: boolean
           description: |
@@ -3044,6 +3207,45 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DeployTargetInfo'
+
+    DeployTargetRequirement:
+      type: object
+      required: [group, version, resource, purpose]
+      description: |
+        One API a target needs present in the cluster it deploys to. The client
+        checks these by discovery rather than by product identity.
+      properties:
+        group:
+          type: string
+          example: serving.kserve.io
+        version:
+          type: string
+          example: v1alpha2
+        resource:
+          type: string
+          example: llminferenceservices
+        purpose:
+          type: string
+
+    ModelSourceInfo:
+      type: object
+      required: [id, acquisition, verifiable, description]
+      description: |
+        One model-source scheme a target accepts. `acquisition` is what the
+        runtime does with the uri; `verifiable` means only that a cluster-side
+        preflight can confirm the source resolves, never that its contents were
+        checked.
+      properties:
+        id:
+          type: string
+          enum: [pvc, oci, s3, hf]
+        acquisition:
+          type: string
+          enum: [mount, copy]
+        verifiable:
+          type: boolean
+        description:
+          type: string
 
     DeployFile:
       type: object
@@ -3082,7 +3284,7 @@ components:
 
     DeployArtifact:
       type: object
-      required: [target, artifact_schema_version, engine, pins, checks, files]
+      required: [target, artifact_schema_version, engine, pins, checks, files, manifest]
       properties:
         target:
           type: string
@@ -3109,6 +3311,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DeployFile'
+        manifest:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            The single Kubernetes object the artifact creates, when the target
+            renders one. A client applies this value instead of parsing a file
+            to reconstruct the object, so the two cannot drift.
 
     BackendListResponse:
       type: object
@@ -3354,8 +3564,32 @@ components:
 
     ErrorResponse:
       type: object
-      required: [error]
+      description: |
+        A failed request. `detail` is FastAPI's field: the SDK's diagnostic as
+        one string, or a list of field errors for a malformed body. A
+        classified resource refusal adds a stable `code` beside it; the detail
+        is never replaced with a generic sentence.
+      required: [detail]
       properties:
-        error:
+        detail:
+          description: The SDK's diagnostic, kept verbatim.
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+        code:
           type: string
-          description: Human-readable error message.
+          description: |
+            Machine-readable condition for a client-actionable refusal the
+            service classified. `INSUFFICIENT_MEMORY` means the model does not
+            fit in GPU memory for any parallel config; `KV_CACHE_CAPACITY`
+            means the requested batch exceeds KV-cache capacity for all of
+            them. Other refusals carry no code, and a genuine fault is a 500.
+          examples: [INSUFFICIENT_MEMORY, KV_CACHE_CAPACITY]
+        gpu_retriable:
+          type: boolean
+          description: |
+            Present when the service can say whether the refusal is resolvable
+            by adding GPUs. `true` for both resource refusals above; omitted
+            when the condition is structural.

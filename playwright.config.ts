@@ -8,7 +8,9 @@ const jsonReport = process.env.PLAYWRIGHT_JSON_REPORT
 
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: '**/smoke.spec.ts',
+  // The smoke suite and the embedded-deployment suite each need their own app
+  // instance and configuration, so they run under their own configs.
+  testIgnore: ['**/smoke.spec.ts', 'embedded/**'],
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

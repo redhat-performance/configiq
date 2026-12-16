@@ -172,6 +172,33 @@ describe('buildDeployRequestBody', () => {
     expect(buildDeployRequestBody(input({ modelConfigData })).model_config_data).toEqual(modelConfigData)
     expect(buildDeployRequestBody(input({ modelConfigData: null })).model_config_data).toBeUndefined()
   })
+
+  it('forwards a node selector unless it names no labels', () => {
+    expect(buildDeployRequestBody(input({ nodeSelector: {} })).node_selector).toBeUndefined()
+    expect(buildDeployRequestBody(input({
+      nodeSelector: { ' nvidia.com/gpu.product ': ' NVIDIA-H200 ' },
+    })).node_selector).toEqual({ 'nvidia.com/gpu.product': 'NVIDIA-H200' })
+  })
+
+  it('keeps a label whose value is empty, which Kubernetes permits', () => {
+    expect(buildDeployRequestBody(input({
+      nodeSelector: { ' workload.example.com/llm ': '' },
+    })).node_selector).toEqual({ 'workload.example.com/llm': '' })
+  })
+
+  it('forwards stated CPU and host memory only when they are positive', () => {
+    const body = buildDeployRequestBody(input({ cpuCores: 8, memoryGib: 32 }))
+
+    expect(body.cpu_cores).toBe(8)
+    expect(body.memory_gib).toBe(32)
+    for (const value of [0, -1, null, undefined]) {
+      const refused = buildDeployRequestBody(input({ cpuCores: value, memoryGib: value }))
+      expect(refused.cpu_cores).toBeUndefined()
+      expect(refused.memory_gib).toBeUndefined()
+    }
+    expect(buildDeployRequestBody(input({ cpuCores: 0.5 })).cpu_cores).toBe(0.5)
+    expect(buildDeployRequestBody(input({ memoryGib: 2.5 })).memory_gib).toBeUndefined()
+  })
 })
 
 describe('fetchDeployTargets', () => {
@@ -196,10 +223,31 @@ describe('fetchDeployTargets', () => {
       unavailableReason: null,
       artifactSchemaVersion: '1',
       experimental: true,
+      requires: [],
+      modelSources: [],
       isDefault: false,
     })
     expect(targets[1].available).toBe(false)
     expect(targets[1].unavailableReason).toBe('the pinned source tree is not installed')
+  })
+
+  it('keeps every model-source scheme the service advertises', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      targets: [{
+        id: 't', available: true,
+        model_sources: [
+          { id: 'pvc', acquisition: 'mount', verifiable: true },
+          { id: 'git', acquisition: 'copy', verifiable: false, description: 'A checkout.' },
+        ],
+      }],
+    })))
+
+    const [target] = await fetchDeployTargets()
+
+    // The dialog lists what the target accepts; a scheme this build has never
+    // heard of is still a capability the service may have, not a typo to drop.
+    expect(target!.modelSources.map(source => source.id)).toEqual(['pvc', 'git'])
+    expect(target!.modelSources[1]!.acquisition).toBe('copy')
   })
 
   it('reads the service default without requiring it', async () => {
@@ -321,6 +369,23 @@ describe('renderDeployArtifact', () => {
     })
   })
 
+  it('names the field when the service rejects a value it bounds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      detail: [
+        { loc: ['body', 'cpu_cores'], msg: 'Input should be less than or equal to 512' },
+        { loc: ['body', 'memory_gib'], msg: 'Input should be greater than or equal to 1' },
+      ],
+    }, 422)))
+
+    const error = await renderDeployArtifact(input()).catch((err: unknown) => err)
+
+    expect(error).toMatchObject({
+      code: 'DEPLOY_FAILED',
+      message: 'body.cpu_cores: Input should be less than or equal to 512\n'
+        + 'body.memory_gib: Input should be greater than or equal to 1',
+    })
+  })
+
   it('surfaces a structured error body', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
       error: { code: 'TARGET_UNAVAILABLE', message: 'kustomize is not installed' },
@@ -416,6 +481,8 @@ function target(overrides: Partial<DeployTargetInfo>): DeployTargetInfo {
     unavailableReason: null,
     artifactSchemaVersion: '1',
     experimental: true,
+    requires: [],
+    modelSources: [],
     ...overrides,
   }
 }
@@ -440,6 +507,35 @@ describe('resolveDeployTargetId', () => {
     const targets = [target({ id: 'a' }), target({ id: 'b', isDefault: true })]
 
     expect(resolveDeployTargetId(targets, null)).toBe('b')
+  })
+
+  it('starts from the deployment default when the reader saved none', () => {
+    const targets = [
+      target({ id: 'a' }),
+      target({ id: 'b', isDefault: true }),
+      target({ id: 'c' }),
+    ]
+
+    expect(resolveDeployTargetId(targets, null, 'c')).toBe('c')
+  })
+
+  it('keeps a saved target ahead of the deployment default', () => {
+    const targets = [target({ id: 'a' }), target({ id: 'b', isDefault: true }), target({ id: 'c' })]
+
+    expect(resolveDeployTargetId(targets, 'a', 'c')).toBe('a')
+  })
+
+  it('drops a deployment default this service does not offer or cannot use', () => {
+    const targets = [
+      target({ id: 'missing-in-catalog' }),
+      target({ id: 'b', isDefault: true }),
+      target({ id: 'c', available: false, unavailableReason: 'no source tree' }),
+    ]
+
+    // A configured default is a suggestion: the catalog decides what exists.
+    expect(resolveDeployTargetId(targets, null, 'c')).toBe('b')
+    expect(resolveDeployTargetId(targets, null, 'not-listed')).toBe('b')
+    expect(resolveDeployTargetId([], null, 'c')).toBeNull()
   })
 
   it('uses service order when no default is advertised', () => {
