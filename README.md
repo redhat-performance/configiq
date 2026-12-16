@@ -17,6 +17,14 @@ Built with Next.js + PatternFly, powered by the [AISimulators REST API](https://
 - [In-app help](docs/help.md): search, ask, and guided tours
 - [User scenarios](docs/user-scenarios.md): which tool to use for which ask
 - [REST API reference](docs/api.md): endpoints, defaults, and provenance
+- [Community plugin](docs/community-plugin.md): the OpenShift AI dashboard
+  integration, its charts, and how the pieces fit
+- [Installing on Kubernetes](docs/kubernetes-install.md): the site chart, routes,
+  registration, and air-gapped images
+- [Kubernetes prerequisites](docs/kubernetes-prerequisites.md): what a cluster
+  needs before a deployment from the page can become Ready
+- [Embedded deployment contract](docs/embedded-deployment.md): origins, the
+  capability handshake, navigation, and the deployment gate
 - [Contributing](docs/contributing-guide.md): run the app and prepare a change
 - [DeepWiki](https://deepwiki.com/redhat-performance/configiq): AI-generated,
   third-party overview of the codebase; not curated documentation
@@ -35,6 +43,37 @@ stable addresses such as `/docs/settings#sharing-a-view`.
 | **Hybrid Savings** | Model cost savings across cloud, on-premise, and hybrid strategies |
 | **Routing Economics** | Analyze request routing between model tiers |
 | **Cluster cost** | Estimate costs for multi-node GPU clusters |
+
+## Run it your way
+
+One codebase serves the public site, a Kubernetes install, and an OpenShift AI
+dashboard that embeds it as a community plugin.
+
+```mermaid
+flowchart LR
+  subgraph standalone["Standalone"]
+    user1["Browser"] --> site1["ConfigIQ site"]
+  end
+  subgraph embedded["Embedded in a dashboard"]
+    user2["Browser"] --> dash["OpenShift AI dashboard"]
+    dash -- "community plugin" --> frame["ConfigIQ page"]
+    frame --> site2["ConfigIQ site"]
+  end
+  site1 --> aisi["AISimulators"]
+  site2 --> aisi
+```
+
+| Shape | Entry point | Guide |
+| --- | --- | --- |
+| Public site | `configiq.io` and `configiq.dev` | [Documentation index](https://configiq.dev/docs) |
+| Standalone Kubernetes | `deploy/chart` | [Installing on Kubernetes](docs/kubernetes-install.md) |
+| OpenShift AI dashboard | `deploy/chart` + `plugin/chart` | [Community plugin](docs/community-plugin.md) |
+
+The site is anonymous in every shape and holds no cluster credentials. In a
+dashboard, the console supplies the navigation and, after a pinned browser
+handshake, lets a result create the serving resource through the dashboard's own
+Kubernetes proxy as the signed-in user. There is no second build: the same site
+is framed.
 
 ## Tested-model validation
 
@@ -88,40 +127,29 @@ npm test             # Vitest test suite
 | Framework | Next.js 16 App Router + TypeScript |
 | UI | PatternFly v6 |
 | Backend APIs | [AISimulators](https://aisimulators.configiq.dev/docs) for multi-simulator sizing, estimation, and capabilities; aicostings for pricing |
+| Dashboard plugin | Module Federation remote (React 18 + PatternFly 6) served by its own chart; shared protocol in `shared/embed-protocol/` |
 
 ## Project structure
 
 ```
-app/                  Next.js App Router pages
-  layout.tsx          Root layout, fonts, PatternFly CSS imports
-  page.tsx            Homepage
-  recommend/          Recommend sizing tool
-  kv-cache/           KV Cache Calculator
-  predict/             Predict performance
-  gpu-explorer/       GPU Explorer
-  hybrid-savings/     Hybrid Savings
-  routing/            Routing Economics
-  settings/           App settings
-  api/                Next.js same-origin proxies and application APIs
-    recommend/        POST — GPU sizing via AISimulators /recommend
-    predict/          POST — GPU performance via AISimulators /predict
-    memory/           POST — memory breakdown via AISimulators /memory
-    gpus/             GET — GPU catalog via AISimulators /systems
-    catalog/          GET — combined systems, models, backends, and network-fabrics catalog
-    estimate/         POST — compatibility alias for predict
-    hf-config/        GET — model config lookup against the configured hub
-    capabilities/     GET — which optional services this deployment configured
-    health/           GET — health check
-    costings/         Pricing-service proxies
-    metrics/          Application metrics
-components/
-  layout/
-    AppShell.tsx      Top-nav masthead + sidebar navigation
-lib/
-  api/                AISimulators and aicostings API clients
-docs/                 Architecture docs and ADRs
+app/                  Next.js App Router pages and same-origin API routes
+components/           PatternFly UI, including the deploy dialog and embed helpers
+contexts/             Settings and other client providers
+lib/                  API clients, shared-view contracts, embed bridge, docs
+deploy/chart/         Helm chart: the site, its Route and the AISimulators service
+plugin/               Module Federation remote, adapter, operations and chart
+shared/embed-protocol/ Channel schemas and origin rule, imported by both sides
+services/             Python services: configiq-py, aisimulators, aicostings
+e2e/embedded/         Two-origin browser harness for the embed seam
+docs/                 Guides, architecture docs and ADRs
 scripts/tested_models/ Tested-model dataset, classifier, and artifact pipeline
 ```
+
+Shipped site code imports nothing from `plugin/`; the plugin imports only
+`shared/`. (The site's embed tests import the adapter deliberately, to exercise
+the seam without a dashboard.) That one-way boundary is what keeps one codebase
+deployable standalone or embedded.
+See [docs/community-plugin.md](docs/community-plugin.md).
 
 ## Contributing
 

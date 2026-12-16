@@ -38,6 +38,11 @@ performance predictions, memory estimates, and capability catalogs.
   - API architecture and type system
   - Current integration status and roadmap
 
+- **[docs/community-plugin.md](docs/community-plugin.md)** - Dashboard embedding map
+  - How the site, plugin, protocol and charts fit together
+  - Install order, capability gates and troubleshooting
+  - Links to the browser contract, chart references and prerequisites
+
 **Critical**: Follow DESIGN_SYSTEM.md for UI work and ARCHITECTURE_DETAILED.md for understanding how components interact.
 
 ## Project structure
@@ -84,6 +89,8 @@ plugin/                 # Dashboard community plugin. Module Federation remote
                         # it. May import only shared/.
 shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
                         # iframe validate with
+deploy/chart/           # Site chart: the Next.js site, its Route and the
+                        # AISimulators service it sizes against
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as
