@@ -88,11 +88,11 @@ referrer, a query string or `window.parent`.
   for AISimulators before it answers. A one-second default would evict a healthy
   site whenever the sizing service stalled.
 - The sizing probes read `/systems`.
-- The sizing workload is limited to 8Gi of memory because a sweep starts
+- The sizing workload is limited to 8Gi of memory because an AISim sweep starts
   simulator workers only while its host-memory budget lasts, and that budget
-  follows the container limit. At 2Gi a sweep still returns 200 but evaluates
-  nothing, so every candidate comes back resource-limited and the chart looks
-  like it works.
+  follows the container limit. At 2Gi such a sweep still returns 200 but
+  evaluates nothing, so every candidate comes back resource-limited and the
+  chart looks like it works.
 - The Route carries a 120-second response timeout so the site's own 90-second
   AISimulators budget expires first. Without it the router's 30-second default
   answers a slow Pareto sweep with an empty 504, and the page can only report

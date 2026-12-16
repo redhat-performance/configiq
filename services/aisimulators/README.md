@@ -1214,13 +1214,16 @@ Bayesian sampler enables JAX x64 process-wide and is not the default.
 `SWEEP_SEED` defaults to 42. A one-GPU total window runs one aggregate trial,
 since it cannot contain a P/D deployment.
 
-A sweep's host-memory budget comes from the container, not the node: the pinned
-aisim SDK clamps the host it discovers to the cgroup `memory.max`, then admits
-workers only while memory remains (`min(requested parallelism, CPUs, free
-memory / per-worker peak)`). So `PARETO_PARALLELISM` is a ceiling, and a pod
-limited to `2Gi` answers 200 with `sweep.evaluated=0` and every candidate
-`resource_limited` rather than raising — give the pod the memory the sweeps
-need, or expect them to be marked resource-limited.
+On the AISim path a sweep's host-memory budget comes from the container, not the
+node: the pinned aisim SDK clamps the host it discovers to the cgroup
+`memory.max`, then admits workers only while memory remains (`min(requested
+parallelism, CPUs, free memory / per-worker peak)`). So `PARETO_PARALLELISM` is
+a ceiling, and an AISim pod limited to `2Gi` answers 200 with
+`sweep.evaluated=0` and every candidate `resource_limited` rather than raising —
+give the pod the memory the sweeps need, or expect them to be marked
+resource-limited. BLIS sweeps run their own grid inside the pinned runtime and
+report `feasible`, `infeasible` or `timed_out` per candidate; the container's
+memory limit does not turn a BLIS candidate into `resource_limited`.
 
 The image sets `BLIS_VERSION` and `BLIS_COMMIT` from the release image it copies.
 `BLIS_VERSION` is the release without the leading `v`, and is what
