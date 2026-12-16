@@ -74,9 +74,10 @@ export default function ConfigIQPage() {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        // The console's page area owns the height. Filling it keeps the frame
-        // flush with the surface around it, instead of guessing the console's
-        // chrome height and leaving a strip of its page area showing below.
+        // The console's page area owns the height. Growing as a flex item also
+        // fills it when the route is laid out as a flex child, and the
+        // percentage covers a host that gives it a definite height instead.
+        flex: '1 1 auto',
         height: '100%',
         minHeight: 480,
       }}

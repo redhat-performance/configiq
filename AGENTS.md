@@ -321,6 +321,18 @@ npm run type-check # TypeScript check without build
 npm run test:e2e:embedded # Build, then serve the site inside a real dashboard origin
 ```
 
+### Plugin releases
+
+The plugin ships from its own tag, not with the site: a push to `main` that
+touches `plugin/**` only rebuilds the moving `dev` image and publishes no chart,
+so a dashboard install keeps its old bundle until `plugin-v*` is tagged. A
+release bumps `plugin/package.json` and `plugin/chart/Chart.yaml` `appVersion`
+together, bumps the chart `version`, merges to `main`, then tags the merge
+commit `plugin-v<chart version>`. The workflow checks both pairs before it
+promotes the image and publishes the chart. Full steps and the tag/`pullPolicy`
+pitfalls are in
+[docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md#plugin-and-chart-releases).
+
 ### Commits
 
 Every commit must carry a `Signed-off-by:` trailer matching the committer
