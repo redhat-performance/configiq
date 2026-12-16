@@ -68,7 +68,7 @@ index digest in the Containerfile
 the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
-(`blis version --json` reporting each modelled engine release and its roles),
+(`blis version --json` reporting each modelled engine tree and its roles),
 [#2695](https://github.com/inference-sim/inference-sim/pull/2695)
 (`blis catalog list`), and the reports this adapter reads:
 [#2694](https://github.com/inference-sim/inference-sim/pull/2694)
@@ -587,15 +587,23 @@ reconstructing the default. BLIS has no width invariant: it receives only the
 widths the caller supplied, and its aggregated response reports those explicit
 values (or null).
 
-BLIS v0.19 fixes the engine release its kernel prices: a Scenario states
+BLIS v0.19 fixes the engine tree its kernel prices: a Scenario states
 `engine: {kind: vllm}` and no version, and a document that names one is refused.
-`/backends?simulator=blis` reports that release from `blis version --json`
-(provenance only fields such as the build's own engine snapshot are not shown).
-A BLIS build that predates the report lists no version, and clients show the
-version as unreported rather than substituting the snapshot. A request whose
-`backend_version` names a release the build does not model is refused with a 422
-naming the modeled release, when the build can report it; a blank version takes
-the build's release. AISim aliases such as `current` are not meaningful here.
+`/backends?simulator=blis` reports, per engine kind, the upstream tree whose
+serving behaviour the build's kernel prices, read from `blis version --json`
+(provenance-only fields such as the build's own engine snapshot are not shown).
+That identifier is the version and commit the build was recorded from, not a tag
+the build can switch to: a build may price a tree ahead of the last tagged
+release, so the value can look like `0.35.0+3b3ffc977c2a`, and it can name the
+same identifier as the build's own engine snapshot when the build prices exactly
+the tree it runs. It is still the one tree the build models, not a selection of
+releases, and a deployment target's pinned engine version can differ without
+either side being wrong. A BLIS build that predates the report lists no version,
+and clients show the version as unreported rather than substituting the
+snapshot. A request whose `backend_version` names a release the build does not
+model is refused with a 422 naming the modeled release, when the build can
+report it; a blank version takes the build's release. AISim aliases such as
+`current` are not meaningful here.
 The adapter always
 states a concrete `engine.max_model_len`: the request's `max_seq_len` when set,
 otherwise the catalog model's native context, otherwise `isl + osl`. It does not
@@ -615,8 +623,8 @@ reports `simulator_version`, `recommend_search` (`windowed` for AISim's
 service-owned GPU window ladder, `single` for BLIS's one bounded search), and
 `decision_front` (whether a Pareto answer carries a decision-stage prediction
 beside the measured frontier). The BLIS
-branch reports one entry per engine kind the pinned build models, with the
-release it models as that entry's version; a build that cannot report its
+branch reports one entry per engine kind the pinned build models, with the tree
+it models as that entry's version and default; a build that cannot report its
 engines lists no backends at all, and the client shows the catalogue as
 unavailable rather than guessing. Each entry's `version_support` states the
 serving roles the build reports for that release, so `disaggregated` is true only

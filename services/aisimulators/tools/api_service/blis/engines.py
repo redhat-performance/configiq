@@ -1,12 +1,19 @@
 """Read the engines a BLIS build models, as the build itself reports them.
 
-The engine's own version (for example ``0.34.0+0fda86a35419``) is the upstream
-tree stack.json records and every Result's engine record states. It is not the
-release whose serving behaviour the kernel prices, and it is not a release a user
-can match benchmarked results against. ``blis version --json`` reports the
-kernel-behaviour release beside the engine's own version; a build that predates
-that report names no release here, and callers must show the version as
-unreported rather than substitute the engine's version.
+A BLIS build vendors its own port of an upstream engine tree. ``blis version
+--json`` reports, per engine kind, the tree whose serving behaviour the build's
+kernel prices (``kernel_behaviour_version``) beside the engine's own version
+(``build_version``). The kernel-behaviour identifier is the upstream version and
+commit the build was recorded from, for example ``0.35.0+3b3ffc977c2a``: the
+tree can be ahead of the last tagged release, so the identifier is not
+necessarily the tag of a released engine version, and the two reports can name
+the same identifier when the build prices exactly the snapshot it runs. Treat
+the kernel-behaviour report as the modelled release and the engine snapshot as
+provenance only.
+
+A build that predates the kernel-behaviour report names no release here, and
+callers must show the version as unreported rather than substitute the engine's
+version.
 """
 
 from __future__ import annotations
@@ -26,11 +33,13 @@ class BlisEngine:
     """One engine kind a BLIS build can run."""
 
     kind: str
-    #: The kernel-behaviour release whose serving behaviour the kernel prices.
+    #: The upstream tree whose serving behaviour the kernel prices. Its version
+    #: and commit identify a build of that tree, not necessarily a released tag.
     modeled_version: str | None
     #: The upstream commit of ``modeled_version``, when the build names it.
     modeled_commit: str | None
-    #: The engine's own version this build runs. Provenance only.
+    #: The engine's own version this build runs. Provenance only, and equal to
+    #: ``modeled_version`` when the build prices the snapshot it runs.
     build_version: str | None
     #: Serving roles the build models for this kind.
     roles: tuple[str, ...]
