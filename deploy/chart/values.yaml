@@ -1,0 +1,88 @@
+# Defaults for the ConfigIQ site chart.
+#
+# One release runs the site and the AISimulators service it sizes against, so
+# the site never has to guess where its sizing service is. An installation that
+# points at a shared AISimulators sets `aisimulators.enabled=false` and
+# `site.aisimulatorsUrl`, and nothing is created for it here.
+
+image:
+  repository: ghcr.io/redhat-performance/configiq
+  # Defaults to .Chart.AppVersion when empty. Pin a digest for reproduciblity.
+  tag: ""
+  digest: ""
+  # A released tag is immutable; `dev` moves, so an install that tracks it needs
+  # `Always`.
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1
+
+service:
+  # The Service port. The container always listens on 3000, which this targets.
+  port: 3000
+
+site:
+  # Where this site reaches AISimulators. Empty means the release's own Service.
+  aisimulatorsUrl: ""
+  # Dashboard origins allowed to frame this site and offer deployment actions,
+  # as exact https origins, for example https://rh-ai.apps.example.com
+  # An empty list keeps the site standalone: it sizes normally and shows no
+  # deployment controls. Nothing is guessed from a referrer or window.parent.
+  embedOrigins: []
+  # Optional services. Leave empty to have the feature report itself as
+  # unconfigured, with that reason, rather than reach for a public host.
+  costingsUrl: ""
+  # HF_BASE_URL. Only an image built after v0.5.2 reads it; released images
+  # through v0.5.2 hardcode the public hub (see docs/kubernetes-install.md).
+  hfBaseUrl: ""
+  # Any further environment variable, as a list of {name, value}.
+  extraEnv: []
+  # An existing Secret whose keys become environment variables. Use it for
+  # values that should not sit in a values file, such as INFERENCEX_HF_TOKEN.
+  existingSecret: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# The sizing service. AISimulators is CPU-only: it runs the simulator, it does
+# not use a GPU.
+aisimulators:
+  enabled: true
+  image:
+    repository: ghcr.io/redhat-performance/aisimulators
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 7860
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+route:
+  enabled: true
+  # Empty lets the router assign one. Set it to the name users will visit.
+  host: ""
+  annotations: {}
+  tls:
+    # edge: the router terminates TLS. The site serves plain HTTP behind it.
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+nodeSelector: {}
+tolerations: []
+affinity: {}

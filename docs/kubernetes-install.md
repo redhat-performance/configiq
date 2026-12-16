@@ -1,0 +1,142 @@
+# Installing ConfigIQ on Kubernetes
+
+`deploy/chart` installs the ConfigIQ site and the AISimulators service it sizes
+against. The [plugin chart](../plugin/chart/README.md) is separate: this chart
+runs the site, and that one registers the site inside an OpenShift AI Dashboard.
+
+Both work on any Kubernetes cluster that can serve a Route (`route.enabled=true`
+is the default) or an equivalent ingress (`route.enabled=false`, bring your own
+Ingress to the Service).
+
+## What it renders
+
+| Object | Purpose |
+| --- | --- |
+| Deployment `configiq-site` | The Next.js site. Holds no cluster credentials and mounts no service account. |
+| Service `configiq-site` | Port 3000, the same port the container listens on. |
+| Route `configiq` | Optional. Edge TLS by default. |
+| Deployment `configiq-aisimulators` | The sizing service. CPU only: it runs the simulator and never needs a GPU. |
+| Service `configiq-aisimulators` | Port 7860, used as `AISIMULATORS_GATEWAY_URL` by the site. |
+
+The site is anonymous by design. It reads no cluster API and holds no token:
+deployment actions happen in the Dashboard that frames it, under the signed-in
+user, over the [embed protocol](../shared/embed-protocol).
+
+## Install
+
+```bash
+helm install configiq deploy/chart \
+  --namespace configiq --create-namespace \
+  --set route.host=configiq.apps.example.com \
+  --set 'site.embedOrigins[0]=https://rh-ai.apps.example.com'
+```
+
+`image.tag` defaults to the chart's `appVersion`, which is a released, immutable
+image. An install that tracks `main` passes `--set image.tag=dev --set
+image.pullPolicy=Always`, and one that needs bit-for-bit reproduction pins a
+digest with `--set image.digest=sha256:…`.
+
+`site.embedOrigins` is the list of Dashboard origins allowed to frame the site
+and offer deployment controls. It is exact and includes the scheme. Leaving it
+empty is a supported, standalone deployment: the site sizes normally and shows
+no deployment controls. Nothing is inferred from a referrer or `window.parent`.
+
+Then verify what the deployment says about itself:
+
+```bash
+curl -s https://configiq.apps.example.com/api/health
+curl -s https://configiq.apps.example.com/api/capabilities
+curl -s https://configiq.apps.example.com/api/integration
+```
+
+`/api/capabilities` reports each optional service as available or unavailable
+**with the reason**, and `/api/integration` reports `standalone` or `embedded`
+plus the origins it trusts. Neither assumes a public host: an unset
+`AICOSTINGS_GATEWAY_URL` is an unconfigured feature, not a request to somebody
+else's service. An image built after v0.5.2 treats an unset `HF_BASE_URL` the
+same way; released images through v0.5.2 hardcode the public Hub and still reach
+for it.
+
+## Values that matter
+
+| Value | Default | Notes |
+| --- | --- | --- |
+| `image.tag` | chart `appVersion` | `dev` moves; pair it with `pullPolicy: Always`. |
+| `image.digest` | unset | When set, `tag` is ignored. |
+| `site.aisimulatorsUrl` | the release's own Service | Point at a shared AISimulators instead of running one. |
+| `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
+| `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
+| `site.costingsUrl` | unset | `AICOSTINGS_GATEWAY_URL`. Unset reports the feature unavailable. |
+| `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
+| `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
+| `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
+| `route.enabled` | `true` | `false` on a cluster without the OpenShift Route API. |
+
+## Register the Dashboard plugin
+
+The plugin bundle has the site URL compiled in at build time, so the image must
+be one built for this site. Install the chart with registration turned off, then
+own the ConfigMap entry yourself:
+
+```bash
+helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.1.2 --namespace configiq \
+  --set image.tag=<the tag built for this site> \
+  --set registration.manage=false
+```
+
+```bash
+kubectl -n redhat-ods-community-plugins get configmap community-plugins-config -o jsonpath='{.data}'
+# add, without replacing other plugins' keys:
+#   configiq: '{"backend":{"remoteEntry":"/remoteEntry.js","authorize":false,"tls":false,
+#     "service":{"name":"configiq-plugin","namespace":"configiq","port":8080}}}'
+```
+
+Two cluster-level facts are easy to miss:
+
+- **NetworkPolicy.** If the Dashboard namespace egresses only to named peers,
+  allow TCP 8080 from the Dashboard pods to the plugin pods; otherwise the
+  remote loads as a blank frame.
+- **The remote is sampled, not watched.** Roll the Dashboard once after changing
+  the ConfigMap (`kubectl -n redhat-ods-applications rollout restart
+  deploy/rhods-dashboard`), and again after changing the plugin image, because
+  the Dashboard proxies and caches `/_mf/<remote>`.
+
+`registration.manage=true` works only when this chart creates the ConfigMap. On
+a Dashboard that already owns it, server-side apply reports a field conflict
+with `kubectl-create`; that is the signal to use the path above, not to force
+the apply.
+
+## Upgrades and removal
+
+`helm upgrade` replaces the site and sizing pods; the Route host and the
+Dashboard entry are unchanged. Removing the release deletes the site and the
+sizing service. The plugin release is separate: its Service and its `configiq`
+key in `community-plugins-config` stay, so the Dashboard keeps offering the page
+and the frame then loads a site that is no longer there. Remove the key when
+decommissioning, or reinstall the site.
+
+## Air-gapped installs
+
+Mirror both images and pin them by digest, then point the optional features at
+in-cluster services or leave them unset:
+
+- `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
+  to its own Service; an air-gapped install that uses a shared one sets
+  `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports
+  `AISIM_NOT_CONFIGURED` instead of reaching a public host.
+- `AICOSTINGS_GATEWAY_URL` may be a mirrored service or unset, and unset is
+  reported as unavailable.
+- `HF_BASE_URL` points model-config lookups at a mirror, but only an image built
+  after v0.5.2 reads it; released images through v0.5.2 hardcode the public hub.
+  An air-gapped install that needs a mirror, or the no-public-fallback behavior
+  below, therefore uses `image.tag=dev` or its own build from the same commit
+  until the next release. With an image built after v0.5.2, an unset value stays
+  unavailable rather than falling back to a public host.
+- The **plugin** image is the one artifact that cannot be reused: its bundle
+  compiles the site URL, so an air-gapped install builds its own from
+  `plugin/Containerfile` (see [embedded deployment](embedded-deployment.md#air-gapped-installs)).
+
+A model still has to be reachable from the cluster. Deployment artifacts read a
+`pvc` source in place, so a cluster-side preflight is what proves a claim
+exists.

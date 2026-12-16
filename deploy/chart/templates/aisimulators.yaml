@@ -1,0 +1,99 @@
+{{- if .Values.aisimulators.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "configiq.aisimulatorsName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.aisimulatorsName" . }}
+    app.kubernetes.io/component: aisimulators
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "configiq.aisimulatorsName" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        checksum/values: {{ .Values.aisimulators | toJson | sha256sum }}
+      labels:
+        app.kubernetes.io/name: {{ include "configiq.aisimulatorsName" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: configiq
+        app.kubernetes.io/component: aisimulators
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: aisimulators
+          image: {{ include "configiq.image" (dict "root" . "image" .Values.aisimulators.image) }}
+          imagePullPolicy: {{ .Values.aisimulators.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+          ports:
+            - name: http
+              containerPort: 7860
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /systems
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /systems
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 3
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+          resources:
+            {{- toYaml .Values.aisimulators.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "configiq.aisimulatorsName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.aisimulatorsName" . }}
+    app.kubernetes.io/component: aisimulators
+spec:
+  selector:
+    app.kubernetes.io/name: {{ include "configiq.aisimulatorsName" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.aisimulators.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
