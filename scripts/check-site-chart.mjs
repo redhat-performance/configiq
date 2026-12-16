@@ -23,6 +23,15 @@ function render(args = []) {
   )
 }
 
+/** The NOTES block, which only a real (dry-run) install prints. */
+function notes(args = []) {
+  return execFileSync(
+    'helm',
+    ['install', 'configiq', 'deploy/chart', '--dry-run', ...args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  )
+}
+
 function objects(text, kind) {
   return text.split(/\n---\n/).filter(part =>
     new RegExp(`^kind: ${kind}$`, 'm').test(part))
@@ -106,5 +115,15 @@ assert.deepEqual(
   ['configiq-aisimulators', 'configiq-site'],
 )
 assert.equal(gatewayEnv(overridden), '"https://shared.example"')
+
+// The released default through v0.5.2 hardcodes the public Hub, so a mirror set
+// with that image must be reported rather than silently ignored. A pinned image
+// is assumed to be new enough to read it.
+assert.match(notes(['--set', 'site.hfBaseUrl=https://hub.example']),
+  /site\.hfBaseUrl is set, but the chart's default image/)
+assert.doesNotMatch(
+  notes(['--set', 'site.hfBaseUrl=https://hub.example', '--set', 'image.tag=dev']),
+  /site\.hfBaseUrl is set, but the chart's default image/,
+)
 
 console.log('the site chart renders the names, probes and sizing endpoint it documents')

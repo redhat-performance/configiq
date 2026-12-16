@@ -31,6 +31,14 @@ AISIMULATORS_GATEWAY_URL is unset. Sizing requests report AISIM_NOT_CONFIGURED
 until one of them is set.
 {{- end }}
 
+{{- if and .Values.site.hfBaseUrl (not .Values.image.tag) (not .Values.image.digest) }}
+
+site.hfBaseUrl is set, but the chart's default image ({{ .Chart.AppVersion }})
+ignores HF_BASE_URL and calls the public Hub. Pin image.tag or image.digest to
+an image built after v0.5.2 until the next release; see
+docs/kubernetes-install.md#air-gapped-installs.
+{{- end }}
+
 {{- if .Values.site.embedOrigins }}
 
 Framing and deployment actions are enabled for:
