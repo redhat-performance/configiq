@@ -39,6 +39,8 @@ export interface ApiErrorPresentation {
 
 const TITLES: Record<string, string> = {
   OOM: 'Not enough GPU memory',
+  OOM_MODEL: 'Not enough GPU memory',
+  OOM_KV_CACHE: 'Not enough KV cache',
   AUTH_REQUIRED: 'Authentication required',
   MODEL_NOT_FOUND: 'Model not found',
   SIMULATOR_MISMATCH: 'Simulator mismatch',
@@ -58,6 +60,8 @@ const TITLES: Record<string, string> = {
 
 const FALLBACK_MESSAGES: Record<string, string> = {
   OOM: 'The model does not fit in the available GPU memory.',
+  OOM_MODEL: 'The model does not fit in the available GPU memory.',
+  OOM_KV_CACHE: 'The requested batch does not fit in the available KV cache.',
   AUTH_REQUIRED: 'This model requires a Hugging Face token.',
   MODEL_NOT_FOUND: 'This model was not found in the model catalog.',
   SIMULATOR_MISMATCH: 'The API did not confirm the selected simulator.',
@@ -87,6 +91,8 @@ const HINTS: Record<string, string> = {
 /** Conditions the user can usually fix by changing an input. */
 const ACTIONABLE_CODES = new Set([
   'OOM',
+  'OOM_MODEL',
+  'OOM_KV_CACHE',
   'AUTH_REQUIRED',
   'MODEL_NOT_FOUND',
   'SIMULATOR_MISMATCH',
@@ -131,7 +137,10 @@ function summarize(code: string | null, subject: ApiErrorSubject, failureTitle: 
 
   switch (code) {
     case 'OOM':
+    case 'OOM_MODEL':
       return `${model ?? 'This model'} does not fit in ${system ? `${system} memory` : 'the available GPU memory'}${backend ? ` with ${backend}` : ''}.`
+    case 'OOM_KV_CACHE':
+      return `The requested batch and context do not fit in ${system ? `${system} KV cache` : 'the available KV cache'}${backend ? ` with ${backend}` : ''}.`
     case 'AUTH_REQUIRED':
       return `${model ?? 'This model'} requires a Hugging Face token.`
     case 'MODEL_NOT_FOUND':

@@ -1245,6 +1245,62 @@ describe('callRecommend', () => {
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_NO_CONFIGURATION')
   })
 
+  it('treats a model-memory refusal as an actionable memory limit', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        detail: 'sweep_agg: no results — model does not fit in GPU memory for any parallel config.',
+        code: 'INSUFFICIENT_MEMORY',
+        gpu_retriable: true,
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
+  })
+
+  it('reads a KV-cache refusal code without matching its wording', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        detail: 'sweep_agg: no results — requested batch_size exceeds KV cache capacity for all configs.',
+        code: 'KV_CACHE_CAPACITY',
+        gpu_retriable: true,
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_KV_CACHE')
+  })
+
+  it('reads the code from a normalized gateway error body', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: {
+          code: 'INSUFFICIENT_MEMORY',
+          message: 'The model does not fit in GPU memory for any parallel config.',
+        },
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
+    expect((result as RecommendErrorResponse).error.message).toBe(
+      'The model does not fit in GPU memory for any parallel config.',
+    )
+  })
+
   it('keeps a capability 422 distinct from a no-fit answer', async () => {
     const detail = 'BLIS cannot represent a fully cached prompt: prefix must be shorter than isl'
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
