@@ -53,6 +53,15 @@ mirrors the host document's class through a `MutationObserver`, ignores
 which makes the page fill its pane (`height: 100%`) instead of the viewport.
 The host integration therefore never fights over the class or the control.
 
+A framed document also changes surfaces, not just scheme. The console's page
+area is PatternFly's primary surface, and its own pages draw on the secondary
+one with cards lifted to the primary one. Painting ConfigIQ's standalone canvas
+inside that area made the frame a slightly different shade from the dashboard
+around it, and a viewport-estimated frame height left a strip of the console's
+surface showing below it. So `theme.css` re-points the `--gc-*` surfaces under
+`html[data-framed]` to the PF secondary/primary tokens, and the plugin fills the
+console's page area (`height: 100%`) instead of guessing the chrome height.
+
 The boot script still applies the local scheme on every document, because it
 runs in server-rendered HTML and cannot see the `ownTheme` prop. An embedded
 host that passes `ownTheme={false}` should therefore set the framed document's

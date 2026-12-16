@@ -273,6 +273,21 @@ html.pf-v6-theme-dark {
   --pf-t--global--color--brand--default: var(--gc-link);
 }
 
+/* A framed page lives inside the host's page area, so it borrows PatternFly's
+   surface ladder instead of painting ConfigIQ's standalone canvas. A dashboard
+   page draws its content on the secondary surface and lifts cards to the
+   primary one; following that keeps the frame flush with the pages around it in
+   either color scheme. Declared after the dark block so it holds in both. */
+html[data-framed] {
+  --gc-bg:    var(--pf-t--global--background--color--primary--default);
+  --gc-bg-2:  var(--pf-t--global--background--color--secondary--default);
+  --gc-hover: var(--pf-t--global--background--color--primary--hover);
+  /* The console's surface ladder has no fourth step above a card, so an inset
+     block reads as a highlight surface: a table header keeps its fill and is
+     separated from the card by its rule. */
+  --gc-bg-inset: var(--pf-t--global--background--color--primary--default);
+}
+
 /* ============================================================
    Hard floors — guard against PatternFly components rendering
    text too light or too small. Bump common offenders.
