@@ -146,8 +146,10 @@ before a deployment from the page can become Ready is in
 ## Upgrades and removal
 
 `helm upgrade` replaces the site and sizing pods; the Route host and the
-Dashboard entry are unchanged. Removing the release deletes the site and the
-sizing service. The plugin release is separate: its Service and its `configiq`
+Dashboard entry are unchanged. An upgrade with `--reuse-values` keeps the old
+release's values, so pass `--set route.timeout=120s` there if the release was
+installed before that value existed. Removing the release deletes the site and
+the sizing service. The plugin release is separate: its Service and its `configiq`
 key in `community-plugins-config` stay, so the Dashboard keeps offering the page
 and the frame then loads a site that is no longer there. Remove the key when
 decommissioning, or reinstall the site.
