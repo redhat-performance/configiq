@@ -243,14 +243,18 @@
 }
 
 .tileDark {
-  background: #151515;
-  border-color: var(--t);
-  color: #fff;
+  /* The hero is the inverse of the page; the border matches the fill so the
+     block reads as one surface rather than an outlined hole. */
+  --t3: var(--gc-hero-text-3);
+  background: var(--gc-hero-bg);
+  border-color: var(--gc-hero-border);
+  color: var(--gc-hero-text);
 }
-.tileDark .tileLabel { color: rgba(255,255,255,0.7); }
-.tileDark .tileSub { color: rgba(255,255,255,0.65); }
-.tileDark .seeMath { color: rgba(255,255,255,0.5); }
-.tileDark:hover .seeMath { color: rgba(255,255,255,0.9); }
+.tileDark:hover { box-shadow: var(--gc-hero-shadow); }
+.tileDark .tileLabel { color: var(--gc-hero-text-2); }
+.tileDark .tileSub { color: var(--gc-hero-text-2); }
+.tileDark .seeMath { color: var(--gc-hero-text-3); }
+.tileDark:hover .seeMath { color: var(--gc-hero-text); }
 
 .tileLabel {
   font-family: var(--mono);
@@ -274,7 +278,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--t);
 }
-.tileDark .tileValue { color: #fff; }
+.tileDark .tileValue { color: var(--gc-hero-text); }
 
 .tileUnit {
   font-family: var(--sans);
@@ -308,7 +312,7 @@
   color: var(--t2);
   margin-bottom: 12px;
 }
-.tileDark .backTitle { color: rgba(255,255,255,0.7); }
+.tileDark .backTitle { color: var(--gc-hero-text-2); }
 
 .backRow {
   display: flex;
@@ -317,13 +321,13 @@
   font-size: 13px;
   border-bottom: 1px solid rgba(0,0,0,0.06);
 }
-.tileDark .backRow { border-bottom-color: rgba(255,255,255,0.1); }
+.tileDark .backRow { border-bottom-color: color-mix(in srgb, var(--gc-hero-text) 10%, transparent); }
 .backRowLabel {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--t2);
 }
-.tileDark .backRowLabel { color: rgba(255,255,255,0.6); }
+.tileDark .backRowLabel { color: var(--gc-hero-text-3); }
 .backRowValue {
   font-family: var(--mono);
   font-size: 13px;
@@ -331,7 +335,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--t);
 }
-.tileDark .backRowValue { color: #fff; }
+.tileDark .backRowValue { color: var(--gc-hero-text); }
 
 /* ---------- memory breakdown bar ---------- */
 .breakdownSection {

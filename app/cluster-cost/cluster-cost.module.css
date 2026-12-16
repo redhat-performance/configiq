@@ -24,8 +24,8 @@
   --cc-amber:    var(--gc-warn);
   --cc-amber-text: var(--gc-warn-text);
   --cc-amber-bg: var(--gc-warn-bg);
-  /* The monthly-cost hero is a dark highlight in both schemes. */
-  --cc-hero-bg:  #151515;
+  /* The monthly-cost hero is the inverse of the page in either scheme. */
+  --cc-hero-bg:  var(--gc-hero-bg);
 
   display: grid;
   grid-template-columns: 320px 1fr 420px;
@@ -889,12 +889,14 @@
 /* Hero */
 .hero {
   background: var(--cc-hero-bg);
-  /* The hero is a dark highlight in both schemes, so its labels need
-     light-on-dark values rather than the page's scheme-aware text tokens. */
-  --cc-text: #f0f0f0;
-  --cc-text-2: #c7c7c7;
-  --cc-muted: #a3a3a3;
-  --cc-green: #87bb62;
+  /* The hero is the inverse of the page, so it re-points the palette rather
+     than borrowing the page's scheme-aware text tokens. The `color` keeps any
+     element that inherits instead of naming a token on the hero's ladder. */
+  --cc-text: var(--gc-hero-text);
+  --cc-text-2: var(--gc-hero-text-2);
+  --cc-muted: var(--gc-hero-text-3);
+  --cc-green: var(--gc-hero-success);
+  color: var(--gc-hero-text);
   padding: 16px 18px;
   flex-shrink: 0;
 }
@@ -908,7 +910,7 @@
 .cmpCol {
   padding: 12px;
   border-radius: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.08);
+  border: 1.5px solid color-mix(in srgb, var(--gc-hero-text) 8%, transparent);
 }
 
 .cmpCol.cloud {
@@ -945,7 +947,7 @@
   font-size: 38px;
   font-weight: 700;
   letter-spacing: -0.025em;
-  color: #fff;
+  color: var(--cc-text);
   line-height: 1;
   display: flex;
   align-items: baseline;

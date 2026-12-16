@@ -325,9 +325,12 @@
   flex-direction: column;
 }
 .heroDark {
-  background: #151515;
-  border-color: var(--t);
-  color: #fff;
+  /* The hero is the inverse of the page, so it re-points the text ladder
+     instead of borrowing the page's. */
+  --t3: var(--gc-hero-text-3);
+  background: var(--gc-hero-bg);
+  border-color: var(--gc-hero-border);
+  color: var(--gc-hero-text);
 }
 .heroLabel {
   font-family: var(--mono);
@@ -338,7 +341,7 @@
   color: var(--t2);
   margin-bottom: 12px;
 }
-.heroDark .heroLabel { color: rgba(255,255,255,0.7); }
+.heroDark .heroLabel { color: var(--gc-hero-text-2); }
 .heroValue {
   font-family: var(--display);
   font-weight: 700;
@@ -347,13 +350,14 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.heroDark .heroValue { color: #fff; }
+.heroDark .heroValue { color: var(--gc-hero-text); }
 .heroSub {
   font-size: 14px;
   color: var(--t2);
   margin-top: 8px;
 }
-.heroDark .heroSub { color: rgba(255,255,255,0.65); }
+.heroDark .heroSub { color: var(--gc-hero-text-2); }
+.heroDark .heroSavingsPct { color: var(--gc-hero-text); }
 .heroSavingsPct {
   display: inline-block;
   margin-top: 8px;

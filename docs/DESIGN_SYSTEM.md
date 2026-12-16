@@ -42,6 +42,10 @@ This document defines the repeatable design patterns, component guidelines, and 
 - **No uppercase label lighter than #3c3f42** (--text-secondary)
 - **Letter-spacing on uppercase labels ≤ 0.08em**
 - All number displays: `font-variant-numeric: tabular-nums`
+- Hero panels keep the same floors on their own ladder: `--gc-hero-text-2`
+  (#3c3f42) for labels and values, `--gc-hero-text-3` (#54585c) for captions.
+  Never reuse the page's `--gc-text-*` inside a hero — in dark mode the hero is
+  a light surface and page text would vanish.
 
 ## Color System
 
@@ -75,6 +79,33 @@ The dark scheme re-points the same tokens (canvas `#151515`, cards `#1f1f1f`,
 borders `#4d4d4d`) so modules written against these tokens need no
 per-theme branching.
 
+### Hero (inverse) surface
+A primary result panel — the GPU count on Predict, the sizing result on
+Recommend, the KV-cache and routing heroes, the monthly-cost hero — is the
+loudest block on the page, so it is the **inverse of the canvas**: black on a
+light page, light on a dark one.
+
+```css
+--gc-hero-bg       /* black in light, #f2f2f2 in dark   */
+--gc-hero-bg-back  /* flipped tile's back face           */
+--gc-hero-border   /* matches the fill, so one surface    */
+--gc-hero-text / -2 / -3   /* the hero's own text ladder  */
+--gc-hero-accent   /* formula highlights                  */
+--gc-hero-success  /* savings figures                     */
+--gc-hero-shadow   /* hover lift                          */
+```
+
+**Inverse rule**: never spell a hero surface as a literal hex. `#151515` is the
+dark canvas itself, so a hardcoded fill disappears into the page exactly
+(contrast 1:1) and the panel stops reading as the primary result. Paint heroes
+with `--gc-hero-*` only, including their text: the hero's text ladder is not the
+page's, because a light panel in dark mode needs dark ink. Helpers rendered
+inside a hero (the glossary "?" button) pick up `--gc-hero-text-3` from the
+`--t3` re-point in the hero class.
+
+`lib/hero-surface.test.ts` enforces both halves of that rule for
+`.tileDark`, `.heroDark` and `.hero` blocks.
+
 ### Border Colors
 ```css
 --gc-border: #d2d2d2
@@ -95,6 +126,11 @@ by a boot script, so a dark reload never flashes white.
   content.
 - Style with `--gc-*` tokens. Raw hex surfaces (`#fff`, `#f5f5f5`) do not
   follow the theme and will strand light patches in dark mode.
+- Hero panels are the exception that inverts: they use `--gc-hero-*` so they
+  stay the loudest surface in either scheme (see Hero (inverse) surface). A
+  framed page keeps that behaviour — the hero tokens follow the color scheme,
+  not the host's surface ladder, because a dark host has no surface bright
+  enough to read as "primary result".
 - Filled controls with white labels use `--gc-link-fill` (and
   `--gc-link-fill-hover`), which stays the strong brand blue in dark mode even
   though `--gc-link` goes pale for text.
@@ -268,7 +304,7 @@ Tiles that flip on click to reveal the math/formula behind a metric.
 
 ```tsx
 <FlipTile
-  dark={boolean}  // true for hero tiles with dark background
+  dark={boolean}  // hero tile: inverse of the page, not "dark background"
   front={<>/* Display value */}</>}
   back={<>/* Formula/explanation */}</>}
 />

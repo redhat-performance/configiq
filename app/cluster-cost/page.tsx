@@ -1412,7 +1412,7 @@ export default function ClusterCostPage() {
 
         {/* Hero */}
         <div className={styles.hero}>
-          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', color: '#555', marginBottom: 10 }}>
+          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--cc-muted)', marginBottom: 10 }}>
             Monthly cost{dr ? ' · DR included' : ''}
           </div>
           <div className={styles.cmpGrid}>
