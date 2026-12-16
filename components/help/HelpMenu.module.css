@@ -83,13 +83,13 @@
 
 .resultDocLink:hover,
 .resultDocLink:focus-visible {
-  background: #f0f4f8;
+  background: var(--pf-t--global--color--brand--subtle--default);
   text-decoration: none;
 }
 
 .result:hover,
 .result:focus-visible {
-  background: #f0f4f8;
+  background: var(--pf-t--global--color--brand--subtle--default);
   text-decoration: none;
 }
 
@@ -136,14 +136,14 @@
   padding: 8px;
   border: 1px solid var(--gc-link);
   border-radius: 6px;
-  background: #f0f7ff;
+  background: var(--pf-t--global--color--brand--subtle--default);
   cursor: pointer;
   text-align: left;
   font-family: var(--font-display);
 }
 
 .tourRow:hover {
-  background: #e3effc;
+  background: var(--pf-t--global--color--brand--subtle--200);
 }
 
 .tourRow:focus-visible {
@@ -176,7 +176,7 @@
 .footer {
   margin: 4px 0 0;
   padding-top: 8px;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--gc-border);
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--gc-text-2);
@@ -185,17 +185,17 @@
 .kbd {
   font-family: var(--font-mono);
   font-size: 11.5px;
-  border: 1px solid #c9c9c9;
+  border: 1px solid var(--gc-border-strong);
   border-radius: 3px;
   padding: 0 4px;
-  background: #f5f5f5;
+  background: var(--gc-bg-2);
   color: var(--gc-text);
 }
 
 .assistantNote {
   margin: 0;
   padding-top: 12px;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--gc-border);
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--gc-text-2);

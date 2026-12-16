@@ -82,7 +82,9 @@ export default function ConfigIQPage() {
         height: 'calc(100dvh - 120px)',
         minHeight: 480,
         border: 0,
-        background: '#f5f5f5',
+        // No fill of its own: the host surface shows until the framed site paints,
+        // which is the right colour in either host theme.
+        background: 'transparent',
       }}
     />
   );

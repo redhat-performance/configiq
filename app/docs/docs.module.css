@@ -122,7 +122,7 @@
 .article :global(code) {
   font-family: var(--font-mono);
   font-size: 12.5px;
-  background: #f0f0f0;
+  background: var(--gc-bg-3);
   border-radius: 3px;
   padding: 1px 4px;
 }
@@ -150,14 +150,14 @@
 
 .article :global(th),
 .article :global(td) {
-  border: 1px solid #d2d2d2;
+  border: 1px solid var(--gc-border);
   padding: 8px 10px;
   text-align: left;
   vertical-align: top;
 }
 
 .article :global(th) {
-  background: #f5f5f5;
+  background: var(--gc-bg-2);
   color: var(--gc-text);
   font-weight: 600;
 }
@@ -166,7 +166,7 @@
   margin: 16px 0;
   padding: 8px 16px;
   border-left: 3px solid var(--gc-link);
-  background: #f0f7ff;
+  background: var(--pf-t--global--color--brand--subtle--default);
   color: var(--gc-text);
 }
 
@@ -196,7 +196,7 @@
   padding: 16px 18px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--gc-bg);
   text-decoration: none;
 }
 

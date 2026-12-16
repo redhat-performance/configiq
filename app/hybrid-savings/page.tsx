@@ -8,7 +8,7 @@ export default function HybridSavingsPage() {
   return (
     <PageSection
       padding={{ default: 'noPadding' }}
-      style={{ backgroundColor: '#f5f5f5', padding: 0 }}
+      style={{ padding: 0 }}
     >
       {/* This page reads its shared-view link with `useSearchParams`. */}
       <Suspense fallback={null}>

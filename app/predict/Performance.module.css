@@ -145,8 +145,8 @@
 .hfToggleRow {
   margin-top: 18px;
   padding: 16px 18px;
-  background: #f8f8f8;
-  border: 1px solid #d2d2d2;
+  background: var(--bg2);
+  border: 1px solid var(--line);
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -160,13 +160,13 @@
 .hfToggleRow :global(.pf-v6-c-switch__label) {
   font-size: 14px;
   font-weight: 500;
-  color: #151515;
+  color: var(--t);
 }
 .hfPanel {
   margin-top: 14px;
   padding: 14px;
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 4px;
   display: flex;
   flex-wrap: wrap;
@@ -390,7 +390,7 @@
 .tileSub {
   font-family: var(--sans);
   font-size: 13px;
-  color: #3c3f42;
+  color: var(--t2);
   margin-top: 10px;
 }
 .tileDark .tileSub { color: rgba(255,255,255,0.78); }
@@ -612,7 +612,7 @@
     background: transparent;
   }
   10% {
-    background: #fff8c5;
+    background: var(--amber-bg);
   }
   100% {
     background: transparent;

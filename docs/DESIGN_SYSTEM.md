@@ -57,17 +57,49 @@ This document defines the repeatable design patterns, component guidelines, and 
 
 ### Surface Colors
 ```css
---bg-page: #ffffff
---bg-card: #ffffff
---bg-secondary: #f5f5f5      /* Subtle backgrounds */
---bg-tertiary: #e0e0e0       /* Disabled states */
+--gc-bg:    #ffffff   /* Highlight surfaces: cards, tiles, popovers */
+--gc-bg-2:  #f5f5f5   /* The app canvas behind everything */
+--gc-bg-3:  #e0e0e0   /* Tracks, disabled fills */
+--gc-bg-inset: #fafafa /* Inset rows and read-only blocks */
 ```
+
+**Canvas rule**: the app has one gray canvas (`--gc-bg-2`) with white
+highlight surfaces (`--gc-bg`). Pages do not repaint the canvas. The
+PatternFly page main container shows `--gc-bg-2`, every `PageSection` is
+transparent, and pages create emphasis with cards instead of a different
+background shade. Do not add `backgroundColor` to a page wrapper or
+`minHeight: 100vh` to a section.
+
+The dark scheme re-points the same tokens (canvas `#151515`, cards `#1f1f1f`,
+borders `#4d4d4d`) so modules written against these tokens need no
+per-theme branching.
 
 ### Border Colors
 ```css
---border-default: #d2d2d2
---border-strong: #b8bbbe
+--gc-border: #d2d2d2
+--gc-border-strong: #b8bbbe
 ```
+
+### Themes
+The masthead carries a segmented System / Light / Dark toggle. System follows
+`prefers-color-scheme`; Light and Dark are explicit. The preference is stored
+in `localStorage` under `configiq-color-scheme` and applied before first paint
+by a boot script, so a dark reload never flashes white.
+
+- Theme plumbing lives in `lib/theme/color-scheme.ts` and
+  `contexts/ThemeContext.tsx`.
+- PatternFly's `pf-v6-theme-dark` class on `<html>` is the switch. `theme.css`
+  re-points the `--gc-*` tokens under that class.
+- Keep the dark masthead and sidebar in both schemes: they are chrome, not
+  content.
+- Style with `--gc-*` tokens. Raw hex surfaces (`#fff`, `#f5f5f5`) do not
+  follow the theme and will strand light patches in dark mode.
+- Filled controls with white labels use `--gc-link-fill` (and
+  `--gc-link-fill-hover`), which stays the strong brand blue in dark mode even
+  though `--gc-link` goes pale for text.
+- When ConfigIQ is embedded in a host (for example the RHOAI dashboard), render
+  `ThemeProvider` with `ownTheme={false}`. It then mirrors the host's class,
+  hides the masthead toggle, and lets the host own the preference.
 
 ### Status Colors
 ```css

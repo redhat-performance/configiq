@@ -107,7 +107,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
       ref={svgRef}
       width={width}
       height={height}
-      style={{ background: '#fff', borderRadius: '8px' }}
+      style={{ background: 'var(--gc-bg)', borderRadius: '8px' }}
       onMouseMove={handleMouseMove}
     >
       {/* Grid lines */}
@@ -118,7 +118,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
           y1={padding.top}
           x2={padding.left + scaleX(tick)}
           y2={padding.top + chartHeight}
-          stroke="#e0e0e0"
+          stroke="var(--gc-border)"
           strokeWidth={1}
         />
       ))}
@@ -129,7 +129,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
           y1={padding.top + scaleY(tick)}
           x2={padding.left + chartWidth}
           y2={padding.top + scaleY(tick)}
-          stroke="#e0e0e0"
+          stroke="var(--gc-border)"
           strokeWidth={1}
         />
       ))}
@@ -140,7 +140,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
         y1={padding.top + chartHeight}
         x2={padding.left + chartWidth}
         y2={padding.top + chartHeight}
-        stroke="#151515"
+        stroke="var(--gc-text)"
         strokeWidth={2}
       />
       {xTicks.map((tick, i) => (
@@ -150,7 +150,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
             y1={padding.top + chartHeight}
             x2={padding.left + scaleX(tick)}
             y2={padding.top + chartHeight + 5}
-            stroke="#151515"
+            stroke="var(--gc-text)"
             strokeWidth={1}
           />
           <text
@@ -158,7 +158,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
             y={padding.top + chartHeight + 20}
             textAnchor="middle"
             fontSize={12}
-            fill="#3c3f42"
+            fill="var(--gc-text-2)"
             fontFamily="var(--font-sans, sans-serif)"
           >
             {Math.round(tick)}
@@ -171,7 +171,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
         textAnchor="middle"
         fontSize={13}
         fontWeight={500}
-        fill="#151515"
+        fill="var(--gc-text)"
         fontFamily="var(--font-sans, sans-serif)"
       >
         {xLabel}
@@ -183,7 +183,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
         y1={padding.top}
         x2={padding.left}
         y2={padding.top + chartHeight}
-        stroke="#151515"
+        stroke="var(--gc-text)"
         strokeWidth={2}
       />
       {yTicks.map((tick, i) => (
@@ -193,7 +193,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
             y1={padding.top + scaleY(tick)}
             x2={padding.left}
             y2={padding.top + scaleY(tick)}
-            stroke="#151515"
+            stroke="var(--gc-text)"
             strokeWidth={1}
           />
           <text
@@ -202,7 +202,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
             textAnchor="end"
             dominantBaseline="middle"
             fontSize={12}
-            fill="#3c3f42"
+            fill="var(--gc-text-2)"
             fontFamily="var(--font-sans, sans-serif)"
           >
             {Math.round(tick).toLocaleString()}
@@ -215,7 +215,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
         textAnchor="middle"
         fontSize={13}
         fontWeight={500}
-        fill="#151515"
+        fill="var(--gc-text)"
         fontFamily="var(--font-sans, sans-serif)"
         transform={`rotate(-90, 15, ${padding.top + chartHeight / 2})`}
       >
@@ -237,7 +237,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
               cy={cy}
               r={r}
               fill={point.color}
-              stroke="#fff"
+              stroke="var(--gc-bg)"
               strokeWidth={2}
               opacity={isHovered ? 0.95 : 0.75}
               style={{ cursor: 'pointer', transition: 'opacity 150ms' }}
@@ -252,7 +252,7 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
                 textAnchor="middle"
                 fontSize={11}
                 fontWeight={600}
-                fill="#151515"
+                fill="var(--gc-text)"
                 style={{ pointerEvents: 'none' }}
               >
                 {point.name}
@@ -278,8 +278,8 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
               height={tooltipHeight}
             >
               <div style={{
-                background: 'rgba(255, 255, 255, 0.98)',
-                border: '2px solid #151515',
+                background: 'var(--gc-bg)',
+                border: '2px solid var(--gc-text)',
                 borderRadius: '8px',
                 padding: '14px 16px',
                 fontSize: '13px',
@@ -290,10 +290,10 @@ export function GpuBubbleChart({ data, width, height, xLabel, yLabel }: Props) {
                 height: '100%',
                 boxSizing: 'border-box'
               }}>
-                <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '10px', color: '#151515', borderBottom: '1px solid #d2d2d2', paddingBottom: '8px' }}>
+                <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '10px', color: 'var(--gc-text)', borderBottom: '1px solid var(--gc-border)', paddingBottom: '8px' }}>
                   {data[hoveredIndex].fullName || data[hoveredIndex].name}
                 </div>
-                <div style={{ color: '#3c3f42', fontSize: '12px' }}>
+                <div style={{ color: 'var(--gc-text-2)', fontSize: '12px' }}>
                   <div style={{ marginBottom: '3px' }}><strong>VRAM:</strong> {data[hoveredIndex].vram} GB</div>
                   <div style={{ marginBottom: '3px' }}><strong>Memory BW:</strong> {data[hoveredIndex].memBW?.toFixed(1)} GB/s</div>
                   {data[hoveredIndex].hwCost != null && (

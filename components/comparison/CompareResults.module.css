@@ -9,9 +9,7 @@
   --display: var(--gc-font-display, "Red Hat Display", system-ui, sans-serif);
   --sans: var(--gc-font-sans, "Red Hat Text", system-ui, sans-serif);
   --mono: var(--gc-font-mono, "Red Hat Mono", ui-monospace, monospace);
-  min-height: 100vh;
   padding: 24px;
-  background: var(--bg2);
   color: var(--t);
   font-family: var(--sans);
 }
@@ -55,8 +53,8 @@
 }
 
 .emptyAction {
-  background: var(--blue);
-  border: 1px solid var(--blue);
+  background: var(--gc-link-fill);
+  border: 1px solid var(--gc-link-fill);
   color: #fff;
 }
 
@@ -93,7 +91,7 @@
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--gc-bg);
 }
 
 .table {
@@ -114,7 +112,7 @@
 .table th,
 .table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #eeeeee;
+  border-bottom: 1px solid var(--gc-border);
   text-align: right;
   vertical-align: top;
   white-space: nowrap;
@@ -128,7 +126,7 @@
   min-width: 190px;
   text-align: left;
   white-space: normal;
-  border-left: 1px solid #eeeeee;
+  border-left: 1px solid var(--gc-border);
 }
 
 .entryHead {
@@ -194,12 +192,12 @@
 }
 
 .section {
-  border-top: 2px solid #c7c7c7;
+  border-top: 2px solid var(--gc-border-strong);
 }
 
 .sectionRow th,
 .sectionRow td {
-  background: #e8e8e8;
+  background: var(--gc-bg-3);
 }
 
 .sectionRow th {

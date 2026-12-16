@@ -187,7 +187,7 @@ export function Settings() {
             <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Validated models
-                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {validatedOpen ? '▲' : '▼'}
                 </span>
               </div>
@@ -217,7 +217,7 @@ export function Settings() {
               {getAppConfig().modelRequestUrl && (
                 <div style={{ marginTop: '12px', fontSize: '13px' }}>
                   Don&apos;t see your model?{' '}
-                  <a href={getAppConfig().modelRequestUrl} target="_blank" rel="noopener" style={{ color: '#0066cc' }}>
+                  <a href={getAppConfig().modelRequestUrl} target="_blank" rel="noopener" style={{ color: 'var(--gc-link)' }}>
                     Request testing →
                   </a>
                 </div>
@@ -408,7 +408,7 @@ export function Settings() {
             <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Costings features
-                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {costingsOpen ? '▲' : '▼'}
                 </span>
               </div>
@@ -453,7 +453,7 @@ export function Settings() {
             <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Deployment artifacts
-                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {deploymentOpen ? '▲' : '▼'}
                 </span>
               </div>

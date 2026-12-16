@@ -1304,14 +1304,14 @@ export default function Sizing() {
         </div>
 
         {simulatorUnavailable && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
             so it cannot size workloads. Choose another simulator in Settings.
           </div>
         )}
 
         {modelUnsupported && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             <strong>{model}</strong> is not in the {support ? support.label : 'selected simulator'} model catalog,
             which lists every model that simulator can price. Choose a catalog model or switch simulators in Settings.
           </div>
@@ -1373,7 +1373,7 @@ export default function Sizing() {
             ) : servingMode == null ? (
               // An unpinned mode sends no fabric, so naming one here would
               // decide the deployment the page just left to the service.
-              <div style={{ fontSize: 13, color: '#3c3f42' }}>
+              <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                 The service chooses the fabric.
               </div>
             ) : (
@@ -1448,12 +1448,12 @@ export default function Sizing() {
           </Button>
         </div>
         {invalidPrefix && (
-          <div style={{ fontSize: 13, color: '#c9190b', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-danger)', marginTop: 6, textAlign: 'right' }}>
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
         {paretoDisabledReason && (
-          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>
         )}
@@ -1471,7 +1471,7 @@ export default function Sizing() {
 
       {hydrated && (
         <div data-tour="workload-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Workload:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Workload:</span>
           <Button className="gc-preset-button" variant={activePreset === DEFAULT_WORKLOAD.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === DEFAULT_WORKLOAD.key} onClick={resetToDefaults}>Default</Button>
           {getAppConfig().workloadPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activePreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === p.key} onClick={() => applyPreset(p)}>
@@ -1484,7 +1484,7 @@ export default function Sizing() {
       {/* ---------- concurrency presets ---------- */}
       {!isDemand && hydrated && getAppConfig().concurrencyPresets.length > 0 && (
         <div data-tour="concurrency-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Concurrency:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Concurrency:</span>
           {getAppConfig().concurrencyPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activeConcurrencyPreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activeConcurrencyPreset === p.key} onClick={() => applyConcurrencyPreset(p)}>
               {p.label}
@@ -1566,7 +1566,7 @@ export default function Sizing() {
         <div className={`${styles.card}`} style={{ marginBottom: 16 }}>
           <div className={styles.cardBody}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>
                 Serving mode: <Term k="servingMode" />
               </span>
               {!noLatencySlaGoal && (
@@ -1595,16 +1595,16 @@ export default function Sizing() {
                 </span>
               )}
               {!noLatencySlaGoal && disaggregatedView && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>Separate prefill and decode inputs.</span>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>Separate prefill and decode inputs.</span>
               )}
               {!noLatencySlaGoal && pinnedViewServedDifferently && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   The last run returned
                   {reportedServingMode === 'agg' ? ' an aggregated' : ' a disaggregated'} recommendation instead.
                 </span>
               )}
               {!noLatencySlaGoal && !disaggSelectable && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {!disaggSupported
                     ? `The selected simulator does not model prefill/decode disaggregation for ${modeledBackendLabel || 'the selected backend'}.`
                     : availableNetworks.length === 0
@@ -1613,7 +1613,7 @@ export default function Sizing() {
                 </span>
               )}
               {noLatencySlaGoal && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {isCapacity
                     ? capacityOffersDisagg
                       ? 'Capacity sizing reports aggregated and disaggregated options; it does not search one serving mode.'
@@ -1698,7 +1698,7 @@ export default function Sizing() {
                   <div
                     id="recommend-shared-prefix-error"
                     className={styles.helperText}
-                    style={{ color: '#c9190b' }}
+                    style={{ color: 'var(--gc-danger)' }}
                   >
                     Shared prefix cannot exceed the input length or context limit.
                   </div>
@@ -1904,12 +1904,12 @@ export default function Sizing() {
         headerRight={result ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
             <SimulatorBadge simulator={result.simulator} />
-            <span style={{ fontSize: 13, color: '#3c3f42' }}>Sizing recommendation</span>
+            <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>Sizing recommendation</span>
           </div>
         ) : undefined}
       >
         {primaryResult && result && (coverageLine != null || !result.memoryAvailable) && (
-          <div style={{ fontSize: 13, color: '#3c3f42' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
             {coverageLine && <span>{coverageLine}</span>}
             {!result.memoryAvailable && (
               <div style={{ marginTop: coverageLine ? 4 : 0 }}>
@@ -2300,7 +2300,7 @@ export default function Sizing() {
           )}
 
           {costingsEnabled && !capabilities.costings.available && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#3c3f42' }}>
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
               <DollarSignIcon /> Cost estimates are unavailable here.{' '}
               {capabilities.costings.reason
                 ?? 'This deployment has no pricing service configured.'}
@@ -2308,7 +2308,7 @@ export default function Sizing() {
           )}
 
           {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#54585c' }}>
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-3)' }}>
               <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
               pick a provider on the Cost sources page or choose a GPU with published rates
               to see the estimated monthly cost.
@@ -2330,7 +2330,7 @@ export default function Sizing() {
                 <AccordionContent>
                   <div className={styles.cardBody}>
                     {resultIsCapacity && !result.capacity?.performanceAvailable ? (
-                      <div style={{ fontSize: 13, color: '#3c3f42' }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                         Performance simulation was unavailable for this configuration
                         {result.capacity?.performanceUnavailableReason
                           ? `: ${result.capacity.performanceUnavailableReason}`
@@ -2343,7 +2343,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {(result.performance.requestLatencyMs / 1000).toFixed(1)}s
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             End-to-end for {osl} output tokens
                           </div>
                         </div>
@@ -2352,7 +2352,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {result.performance.concurrency}
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             Concurrent users supported
                           </div>
                         </div>
@@ -2361,7 +2361,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {result.performance.tpotMs.toFixed(1)} ms
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             Time per output token
                           </div>
                         </div>
@@ -2380,7 +2380,7 @@ export default function Sizing() {
             <div className={styles.warningsList}>
               {result.warnings.map((w, i) => (
                 <div key={i} className={styles.warningItem}>
-                  <ExclamationTriangleIcon style={{ color: '#f0ab00', flexShrink: 0, marginTop: 1 }} />
+                  <ExclamationTriangleIcon style={{ color: 'var(--gc-warn)', flexShrink: 0, marginTop: 1 }} />
                   <span>{w.message}</span>
                 </div>
               ))}

@@ -38,11 +38,11 @@ const STATUS_DETAILS: Record<ClassifierStatus, { label: string; color: 'green' |
 }
 
 const BORDER_COLOR: Record<'green' | 'orange' | 'red' | 'blue' | 'grey', string> = {
-  green: '#3e8635',
-  orange: '#f0ab00',
-  red: '#c9190b',
-  blue: '#0066cc',
-  grey: '#8a8d90',
+  green: 'var(--gc-success)',
+  orange: 'var(--gc-warn)',
+  red: 'var(--gc-danger)',
+  blue: 'var(--gc-link)',
+  grey: 'var(--gc-text-3)',
 }
 
 const LINK_BACKENDS = new Set(['vllm', 'tensorrt-llm', 'sglang'])
@@ -113,12 +113,12 @@ export function TestedPerformanceFeedback({
   if (!prediction && !isLoading && !headerRight && !children) return null
   if (!prediction && isLoading) {
     if (!headerRight && !children) {
-      return <div style={{ marginBottom: 20, color: '#3c3f42', fontSize: 13 }}>Checking the tested performance envelope...</div>
+      return <div style={{ marginBottom: 20, color: 'var(--gc-text-2)', fontSize: 13 }}>Checking the tested performance envelope...</div>
     }
     return (
-      <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid #d2d2d2', borderLeft: '4px solid #8a8d90', background: '#fff' }}>
+      <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', borderLeft: '4px solid var(--gc-text-3)', background: 'var(--gc-bg)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <span style={{ color: '#3c3f42', fontSize: 13 }}>Checking the tested performance envelope...</span>
+          <span style={{ color: 'var(--gc-text-2)', fontSize: 13 }}>Checking the tested performance envelope...</span>
           {headerRight}
         </div>
         {children && <div style={{ marginTop: 8 }}>{children}</div>}
@@ -127,7 +127,7 @@ export function TestedPerformanceFeedback({
   }
   if (!prediction) {
     return (
-      <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid #d2d2d2', background: '#fff' }}>
+      <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', background: 'var(--gc-bg)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           {headerRight}
         </div>
@@ -187,33 +187,33 @@ export function TestedPerformanceFeedback({
         : 'View the measured performance envelope'
 
   return (
-    <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid #d2d2d2', borderLeft: `4px solid ${BORDER_COLOR[detail.color]}`, background: '#fff' }}>
+    <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', borderLeft: `4px solid ${BORDER_COLOR[detail.color]}`, background: 'var(--gc-bg)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Label color={detail.color} isCompact>{detail.label}</Label>
-          {confidence && <span style={{ color: '#3c3f42', fontSize: 12 }}>{confidence}</span>}
+          {confidence && <span style={{ color: 'var(--gc-text-2)', fontSize: 12 }}>{confidence}</span>}
         </div>
         {headerRight}
       </div>
-      <div style={{ color: '#3c3f42', fontSize: 14 }}>{message}</div>
+      <div style={{ color: 'var(--gc-text-2)', fontSize: 14 }}>{message}</div>
       {coverageNote && (
-        <div style={{ color: '#3c3f42', fontSize: 13, marginTop: 6 }}>
+        <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
           {coverageNote}
         </div>
       )}
       {hasVerdict && hasLatencyTarget && (
-        <div style={{ color: '#3c3f42', fontSize: 13, marginTop: 6 }}>
+        <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
           The measured envelope is throughput-based. It does not confirm that a TTFT, TPOT, or latency target is met.
         </div>
       )}
       {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && prediction.status !== 'measured_no_envelope' && (
-        <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: '#3c3f42', fontSize: 13 }}>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--gc-text-2)', fontSize: 13 }}>
           {prediction.reasons.map(reason => <li key={reason}>{reason}</li>)}
         </ul>
       )}
       {children && <div style={{ marginTop: 8 }}>{children}</div>}
       {href && (
-        <Link href={href} style={{ display: 'inline-block', marginTop: 8, color: '#0066cc', fontSize: 13 }}>
+        <Link href={href} style={{ display: 'inline-block', marginTop: 8, color: 'var(--gc-link)', fontSize: 13 }}>
           {linkLabel}
         </Link>
       )}

@@ -19,7 +19,7 @@
 }
 
 .section {
-  background: #fff;
+  background: var(--gc-bg);
   border: 1px solid var(--gc-line);
   border-radius: var(--radius);
   margin-bottom: 20px;
@@ -64,13 +64,13 @@
   color: var(--gc-text-2);
   padding: 10px 16px;
   text-align: left;
-  background: #fafafa;
+  background: var(--gc-bg-inset);
   border-bottom: 1px solid var(--gc-line);
 }
 
 .table td {
   padding: 10px 16px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--gc-border);
   vertical-align: middle;
 }
 
@@ -84,16 +84,16 @@
 
 .errorMsg {
   font-size: 12px;
-  color: #c9190b;
+  color: var(--gc-danger);
   margin-top: 3px;
   font-family: var(--mono);
 }
 
 /* Status badges */
-.fresh  { display: inline-flex; align-items: center; gap: 5px; color: #3e8635; font-size: 12px; font-weight: 600; }
-.stale  { display: inline-flex; align-items: center; gap: 5px; color: #795600; font-size: 12px; font-weight: 600; }
-.error  { display: inline-flex; align-items: center; gap: 5px; color: #c9190b; font-size: 12px; font-weight: 600; }
-.unknown{ display: inline-flex; align-items: center; gap: 5px; color: #6a6e73; font-size: 12px; font-weight: 600; }
+.fresh  { display: inline-flex; align-items: center; gap: 5px; color: var(--gc-success); font-size: 12px; font-weight: 600; }
+.stale  { display: inline-flex; align-items: center; gap: 5px; color: var(--gc-warn-text); font-size: 12px; font-weight: 600; }
+.error  { display: inline-flex; align-items: center; gap: 5px; color: var(--gc-danger); font-size: 12px; font-weight: 600; }
+.unknown{ display: inline-flex; align-items: center; gap: 5px; color: var(--gc-text-3); font-size: 12px; font-weight: 600; }
 
 .dot {
   width: 8px;
@@ -120,12 +120,12 @@
   cursor: pointer;
   font-size: 13px;
   color: var(--gc-text);
-  background: #fff;
+  background: var(--gc-bg);
   transition: border-color 0.15s, background 0.15s;
 }
 
-.providerOption:hover { border-color: var(--blue); background: #f0f9ff; }
-.providerOptionActive { border-color: var(--blue) !important; background: #e8f4ff !important; font-weight: 600; }
+.providerOption:hover { border-color: var(--blue); background: var(--pf-t--global--color--brand--subtle--default); }
+.providerOptionActive { border-color: var(--blue) !important; background: var(--pf-t--global--color--brand--subtle--default) !important; font-weight: 600; }
 
 .providerDot {
   width: 10px;
@@ -164,7 +164,7 @@
   gap: 10px;
   width: 100%;
   padding: 10px 12px;
-  background: #fafafa;
+  background: var(--gc-bg-inset);
   border: none;
   cursor: pointer;
   font-size: 13px;
@@ -172,7 +172,7 @@
   text-align: left;
   transition: background 0.15s;
 }
-.providerGroupHeader:hover { background: #f0f9ff; }
+.providerGroupHeader:hover { background: var(--pf-t--global--color--brand--subtle--default); }
 
 .providerGroupChevron {
   font-size: 11px;
@@ -203,7 +203,7 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--blue);
-  background: #e8f4ff;
+  background: var(--pf-t--global--color--brand--subtle--default);
   border-radius: var(--radius);
   padding: 2px 8px;
 }
@@ -214,7 +214,7 @@
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--gc-line);
-  background: #fff;
+  background: var(--gc-bg);
 }
 
 .emptyState {
@@ -243,7 +243,7 @@
   border: 1px solid var(--gc-line);
   border-radius: var(--radius);
   padding: 12px 14px;
-  background: #fafafa;
+  background: var(--gc-bg-inset);
 }
 
 .summaryValue {
@@ -255,8 +255,8 @@
   line-height: 1.1;
 }
 
-.summaryValueOk { color: #3e8635; }
-.summaryValueWarn { color: #795600; }
+.summaryValueOk { color: var(--gc-success); }
+.summaryValueWarn { color: var(--gc-warn-text); }
 
 .summaryLabel {
   font-family: var(--mono);
@@ -285,7 +285,7 @@
 .assumptionGrid :global(.pf-v6-c-form-control) { min-height: 42px; font-size: 14px; }
 .assumptionGrid :global(.pf-v6-c-form__group-label) { color: var(--gc-text); font-size: 13px; }
 .assumptionError, .assumptionSaved { font-size: 12px; margin: 4px 0 0; }
-.assumptionError { color: #c9190b; }
+.assumptionError { color: var(--gc-danger); }
 .assumptionSaved { color: var(--gc-text-2); }
 .section[id='cost-assumptions'] { scroll-margin-top: 100px; }
 @media (max-width: 600px) {

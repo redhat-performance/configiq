@@ -13,7 +13,7 @@ export function TestedModelsShell({ children }: { children: React.ReactNode }) {
   return (
     <PageSection
       padding={{ default: 'noPadding' }}
-      style={{ backgroundColor: 'var(--gc-bg-2, #f5f5f5)', minHeight: '100vh', padding: 0 }}
+      style={{ padding: 0 }}
     >
       <main className={styles.page}>{children}</main>
     </PageSection>

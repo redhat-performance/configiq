@@ -33,9 +33,11 @@ import styles from './KvCacheCalc.module.css'
 
 
 const BREAKDOWN_COLORS: Record<string, string> = {
-  kv: '#0066cc',
+  // Segments carry white labels, so their fills stay dark enough for white in
+  // both schemes; `--gc-link` and `--gc-success` go pale in dark mode.
+  kv: 'var(--gc-link-fill)',
   weights: '#5e40be',
-  activations: '#f0ab00',
+  activations: 'var(--gc-warn)',
   runtime: '#3e8635',
   comm: '#009596',
 }
@@ -665,7 +667,7 @@ export default function KvCacheCalc() {
           </Button>
         </div>
         {simulatorUnavailable && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
             so it cannot size a memory breakdown. Choose another simulator in Settings.
           </div>
@@ -682,7 +684,7 @@ export default function KvCacheCalc() {
       {/* ---------- workload presets ---------- */}
       {hydrated && (
         <div data-tour="workload-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Workload:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Workload:</span>
           <Button className="gc-preset-button" variant={activePreset === DEFAULT_WORKLOAD.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === DEFAULT_WORKLOAD.key} onClick={resetToDefaults}>Default</Button>
           {getAppConfig().workloadPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activePreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === p.key} onClick={() => applyPreset(p)}>
@@ -695,7 +697,7 @@ export default function KvCacheCalc() {
       {/* ---------- concurrency presets ---------- */}
       {hydrated && getAppConfig().concurrencyPresets.length > 0 && (
         <div data-tour="concurrency-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Concurrency:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Concurrency:</span>
           {getAppConfig().concurrencyPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activeConcurrencyPreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activeConcurrencyPreset === p.key} onClick={() => applyConcurrencyPreset(p)}>
               {p.label}
@@ -718,11 +720,11 @@ export default function KvCacheCalc() {
           <div className={styles.advancedBody} style={{ padding: 20 }}>
             {/* Serving mode (agg / disagg) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px', marginTop: '4px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Serving mode:</span>
+              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Serving mode:</span>
               <Button className="gc-preset-button" variant={servingMode === 'agg' ? 'secondary' : 'tertiary'} size="sm" aria-pressed={servingMode === 'agg'} onClick={() => { setServingMode('agg'); setResults([]); setInputsDirty(false); }}>Aggregated</Button>
               <Button className="gc-preset-button" variant={servingMode === 'disagg' ? 'secondary' : 'tertiary'} size="sm" aria-pressed={servingMode === 'disagg'} onClick={() => { setServingMode('disagg'); setResults([]); setInputsDirty(false); }}>Disaggregated</Button>
               {servingMode === 'disagg' && (
-                <span style={{ fontSize: '12px', color: '#54585c' }}>Prefill and decode run on separate GPU pools.</span>
+                <span style={{ fontSize: '12px', color: 'var(--gc-text-3)' }}>Prefill and decode run on separate GPU pools.</span>
               )}
             </div>
             {/* Serving config */}
@@ -1146,7 +1148,7 @@ function MemoryBreakdownSection({ result }: { result: KvCacheCalcResult }) {
         {free > 0 && gpuTotal > 0 && (
           <div
             className={styles.memorySegment}
-            style={{ width: `${(free / gpuTotal) * 100}%`, background: '#e0e0e0', color: '#3c3f42' }}
+            style={{ width: `${(free / gpuTotal) * 100}%`, background: 'var(--gc-border)', color: 'var(--gc-text-2)' }}
             title={`Free: ${formatBytes(free)}`}
           >
             {(free / gpuTotal) * 100 > 8 ? 'Free' : ''}
@@ -1162,7 +1164,7 @@ function MemoryBreakdownSection({ result }: { result: KvCacheCalcResult }) {
         ))}
         {free > 0 && gpuTotal > 0 && (
           <span>
-            <span className={styles.legendDot} style={{ background: '#e0e0e0' }} />
+            <span className={styles.legendDot} style={{ background: 'var(--gc-border)' }} />
             Free: {formatBytes(free)}
           </span>
         )}

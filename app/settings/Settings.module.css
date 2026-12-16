@@ -31,8 +31,8 @@
 
 /* ── Individual section card ── */
 .section {
-  background: white;
-  border: 1px solid var(--border);
+  background: var(--gc-bg);
+  border: 1px solid var(--gc-border);
   border-radius: 6px;
   padding: 20px 24px 22px;
 }
@@ -120,12 +120,12 @@
 .modelInput {
   width: 100%;
   height: 42px;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 130px 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   box-sizing: border-box;
 }
@@ -150,12 +150,12 @@
 .textInput {
   height: 42px;
   width: 100%;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   box-sizing: border-box;
 }
@@ -178,11 +178,11 @@
   max-width: none;
 }
 .tokenRow :global(.pf-v6-c-button) {
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 0 4px 4px 0;
   height: 42px;
   flex-shrink: 0;
-  background: white;
+  background: var(--gc-bg);
 }
 
 /* ── Backend + version side-by-side ── */
@@ -207,12 +207,12 @@
 .selectInput {
   height: 42px;
   min-width: 200px;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   cursor: pointer;
   appearance: auto;

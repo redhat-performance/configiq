@@ -31,12 +31,12 @@ export function predictionColor(simulator: string, index: number): string {
 /**
  * Text-safe brand shades.
  *
- * Headings sit on the striped table header (#e8e8e8). AISim green (#76b900) and
- * BLIS blue (#0f62fe, 4.08:1) both miss the 4.5:1 normal-text threshold there at
- * 11.5px, so each series keeps its hue in a darker shade that clears it.
+ * Headings sit on the table header, so each series keeps its hue in a shade
+ * that clears the 4.5:1 normal-text threshold there at 11.5px. The values are
+ * tokens because the header surface differs between color schemes.
  */
 export const SIMULATOR_TEXT_COLORS: Record<string, string> = {
-  aisim: '#4a6e00',
-  aisimulate: '#4a6e00',
-  blis: '#0043ce',
+  aisim: 'var(--gc-sim-aisim-text)',
+  aisimulate: 'var(--gc-sim-aisim-text)',
+  blis: 'var(--gc-sim-blis-text)',
 };

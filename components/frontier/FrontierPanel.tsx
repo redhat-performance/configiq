@@ -85,9 +85,9 @@ type AxisMode = 'throughput_per_user' | 'ttft';
 
 // Categorical palette shared with the former /design reference. Frontier and
 // feasible pass the dataviz contrast checks on a light surface.
-const C_FRONTIER = '#0066cc';
+const C_FRONTIER = 'var(--gc-link)';
 const C_FEASIBLE = '#009596';
-const C_SELECTED = '#f0ab00';
+const C_SELECTED = 'var(--gc-warn)';
 const C_RECOMMENDED = '#5752d1';
 
 function throughputPerUser(candidate: Candidate): number | null {
@@ -270,9 +270,9 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
         <ChartAxis
           label={axisMode === 'ttft' ? 'TTFT (ms, lower is better)' : 'Throughput per user (tok/s/user)'}
           style={{
-            axisLabel: { fontSize: 12, padding: 38, fill: '#3c3f42' },
-            tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
-            grid: { stroke: '#f0f0f0' },
+            axisLabel: { fontSize: 12, padding: 38, fill: 'var(--gc-text-2)' },
+            tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
+            grid: { stroke: 'var(--gc-bg-2)' },
           }}
         />
         <ChartAxis
@@ -280,9 +280,9 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
           label="Throughput per GPU (tok/s/GPU)"
           tickFormat={(t: number) => fmtThousands(t)}
           style={{
-            axisLabel: { fontSize: 12, padding: 56, fill: '#3c3f42' },
-            tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
-            grid: { stroke: '#f0f0f0' },
+            axisLabel: { fontSize: 12, padding: 56, fill: 'var(--gc-text-2)' },
+            tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
+            grid: { stroke: 'var(--gc-bg-2)' },
           }}
         />
 
@@ -312,7 +312,7 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
                   if (candidate.candidate_id === selectedId) return C_SELECTED;
                   return candidate.recommended ? C_RECOMMENDED : C_FEASIBLE;
                 },
-                stroke: '#fff',
+                stroke: 'var(--gc-bg)',
                 strokeWidth: 1,
               },
             }}
@@ -337,7 +337,7 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
                   if (candidate.candidate_id === selectedId) return C_SELECTED;
                   return candidate.recommended ? C_RECOMMENDED : C_FRONTIER;
                 },
-                stroke: '#fff',
+                stroke: 'var(--gc-bg)',
                 strokeWidth: 2,
               },
             }}

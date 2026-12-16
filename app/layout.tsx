@@ -40,6 +40,8 @@ import "@patternfly/react-styles/css/components/Tooltip/tooltip.css";
 import "./globals.css";
 import "./theme.css";
 import { AppShell } from "@/components/layout/AppShell";
+import { ThemeProvider } from "@/contexts/ThemeContext";
+import { themeBootScript } from "@/lib/theme/color-scheme";
 import { RecommendProvider } from "@/contexts/RecommendContext";
 import { SettingsProvider } from "@/contexts/SettingsContext";
 import { CostAssumptionsProvider } from "@/contexts/CostAssumptionsContext";
@@ -76,7 +78,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/*
+          Apply the stored / OS color scheme before first paint so a dark
+          preference does not flash a light page. ThemeProvider takes over
+          after hydration.
+        */}
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body className={`${redHatDisplay.variable} ${redHatText.variable} ${redHatMono.variable}`}>
         {/* Before the shell is painted: a framed document hides its own chrome,
             because a dashboard is almost certainly about to replace it, and a
@@ -89,16 +99,18 @@ export default function RootLayout({
             __html: "if (window.top !== window.self) document.documentElement.dataset.framed = '1';",
           }}
         />
-        <RecommendProvider>
-          <SettingsProvider>
-            <CostAssumptionsProvider>
-              <EmbedProvider>
-                <FramedNavigation />
-                <AppShell>{children}</AppShell>
-              </EmbedProvider>
-            </CostAssumptionsProvider>
-          </SettingsProvider>
-        </RecommendProvider>
+        <ThemeProvider>
+          <RecommendProvider>
+            <SettingsProvider>
+              <CostAssumptionsProvider>
+                <EmbedProvider>
+                  <FramedNavigation />
+                  <AppShell>{children}</AppShell>
+                </EmbedProvider>
+              </CostAssumptionsProvider>
+            </SettingsProvider>
+          </RecommendProvider>
+        </ThemeProvider>
       </body>
     </html>
   );
