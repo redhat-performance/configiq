@@ -139,4 +139,24 @@ assert.match(
   /haproxy\.router\.openshift\.io\/timeout: "?300s"?/,
 )
 
+// A sweep admits simulator workers only while the sizing workload's memory
+// budget lasts: at 2Gi it answers 200 with nothing evaluated. Keep a default
+// above that floor, and keep the value overridable. Read the limit from the
+// sizing Deployment itself, so a template change that moves resources onto
+// another workload cannot satisfy this check by accident.
+function sizingMemoryLimit(text) {
+  const deployment = objects(text, 'Deployment')
+    .find(part => /app\.kubernetes\.io\/component: aisimulators/.test(part))
+  assert.ok(deployment, 'the chart must render the sizing Deployment')
+  const limit = /resources:\n\s+limits:\n\s+memory: (\S+)/.exec(deployment)?.[1]
+  assert.ok(limit, 'the sizing container must state a memory limit')
+  return limit
+}
+
+assert.equal(sizingMemoryLimit(defaults), '8Gi')
+assert.equal(
+  sizingMemoryLimit(render(['--set', 'aisimulators.resources.limits.memory=12Gi'])),
+  '12Gi',
+)
+
 console.log('the site chart renders the names, probes, route timeout and sizing endpoint it documents')

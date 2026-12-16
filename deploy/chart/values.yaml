@@ -65,7 +65,13 @@ aisimulators:
       cpu: 200m
       memory: 512Mi
     limits:
-      memory: 2Gi
+      # A sweep starts simulator workers only while the host-memory budget
+      # lasts, and marks every candidate it cannot afford `resource_limited`
+      # rather than failing. That budget follows this limit: the pinned aisim
+      # SDK clamps its host view to the container's cgroup `memory.max`. On the
+      # released aisimulators:0.5.2 image at 2Gi a 20-trial sweep evaluated
+      # nothing; at 8Gi it evaluated all 20 and stayed near 1.1GiB resident.
+      memory: 8Gi
 
 route:
   enabled: true
