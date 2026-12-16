@@ -44,6 +44,19 @@ vi.mock('@/components/help/PageTourProvider', () => ({
 
 vi.mock('@/components/help/HelpMenu', () => ({ HelpMenu: () => null }));
 
+// The theme control is chrome, not navigation; AppShell only asks whether the
+// console owns the scheme.
+vi.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({
+    scheme: 'system',
+    resolvedScheme: 'light',
+    setScheme: () => {},
+    canControlTheme: true,
+  }),
+}));
+
+vi.mock('@/components/layout/ThemeToggle', () => ({ ThemeToggle: () => null }));
+
 import { AppShell } from './AppShell';
 
 let root: ReturnType<typeof createRoot>;

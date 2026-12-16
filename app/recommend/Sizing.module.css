@@ -15,6 +15,8 @@
   --blue: var(--gc-link, #0066cc);
   --red:  var(--gc-red, #ee0000);
   --ok: var(--gc-success, #3d7317);
+  --amber-bg: var(--gc-warn-bg, #fdf7e7);
+  --amber-line: var(--gc-warn, #f0ab00);
 
   --display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -157,17 +159,17 @@
   font-family: var(--sans);
   background: var(--bg);
   box-sizing: border-box;
-  border-color: #c9190b;
-  box-shadow: 0 0 0 1px #c9190b;
+  border-color: var(--gc-danger);
+  box-shadow: 0 0 0 1px var(--gc-danger);
 }
 .paramInputInvalid:focus {
-  border-color: #c9190b;
-  box-shadow: 0 0 0 1px #c9190b;
+  border-color: var(--gc-danger);
+  box-shadow: 0 0 0 1px var(--gc-danger);
   outline: none;
 }
 .fieldError {
   font-size: 12px;
-  color: #c9190b;
+  color: var(--gc-danger);
   margin-top: 4px;
 }
 
@@ -175,8 +177,8 @@
 .hfSection {
   margin-top: 12px;
   padding: 14px 18px;
-  background: #f8f8f8;
-  border: 1px solid #d2d2d2;
+  background: var(--bg2);
+  border: 1px solid var(--line);
   border-radius: 6px;
 }
 .hfRow {
@@ -325,7 +327,7 @@
 .tileSub {
   font-family: var(--sans);
   font-size: 13px;
-  color: #3c3f42;
+  color: var(--t2);
   margin-top: 10px;
 }
 .tileDark .tileSub { color: rgba(255,255,255,0.78); }
@@ -381,8 +383,8 @@
   align-items: flex-start;
   gap: 8px;
   padding: 10px 14px;
-  background: #fdf7e7;
-  border: 1px solid #f0ab00;
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-line);
   border-radius: var(--radius);
   font-size: 13px;
   color: var(--t2);

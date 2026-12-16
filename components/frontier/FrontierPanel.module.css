@@ -65,13 +65,13 @@
   gap: 12px;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-left: 4px solid #f0ab00;
+  border-left: 4px solid var(--gc-warn);
   border-radius: 6px;
   background: var(--bg2);
 }
 
 .noticeIcon {
-  color: #b98400;
+  color: var(--gc-warn-text);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -181,7 +181,7 @@
   height: 10px;
   border-radius: 50%;
   display: inline-block;
-  border: 2px solid #fff;
+  border: 2px solid var(--gc-bg);
   box-shadow: 0 0 0 1px var(--line);
 }
 
@@ -304,11 +304,11 @@
 }
 
 .rowSelected {
-  background: #e7f1fa;
+  background: var(--pf-t--global--color--brand--subtle--default);
 }
 
 .rowSelected:hover {
-  background: #e7f1fa;
+  background: var(--pf-t--global--color--brand--subtle--default);
 }
 
 .rowButton {

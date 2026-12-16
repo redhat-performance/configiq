@@ -69,15 +69,15 @@ interface TestedModelPairProps {
 }
 
 /** Distinguishable, high-contrast line colours, assigned in TP order. */
-const TP_COLORS = ['#0066cc', '#3e8635', '#c9190b', '#8a4fbf', '#009596', '#a15c00']
+const TP_COLORS = ['var(--gc-link)', 'var(--gc-success)', 'var(--gc-danger)', '#8a4fbf', '#009596', '#a15c00']
 
 const PREDICTION_COLORS: Record<string, string> = {
-  within_validated_range: '#3e8635',
-  near_validated_boundary: '#f0ab00',
-  outside_validated_range: '#c9190b',
-  measured_no_envelope: '#0066cc',
-  no_measurements: '#8a8d90',
-  validation_unavailable: '#8a8d90',
+  within_validated_range: 'var(--gc-success)',
+  near_validated_boundary: 'var(--gc-warn)',
+  outside_validated_range: 'var(--gc-danger)',
+  measured_no_envelope: 'var(--gc-link)',
+  no_measurements: 'var(--gc-text-3)',
+  validation_unavailable: 'var(--gc-text-3)',
 }
 
 function metric(value: number | null | undefined): string {
@@ -321,7 +321,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const xMax = xMin === xMaxRaw ? xMaxRaw + 1 : xMaxRaw
   const maxY = Math.max(...yCandidates, 1) * 1.12
 
-  const predictionColor = PREDICTION_COLORS[prediction?.status ?? ''] ?? '#54585c'
+  const predictionColor = PREDICTION_COLORS[prediction?.status ?? ''] ?? 'var(--gc-text-3)'
   const predictionLabel = prediction?.status
     ? prediction.status.replaceAll('_', ' ')
     : 'from your prediction'
@@ -608,7 +608,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                 tickFormat={(tick: number) => tick >= 1_000 ? `${Number((tick / 1_000).toFixed(1))}k` : `${Math.round(tick)}`}
                 style={{
                   axisLabel: { padding: 52, fontSize: 12, fontFamily: 'var(--gc-font-sans)' },
-                  grid: { stroke: '#d2d2d2', strokeDasharray: '3,4' },
+                  grid: { stroke: 'var(--gc-chart-grid)', strokeDasharray: '3,4' },
                   tickLabels: { fontSize: 11.5, fontFamily: 'var(--gc-font-mono)' },
                 }}
               />
@@ -624,7 +624,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                       axis: { stroke: 'transparent' },
                       ticks: { stroke: 'transparent' },
                       tickLabels: { fill: 'transparent' },
-                      grid: { stroke: '#54585c', strokeDasharray: '4,4', strokeWidth: 1 },
+                      grid: { stroke: 'var(--gc-text-3)', strokeDasharray: '4,4', strokeWidth: 1 },
                     }}
                   />
                   <ChartAxis
@@ -634,7 +634,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                       axis: { stroke: 'transparent' },
                       ticks: { stroke: 'transparent' },
                       tickLabels: { fill: 'transparent' },
-                      grid: { stroke: '#54585c', strokeDasharray: '4,4', strokeWidth: 1 },
+                      grid: { stroke: 'var(--gc-text-3)', strokeDasharray: '4,4', strokeWidth: 1 },
                     }}
                   />
                 </>
@@ -665,7 +665,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                   style={{
                     data: {
                       fill: predictionColor,
-                      stroke: '#151515',
+                      stroke: 'var(--gc-text)',
                       strokeWidth: 1.5,
                     },
                   }}

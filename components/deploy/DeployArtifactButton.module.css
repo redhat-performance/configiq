@@ -20,7 +20,7 @@
    shows that an action exists; the tooltip carries the reason. */
 .iconButton.iconButton:disabled {
   color: var(--gc-text-3, #54585c);
-  background: #fff;
+  background: var(--gc-bg);
   opacity: 1;
   --pf-v6-c-button--disabled--Color: var(--gc-text-3, #54585c);
   --pf-v6-c-button--disabled__icon--Color: var(--gc-text-3, #54585c);
