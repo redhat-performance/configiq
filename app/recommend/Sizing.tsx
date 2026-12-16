@@ -2421,6 +2421,9 @@ export default function Sizing() {
         />
       )}
 
+      {/* A projected row was measured at the sizing target; a sweep row was
+          measured at a load the sweep chose, so it is not claimed here. This
+          mirrors the header action's resolution for the same row. */}
       {deployEnabled && (canDeploy
         ? deployCandidate?.engine != null && (
           <DeploymentDialog
@@ -2428,7 +2431,9 @@ export default function Sizing() {
             system={params?.system ?? ''}
             isl={params?.isl ?? 0}
             osl={params?.osl ?? 0}
-            concurrency={params?.target_concurrency ?? null}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
             modelConfigData={params?.model_config ?? null}
             disabledReason={deployBlockedReason}
             onClose={() => setDeployCandidate(null)}
@@ -2442,7 +2447,9 @@ export default function Sizing() {
             system={params?.system ?? ''}
             isl={params?.isl ?? 0}
             osl={params?.osl ?? 0}
-            concurrency={params?.target_concurrency ?? null}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
             modelConfigData={params?.model_config ?? null}
           />
         ))}

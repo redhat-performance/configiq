@@ -279,11 +279,13 @@ vi.mock('@/contexts/EmbedContext', () => ({
 
 const candidateDialog = vi.hoisted(() => ({
   engine: null as EngineSection | null,
+  concurrency: null as number | null,
 }));
 vi.mock('@/components/deploy/ClusterDeployButton', () => ({
   ClusterDeployButton: () => null,
-  DeploymentDialog: (props: { engine: EngineSection | null }) => {
+  DeploymentDialog: (props: { engine: EngineSection | null; concurrency?: number | null }) => {
     candidateDialog.engine = props.engine;
+    candidateDialog.concurrency = props.concurrency ?? null;
     return null;
   },
 }));
@@ -293,14 +295,16 @@ vi.mock('@/components/deploy/ClusterDeployButton', () => ({
 vi.mock('@/components/frontier/FrontierPanel', async () => {
   const React = await import('react');
   return {
-    FrontierPanel: ({ onSelectionChange, onDeploy }: {
+    FrontierPanel: ({ state, onSelectionChange, onDeploy }: {
+      state: { status: string; candidates?: Array<{ candidate_id: string; engine?: EngineSection | null }> };
       onSelectionChange?: (candidateId: string | null) => void;
-      onDeploy?: (candidate: { engine: EngineSection }) => void;
+      onDeploy?: (candidate: unknown) => void;
     }) => {
+      const row = state.status === 'ready' ? state.candidates?.[0] ?? null : null;
       React.useEffect(() => {
-        onSelectionChange?.('candidate-000001');
-        onDeploy?.({ engine: ENGINE });
-      }, [onDeploy, onSelectionChange]);
+        onSelectionChange?.(row?.candidate_id ?? null);
+        if (row) onDeploy?.(row);
+      }, [row, onDeploy, onSelectionChange]);
       return null;
     },
   };
@@ -332,6 +336,7 @@ beforeEach(() => {
   deployControl.disabledReason = null;
   embed.canDeploy = false;
   candidateDialog.engine = null;
+  candidateDialog.concurrency = null;
   settings.deploymentEnabled = false;
   aisimFabric.required = false;
   aisimFabric.networks = [];
@@ -645,12 +650,30 @@ describe('recommend sizing shared views', () => {
   it('opens the candidate deployment when framed, even with the setting off', async () => {
     settings.deploymentEnabled = false;
     embed.canDeploy = true;
+    const search = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm'
+      + '&goal=latency&concurrency=32&ttft=900&tpot=20';
 
-    await finishPareto();
+    await finishPareto({ search });
 
     // The dashboard's reply is the authority for a framed deployment; the
     // experimental setting controls the standalone download only.
     expect(candidateDialog.engine).toEqual(ENGINE);
+    // The form carries a concurrency, but a sweep row was measured at a load
+    // the sweep chose, so the dialog does not claim it for the row.
+    expect(candidateDialog.concurrency).toBeNull();
+  })
+
+  it('sends the sizing concurrency for a projected row', async () => {
+    embed.canDeploy = true;
+    const search = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm'
+      + '&goal=latency&concurrency=32&ttft=900&tpot=20';
+
+    await finishPareto({ frontier: projectionFrontier(), search });
+
+    // A projected row was measured at the sizing target, so it keeps the
+    // concurrency the sizing request was made for.
+    expect(candidateDialog.engine).toEqual(ENGINE);
+    expect(candidateDialog.concurrency).toBe(32);
   })
 
   it('asks for a selection while the frontier has no rows', async () => {
