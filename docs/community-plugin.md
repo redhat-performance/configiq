@@ -229,7 +229,7 @@ build) because the URL is compiled in.
 | The page sizes but shows no Deploy | The site does not list the dashboard origin, or the capability probe failed | `curl /api/integration`; compare with the browser's exact origin; check the user can list projects and create the target |
 | Deploy is offered but every project is missing | The signed-in user has no create permission in any project | Repeat the access review as that user; the plugin never widens permissions |
 | A cross-tool link keeps the frame | The console has no entry for that path, or the bundle and site versions disagree about the offered paths | Check `plugin/src/tools.ts`; expected for documentation subpages, anchors and links with a query |
-| The Pareto chart reports that a proxy timed out | The Route or ingress answered 504 before the site's own AISimulators timeout expired | Raise `route.timeout` above `AISIMULATORS_TIMEOUT_SECONDS`; the site answers JSON, so an empty 504 came from the network path |
+| The Pareto chart reports that a proxy timed out | The Route or ingress answered 504 before the site's own AISimulators timeout expired | On a Route, raise `route.timeout`; with your own ingress (`route.enabled=false`), raise that controller's response timeout instead. Either must exceed `AISIMULATORS_TIMEOUT_SECONDS`; the site answers JSON, so an empty 504 came from the network path |
 | The building dialog refuses the target | The deployment service cannot render that layout, or no target is available | Read the refusal; the browser never substitutes a target or fabricates limits |
 | A created resource is not Ready | Cluster prerequisites, scheduling or image pull | Check the resource conditions; see [Kubernetes prerequisites](kubernetes-prerequisites.md) |
 

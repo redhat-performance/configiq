@@ -78,7 +78,7 @@ referrer, a query string or `window.parent`.
 | `route.enabled` | `true` | Render the OpenShift Route |
 | `route.host` | router-assigned | Set this to the name users will visit |
 | `route.tls` | edge + redirect | Router TLS settings |
-| `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`; must outlast the site's AISimulators timeout |
+| `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`; only rendered when this chart creates the Route |
 | `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels`, `podSecurityContext` | empty / see `values.yaml` | Pass-through scheduling and pod settings |
 
 ## Probes and names
