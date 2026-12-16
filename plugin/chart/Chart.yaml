@@ -2,8 +2,8 @@ apiVersion: v2
 name: configiq-plugin
 description: ConfigIQ inference sizing, served as a Dashboard community plugin
 type: application
-version: 0.1.3
-appVersion: "0.2.3"
+version: 0.1.4
+appVersion: "0.2.4"
 home: https://configiq.io
 sources:
   - https://github.com/redhat-performance/configiq

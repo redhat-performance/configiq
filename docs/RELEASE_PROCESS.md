@@ -244,6 +244,35 @@ separate sequences and need not match. It publishes the bundle image under the
 bundle version, then publishes the chart. Publishing the chart first would
 release an install whose default image does not exist.
 
+A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
+builds a candidate and moves the moving `dev` tag; it publishes no chart and no
+version tag. That is why a merged plugin fix does not appear in a chart-based
+install until a release is cut: the site can redeploy on every commit, but the
+frame's own code only reaches the dashboard through the plugin image the chart
+selects.
+
+To cut a plugin release:
+
+1. Bump the bundle version in `plugin/package.json` and `plugin/chart/Chart.yaml`
+   `appVersion` to the same value, and bump `plugin/chart/Chart.yaml` `version`
+   to the next chart version. Merge those changes to `main` with a signed
+   commit.
+2. Tag the merged commit `plugin-v<chart version>` (for example
+   `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
+   tag and `version` disagree, or when `appVersion` and the bundle version
+   disagree.
+3. The workflow builds and smoke-tests a `sha-<12 commit characters>-u<URL
+   fingerprint>` candidate, promotes it under the bundle version, and publishes
+   the chart only after the image exists.
+4. Upgrade with the chart (its default image is `appVersion`), roll the
+   dashboard so it re-reads the registration, and hard-reload the browser: the
+   Module Federation remote entry is cached per origin.
+
+`dev` is the only tag that moves. An install that tracks it must pull it rather
+than reuse a node's cached copy (`image.pullPolicy=Always`), or pin a digest;
+otherwise restarting the pod after a `dev` rebuild keeps serving the old
+bundle.
+
 A release image is built with the public site URL compiled in. To update a lab
 or a customer deployment that frames its own site, dispatch
 `plugin.yml` with `site_url` and `promote_tag`; that publishes an immutable
