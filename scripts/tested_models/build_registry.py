@@ -177,6 +177,31 @@ def evaluate_gate(report_entry: dict, coverage: dict) -> dict:
     return {"passed": not reasons, "reasons": reasons, "thresholds": gate_thresholds()}
 
 
+def pair_thresholds(report_entry: dict) -> dict:
+    """Return a trained pair's decision bands, rejecting an inverted pair.
+
+    The near-boundary band only means something when it sits below the confident
+    band. A pair whose bands crossed would report every confident result as
+    "near", so a bundle that would publish one is a build error rather than a
+    silent downgrade.
+    """
+    thresholds = report_entry.get("thresholds") or {}
+    within = thresholds.get("within_region_probability")
+    uncertain = thresholds.get("uncertain_probability")
+    if within is None and uncertain is None:
+        # Legacy bundles predate calibration; the reader applies its own defaults.
+        return thresholds
+    if within is None or uncertain is None:
+        raise ValueError("a trained pair must record both decision thresholds")
+    if not isinstance(within, (int, float)) or not isinstance(uncertain, (int, float)):
+        raise TypeError("decision thresholds must be numeric")
+    if uncertain >= within:
+        raise ValueError(
+            f"uncertain threshold {uncertain} must stay below within threshold {within}"
+        )
+    return thresholds
+
+
 def build_registry(
     manifest_path: Path,
     model_dir: Path,
@@ -250,7 +275,7 @@ def build_registry(
                         "validation": report_entry.get("validation"),
                         "test": report_entry.get("test"),
                     },
-                    "thresholds": report_entry.get("thresholds", {}),
+                    "thresholds": pair_thresholds(report_entry),
                     "featureSchema": report_entry.get("feature_schema", {}),
                     "artifactVersion": report_entry.get("model_format"),
                 }
