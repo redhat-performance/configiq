@@ -205,7 +205,7 @@ the pinned handshake, the review dialog and a cross-tool link moving the console
 Two versions move independently:
 
 - **Chart version** (`plugin/chart/Chart.yaml` `version`) is the release tag:
-  `plugin-v0.1.3` publishes chart `0.1.3`.
+  `plugin-v0.1.4` publishes chart `0.1.4`.
 - **Bundle version** (`plugin/package.json` and the chart's `appVersion`) is the
   image tag the chart selects when `image.tag` is empty.
 

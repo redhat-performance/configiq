@@ -316,7 +316,7 @@ site and its AISimulators service. See
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.3 \
+  --version 0.1.4 \
   --namespace configiq --create-namespace \
   --take-ownership
 ```
