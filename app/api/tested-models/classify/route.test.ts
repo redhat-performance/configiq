@@ -89,6 +89,23 @@ describe('POST /api/tested-models/classify', () => {
     expect(fetchMock).toHaveBeenCalledWith('http://host.containers.internal:8000/v2/models/model__h200/infer', expect.objectContaining({ method: 'POST' }))
   })
 
+  it('judges a result at the boundary the pair published', async () => {
+    // A pair whose measurements supported a lower boundary must be read at that
+    // boundary. Both scores below sit under the default 0.85 cut; only the
+    // pair's own bands can tell "within" from "near".
+    mockBundle(registryWith([{
+      ...validatedPair,
+      thresholds: { within_region_probability: 0.42, uncertain_probability: 0.34 },
+    }]), drawableDashboard)
+
+    for (const [probability, status] of [[0.6, 'within_validated_range'], [0.36, 'near_validated_boundary'], [0.2, 'outside_validated_range']] as const) {
+      const fetchMock = vi.fn(() => Promise.resolve(Response.json({ outputs: [{ data: [probability] }] })))
+      vi.stubGlobal('fetch', fetchMock)
+      const response = await POST(new Request('http://localhost/api/tested-models/classify', { method: 'POST', body: JSON.stringify(input) }))
+      expect(await response.json()).toMatchObject({ status, confidence: probability, pair_id: 'model__h200' })
+    }
+  })
+
   it('reports measured support separately from the classifier probability', async () => {
     mockBundle(registryWith([{ ...validatedPair, coverage: richCoverage }]), drawableDashboard)
     const fetchMock = vi.fn(() => Promise.resolve(Response.json({ outputs: [{ data: [0.9] }] })))
