@@ -2,7 +2,7 @@ ConfigIQ {{ .Chart.AppVersion }} installed as release {{ .Release.Name }} in nam
 
 {{- if .Values.route.enabled }}
 
-Site: {{- if .Values.route.host }} https://{{ .Values.route.host }}{{- else }} the Route {{ include "configiq.fullname" . }} in this namespace (no host was set, so the router assigned one; read it with `oc get route {{ include "configiq.fullname" . }}`){{- end }}
+Site: {{- if .Values.route.host }} https://{{ .Values.route.host }}{{- else }} the Route {{ include "configiq.fullname" . }} in this namespace (no host was set, so the router assigned one; read it with `oc get route {{ include "configiq.fullname" . }} -n {{ .Release.Namespace }}`){{- end }}
 {{- else }}
 
 No Route was rendered (route.enabled=false). Reach the site through the
@@ -12,13 +12,23 @@ No Route was rendered (route.enabled=false). Reach the site through the
 {{- if .Values.aisimulators.enabled }}
 
 Sizing service: {{ include "configiq.aisimulatorsName" . }} on port
-{{ .Values.aisimulators.service.port }}, used as
-AISIMULATORS_GATEWAY_URL. It is CPU-only; sizing never needs a GPU.
+{{ .Values.aisimulators.service.port }}.
+{{- if .Values.site.aisimulatorsUrl }}
+The site calls site.aisimulatorsUrl ({{ .Values.site.aisimulatorsUrl }})
+instead of this Service, so the rendered Service is unused.
 {{- else }}
+The site calls it as AISIMULATORS_GATEWAY_URL. It is CPU-only; sizing never
+needs a GPU.
+{{- end }}
+{{- else if .Values.site.aisimulatorsUrl }}
 
 This release rendered no sizing service, so the site calls
-{{ default "(unset)" .Values.site.aisimulatorsUrl }}. If that is empty every
-sizing request will report AISIM_UNAVAILABLE rather than reach a public host.
+site.aisimulatorsUrl ({{ .Values.site.aisimulatorsUrl }}).
+{{- else }}
+
+This release rendered no sizing service and site.aisimulatorsUrl is empty, so
+AISIMULATORS_GATEWAY_URL is unset. Sizing requests report AISIM_NOT_CONFIGURED
+until one of them is set.
 {{- end }}
 
 {{- if .Values.site.embedOrigins }}

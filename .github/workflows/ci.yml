@@ -129,6 +129,15 @@ jobs:
           print("the plugin chart renders the ports, image and entry it documents")
           PY
 
+      # The site chart has its own invariants: the two workload names stay
+      # distinct at the name limit, the probes outlast the health handler's
+      # upstream budget, and an install without a sizing service is not pointed
+      # at one it never rendered.
+      - name: Lint and render the site chart
+        run: |
+          helm lint deploy/chart
+          node scripts/check-site-chart.mjs
+
       # The bundle imports the shared protocol the site validates with, so this
       # also proves both sides of the embed still build together.
       - name: Build the plugin bundle

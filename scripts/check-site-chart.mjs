@@ -1,0 +1,110 @@
+// Assert the site chart renders the names, probes and sizing endpoint it
+// documents.
+//
+// `helm lint` checks the chart's shape, not its output. These invariants are
+// the ones a chart edit can quietly break and only a cluster would report:
+// both workloads keep their suffix at the 63-character name limit, the probes
+// outlast the health handler's five-second upstream budget, and an install
+// without a sizing service does not point at one it never rendered.
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+
+const chart = readFileSync('deploy/chart/Chart.yaml', 'utf8')
+const appVersion = /^appVersion: "(.+)"$/m.exec(chart)?.[1]
+assert.ok(appVersion, 'Chart.yaml must state an appVersion')
+
+function render(args = []) {
+  return execFileSync(
+    'helm',
+    ['template', 'configiq', 'deploy/chart', ...args],
+    { encoding: 'utf8' },
+  )
+}
+
+function objects(text, kind) {
+  return text.split(/\n---\n/).filter(part =>
+    new RegExp(`^kind: ${kind}$`, 'm').test(part))
+}
+
+function names(text, kind) {
+  return objects(text, kind)
+    .map(part => /^metadata:\n  name: (.+)$/m.exec(part)?.[1])
+    .filter(Boolean)
+}
+
+/** The site container's AISIMULATORS_GATEWAY_URL value, as YAML renders it. */
+function gatewayEnv(text) {
+  const lines = text.split('\n')
+  const start = lines.findIndex(line => line.includes('- name: AISIMULATORS_GATEWAY_URL'))
+  assert.notEqual(start, -1, 'the site container must declare AISIMULATORS_GATEWAY_URL')
+  for (const line of lines.slice(start + 1, start + 8)) {
+    const value = /^\s*value: (.*)$/.exec(line)
+    if (value) return value[1]
+  }
+  throw new Error('AISIMULATORS_GATEWAY_URL has no value or explicit empty value')
+}
+
+const defaults = render()
+assert.deepEqual(
+  names(defaults, 'Deployment').sort(),
+  ['configiq-aisimulators', 'configiq-site'],
+)
+assert.deepEqual(
+  names(defaults, 'Service').sort(),
+  ['configiq-aisimulators', 'configiq-site'],
+)
+
+// The default image is a released tag, not a moving one, and both workloads
+// run the same release.
+assert.match(defaults, new RegExp(
+  `image: ghcr\\.io/redhat-performance/configiq:${appVersion.replaceAll('.', '\\.')}$`, 'm'))
+assert.match(defaults, new RegExp(
+  `image: ghcr\\.io/redhat-performance/aisimulators:${appVersion.replaceAll('.', '\\.')}$`, 'm'))
+
+// The health handler budgets five seconds for AISimulators before it answers,
+// so both probes need a timeout above that budget.
+assert.equal(defaults.match(/path: \/api\/health/g)?.length, 2)
+assert.equal(defaults.match(/timeoutSeconds: 10/g)?.length, 2)
+
+assert.equal(gatewayEnv(defaults), '"http://configiq-aisimulators:7860"')
+
+// A maximum-length fullname still carries each suffix, so the two workloads
+// and their Services stay distinct names.
+const long = render(['--set', `fullnameOverride=${'a'.repeat(63)}`])
+for (const kind of ['Deployment', 'Service']) {
+  const rendered = names(long, kind)
+  assert.equal(rendered.length, 2, `${kind} names: ${rendered.join(', ')}`)
+  assert.equal(new Set(rendered).size, 2, `${kind} names collide: ${rendered.join(', ')}`)
+  assert.ok(rendered.every(name => name.length <= 63), rendered.join(', '))
+  assert.equal(rendered.filter(name => name.endsWith('-site')).length, 1, rendered.join(', '))
+  assert.equal(
+    rendered.filter(name => name.endsWith('-aisimulators')).length,
+    1,
+    rendered.join(', '),
+  )
+}
+
+// Without a rendered service and without an explicit URL, the site must not be
+// pointed at a Service name that does not exist.
+const absent = render(['--set', 'aisimulators.enabled=false'])
+assert.deepEqual(names(absent, 'Deployment'), ['configiq-site'])
+assert.equal(gatewayEnv(absent), '""')
+
+const shared = render([
+  '--set', 'aisimulators.enabled=false',
+  '--set', 'site.aisimulatorsUrl=https://sizing.example',
+])
+assert.deepEqual(names(shared, 'Deployment'), ['configiq-site'])
+assert.equal(gatewayEnv(shared), '"https://sizing.example"')
+
+// A configured URL wins even when the chart also renders its own Service.
+const overridden = render(['--set', 'site.aisimulatorsUrl=https://shared.example'])
+assert.deepEqual(
+  names(overridden, 'Deployment').sort(),
+  ['configiq-aisimulators', 'configiq-site'],
+)
+assert.equal(gatewayEnv(overridden), '"https://shared.example"')
+
+console.log('the site chart renders the names, probes and sizing endpoint it documents')

@@ -33,6 +33,8 @@ site:
   # Optional services. Leave empty to have the feature report itself as
   # unconfigured, with that reason, rather than reach for a public host.
   costingsUrl: ""
+  # HF_BASE_URL. Only an image built after v0.5.2 reads it; released images
+  # through v0.5.2 hardcode the public hub (see docs/kubernetes-install.md).
   hfBaseUrl: ""
   # Any further environment variable, as a list of {name, value}.
   extraEnv: []

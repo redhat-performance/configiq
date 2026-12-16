@@ -16,11 +16,14 @@
 {{- end -}}
 
 {{- define "configiq.siteName" -}}
-{{- printf "%s-site" (include "configiq.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- /* Reserve "-site" (5) before truncating, so a maximum-length fullname
+       still carries the suffix and cannot collide with the sizing service. */ -}}
+{{- printf "%s-site" (include "configiq.fullname" . | trunc 58 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "configiq.aisimulatorsName" -}}
-{{- printf "%s-aisimulators" (include "configiq.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- /* Reserve "-aisimulators" (13) for the same reason. */ -}}
+{{- printf "%s-aisimulators" (include "configiq.fullname" . | trunc 50 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "configiq.chart" -}}
