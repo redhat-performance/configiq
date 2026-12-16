@@ -254,15 +254,18 @@ html.pf-v6-theme-dark {
   --gc-selected-bg:   #3d2020;
 
   /* The canvas is #151515 here, so the hero inverts to PatternFly's own
-     inverse surface (gray-10) and carries dark text. */
+     inverse surface (gray-10) and carries dark text. Accent and success are
+     darker than their page values: they sit on a light surface, and the accents
+     clear 4.5:1 on the flipped face (#e0e0e0) and on the cost hero's tinted
+     columns. */
   --gc-hero-bg:       #f2f2f2;
   --gc-hero-bg-back:  #e0e0e0;
   --gc-hero-border:   #f2f2f2;
   --gc-hero-text:     #151515;
   --gc-hero-text-2:   #3c3f42;
   --gc-hero-text-3:   #54585c;
-  --gc-hero-accent:   #0066cc;
-  --gc-hero-success:  #3e8635;
+  --gc-hero-accent:   #00509e;
+  --gc-hero-success:  #2f6414;
   --gc-hero-shadow:   0 16px 40px rgba(0, 0, 0, 0.55);
 
   --gc-success: #87bb62;
