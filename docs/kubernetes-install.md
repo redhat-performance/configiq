@@ -90,6 +90,18 @@ for it.
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
 | `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
 | `route.enabled` | `true` | `false` on a cluster without the OpenShift Route API. |
+| `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`. Must outlast `AISIMULATORS_TIMEOUT_SECONDS` (90s default), or a Pareto sweep dies at the router as a bare 504. Empty inherits the platform default. Only rendered when this chart creates the Route. |
+
+A Route installed without that annotation inherits the router's 30-second
+default. A Pareto sweep on a large model can take longer, so the failure arrives
+as an empty 504 rather than the site's own timeout message. If the page reports
+that a proxy timed out, raise `route.timeout` (or set the annotation yourself via
+`route.annotations`) above `AISIMULATORS_TIMEOUT_SECONDS`.
+
+`route.timeout` only reaches the Route this chart renders. On an install with
+`route.enabled=false`, raise the response timeout on the ingress controller that
+serves your own Ingress instead; the site's own budget is the same 90 seconds,
+and that controller must outlast it too.
 
 ## Register the Dashboard plugin
 
@@ -134,8 +146,10 @@ before a deployment from the page can become Ready is in
 ## Upgrades and removal
 
 `helm upgrade` replaces the site and sizing pods; the Route host and the
-Dashboard entry are unchanged. Removing the release deletes the site and the
-sizing service. The plugin release is separate: its Service and its `configiq`
+Dashboard entry are unchanged. An upgrade with `--reuse-values` keeps the old
+release's values, so pass `--set route.timeout=120s` there if the release was
+installed before that value existed. Removing the release deletes the site and
+the sizing service. The plugin release is separate: its Service and its `configiq`
 key in `community-plugins-config` stay, so the Dashboard keeps offering the page
 and the frame then loads a site that is no longer there. Remove the key when
 decommissioning, or reinstall the site.

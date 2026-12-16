@@ -7,9 +7,16 @@ metadata:
     {{- include "configiq.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ include "configiq.siteName" . }}
     app.kubernetes.io/component: site
-  {{- with .Values.route.annotations }}
+  {{- $extra := .Values.route.annotations | default dict }}
+  {{- $timeout := .Values.route.timeout }}
+  {{- if or $timeout $extra }}
   annotations:
+    {{- if and $timeout (not (hasKey $extra "haproxy.router.openshift.io/timeout")) }}
+    haproxy.router.openshift.io/timeout: {{ $timeout | quote }}
+    {{- end }}
+    {{- with $extra }}
     {{- toYaml . | nindent 4 }}
+    {{- end }}
   {{- end }}
 spec:
   {{- with .Values.route.host }}

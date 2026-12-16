@@ -72,6 +72,12 @@ route:
   # Empty lets the router assign one. Set it to the name users will visit.
   host: ""
   annotations: {}
+  # The router's response timeout. A Pareto sweep and a large recommendation can
+  # run for most of the site's AISimulators timeout (90s by default), and a
+  # router that gives up first replaces the app's JSON error with a bare 504.
+  # Keep this above AISIMULATORS_TIMEOUT_SECONDS; set it empty to inherit the
+  # platform default. An entry in `annotations` with this key wins.
+  timeout: 120s
   tls:
     # edge: the router terminates TLS. The site serves plain HTTP behind it.
     termination: edge

@@ -78,6 +78,7 @@ referrer, a query string or `window.parent`.
 | `route.enabled` | `true` | Render the OpenShift Route |
 | `route.host` | router-assigned | Set this to the name users will visit |
 | `route.tls` | edge + redirect | Router TLS settings |
+| `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`; only rendered when this chart creates the Route |
 | `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels`, `podSecurityContext` | empty / see `values.yaml` | Pass-through scheduling and pod settings |
 
 ## Probes and names
@@ -86,6 +87,10 @@ referrer, a query string or `window.parent`.
   for AISimulators before it answers. A one-second default would evict a healthy
   site whenever the sizing service stalled.
 - The sizing probes read `/systems`.
+- The Route carries a 120-second response timeout so the site's own 90-second
+  AISimulators budget expires first. Without it the router's 30-second default
+  answers a slow Pareto sweep with an empty 504, and the page can only report
+  that a proxy gave up.
 - Generated names reserve their suffixes before truncating to 63 characters, so
   a long release name cannot make the site and sizing Service names collide.
 
@@ -97,6 +102,12 @@ template. The Route host and any dashboard entry are unchanged.
 ```bash
 helm upgrade configiq deploy/chart -n configiq --reuse-values
 ```
+
+`--reuse-values` carries the previous release's values forward and does not pick
+up new chart defaults. A release installed before `route.timeout` existed keeps
+no Route timeout, so pass it on the upgrade: `--set route.timeout=120s`. If you
+raised the timeout deliberately through `route.annotations`, keep your own
+value instead.
 
 A moving tag does not change the template, so an upgrade that keeps
 `image.tag=dev` leaves the running pods on the image they already pulled. Roll
