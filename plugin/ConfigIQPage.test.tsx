@@ -44,6 +44,7 @@ describe('ConfigIQPage', () => {
     // floor so a very short pane still shows a usable frame.
     expect(wrapper.style.display).toBe('flex');
     expect(wrapper.style.flexDirection).toBe('column');
+    expect(wrapper.style.flex).toBe('1 1 auto');
     expect(wrapper.style.height).toBe('100%');
     expect(wrapper.style.minHeight).toBe('480px');
 
