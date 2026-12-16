@@ -242,6 +242,10 @@ export default function Sizing() {
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
+  // A framed deployment follows the dashboard's capability reply; a standalone
+  // one follows the experimental setting. Every deployment action on the page
+  // uses this one value so the header, the rows and the dialogs cannot disagree.
+  const deployEnabled = canDeploy || deploymentEnabled;
   const costings = useCostings(costingsEnabled, pricingSource);
   const capabilities = useCapabilities();
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
@@ -2408,7 +2412,7 @@ export default function Sizing() {
           onRetry={handlePareto}
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
-          deploymentEnabled={deploymentEnabled}
+          deployEnabled={deployEnabled}
           onDeploy={setDeployCandidate}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -2417,7 +2421,7 @@ export default function Sizing() {
         />
       )}
 
-      {deploymentEnabled && (canDeploy
+      {deployEnabled && (canDeploy
         ? deployCandidate?.engine != null && (
           <DeploymentDialog
             engine={deployCandidate.engine}

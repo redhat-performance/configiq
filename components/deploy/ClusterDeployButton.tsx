@@ -277,15 +277,19 @@ export function DeploymentDialog({
       image: values.image.trim() || null,
       allowEngineVersionMismatch: imageVerified,
       modelConfigData,
-      model: { uri: values.modelUri.trim() },
+      // A target that advertises no model source refuses `model`, so a file-only
+      // render must omit it rather than send an empty URI.
+      model: target.modelSources.length > 0 ? { uri: values.modelUri.trim() } : null,
       nodeSelector: parseNodeSelector(values.nodeSelector),
       cpuCores: parsePositive(values.cpu, 'CPU cores per replica', false),
       memoryGib: parsePositive(values.memoryGi, 'Memory GiB per replica', true),
     };
   }
 
+  const modelRequired = (activeTarget?.modelSources.length ?? 0) > 0;
+
   const incomplete = busy || !!disabledReason || !namespace
-    || values.modelUri.trim().length === 0
+    || (modelRequired && values.modelUri.trim().length === 0)
     || values.image.trim().length > 0 && !imageVerified;
 
   return <Modal isOpen variant="large" onClose={busy ? undefined : onClose} aria-label="Deploy to OpenShift AI">
@@ -316,7 +320,11 @@ export function DeploymentDialog({
             {projects.map(project => <FormSelectOption key={project} value={project} label={project} />)}
           </FormSelect>
         </FormGroup>
-        {(Object.keys(fields) as Array<keyof typeof fields>).map(key =>
+        {(Object.keys(fields) as Array<keyof typeof fields>)
+          // The target's catalog entry says whether it reads a model location.
+          // A file-only target gets no field, because the service refuses one.
+          .filter(key => key !== 'modelUri' || modelRequired)
+          .map(key =>
           <FormGroup key={key} label={fields[key]} fieldId={`deploy-${key}`}
             isRequired={key === 'modelUri'}
             labelHelp={<FieldHelp label={fields[key]} body={key === 'modelUri' ? modelUriHelp : help[key]} />}>

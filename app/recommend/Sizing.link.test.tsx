@@ -269,15 +269,38 @@ vi.mock('@/components/deploy/DeployArtifactButton', () => ({
   },
 }));
 
+// The framing dashboard is what allows a cluster deployment. Capture the
+// candidate dialog's props so the suite can check the page mounts it from the
+// same value that shows the header action.
+const embed = vi.hoisted(() => ({ canDeploy: false }));
+vi.mock('@/contexts/EmbedContext', () => ({
+  useEmbed: () => ({ canDeploy: embed.canDeploy }),
+}));
+
+const candidateDialog = vi.hoisted(() => ({
+  engine: null as EngineSection | null,
+}));
+vi.mock('@/components/deploy/ClusterDeployButton', () => ({
+  ClusterDeployButton: () => null,
+  DeploymentDialog: (props: { engine: EngineSection | null }) => {
+    candidateDialog.engine = props.engine;
+    return null;
+  },
+}));
+
 // The panel owns candidate selection; this suite checks that the page wires
 // that selection into its header actions.
 vi.mock('@/components/frontier/FrontierPanel', async () => {
   const React = await import('react');
   return {
-    FrontierPanel: ({ onSelectionChange }: { onSelectionChange?: (candidateId: string | null) => void }) => {
+    FrontierPanel: ({ onSelectionChange, onDeploy }: {
+      onSelectionChange?: (candidateId: string | null) => void;
+      onDeploy?: (candidate: { engine: EngineSection }) => void;
+    }) => {
       React.useEffect(() => {
         onSelectionChange?.('candidate-000001');
-      }, [onSelectionChange]);
+        onDeploy?.({ engine: ENGINE });
+      }, [onDeploy, onSelectionChange]);
       return null;
     },
   };
@@ -307,6 +330,8 @@ beforeEach(() => {
   deployControl.engine = null;
   deployControl.accessibleName = undefined;
   deployControl.disabledReason = null;
+  embed.canDeploy = false;
+  candidateDialog.engine = null;
   settings.deploymentEnabled = false;
   aisimFabric.required = false;
   aisimFabric.networks = [];
@@ -615,6 +640,17 @@ describe('recommend sizing shared views', () => {
     expect(deployControl.disabledReason).toBeNull();
     expect(deployControl.engine).toEqual(ENGINE);
     expect(deployControl.accessibleName).toBe('candidate-001');
+  })
+
+  it('opens the candidate deployment when framed, even with the setting off', async () => {
+    settings.deploymentEnabled = false;
+    embed.canDeploy = true;
+
+    await finishPareto();
+
+    // The dashboard's reply is the authority for a framed deployment; the
+    // experimental setting controls the standalone download only.
+    expect(candidateDialog.engine).toEqual(ENGINE);
   })
 
   it('asks for a selection while the frontier has no rows', async () => {

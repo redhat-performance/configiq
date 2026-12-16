@@ -221,7 +221,10 @@ async function open(renderedEngine: EngineSection | null = engine()) {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await input('deploy-name', 'example');
-  await input('deploy-modelUri', 'pvc://models/Qwen/Qwen3-32B');
+  // A target that advertises no model source renders no such field.
+  if (document.getElementById('deploy-modelUri')) {
+    await input('deploy-modelUri', 'pvc://models/Qwen/Qwen3-32B');
+  }
 }
 
 it('keeps the real deployment button absent in standalone mode', async () => {
@@ -281,6 +284,29 @@ it('downloads the render the review would create, without contacting the dashboa
   });
   expect(reviewCalls()).toHaveLength(0);
   expect(renderArtifact).not.toHaveBeenCalled();
+});
+
+it('omits the model from a target whose catalog entry advertises no model source', async () => {
+  fetchTargets.mockResolvedValue([target({ id: 'llm-d', modelSources: [] })]);
+  await renderButton();
+  await click('Deploy');
+  await act(async () => {
+    const select = document.getElementById('deploy-project') as HTMLSelectElement;
+    select.value = 'models';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await input('deploy-name', 'example');
+
+  // The service refuses `model` for this target, so the dialog does not ask for
+  // one and does not hold the actions until it is filled.
+  expect(document.getElementById('deploy-modelUri')).toBeNull();
+  expect(button('Review deployment').disabled).toBe(false);
+
+  await click('Download files');
+  expect(downloadArtifact).toHaveBeenCalledWith(expect.objectContaining({
+    target: 'llm-d',
+    model: null,
+  }));
 });
 
 it('loads permitted projects automatically on open and again on reopen', async () => {
