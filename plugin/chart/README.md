@@ -9,6 +9,47 @@ in at build time. It holds no token, mounts no service account, and reaches no
 API. Cluster operations happen in the ConfigIQ page's own dashboard context,
 under the signed-in user.
 
+## What it installs
+
+```mermaid
+flowchart LR
+  helm["helm install/upgrade<br/>configiq-plugin"]
+  deploy["Deployment<br/>configiq-plugin"]
+  svc["Service<br/>:8080"]
+  cm["community-plugins-config<br/>configiq → Service"]
+  dash["rhods-dashboard"]
+  browser["Browser"]
+
+  helm --> deploy --> svc
+  helm -. "registration.manage=true" .-> cm
+  cm --> dash
+  dash -- "/_mf/configiq" --> svc
+  browser --> dash
+```
+
+| Object | Created when | Purpose |
+| --- | --- | --- |
+| Deployment | Always | One nginx pod serving the static bundle |
+| Service | Always | Port 8080; the port the ConfigMap entry names |
+| ConfigMap key `configiq` | `registration.manage=true` | Tells the dashboard where the remote is served |
+
+The chart does not install the ConfigIQ site or its AISimulators service. That
+is [`deploy/chart`](../../deploy/chart/README.md), documented in
+[`docs/kubernetes-install.md`](../../docs/kubernetes-install.md). The dashboard
+must already provide:
+
+- the `redhat-ods-community-plugins` namespace and its
+  `community-plugins-config` (part of the dashboard install);
+- community plugin support, which is what reads that ConfigMap;
+- a NetworkPolicy that allows TCP 8080 from the dashboard pods to this Service,
+  if the dashboard namespace restricts egress.
+
+The site must list the dashboard's origin in `CONFIGIQ_EMBED_ORIGINS`; without
+it the page sizes normally and offers no deployment control. See
+[`docs/community-plugin.md`](../../docs/community-plugin.md) for the full
+picture and [`docs/kubernetes-prerequisites.md`](../../docs/kubernetes-prerequisites.md)
+for what a deployment from the page additionally needs.
+
 ## Install
 
 ```bash
@@ -91,6 +132,44 @@ plugin's entry. Three consequences:
 
 `redhat-ods-community-plugins` must already exist; Helm's `--create-namespace`
 creates only the release namespace. It is part of the Dashboard install.
+
+## Upgrade and rollback
+
+The chart version and the image tag are separate:
+
+```bash
+# Move the chart and keep the values already in the release.
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.1.3 -n configiq --reuse-values
+
+# Change the image the chart selects.
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.1.3 -n configiq --reuse-values --set image.tag=dev
+```
+
+When `image.tag` is empty the chart uses `appVersion`. A release image is
+immutable; `dev` moves, so pair it with `image.pullPolicy=Always`.
+
+The dashboard reads the ConfigMap and proxies `/_mf/configiq` at start-up. After
+changing the image or the registration, roll it:
+
+```bash
+kubectl -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+```
+
+`helm rollback` restores the workload and, when the chart owns it, the ConfigMap
+entry. Roll the dashboard afterwards. The previous image tag still exists; do
+not rely on `:dev` for a rollback, because it has moved.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| Blank frame | Dashboard cannot reach the plugin Service | `kubectl exec` from a dashboard pod to `http://<service>.<namespace>:8080/remoteEntry.js`; check the NetworkPolicy |
+| Entry never appears | ConfigMap key or namespace is wrong, or the dashboard was not rolled | Compare the key with `plugin/src/tools.ts`'s remote name (`configiq`); roll the dashboard |
+| Old bundle after an upgrade | The dashboard cached the proxy | Roll the dashboard; confirm the Deployment image and pull policy |
+| Page sizes but shows no Deploy | The site does not list the dashboard origin, or the capability probe failed | `GET /api/integration` on the site; repeat the project access review as the user |
+| `helm install` refuses the ConfigMap | The dashboard created it, so this release lacks ownership metadata | Use `--take-ownership` (Helm 3.17+) or `registration.manage=false` |
 
 ## Values
 

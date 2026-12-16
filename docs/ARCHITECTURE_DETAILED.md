@@ -28,9 +28,13 @@ Next.js server routes --> aicostings REST service
                           `-- cloud GPU, hardware, and hosted-model pricing
 ```
 
-In production, deployment is managed outside this repository. The documented
-deployment contract is a standalone Next.js container plus the two Python
-services, typically behind nginx. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md).
+In production, deployment is managed outside this repository for the public
+hosts, and by the charts in `deploy/chart` and `plugin/chart` for Kubernetes
+installs. The public host contract is a standalone Next.js container plus the
+two Python services, typically behind nginx; the Kubernetes and dashboard
+shapes are described below. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md),
+[kubernetes-install.md](./kubernetes-install.md) and
+[community-plugin.md](./community-plugin.md).
 
 ## Frontend structure
 
@@ -51,6 +55,53 @@ services, typically behind nginx. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md)
 
 React components own presentation and user interaction. They should not contain
 GPU sizing formulas or call external service URLs directly from the browser.
+
+## Dashboard embedding
+
+The same site runs standalone or framed by an OpenShift AI dashboard. Embedding
+is runtime configuration (`CONFIGIQ_EMBED_ORIGINS`) plus a browser handshake; it
+is not iframe detection, a hostname check or a second build.
+
+```mermaid
+flowchart LR
+  subgraph browser["Browser"]
+    console["Dashboard console"]
+    frame["ConfigIQ iframe"]
+  end
+  dash["rhods-dashboard"]
+  cm["community-plugins-config"]
+  plugin["configiq-plugin<br/>static bundle"]
+  site["configiq-site<br/>Next.js"]
+  aisi["configiq-aisimulators"]
+  k8s["Kubernetes API"]
+
+  cm -. "registration" .-> dash
+  console --> dash
+  dash -- "/_mf/configiq" --> plugin
+  console -- "renders" --> frame
+  frame --> site
+  site --> aisi
+  frame -. "capabilities, navigation, deploy" .-> console
+  console -- "/api/k8s<br/>signed-in user" --> k8s
+```
+
+| Component | Location | Responsibility |
+| --- | --- | --- |
+| Protocol | `shared/embed-protocol/` | Channel name, schemas, origin rule, configuration and review TTL |
+| Site configuration | `lib/embed/config.ts`, `app/api/integration/route.ts` | Parse the exact-origin allow-list and report `standalone` or `embedded` |
+| Site bridge | `lib/embed/bridge.ts`, `components/embed/` | Probe, validate and pin the reply; hide and restore chrome; move offered links |
+| Plugin entries | `plugin/src/tools.ts`, `plugin/extensions.ts` | One navigation entry and one route per site path |
+| Parent adapter | `plugin/src/adapter.ts` | Frame and origin checks, capability reply, navigation offer, operation dispatch |
+| Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
+| Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
+
+The site imports nothing from `plugin/`; the plugin imports only `shared/` and
+its own `src/`. The deployment gate is `canDeploy` from the pinned capability
+reply, not the standalone Deployment artifacts setting. The object to create is
+rendered by `POST /deploy` in AISimulators, reviewed through the dashboard
+proxy, and submitted unchanged. See
+[embedded-deployment.md](./embedded-deployment.md) for the message contract and
+[community-plugin.md](./community-plugin.md) for install and operations.
 
 ## Request flows
 
@@ -250,6 +301,8 @@ GPU sizing formulas or call external service URLs directly from the browser.
 | `/api/costings/sources` | GET | aicostings source metadata |
 | `/api/costings/offers` | GET | Versioned complete-instance/server pricing and collection status |
 | `/api/capabilities` | GET | Which optional services this deployment has configured, with a reason for each one it lacks |
+| `/api/integration` | GET | Standalone or embedded, and the exact dashboard origins allowed to frame the site |
+| `/api/version` | GET | Build version, commit and process identity for preflight and e2e |
 | `/api/health` | GET | Application and gateway health |
 | `/api/metrics` | GET | Application metrics |
 

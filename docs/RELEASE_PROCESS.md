@@ -14,8 +14,12 @@ The deployment contract consists of five container images:
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
 - `ghcr.io/redhat-performance/tritonserver` (FIL classifiers; carries the
   assistant's vLLM runtime)
+- `ghcr.io/redhat-performance/configiq-plugin` (dashboard community plugin
+  bundle; released by its own tag, not with the site images)
 
 Keep the image versions compatible when releasing the frontend and services.
+The dashboard plugin has its own chart and version sequence; see
+[Plugin and chart releases](#plugin-and-chart-releases).
 
 `build.yml` builds four of them; `tritonserver.yml` builds the fifth. The
 `configiq-mcp` image is built by the matrix leg named `mcp-gateway`, so read a
@@ -218,6 +222,37 @@ BLIS never fetches at run time, so its catalog and registry must be baked into
 the binary. The binary's own `catalog list` report is the only source of BLIS
 support facts: model graphs, chips, and fabrics.
 
+
+## Plugin and chart releases
+
+The dashboard plugin ships on its own schedule, from its own tag. A
+`plugin-v*` tag never builds a site release, and a site tag never rebuilds the
+plugin.
+
+Two versions move independently:
+
+| File | Field | Meaning |
+| --- | --- | --- |
+| `plugin/chart/Chart.yaml` | `version` | Chart version; must equal the tag after `plugin-v` |
+| `plugin/package.json` | `version` | Bundle version |
+| `plugin/chart/Chart.yaml` | `appVersion` | Bundle version the chart selects when `image.tag` is empty |
+
+The workflow checks that all three agree before it promotes anything, publishes
+the bundle image under the bundle version, then publishes the chart. Publishing
+the chart first would release an install whose default image does not exist.
+
+A release image is built with the public site URL compiled in. To update a lab
+or a customer deployment that frames its own site, dispatch
+`plugin.yml` with `site_url` and `promote_tag`; that publishes an immutable
+`sha-<commit>-u<url>` image and promotes it to the named tag without moving
+`dev`.
+
+After either the image or `community-plugins-config` changes, roll the
+dashboard: it samples the ConfigMap and proxies `/_mf/configiq` at start-up.
+Upgrade and rollback details are in
+[`plugin/chart/README.md`](../plugin/chart/README.md); the capability model and
+troubleshooting are in
+[`docs/community-plugin.md`](community-plugin.md).
 
 ## Deployment
 

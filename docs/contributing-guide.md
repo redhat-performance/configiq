@@ -45,6 +45,8 @@ If port 3000 is in use, Next.js will move to 3001. Check the terminal output for
 | `npm test` | Run the test suite (builds the docs first) |
 | `npm run docs:build` | Render Markdown into the app and the help index |
 | `npm run docs:check` | Verify the generated docs match the Markdown sources |
+| `npm run test:e2e:embedded` | Build, then run the two-origin embed harness |
+| `CONFIGIQ_URL=… npm run build --prefix plugin` | Build the dashboard bundle for one site |
 
 `docs:build` runs automatically before `dev`, `build`, and `test`, so you rarely
 call it by hand. `docs:check` never writes anything; use it to confirm a change
@@ -90,7 +92,16 @@ scripts/
 
 docs/                   Architecture docs, guides, and decision records
 public/                 Static assets
+deploy/chart/           Helm chart: the site and its AISimulators service
+plugin/                 Module Federation remote, adapter, operations, chart
+shared/embed-protocol/  Channel schemas and origin rule, shared by both sides
+services/               Python services: configiq-py, aisimulators, aicostings
+e2e/embedded/           Two-origin browser harness for the embed seam
 ```
+
+The site imports nothing from `plugin/`; the plugin imports only `shared/`. Keep
+that boundary: the protocol is the only code both sides share. See
+[community plugin](https://github.com/redhat-performance/configiq/blob/main/docs/community-plugin.md).
 
 The most important rule: **GPU math belongs in AISimulators**. Components call
 the `lib/api/` clients through the same-origin `app/api/` routes and display
@@ -309,6 +320,12 @@ To add or change a page:
 Links between documents use the file name: `[Costs](costs.md)`. They are
 rewritten to `/docs/costs`. Links that point at an anchor must match a heading
 in that document, or the build fails.
+
+Mermaid renders on GitHub but not in the in-app docs. Put diagrams in docs that
+are not listed in `docs/manifest.json` (for example `community-plugin.md` and
+`kubernetes-install.md`); a manifest page should use text. A manifest page also
+cannot link to a Markdown file outside the manifest — the build rejects it — so
+link operator guides by their full GitHub URL.
 
 The same build produces `public/help-index.json`, which powers the in-app help
 search, so a documentation change is also a change to what search can find.

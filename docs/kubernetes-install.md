@@ -4,9 +4,28 @@
 against. The [plugin chart](../plugin/chart/README.md) is separate: this chart
 runs the site, and that one registers the site inside an OpenShift AI Dashboard.
 
+```mermaid
+flowchart LR
+  user["Browser"]
+  route["Route configiq"]
+  site["configiq-site<br/>:3000"]
+  aisi["configiq-aisimulators<br/>:7860"]
+  dash["Dashboard<br/>optional"]
+
+  user --> route --> site
+  site -- "AISIMULATORS_GATEWAY_URL" --> aisi
+  dash -- "iframe + postMessage" --> route
+  site -. "CONFIGIQ_EMBED_ORIGINS" .- dash
+```
+
 Both work on any Kubernetes cluster that can serve a Route (`route.enabled=true`
 is the default) or an equivalent ingress (`route.enabled=false`, bring your own
 Ingress to the Service).
+
+The operator map, including the dashboard-side NetworkPolicy and the
+registration flow, is [community plugin](community-plugin.md). Before creating a
+model deployment from the page, check
+[Kubernetes prerequisites](kubernetes-prerequisites.md).
 
 ## What it renders
 
@@ -106,6 +125,11 @@ Two cluster-level facts are easy to miss:
 a Dashboard that already owns it, server-side apply reports a field conflict
 with `kubectl-create`; that is the signal to use the path above, not to force
 the apply.
+
+The full install order — site, registration, dashboard rollout — and the failure
+modes are in [community plugin](community-plugin.md). What the cluster needs
+before a deployment from the page can become Ready is in
+[Kubernetes prerequisites](kubernetes-prerequisites.md).
 
 ## Upgrades and removal
 
