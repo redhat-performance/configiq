@@ -74,8 +74,8 @@ referrer, a query string or `window.parent`.
 | `aisimulators.enabled` | `true` | Render the sizing workload |
 | `aisimulators.image.*` | `ghcr.io/redhat-performance/aisimulators` | Sizing image, tag and digest |
 | `aisimulators.service.port` | `7860` | Sizing Service port |
-| `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; below roughly `4Gi` it answers with no evaluated candidates |
-| `resources` | see `values.yaml` | Site and sizing resources |
+| `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates |
+| `resources` | see `values.yaml` | Site container resources |
 | `route.enabled` | `true` | Render the OpenShift Route |
 | `route.host` | router-assigned | Set this to the name users will visit |
 | `route.tls` | edge + redirect | Router TLS settings |
@@ -88,10 +88,11 @@ referrer, a query string or `window.parent`.
   for AISimulators before it answers. A one-second default would evict a healthy
   site whenever the sizing service stalled.
 - The sizing probes read `/systems`.
-- The sizing workload is limited to 8Gi of memory because a sweep runs the
-  simulator in child processes and stops starting them once that budget is
-  spent. Below roughly 4Gi a sweep still returns 200 but evaluates nothing, so
-  every candidate comes back resource-limited and the chart looks like it works.
+- The sizing workload is limited to 8Gi of memory because a sweep starts
+  simulator workers only while its host-memory budget lasts, and that budget
+  follows the container limit. At 2Gi a sweep still returns 200 but evaluates
+  nothing, so every candidate comes back resource-limited and the chart looks
+  like it works.
 - The Route carries a 120-second response timeout so the site's own 90-second
   AISimulators budget expires first. Without it the router's 30-second default
   answers a slow Pareto sweep with an empty 504, and the page can only report
@@ -118,8 +119,10 @@ helm upgrade configiq deploy/chart -n configiq --reuse-values \
   --set aisimulators.resources.limits.memory=8Gi
 ```
 
-If you raised the timeout deliberately through `route.annotations`, keep your own
-value instead.
+Both `--set` flags replace what the release already holds. If you raised either
+value deliberately — an annotation in `route.annotations`, or a limit sized for
+concurrent sweeps or a bigger model — pass your own value on the upgrade, or
+leave it out of the command so `--reuse-values` keeps it.
 
 A moving tag does not change the template, so an upgrade that keeps
 `image.tag=dev` leaves the running pods on the image they already pulled. Roll

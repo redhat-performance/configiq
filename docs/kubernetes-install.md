@@ -148,13 +148,14 @@ before a deployment from the page can become Ready is in
 
 `helm upgrade` replaces the site and sizing pods; the Route host and the
 Dashboard entry are unchanged. An upgrade with `--reuse-values` keeps the old
-release's values, so pass `--set route.timeout=120s` and `--set
-aisimulators.resources.limits.memory=8Gi` there if the release was installed
-before those values existed. Removing the release deletes the site and
-the sizing service. The plugin release is separate: its Service and its `configiq`
-key in `community-plugins-config` stay, so the Dashboard keeps offering the page
-and the frame then loads a site that is no longer there. Remove the key when
-decommissioning, or reinstall the site.
+release's values, so pass `--set route.timeout=120s` and
+`--set aisimulators.resources.limits.memory=8Gi` there if the release was
+installed before those values existed. Both flags overwrite what the release
+holds, so keep your own value if you raised either deliberately. Removing the
+release deletes the site and the sizing service. The plugin release is
+separate: its Service and its `configiq` key in `community-plugins-config` stay,
+so the Dashboard keeps offering the page and the frame then loads a site that is
+no longer there. Remove the key when decommissioning, or reinstall the site.
 
 ## Air-gapped installs
 

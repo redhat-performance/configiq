@@ -65,11 +65,12 @@ aisimulators:
       cpu: 200m
       memory: 512Mi
     limits:
-      # A Pareto sweep runs the simulator in child processes, and the service
-      # starts one only while its host-memory budget lasts. At 2Gi a sweep still
-      # answers 200 but evaluates nothing, marking every candidate
-      # resource-limited; one sweep peaks near 1.1GiB resident, so this leaves
-      # room for a few concurrent users as well as the sweep itself.
+      # A sweep starts simulator workers only while the host-memory budget
+      # lasts, and marks every candidate it cannot afford `resource_limited`
+      # rather than failing. That budget follows this limit: the pinned aisim
+      # SDK clamps its host view to the container's cgroup `memory.max`. On the
+      # released aisimulators:0.5.2 image at 2Gi a 20-trial sweep evaluated
+      # nothing; at 8Gi it evaluated all 20 and stayed near 1.1GiB resident.
       memory: 8Gi
 
 route:
