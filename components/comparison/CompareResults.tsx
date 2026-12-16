@@ -28,6 +28,8 @@ import TrashIcon from '@patternfly/react-icons/dist/esm/icons/trash-icon';
 import Link from 'next/link';
 
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
+import { useEmbed } from '@/contexts/EmbedContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
@@ -150,6 +152,7 @@ function EntryColumn({
   deploymentEnabled,
   deployDisabledReason,
 }: EntryColumnProps) {
+  const { canDeploy } = useEmbed();
   return (
     <th scope="col" className={styles.entryCell}>
       <div className={styles.entryHead}>
@@ -184,8 +187,8 @@ function EntryColumn({
                 onClick={() => onDetails(entry)}
               />
             </Tooltip>
-            {deploymentEnabled && (
-              <DeployArtifactButton
+            {canDeploy
+              ? <ClusterDeployButton
                 iconOnly
                 accessibleName={entry.name}
                 engine={entry.deployment?.engine ?? null}
@@ -196,7 +199,18 @@ function EntryColumn({
                 modelConfigData={entry.deployment?.modelConfigData ?? null}
                 disabledReason={deployDisabledReason}
               />
-            )}
+              : deploymentEnabled && <DeployArtifactButton
+                iconOnly
+                accessibleName={entry.name}
+                engine={entry.deployment?.engine ?? null}
+                system={entry.system}
+                isl={entry.workload.isl ?? 0}
+                osl={entry.workload.osl ?? 0}
+                concurrency={entry.workload.concurrency ?? null}
+                modelConfigData={entry.deployment?.modelConfigData ?? null}
+                disabledReason={deployDisabledReason}
+              />
+            }
             <Tooltip content="Remove from comparison">
               <Button
                 variant="danger"

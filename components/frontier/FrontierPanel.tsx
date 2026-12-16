@@ -55,11 +55,12 @@ interface FrontierPanelProps {
   /** Gateway timeout the sweep must finish inside, when known. */
   timeoutSeconds?: number | null;
   /**
-   * Show the per-row deploy action. Comes only from the experimental
-   * deployment toggle in Settings; false means no column at all.
+   * Show the per-row deploy action. The page decides: framed by a dashboard
+   * whose capability reply allows a deployment, or standalone with the
+   * experimental setting on. False means no column at all.
    */
-  deploymentEnabled?: boolean;
-  /** Open the artifact dialog for a row. */
+  deployEnabled?: boolean;
+  /** Open the deployment action for a row. */
   onDeploy?: (candidate: Candidate) => void;
   /**
    * Build the comparison snapshot for a row. The save control lives here so a
@@ -366,8 +367,8 @@ interface CandidateTableProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   caption: string;
-  /** Show the deploy column; comes only from the Settings toggle. */
-  deploymentEnabled?: boolean;
+  /** Show the deploy column when the page offers a deployment action here. */
+  deployEnabled?: boolean;
   onDeploy?: (candidate: Candidate) => void;
   /** Build a comparison snapshot for a row; the control decides when it saves. */
   buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
@@ -408,7 +409,7 @@ function DeployControl({
   }
 
   return (
-    <Tooltip content="Render a deployment artifact from this candidate's evaluated limits.">
+    <Tooltip content="Deploy from this candidate's evaluated limits.">
       <Button
         variant="plain"
         size="sm"
@@ -461,7 +462,7 @@ function CandidateTable({
   selectedId,
   onSelect,
   caption,
-  deploymentEnabled = false,
+  deployEnabled = false,
   onDeploy,
   buildEntryFor,
   deployBlockedReason,
@@ -496,7 +497,7 @@ function CandidateTable({
             <th scope="col" className={styles.numeric}>TPOT</th>
             <th scope="col">Topology</th>
             {buildEntryFor != null && <th scope="col">Save</th>}
-            {deploymentEnabled && <th scope="col">Deploy</th>}
+            {deployEnabled && <th scope="col">Deploy</th>}
           </tr>
         </thead>
         <tbody>
@@ -548,7 +549,7 @@ function CandidateTable({
                     />
                   </td>
                 )}
-                {deploymentEnabled && (
+                {deployEnabled && (
                   <td className={styles.actionCell}>
                     <DeployControl
                       candidate={candidate}
@@ -815,7 +816,7 @@ export function FrontierPanel({
   onRetry,
   elapsed = 0,
   timeoutSeconds = null,
-  deploymentEnabled = false,
+  deployEnabled = false,
   onDeploy,
   buildEntryFor,
   deployBlockedReason = null,
@@ -907,7 +908,7 @@ export function FrontierPanel({
           selectedId={selectedId}
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
-          deploymentEnabled={deploymentEnabled}
+          deployEnabled={deployEnabled}
           onDeploy={onDeploy}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -1046,7 +1047,7 @@ export function FrontierPanel({
                 selectedId={selectedId}
                 onSelect={selectCandidate}
                 caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
-                deploymentEnabled={deploymentEnabled}
+                deployEnabled={deployEnabled}
                 onDeploy={onDeploy}
                 buildEntryFor={buildEntryFor}
                 deployBlockedReason={deployBlockedReason}

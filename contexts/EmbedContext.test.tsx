@@ -16,7 +16,7 @@ let update: (session: DashboardSession | null) => void;
 /** A control that only exists while a trusted adapter enables deployment. */
 function DeployControl() {
   const { canDeploy } = useEmbed();
-  return canDeploy ? <button>Deploy to OpenShift AI</button> : null;
+  return canDeploy ? <button>Deploy</button> : null;
 }
 
 /** Whether the framer question is settled, which decides framed chrome. */
@@ -102,7 +102,7 @@ it('hides controls until a trusted adapter advertises permission, and removes th
   await act(async () => update({ origin: dashboard, capabilities: { deploy: false } }));
   expect(host.querySelector('button')).toBeNull();
   await act(async () => update({ origin: dashboard, capabilities: { deploy: true } }));
-  expect(host.querySelector('button')?.textContent).toBe('Deploy to OpenShift AI');
+  expect(host.querySelector('button')?.textContent).toBe('Deploy');
   await act(async () => update(null));
   expect(host.querySelector('button')).toBeNull();
 });

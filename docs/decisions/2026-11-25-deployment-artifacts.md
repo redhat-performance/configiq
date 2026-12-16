@@ -102,3 +102,15 @@ means the run cannot produce an artifact. The two are explained differently.
   answers 503 instead of returning a partial bundle.
 - The frontend stays simulator-generic: it forwards the `engine` section it was
   given and renders whatever provenance, pins, and checks the service returns.
+
+## Amendment (2026-12-16)
+
+The artifact download and the dashboard's create action are one control when a
+dashboard frames the page. Framed, **Deploy** opens the review dialog and
+creates the serving resource; the same dialog offers **Download files** for the
+render it just reviewed. Standalone, where there is no cluster to create into,
+the same position is **Deploy artifact** and downloads the bundle. The two never
+render together, so a result header has a single deployment action whose outcome
+depends on where it is read, and the embedded reader keeps the file path.
+Standalone, the download still follows the Deployment artifacts setting; the
+framed action follows the dashboard's capability reply.

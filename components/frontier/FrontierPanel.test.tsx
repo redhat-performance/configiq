@@ -195,7 +195,7 @@ function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFr
 async function render(
   state: FrontierState,
   props: {
-    deploymentEnabled?: boolean;
+    deployEnabled?: boolean;
     onDeploy?: (candidate: Candidate) => void;
     buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
     deployBlockedReason?: string | null;
@@ -362,7 +362,7 @@ describe('FrontierPanel per-row save', () => {
 });
 
 describe('FrontierPanel per-row deploy', () => {
-  it('renders no deploy column when the experimental toggle is off', async () => {
+  it('renders no deploy column when the page offers no deployment action', async () => {
     await render(ready([candidate({ engine: ENGINE })]));
 
     expect(Array.from(host.querySelectorAll('th')).map(th => th.textContent)).not.toContain('Deploy');
@@ -373,7 +373,7 @@ describe('FrontierPanel per-row deploy', () => {
     const onDeploy = vi.fn();
     const row = candidate({ engine: ENGINE });
 
-    await render(ready([row]), { deploymentEnabled: true, onDeploy });
+    await render(ready([row]), { deployEnabled: true, onDeploy });
 
     const buttons = deployButtons();
     expect(buttons).toHaveLength(1);
@@ -387,7 +387,7 @@ describe('FrontierPanel per-row deploy', () => {
   });
 
   it('disables deploy for a row without engine limits and says why', async () => {
-    await render(ready([candidate()]), { deploymentEnabled: true, onDeploy: vi.fn() });
+    await render(ready([candidate()]), { deployEnabled: true, onDeploy: vi.fn() });
 
     const buttons = deployButtons();
     expect(buttons).toHaveLength(1);
@@ -399,7 +399,7 @@ describe('FrontierPanel per-row deploy', () => {
   it('disables deploy for a row that is not feasible', async () => {
     await render(
       ready([candidate({ status: 'timed_out', engine: ENGINE })]),
-      { deploymentEnabled: true, onDeploy: vi.fn() },
+      { deployEnabled: true, onDeploy: vi.fn() },
     );
 
     // A failed attempt lives behind the disclosure, so reveal it first.
@@ -414,7 +414,7 @@ describe('FrontierPanel per-row deploy', () => {
 
   it('uses the page gate ahead of the row reason', async () => {
     await render(ready([candidate({ engine: ENGINE })]), {
-      deploymentEnabled: true,
+      deployEnabled: true,
       onDeploy: vi.fn(),
       deployBlockedReason: 'A calculation is running; render when it finishes.',
     });

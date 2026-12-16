@@ -21,6 +21,9 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: vi.fn(),
 }));
 
+const embed = vi.hoisted(() => ({ canDeploy: false }));
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => embed }));
+
 // The tour button needs the app shell's provider; these tests render the page
 // in isolation, so the button is not part of what they exercise.
 vi.mock('@/components/help/TourButton', () => ({
@@ -297,6 +300,7 @@ const estimateResult: InferenceConfigResult = {
 
 beforeEach(() => {
   vi.mocked(useSettings).mockReturnValue(makeSettings(false));
+  embed.canDeploy = false;
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(navigator, 'clipboard', {
@@ -1271,10 +1275,43 @@ describe('performance page deployment snapshot', () => {
     await act(async () => { resolveEstimate(estimateResult); await Promise.resolve(); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-    // The result was produced from custom/first, so its deploy actions must
+    // The result was produced from custom/first, so its deploy action must
     // carry that request's config rather than the form's current config.
-    expect(deployProps.cluster?.modelConfigData).toEqual(firstConfig);
     expect(deployProps.artifact?.modelConfigData).toEqual(firstConfig);
+    // The page offers one of the two actions, never both: standalone has no
+    // cluster to create into, so the download is the one it renders.
+    expect(deployProps.cluster).toBeNull();
+  });
+
+  it('offers the cluster action instead of the download when a dashboard frames the page', async () => {
+    embed.canDeploy = true;
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    expect(deployProps.cluster).not.toBeNull();
+    expect(deployProps.artifact).toBeNull();
+  });
+
+  it('keeps the framed Deploy action independent of the artifact setting', async () => {
+    embed.canDeploy = true;
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    // The console's capability reply is what allows a deployment; the
+    // experimental artifact toggle controls the standalone download only.
+    expect(deployProps.cluster).not.toBeNull();
+    expect(deployProps.artifact).toBeNull();
+  });
+
+  it('offers no deployment action standalone when the artifact setting is off', async () => {
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    expect(deployProps.cluster).toBeNull();
+    expect(deployProps.artifact).toBeNull();
   });
 });
 
