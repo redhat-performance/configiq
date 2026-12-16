@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
@@ -17,14 +18,34 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.model_selection import GroupKFold
 from stage5_common import feature_matrix, pair_id_of, read_manifest
 from xgboost import XGBClassifier
 
 WITHIN_THRESHOLD = 0.85
 UNCERTAIN_THRESHOLD = 0.50
+# One probability scale does not fit every pair, so each classifier fits its own
+# "within the validated range" boundary. The fitted boundary must still clear a
+# precision floor on out-of-fold predictions: lowering it until recall looks
+# good would tell users an overloaded configuration is safe.
+THRESHOLD_PRECISION_FLOOR = 0.90
+THRESHOLD_MIN_POSITIVE_PREDICTIONS = 5
+THRESHOLD_MIN_OOF_GAIN = 0.02
+THRESHOLD_OOF_FOLDS = 5
+THRESHOLD_MIN_GROUPS = 3
+THRESHOLD_GRID = tuple(round(float(value), 2) for value in np.arange(0.10, 0.91, 0.01))
+# The near-boundary band is a fixed widening below the confident boundary. A
+# fitted boundary can fall under the historical 0.50 mid point, which would make
+# the near-boundary band unreachable, so derive it from the boundary instead.
+UNCERTAIN_BAND_RATIO = 0.8
 
 
-def _metrics(model: XGBClassifier, matrix: pd.DataFrame, labels: pd.Series) -> dict[str, Any]:
+def _metrics(
+    model: XGBClassifier,
+    matrix: pd.DataFrame,
+    labels: pd.Series,
+    threshold: float = WITHIN_THRESHOLD,
+) -> dict[str, Any]:
     # A held-out split can be empty once per-turn windows are excluded. That
     # split cannot support a metric; report it as unavailable instead of letting
     # scikit-learn raise and stop the rest of the run.
@@ -42,7 +63,7 @@ def _metrics(model: XGBClassifier, matrix: pd.DataFrame, labels: pd.Series) -> d
             "roc_auc": None,
         }
     probabilities = model.predict_proba(matrix)[:, 1]
-    predictions = (probabilities >= WITHIN_THRESHOLD).astype(int)
+    predictions = (probabilities >= threshold).astype(int)
     accuracy = float(accuracy_score(labels, predictions))
     balanced_accuracy = accuracy if labels.nunique() < 2 else float(balanced_accuracy_score(labels, predictions))
     result: dict[str, Any] = {"rows": len(labels), "classes": int(labels.nunique()), "positive": int(labels.sum()), "negative": int((labels == 0).sum()), "accuracy": accuracy, "balanced_accuracy": balanced_accuracy, "f1": float(f1_score(labels, predictions, zero_division=0)), "precision": float(precision_score(labels, predictions, zero_division=0)), "recall": float(recall_score(labels, predictions, zero_division=0))}
@@ -62,6 +83,131 @@ def _candidates() -> list[dict[str, Any]]:
         {"max_depth": 3, "learning_rate": 0.05, "n_estimators": 120, "min_child_weight": 2},
         {"max_depth": 2, "learning_rate": 0.05, "n_estimators": 160, "min_child_weight": 1},
     ]
+
+
+def _bands(within: float) -> dict[str, float]:
+    """Place the near-boundary band strictly below the confident boundary."""
+    uncertain = min(UNCERTAIN_THRESHOLD, round(UNCERTAIN_BAND_RATIO * within, 2))
+    if uncertain >= within:
+        # Guard the invariant in case the ratio constant changes later. A pair
+        # whose bands cross would report every confident result as "near".
+        uncertain = round(max(0.0, within - 0.05), 2)
+    return {"within_region_probability": within, "uncertain_probability": uncertain}
+
+
+def _threshold_metrics(
+    labels: pd.Series, probabilities: pd.Series, threshold: float
+) -> dict[str, Any]:
+    predictions = (probabilities >= threshold).astype(int)
+    return {
+        "f1": float(f1_score(labels, predictions, zero_division=0)),
+        "precision": float(precision_score(labels, predictions, zero_division=0)),
+        "recall": float(recall_score(labels, predictions, zero_division=0)),
+        "positive_predictions": int(predictions.sum()),
+    }
+
+
+def _select_threshold(
+    labels: pd.Series, probabilities: pd.Series
+) -> tuple[dict[str, Any] | None, str]:
+    """Pick the out-of-fold cut with the best F1 that clears the precision floor.
+
+    Returns the chosen cut (``None`` when no cut qualifies) and the reason, so the
+    caller can publish the decision beside the numbers it was based on.
+    """
+    reference = _threshold_metrics(labels, probabilities, WITHIN_THRESHOLD)
+    best: dict[str, Any] | None = None
+    for threshold in THRESHOLD_GRID:
+        candidate = _threshold_metrics(labels, probabilities, threshold)
+        if candidate["positive_predictions"] < THRESHOLD_MIN_POSITIVE_PREDICTIONS:
+            continue
+        if candidate["precision"] < THRESHOLD_PRECISION_FLOOR:
+            continue
+        # The grid is ascending, so `>=` keeps the highest cut among equal scores:
+        # the most conservative boundary that still performs as well.
+        if best is None or candidate["f1"] >= best["f1"]:
+            best = {"threshold": threshold, **candidate}
+    if best is None:
+        return None, "no_threshold_meets_precision_floor"
+    if best["f1"] < reference["f1"] + THRESHOLD_MIN_OOF_GAIN:
+        return best, "calibrated_threshold_does_not_improve_f1"
+    return best, "out_of_fold_f1_improved"
+
+
+def _calibrate_threshold(
+    frame: pd.DataFrame,
+    matrix: pd.DataFrame,
+    labels: pd.Series,
+    params: dict[str, Any],
+    seed: int,
+) -> dict[str, Any]:
+    """Fit a pair's within-boundary from configuration-grouped out-of-fold scores.
+
+    Hyperparameters are still chosen on the validation split, and this only moves
+    the probability cut. Fitting the cut on training rows keeps the held-out
+    splits measuring a boundary they did not set.
+
+    A candidate cut wins only when out-of-fold predictions at that cut keep
+    precision at or above ``THRESHOLD_PRECISION_FLOOR``, emit at least
+    ``THRESHOLD_MIN_POSITIVE_PREDICTIONS`` positive predictions, and beat the
+    default boundary by ``THRESHOLD_MIN_OOF_GAIN``. Otherwise the pair keeps the
+    default boundary and the report says why.
+    """
+    report: dict[str, Any] = {
+        "threshold": WITHIN_THRESHOLD,
+        "source": "default",
+        "precision_floor": THRESHOLD_PRECISION_FLOOR,
+        "min_positive_predictions": THRESHOLD_MIN_POSITIVE_PREDICTIONS,
+        "min_oof_gain": THRESHOLD_MIN_OOF_GAIN,
+        "reference": None,
+        "calibrated": None,
+    }
+    if "configuration_group" not in frame.columns:
+        report["reason"] = "missing_configuration_groups"
+        return report
+    groups = frame["configuration_group"].astype(str).to_numpy()
+    group_count = len(set(groups))
+    if group_count < THRESHOLD_MIN_GROUPS:
+        report["reason"] = "too_few_configuration_groups"
+        return report
+    positives = int(labels.sum())
+    negatives = int((labels == 0).sum())
+    # A cut cannot emit the minimum number of positive predictions from a class
+    # thinner than that minimum, and a lopsided fold would make precision noise.
+    if min(positives, negatives) < THRESHOLD_MIN_POSITIVE_PREDICTIONS:
+        report["reason"] = "too_few_training_rows_per_class"
+        return report
+
+    folds = min(THRESHOLD_OOF_FOLDS, group_count)
+    probabilities = pd.Series(np.nan, index=frame.index, dtype=float)
+    for fold_train, fold_test in GroupKFold(n_splits=folds).split(matrix, labels, groups):
+        fold_labels = labels.iloc[fold_train]
+        if fold_labels.nunique() < 2:
+            report["reason"] = "fold_single_class"
+            return report
+        # Feature medians are refitted on the fold's own training rows so the
+        # held-out fold's values never shape the matrix that scores it.
+        fold_matrix, fold_info = feature_matrix(frame.iloc[fold_train], frame.iloc[fold_test])
+        model = XGBClassifier(**params, objective="binary:logistic", eval_metric="logloss", random_state=seed, n_jobs=1, tree_method="hist")
+        model.fit(fold_matrix, fold_labels)
+        probabilities.iloc[fold_test] = model.predict_proba(fold_info["features"])[:, 1]
+
+    scored = probabilities.notna()
+    oof_labels = labels[scored]
+    oof_probabilities = probabilities[scored]
+    report["folds"] = folds
+    report["oof_rows"] = len(oof_labels)
+    report["oof_positive"] = int(oof_labels.sum())
+    report["reference"] = {
+        "threshold": WITHIN_THRESHOLD,
+        **_threshold_metrics(oof_labels, oof_probabilities, WITHIN_THRESHOLD),
+    }
+    best, reason = _select_threshold(oof_labels, oof_probabilities)
+    report["calibrated"] = best
+    report["reason"] = reason
+    if best is not None and reason == "out_of_fold_f1_improved":
+        report.update({"threshold": best["threshold"], "source": "calibrated"})
+    return report
 
 
 def main() -> int:
@@ -152,8 +298,10 @@ def main() -> int:
         assert best_model is not None and best_params is not None
         model_path = args.output_dir / f"{pair}.json"
         best_model.save_model(model_path)
-        # This is the only test evaluation; test data is not used for selection or fitting.
-        pair_report.update({"status": "trained", "selection_basis": "train_fallback" if validation_single_class else "validation", "selected_params": best_params, "validation_selection_score": best_score, "validation": _metrics(best_model, validation_matrix, y_validation), "test": _metrics(best_model, test_matrix, y_test), "feature_schema": {"feature_names": test_info["feature_names"], "numeric_medians": test_info["numeric_medians"]}, "thresholds": {"within_region_probability": WITHIN_THRESHOLD, "uncertain_probability": UNCERTAIN_THRESHOLD}, "label_rules": label_rules[pair], "model_format": "xgboost-json"})
+        calibration = _calibrate_threshold(frames["train"], train_matrix, y_train, best_params, args.seed)
+        threshold = float(calibration["threshold"])
+        # This is the only test evaluation; test data is not used for selection, fitting, or calibration.
+        pair_report.update({"status": "trained", "selection_basis": "train_fallback" if validation_single_class else "validation", "selected_params": best_params, "validation_selection_score": best_score, "validation": _metrics(best_model, validation_matrix, y_validation, threshold), "test": _metrics(best_model, test_matrix, y_test, threshold), "test_at_reference_threshold": _metrics(best_model, test_matrix, y_test), "feature_schema": {"feature_names": test_info["feature_names"], "numeric_medians": test_info["numeric_medians"]}, "thresholds": _bands(threshold), "threshold_calibration": calibration, "label_rules": label_rules[pair], "model_format": "xgboost-json"})
         (args.output_dir / f"{pair}.metadata.json").write_text(json.dumps(pair_report, indent=2, sort_keys=True, allow_nan=False) + "\n")
         (args.output_dir / f"{pair}.config.pbtxt").write_text(_fil_config(pair, len(test_info["feature_names"])))
         report["pairs"][pair] = pair_report
