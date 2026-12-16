@@ -401,6 +401,32 @@ shape caveats are published as `diagnostics.warnings` for both validated and
 measured pairs, while `diagnostics.reasons` stays a direct mirror of the
 quality gate so a caveat is never mistaken for a gate failure.
 
+### Decision boundary
+
+A model's probability scale is not comparable across pairs, so each classifier
+fits its own `within_region_probability` boundary instead of assuming one cut
+fits every model. The boundary is chosen from out-of-fold scores: training rows
+are scored by models that never saw their configuration group, and the cut that
+maximizes out-of-fold F1 is adopted only when it also keeps precision at or
+above 0.90, emits at least five positive predictions, and beats the default 0.85
+cut by 0.02 F1. Otherwise the pair keeps 0.85 and records why in
+`threshold_calibration.reason`.
+
+Calibration fits on training rows only and hyperparameters are still chosen on
+validation, so the held-out splits keep measuring a boundary they did not set.
+The gate scores `test.f1` at the published boundary, and each model also records
+the same held-out rows at the reference 0.85 cut in
+`test_at_reference_threshold`, so the effect of moving the boundary stays
+auditable. A lower boundary is not a weaker envelope: it is the same ranking
+judged at a cut that the pair's own measurements support, and it may not fall
+below the precision floor to buy recall.
+
+The near-boundary band is derived from the confident one:
+`uncertain_probability` is 80% of `within_region_probability`, capped at the
+historical 0.50 so a pair that keeps the default boundary keeps its published
+mid point. A classifier whose bands would cross would report every confident
+result as "near", so the registry refuses to publish one.
+
 Envelope labels are fitted from throughput, efficiency, latency, and curvature.
 A run is an envelope failure when it completes no successful requests, reports
 no throughput, or fails more than 5% of its attempted requests

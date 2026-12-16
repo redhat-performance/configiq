@@ -148,6 +148,14 @@ Label thresholds and statistics are fitted from training rows only. Model
 selection uses validation rows; the test metrics are computed once after
 selection. Pairs with a single training class are reported and skipped.
 
+Each classifier also fits its own within-boundary from grouped out-of-fold
+training scores, because one probability scale does not fit every pair. The
+fitted boundary must keep out-of-fold precision at or above 0.90 with at least
+five positive predictions and beat the default 0.85 cut by 0.02 F1; otherwise
+the pair keeps 0.85 and records why. The gate scores test F1 at the published
+boundary, and `test_at_reference_threshold` records the same rows at 0.85 so the
+move stays auditable.
+
 `build_registry.py` emits schema v2 with an explicit validation gate: at least
 100 records, five concurrency levels, test ROC-AUC >= 0.70, and test F1 >= 0.30.
 A passing pair is `validated` and gets its Triton artifacts copied into the
@@ -157,7 +165,7 @@ must never emit a verdict. `validate_artifacts.py` enforces both contracts and
 also accepts legacy schema-v1 registries during rollout.
 
 The feature schema is recorded in each metadata file, including categorical
-vocabularies, numeric medians, feature order, and the 0.50/0.85 decision
+vocabularies, numeric medians, feature order, and the pair's decision
 thresholds. Only configuration and derived memory-pressure fields are features;
 throughput, latency, identifiers, runtime arguments, MLflow fields, and other
 measurements are excluded from classifier inputs. The internal source API may
