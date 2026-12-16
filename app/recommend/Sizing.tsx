@@ -52,8 +52,9 @@ import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
-import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
+import { ClusterDeployButton, DeploymentDialog } from '@/components/deploy/ClusterDeployButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
+import { useEmbed } from '@/contexts/EmbedContext';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
 import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
@@ -238,6 +239,9 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 
 export default function Sizing() {
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  // Framed, one Deploy control creates the resource; standalone, the same
+  // position holds the artifact download. They never render together.
+  const { canDeploy } = useEmbed();
   const costings = useCostings(costingsEnabled, pricingSource);
   const capabilities = useCapabilities();
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
@@ -1236,17 +1240,18 @@ export default function Sizing() {
               disabledReason={save.disabledReason}
               accessibleName={save.accessibleName ?? undefined}
             />
-            <ClusterDeployButton
-              engine={deploy.target?.engine ?? null}
-              system={deploy.target?.system ?? ''}
-              isl={deploy.target?.isl ?? 0}
-              osl={deploy.target?.osl ?? 0}
-              concurrency={deploy.target?.concurrency ?? null}
-              disabledReason={deploy.disabledReason}
-              modelConfigData={deploy.target?.modelConfigData ?? null}
-            />
-            {deploymentEnabled && (
-              <DeployArtifactButton
+            {canDeploy
+              ? <ClusterDeployButton
+                engine={deploy.target?.engine ?? null}
+                system={deploy.target?.system ?? ''}
+                isl={deploy.target?.isl ?? 0}
+                osl={deploy.target?.osl ?? 0}
+                concurrency={deploy.target?.concurrency ?? null}
+                disabledReason={deploy.disabledReason}
+                modelConfigData={deploy.target?.modelConfigData ?? null}
+                accessibleName={deploy.target?.accessibleName ?? undefined}
+              />
+              : deploymentEnabled && <DeployArtifactButton
                 engine={deploy.target?.engine ?? null}
                 system={deploy.target?.system ?? ''}
                 isl={deploy.target?.isl ?? 0}
@@ -1256,7 +1261,7 @@ export default function Sizing() {
                 disabledReason={deploy.disabledReason}
                 accessibleName={deploy.target?.accessibleName ?? undefined}
               />
-            )}
+            }
             <CopyLinkButton getUrl={shared.build} />
             <TourButton />
           </div>
@@ -2412,18 +2417,31 @@ export default function Sizing() {
         />
       )}
 
-      {deploymentEnabled && (
-        <DeployArtifactDialog
-          isOpen={deployCandidate != null}
-          onClose={() => setDeployCandidate(null)}
-          engine={deployCandidate?.engine ?? null}
-          system={params?.system ?? ''}
-          isl={params?.isl ?? 0}
-          osl={params?.osl ?? 0}
-          concurrency={params?.target_concurrency ?? null}
-          modelConfigData={params?.model_config ?? null}
-        />
-      )}
+      {deploymentEnabled && (canDeploy
+        ? deployCandidate?.engine != null && (
+          <DeploymentDialog
+            engine={deployCandidate.engine}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={params?.target_concurrency ?? null}
+            modelConfigData={params?.model_config ?? null}
+            disabledReason={deployBlockedReason}
+            onClose={() => setDeployCandidate(null)}
+          />
+        )
+        : (
+          <DeployArtifactDialog
+            isOpen={deployCandidate != null}
+            onClose={() => setDeployCandidate(null)}
+            engine={deployCandidate?.engine ?? null}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={params?.target_concurrency ?? null}
+            modelConfigData={params?.model_config ?? null}
+          />
+        ))}
 
       {/* ─── Debug panel ─── */}
       <DebugPanel

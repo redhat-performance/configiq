@@ -408,7 +408,7 @@ function DeployControl({
   }
 
   return (
-    <Tooltip content="Render a deployment artifact from this candidate's evaluated limits.">
+    <Tooltip content="Deploy from this candidate's evaluated limits.">
       <Button
         variant="plain"
         size="sm"

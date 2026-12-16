@@ -168,9 +168,15 @@ authorization and admission.
 
 ## Deployment flow
 
-Recommend sizing and Predict performance expose the same
-`ClusterDeployButton`, independently of the artifact-download setting.
-Standalone renders no button.
+Recommend sizing and Predict performance show one **Deploy** control in the
+result header, and Saved results repeat it per row. Framed by a dashboard,
+Deploy opens the dialog below and creates the serving resource over the
+dashboard's proxy; the capability reply is what allows it, independently of the
+experimental Deployment artifacts setting. A standalone page has no cluster to
+create into, so the same position offers **Deploy artifact** when that setting
+is on, which downloads the bundle; the dialog's **Download files** action
+produces the same bundle for a framed reader who would rather apply it
+themselves. The two controls never render together.
 
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the

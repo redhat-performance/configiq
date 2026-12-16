@@ -73,6 +73,7 @@ import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
 import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
+import { useEmbed } from '@/contexts/EmbedContext';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
 
 /**
@@ -233,6 +234,9 @@ interface AccordionSection {
 
 export default function Performance() {
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
+  // Framed, one Deploy control creates the resource; standalone, the same
+  // position holds the artifact download. They never render together.
+  const { canDeploy } = useEmbed();
   const costings = useCostings(costingsEnabled, pricingSource);
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
 
@@ -1697,17 +1701,17 @@ export default function Performance() {
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
             />
-            <ClusterDeployButton
-              engine={testResult?.engine ?? null}
-              system={gpu}
-              isl={testISL}
-              osl={testOSL}
-              concurrency={testConcurrentUsers}
-              disabledReason={deployDisabledReason}
-              modelConfigData={deployModelConfigData}
-            />
-            {deploymentEnabled && (
-              <DeployArtifactButton
+            {canDeploy
+              ? <ClusterDeployButton
+                engine={testResult?.engine ?? null}
+                system={gpu}
+                isl={testISL}
+                osl={testOSL}
+                concurrency={testConcurrentUsers}
+                disabledReason={deployDisabledReason}
+                modelConfigData={deployModelConfigData}
+              />
+              : deploymentEnabled && <DeployArtifactButton
                 engine={testResult?.engine ?? null}
                 system={gpu}
                 isl={testISL}
@@ -1716,7 +1720,7 @@ export default function Performance() {
                 modelConfigData={deployModelConfigData}
                 disabledReason={deployDisabledReason}
               />
-            )}
+            }
             <CopyLinkButton getUrl={shared.build} />
             <TourButton />
           </div>

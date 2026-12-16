@@ -40,7 +40,7 @@ async function openDialog(page: Page, overrides: Record<string, SiteOverride> = 
   await page.goto(harness.parentOrigin)
   const site = siteFrame(page)
   await evaluate(site)
-  await site.getByRole('button', { name: 'Deploy to OpenShift AI' }).click()
+  await site.getByRole('button', { name: 'Deploy', exact: true }).click()
   await expect(site.getByRole('heading', { name: 'Deploy to OpenShift AI' })).toBeVisible()
   return { site, api }
 }

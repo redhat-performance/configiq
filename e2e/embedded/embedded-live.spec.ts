@@ -46,7 +46,7 @@ test('the reviewed object is admissible under the installed CRD', async ({ page 
   await evaluate(site)
   // A real cluster answers slower than a stub: the capability probe reads the
   // project list and checks two permissions per project before it can say yes.
-  await site.getByRole('button', { name: 'Deploy to OpenShift AI' }).click({ timeout: 120_000 })
+  await site.getByRole('button', { name: 'Deploy', exact: true }).click({ timeout: 120_000 })
 
   const project = site.locator('#deploy-project')
   await expect(project).not.toBeDisabled({ timeout: 120_000 })

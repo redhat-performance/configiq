@@ -4,13 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   Alert, Button, Checkbox, Form, FormGroup, FormSelect, FormSelectOption, Modal,
-  ModalBody, ModalFooter, ModalHeader, TextArea, TextInput,
+  ModalBody, ModalFooter, ModalHeader, TextArea, TextInput, Tooltip,
 } from '@patternfly/react-core';
+import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
 import type { EngineSection } from '@/lib/api/engine';
 import { useEmbed } from '@/contexts/EmbedContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import {
-  renderDeployArtifact, resolveDeployTargetId, type DeployArtifact, type DeployTargetInfo,
+  downloadDeployArtifact, renderDeployArtifact, resolveDeployTargetId, saveDeployDownload,
+  type DeployArtifact, type DeployRequestInput, type DeployTargetInfo,
 } from '@/lib/api/deploy';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { renderedManifestSchema, REVIEW_TTL_MS } from '@/shared/embed-protocol/protocol';
@@ -108,8 +110,17 @@ function describeError(error: unknown, fallback = 'Deployment request failed.') 
     : error instanceof Error ? error.message : fallback;
 }
 
+/**
+ * The deployment action, in both shapes the console uses.
+ *
+ * This is the merged control: when the dashboard frames the page it creates the
+ * serving resource, and standalone visitors get the artifact download from
+ * `DeployArtifactButton` instead. The two never render together, so a result
+ * page shows one Deploy control whose outcome depends on where it is read.
+ */
 export function ClusterDeployButton({
   engine, system, isl, osl, concurrency = null, modelConfigData = null, disabledReason,
+  iconOnly = false, accessibleName,
 }: {
   engine: EngineSection | null;
   /** Catalog system identifier the result used. */
@@ -119,14 +130,44 @@ export function ClusterDeployButton({
   concurrency?: number | null;
   modelConfigData?: Record<string, unknown> | null;
   disabledReason: string | null;
+  /** Menu-sized variant for a dense result header. */
+  iconOnly?: boolean;
+  /** The result this action belongs to, when the column heading is not its label. */
+  accessibleName?: string;
 }) {
   const { canDeploy } = useEmbed();
   const [open, setOpen] = useState(false);
   if (!canDeploy) return null;
-  return <>
-    <Button variant="secondary" isDisabled={!!disabledReason || !engine} onClick={() => setOpen(true)}>
-      Deploy to OpenShift AI
+  const unavailable = disabledReason ?? (engine == null
+    ? 'This result did not report the engine limits a deployment is rendered from.'
+    : null);
+  const label = accessibleName == null ? 'Deploy' : `Deploy for ${accessibleName}`;
+  // A disabled control says why, and still names its result when the column
+  // heading is not its label, so two unavailable rows never share a name.
+  const unavailableLabel = accessibleName == null
+    ? `Deploy unavailable. ${unavailable}`
+    : `Deploy unavailable for ${accessibleName}. ${unavailable}`;
+  const button = (
+    <Button
+      variant={iconOnly ? 'control' : 'link'}
+      size={iconOnly ? 'sm' : undefined}
+      icon={<CubesIcon />}
+      isDisabled={unavailable != null}
+      aria-label={unavailable != null
+        ? unavailableLabel
+        : iconOnly || accessibleName != null ? label : undefined}
+      onClick={() => setOpen(true)}
+    >
+      {iconOnly ? null : 'Deploy'}
     </Button>
+  );
+  // A disabled button receives neither hover nor focus, so the wrapper carries
+  // the reason that made the action unavailable.
+  const control = unavailable == null
+    ? iconOnly ? <Tooltip content="Deploy">{button}</Tooltip> : button
+    : <Tooltip content={unavailable}><span tabIndex={0}>{button}</span></Tooltip>;
+  return <>
+    {control}
     {open && engine && <DeploymentDialog key={JSON.stringify(engine)} engine={engine}
       system={system} isl={isl} osl={osl} concurrency={concurrency}
       modelConfigData={modelConfigData} disabledReason={disabledReason}
@@ -134,7 +175,7 @@ export function ClusterDeployButton({
   </>;
 }
 
-function DeploymentDialog({
+export function DeploymentDialog({
   engine, system, isl, osl, concurrency, modelConfigData, disabledReason, onClose,
 }: {
   engine: EngineSection;
@@ -227,10 +268,34 @@ function DeploymentDialog({
     return target;
   }
 
+  /** The request both the review and the file download send. */
+  function deploymentInput(): DeployRequestInput {
+    const target = selectedTarget();
+    return {
+      target: target.id, engine, system, isl, osl, concurrency,
+      namespace, namePrefix: parseNamePrefix(values.name),
+      image: values.image.trim() || null,
+      allowEngineVersionMismatch: imageVerified,
+      modelConfigData,
+      model: { uri: values.modelUri.trim() },
+      nodeSelector: parseNodeSelector(values.nodeSelector),
+      cpuCores: parsePositive(values.cpu, 'CPU cores per replica', false),
+      memoryGib: parsePositive(values.memoryGi, 'Memory GiB per replica', true),
+    };
+  }
+
+  const incomplete = busy || !!disabledReason || !namespace
+    || values.modelUri.trim().length === 0
+    || values.image.trim().length > 0 && !imageVerified;
+
   return <Modal isOpen variant="large" onClose={busy ? undefined : onClose} aria-label="Deploy to OpenShift AI">
     <ModalHeader title="Deploy to OpenShift AI" />
     <ModalBody>
       <p>{engine.model} · {engine.backend} {engine.backend_version ?? '(version unknown)'} · {engine.mode}</p>
+      <p>
+        Create this result&apos;s serving resource in an OpenShift AI project, under your
+        own account. Or download the same files to apply yourself.
+      </p>
       {disabledReason && <Alert isInline variant="warning" title={disabledReason} />}
       {error && <Alert isInline variant="danger" title={error} />}
       {submitted && !receipt && <Alert isInline variant="warning"
@@ -296,32 +361,26 @@ function DeploymentDialog({
       </>}
     </ModalBody>
     <ModalFooter>
-      {!submitted && <Button isDisabled={busy || !!disabledReason || !namespace
-        || values.modelUri.trim().length === 0
-        || values.image.trim().length > 0 && !imageVerified}
+      {!submitted && <Button variant="secondary" isDisabled={incomplete}
+        onClick={() => void run(async () => {
+          // The archive and the object the dashboard creates come from one
+          // render, so a download is the same deployment without the cluster.
+          saveDeployDownload(await downloadDeployArtifact(deploymentInput()));
+        })}>Download files</Button>}
+      {!submitted && <Button isDisabled={incomplete}
         onClick={() => void run(async () => {
           invalidate();
-          setArtifact(null);
           const target = selectedTarget();
           // The object is rendered by the deployment service, from the limits
           // this result evaluated. This dialog states the platform assumptions
           // and the model location; it never assembles a serving resource.
-          const rendered = await renderDeployArtifact({
-            target: target.id, engine, system, isl, osl, concurrency,
-            namespace, namePrefix: parseNamePrefix(values.name),
-            image: values.image.trim() || null,
-            allowEngineVersionMismatch: imageVerified,
-            modelConfigData,
-            model: { uri: values.modelUri.trim() },
-            nodeSelector: parseNodeSelector(values.nodeSelector),
-            cpuCores: parsePositive(values.cpu, 'CPU cores per replica', false),
-            memoryGib: parsePositive(values.memoryGi, 'Memory GiB per replica', true),
-          });
+          const rendered = await renderDeployArtifact(deploymentInput());
           setArtifact(rendered);
           if (rendered.manifest == null) {
             throw new Error(
               `Target "${target.name}" renders files, not a serving resource, so there is nothing for `
-              + 'the dashboard to create. Choose a target that creates a resource in Settings.',
+              + 'the dashboard to create. Download the files instead, or choose a target that creates '
+              + 'a resource in Settings.',
             );
           }
           const manifest = renderedManifestSchema.safeParse(rendered.manifest);

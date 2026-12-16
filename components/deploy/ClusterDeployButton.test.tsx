@@ -10,6 +10,8 @@ vi.mock('@/lib/api/deploy', async importOriginal => {
     ...actual,
     fetchDeployTargets: vi.fn(),
     renderDeployArtifact: vi.fn(),
+    downloadDeployArtifact: vi.fn(),
+    saveDeployDownload: vi.fn(),
   };
 });
 
@@ -23,8 +25,10 @@ const adapter = vi.hoisted(() => ({ canDeploy: true, request: vi.fn() }));
 vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => adapter }));
 
 import {
+  downloadDeployArtifact,
   fetchDeployTargets,
   renderDeployArtifact,
+  saveDeployDownload,
   type DeployArtifact,
   type DeployTargetInfo,
 } from '@/lib/api/deploy';
@@ -34,6 +38,8 @@ import { ClusterDeployButton } from './ClusterDeployButton';
 
 const fetchTargets = vi.mocked(fetchDeployTargets);
 const renderArtifact = vi.mocked(renderDeployArtifact);
+const downloadArtifact = vi.mocked(downloadDeployArtifact);
+const saveDownload = vi.mocked(saveDeployDownload);
 
 function engine(): EngineSection {
   const evaluated = <T,>(value: T) => ({ value, source: 'evaluated' as const });
@@ -135,6 +141,11 @@ beforeEach(() => {
   });
   fetchTargets.mockReset().mockResolvedValue([target()]);
   renderArtifact.mockReset().mockResolvedValue(artifact());
+  downloadArtifact.mockReset();
+  downloadArtifact.mockResolvedValue({
+    blob: new Blob(['zip']), fileName: 'configiq-llminferenceservice-agg.zip',
+  });
+  saveDownload.mockReset();
 });
 
 afterEach(async () => {
@@ -203,7 +214,7 @@ async function input(id: string, value: string) {
 
 async function open(renderedEngine: EngineSection | null = engine()) {
   await renderButton(renderedEngine);
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   await act(async () => {
     const select = document.getElementById('deploy-project') as HTMLSelectElement;
     select.value = 'models';
@@ -220,15 +231,67 @@ it('keeps the real deployment button absent in standalone mode', async () => {
   expect(adapter.request).not.toHaveBeenCalled();
 });
 
+it('renders the Deploy action in the same shape as the neighbouring result actions', async () => {
+  await renderButton();
+  const action = button('Deploy');
+  // Link styling is what Save result and the standalone download use; the icon
+  // keeps the header action from reading as plain body text.
+  expect(action.className).toContain('pf-m-link');
+  expect(action.querySelector('svg')).not.toBeNull();
+});
+
+it('names the result when the action is icon-only', async () => {
+  await act(async () => root.render(
+    <ClusterDeployButton
+      iconOnly
+      accessibleName="Llama · H200"
+      engine={engine()}
+      system="h200_sxm"
+      isl={2048}
+      osl={128}
+      concurrency={32}
+      disabledReason={null}
+    />,
+  ));
+  const action = document.querySelector('button[aria-label="Deploy for Llama · H200"]');
+  expect(action).not.toBeNull();
+  // The column heading names the action, so the control repeats no visible text.
+  expect(action?.textContent).toBe('');
+});
+
+it('requires the same inputs to download as to create', async () => {
+  await renderButton();
+  await click('Deploy');
+  expect(button('Download files').disabled).toBe(true);
+  expect(button('Review deployment').disabled).toBe(true);
+});
+
+it('downloads the render the review would create, without contacting the dashboard', async () => {
+  await open();
+  await click('Download files');
+
+  expect(downloadArtifact).toHaveBeenCalledWith(expect.objectContaining({
+    target: 'llminferenceservice',
+    namespace: 'models',
+    namePrefix: 'example',
+    model: { uri: 'pvc://models/Qwen/Qwen3-32B' },
+  }));
+  expect(saveDownload).toHaveBeenCalledWith({
+    blob: expect.any(Blob), fileName: 'configiq-llminferenceservice-agg.zip',
+  });
+  expect(reviewCalls()).toHaveLength(0);
+  expect(renderArtifact).not.toHaveBeenCalled();
+});
+
 it('loads permitted projects automatically on open and again on reopen', async () => {
   await renderButton();
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(projectCalls()).toHaveLength(1);
   expect(adapter.request).toHaveBeenCalledWith({ action: 'projects' });
   expect(projectOptions()).toEqual(['models']);
   expect(hasButton('Load permitted projects')).toBe(false);
   await click('Close');
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(projectCalls()).toHaveLength(2);
   expect(projectOptions()).toEqual(['models']);
 });
@@ -242,7 +305,7 @@ it('shows loading state and disables project selection until permitted projects 
     return Promise.resolve({});
   });
   await renderButton();
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(document.body.textContent).toContain('Loading permitted projects.');
   const select = document.getElementById('deploy-project') as HTMLSelectElement;
   expect(select.disabled).toBe(true);
@@ -260,7 +323,7 @@ it('requests permitted projects once when the dialog mounts under StrictMode', a
       disabledReason={null}
     />
   </React.StrictMode>));
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(projectCalls()).toHaveLength(1);
   expect(projectOptions()).toEqual(['models']);
 });
@@ -271,7 +334,7 @@ it('shows a readable error when permitted projects cannot be loaded', async () =
     return {};
   });
   await renderButton();
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(projectCalls()).toHaveLength(1);
   expect(document.body.textContent).toContain('Could not load permitted projects.');
   expect(document.body.textContent).toContain('Dashboard adapter is unavailable.');
@@ -285,7 +348,7 @@ it('explains when no project permits deployment', async () => {
     return {};
   });
   await renderButton();
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   expect(projectCalls()).toHaveLength(1);
   expect(document.body.textContent)
     .toContain('No projects currently permit deployment creation and status access.');
@@ -436,7 +499,7 @@ it('explains when no target is available to render a deployment', async () => {
 
 it('requires a model location instead of choosing a source for the user', async () => {
   await renderButton();
-  await click('Deploy to OpenShift AI');
+  await click('Deploy');
   await act(async () => {
     const select = document.getElementById('deploy-project') as HTMLSelectElement;
     select.value = 'models';
