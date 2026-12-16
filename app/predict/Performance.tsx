@@ -36,7 +36,7 @@ import { ModelInput, type ModelStatus } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
-import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
+import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useCatalog, systemMemoryFraction, engineVersionSupport, type ModelSpec } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
@@ -1935,6 +1935,12 @@ export default function Performance() {
         systemId={testClassifierInput?.effective.system_id ?? gpu}
         predictionInput={testClassifierInput}
         predictionThroughput={testResult?.performance?.throughput_tokens_per_sec ?? null}
+        headerRight={testResult ? (
+          <ResultProvenance simulator={testResult.simulator} label="Performance prediction" />
+        ) : undefined}
+        notice={testResult && !testResult.memory_available
+          ? 'Memory estimates are unavailable for this result; memory tiles are hidden.'
+          : undefined}
       />
 
       {/* ---------- result tiles ---------- */}
@@ -1944,18 +1950,9 @@ export default function Performance() {
           <GpuChipLoader elapsed={elapsed} timeoutSeconds={gatewayTimeout} />
         </div>
       )}
-      {testResult && (
+      {testResult && testResult.warnings.length > 0 && (
         <div className={styles.card} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 16px' }}>
-          <SimulatorBadge simulator={testResult.simulator} />
-          <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>Performance prediction</span>
-          {testResult.warnings.length > 0 && (
-            <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{testResult.warnings.join(' ')}</span>
-          )}
-          {!testResult.memory_available && testResult.warnings.length === 0 && (
-            <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
-              Memory estimates are unavailable for this result; memory tiles are hidden.
-            </span>
-          )}
+          <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{testResult.warnings.join(' ')}</span>
         </div>
       )}
       {(testResult || isCalculating) && (
