@@ -68,7 +68,8 @@ highlight surfaces (`--gc-bg`). Pages do not repaint the canvas. The
 PatternFly page main container shows `--gc-bg-2`, every `PageSection` is
 transparent, and pages create emphasis with cards instead of a different
 background shade. Do not add `backgroundColor` to a page wrapper or
-`minHeight: 100vh` to a section.
+`minHeight: 100vh` to a section. A framed page is the one exception: it borrows
+the host console's surface ladder instead (see Themes).
 
 The dark scheme re-points the same tokens (canvas `#151515`, cards `#1f1f1f`,
 borders `#4d4d4d`) so modules written against these tokens need no
@@ -100,6 +101,14 @@ by a boot script, so a dark reload never flashes white.
 - When ConfigIQ is embedded in a host (for example the RHOAI dashboard), render
   `ThemeProvider` with `ownTheme={false}`. It then mirrors the host's class,
   hides the masthead toggle, and lets the host own the preference.
+- A framed page also borrows the host's PatternFly surface ladder instead of
+  ConfigIQ's standalone canvas: the page canvas is
+  `--pf-t--global--background--color--secondary--default` and cards are
+  `--pf-t--global--background--color--primary--default`. `theme.css` applies
+  that under `html[data-framed]`, so a tool page matches the dashboard pages
+  around it (gray canvas with white cards in light, `#151515` with `#292929`
+  cards in dark) and does not paint a second, differently shaded surface inside
+  the console's page area.
 
 ### Status Colors
 ```css

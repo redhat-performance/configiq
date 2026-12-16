@@ -63,6 +63,11 @@ The full map — site, plugin, charts, protocol and troubleshooting — is
 validates with — and nothing else from the repository. The site imports nothing
 from here. That one-way boundary is why the protocol lives outside both.
 
+The frame fills the console's page area (`height: 100%`) rather than estimating
+the chrome height, so no strip of the console surface shows below it. The framed
+site paints itself with the console's own PatternFly surfaces; see
+[`docs/DESIGN_SYSTEM.md`](../docs/DESIGN_SYSTEM.md#themes).
+
 ## Navigation
 
 The console's navigation is the only tool navigation. `src/tools.ts` holds one
