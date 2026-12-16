@@ -52,8 +52,10 @@ curl -s https://configiq.apps.example.com/api/integration
 `/api/capabilities` reports each optional service as available or unavailable
 **with the reason**, and `/api/integration` reports `standalone` or `embedded`
 plus the origins it trusts. Neither assumes a public host: an unset
-`AICOSTINGS_GATEWAY_URL` or `HF_BASE_URL` is an unconfigured feature, not a
-request to somebody else's service.
+`AICOSTINGS_GATEWAY_URL` is an unconfigured feature, not a request to somebody
+else's service. An image built after v0.5.2 treats an unset `HF_BASE_URL` the
+same way; released images through v0.5.2 hardcode the public Hub and still reach
+for it.
 
 ## Values that matter
 
@@ -65,7 +67,7 @@ request to somebody else's service.
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
 | `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
 | `site.costingsUrl` | unset | `AICOSTINGS_GATEWAY_URL`. Unset reports the feature unavailable. |
-| `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. |
+| `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
 | `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
 | `route.enabled` | `true` | `false` on a cluster without the OpenShift Route API. |
@@ -109,21 +111,28 @@ the apply.
 
 `helm upgrade` replaces the site and sizing pods; the Route host and the
 Dashboard entry are unchanged. Removing the release deletes the site and the
-sizing service. It does **not** delete the `configiq` key in
-`community-plugins-config` — the Dashboard owns that object — so remove the key
-when decommissioning, or the Dashboard keeps offering a page whose Service is
-gone.
+sizing service. The plugin release is separate: its Service and its `configiq`
+key in `community-plugins-config` stay, so the Dashboard keeps offering the page
+and the frame then loads a site that is no longer there. Remove the key when
+decommissioning, or reinstall the site.
 
 ## Air-gapped installs
 
 Mirror both images and pin them by digest, then point the optional features at
 in-cluster services or leave them unset:
 
-- `AISIMULATORS_GATEWAY_URL` is always required. The release sets it to its own
-  Service; an air-gapped install that uses a shared one sets
-  `site.aisimulatorsUrl`.
-- `AICOSTINGS_GATEWAY_URL` and `HF_BASE_URL` may be a mirrored service or unset.
-  Unset is reported as unavailable, with no fallback to a public host.
+- `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
+  to its own Service; an air-gapped install that uses a shared one sets
+  `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports
+  `AISIM_NOT_CONFIGURED` instead of reaching a public host.
+- `AICOSTINGS_GATEWAY_URL` may be a mirrored service or unset, and unset is
+  reported as unavailable.
+- `HF_BASE_URL` points model-config lookups at a mirror, but only an image built
+  after v0.5.2 reads it; released images through v0.5.2 hardcode the public hub.
+  An air-gapped install that needs a mirror, or the no-public-fallback behavior
+  below, therefore uses `image.tag=dev` or its own build from the same commit
+  until the next release. With an image built after v0.5.2, an unset value stays
+  unavailable rather than falling back to a public host.
 - The **plugin** image is the one artifact that cannot be reused: its bundle
   compiles the site URL, so an air-gapped install builds its own from
   `plugin/Containerfile` (see [embedded deployment](embedded-deployment.md#air-gapped-installs)).

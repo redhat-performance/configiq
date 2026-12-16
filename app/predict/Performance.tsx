@@ -1889,13 +1889,22 @@ export default function Performance() {
           subject={testErrorSubject ?? undefined}
           testId="predict-error"
         >
-          {testErrorCode === 'OOM' ? (
+          {testErrorCode === 'OOM' || testErrorCode === 'OOM_MODEL' ? (
             <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
-              <p style={{ margin: '8px 0 6px' }}>Try one of:</p>
+              <p style={{ margin: '8px 0 6px' }}>The weights and runtime state do not fit. Try one of:</p>
               <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
                 <li><strong>Increase tensor parallel size</strong> in the options above — double it and try again</li>
                 <li><strong>Use a quantized variant</strong> — look for FP8 or INT4 versions of this model on HuggingFace</li>
                 <li><strong>Select a larger GPU system</strong> — switch to a system with more VRAM per GPU</li>
+              </ul>
+            </div>
+          ) : testErrorCode === 'OOM_KV_CACHE' ? (
+            <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
+              <p style={{ margin: '8px 0 6px' }}>The batch does not fit the KV cache. Try one of:</p>
+              <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
+                <li><strong>Lower target concurrency</strong> — fewer sequences need less cache</li>
+                <li><strong>Shorten the context</strong> — reduce input or output length</li>
+                <li><strong>Increase tensor parallel size</strong>, which also splits the cache across GPUs</li>
               </ul>
             </div>
           ) : testErrorCode === 'AUTH_REQUIRED' ? (

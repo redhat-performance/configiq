@@ -59,6 +59,10 @@ spec:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+            # The handler budgets five seconds for AISimulators before it
+            # answers, so the default one-second probe timeout would report a
+            # stalled upstream as the site being unavailable.
+            timeoutSeconds: 10
           livenessProbe:
             httpGet:
               path: /api/health
@@ -66,9 +70,19 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 30
             failureThreshold: 3
+            timeoutSeconds: 10
           env:
             - name: AISIMULATORS_GATEWAY_URL
-              value: {{ default (printf "http://%s:%v" (include "configiq.aisimulatorsName" .) .Values.aisimulators.service.port) .Values.site.aisimulatorsUrl | quote }}
+              {{- if .Values.site.aisimulatorsUrl }}
+              value: {{ .Values.site.aisimulatorsUrl | quote }}
+              {{- else if .Values.aisimulators.enabled }}
+              value: {{ printf "http://%s:%v" (include "configiq.aisimulatorsName" .) .Values.aisimulators.service.port | quote }}
+              {{- else }}
+              # No service is rendered and no shared one is configured, so
+              # leave this unset rather than point at a Service that does not
+              # exist. Routes report AISIM_NOT_CONFIGURED.
+              value: ""
+              {{- end }}
             - name: CONFIGIQ_EMBED_ORIGINS
               value: {{ join "," .Values.site.embedOrigins | quote }}
             {{- if .Values.site.costingsUrl }}

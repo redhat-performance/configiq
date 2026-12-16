@@ -195,7 +195,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecommendResponse'
         '422':
-          description: No feasible configuration found
+          description: |
+            No feasible configuration found, or a workload the hardware cannot
+            hold (the model does not fit in GPU memory, or the batch exceeds
+            KV-cache capacity). A resource refusal carries a stable `code` and
+            `gpu_retriable: true`; its detail keeps the SDK's diagnostic.
           content:
             application/json:
               schema:
@@ -272,6 +276,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -342,6 +349,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -408,6 +418,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -3551,8 +3564,32 @@ components:
 
     ErrorResponse:
       type: object
-      required: [error]
+      description: |
+        A failed request. `detail` is FastAPI's field: the SDK's diagnostic as
+        one string, or a list of field errors for a malformed body. A
+        classified resource refusal adds a stable `code` beside it; the detail
+        is never replaced with a generic sentence.
+      required: [detail]
       properties:
-        error:
+        detail:
+          description: The SDK's diagnostic, kept verbatim.
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+        code:
           type: string
-          description: Human-readable error message.
+          description: |
+            Machine-readable condition for a client-actionable refusal the
+            service classified. `INSUFFICIENT_MEMORY` means the model does not
+            fit in GPU memory for any parallel config; `KV_CACHE_CAPACITY`
+            means the requested batch exceeds KV-cache capacity for all of
+            them. Other refusals carry no code, and a genuine fault is a 500.
+          examples: [INSUFFICIENT_MEMORY, KV_CACHE_CAPACITY]
+        gpu_retriable:
+          type: boolean
+          description: |
+            Present when the service can say whether the refusal is resolvable
+            by adding GPUs. `true` for both resource refusals above; omitted
+            when the condition is structural.

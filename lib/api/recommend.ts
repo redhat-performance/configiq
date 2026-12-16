@@ -483,7 +483,10 @@ export async function callRecommend(
       detail.includes('no deployment_mode has a viable parallel config')
     const code = noViableWindow
       ? 'AISIM_NO_CONFIGURATION'
-      : classifyUpstreamStatus(response.status, detail, { validation: validationError })
+      : classifyUpstreamStatus(response.status, detail, {
+          validation: validationError,
+          code: parsedDetail?.code ?? undefined,
+        })
     return makeError(requestId, code, detail)
   }
 
@@ -1060,7 +1063,10 @@ export async function callPareto(
         ? body.error.message
         : `Pareto sweep failed (${response.status})`)
     const validationError = parsedDetail?.validation === true
-    const code = classifyUpstreamStatus(response.status, detail, { validation: validationError })
+    const code = classifyUpstreamStatus(response.status, detail, {
+      validation: validationError,
+      code: parsedDetail?.code ?? undefined,
+    })
     return { status: 'failed', error: { code, message: detail } }
   }
 
@@ -1116,20 +1122,33 @@ function makeError(requestId: string, code: string, message: string): RecommendE
  * the request we built was malformed rather than the workload infeasible — the
  * two must not collapse into the same "no configuration" state.
  */
-function parseErrorDetail(body: unknown): { message: string; validation: boolean } | null {
+function parseErrorDetail(body: unknown): {
+  message: string
+  validation: boolean
+  code: string | null
+} | null {
   if (!isRecord(body)) return null
   // A ConfigIQ gateway normalizes failures as { error: { code, message } };
-  // the AISimulators service itself sends FastAPI's { detail }. Read both so a
-  // forwarded response keeps the backend's explanation.
+  // the AISimulators service itself sends FastAPI's { detail } and adds a
+  // top-level `code` when it classified the condition. Read all three so a
+  // forwarded response keeps both the explanation and the code.
   if (isRecord(body.error)) {
     const message = body.error.message
     if (typeof message === 'string' && message.length > 0) {
-      return { message, validation: false }
+      return {
+        message,
+        validation: false,
+        code: typeof body.error.code === 'string' ? body.error.code : null,
+      }
     }
   }
   const raw = body.detail
   if (typeof raw === 'string' && raw.length > 0) {
-    return { message: raw, validation: false }
+    return {
+      message: raw,
+      validation: false,
+      code: typeof body.code === 'string' ? body.code : null,
+    }
   }
   if (Array.isArray(raw)) {
     const parts = raw
@@ -1146,6 +1165,7 @@ function parseErrorDetail(body: unknown): { message: string; validation: boolean
     return {
       message: parts.length > 0 ? parts.join('; ') : 'Request validation failed',
       validation: true,
+      code: null,
     }
   }
   return null

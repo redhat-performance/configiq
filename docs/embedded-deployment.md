@@ -293,8 +293,9 @@ rather than replacing the object; the trade-offs are in
 
 ## Air-gapped installs
 
-Three things reach outside the cluster, and each already fails visibly rather
-than silently:
+Three things reach outside the cluster, and each is reported rather than
+assumed. With an image built after v0.5.2, each also fails visibly rather than
+silently:
 
 - **Simulators.** `AISIMULATORS_GATEWAY_URL` must point at an in-cluster
   AISimulators; with no reachable service every sizing request reports
@@ -302,8 +303,10 @@ than silently:
 - **Optional services.** Set `AICOSTINGS_GATEWAY_URL` to a mirrored pricing
   service or leave it unset: the cost features then report the service as
   unconfigured, with that reason, instead of calling a public host.
-  `HF_BASE_URL` points model-config lookups at a mirror; unset means the route
-  reports the source as unconfigured. `/api/capabilities` tells the UI which of
+  `HF_BASE_URL` points model-config lookups at a mirror. In an image built after
+  v0.5.2, unset means the route reports the source as unconfigured; released
+  images through v0.5.2 hardcode the public Hub instead.
+  `/api/capabilities` tells the UI which of
   these the deployment configured, and an unreadable answer means *unknown*, not
   disabled.
 - **The plugin bundle.** The ConfigIQ URL is compiled in, so an air-gapped

@@ -34,11 +34,16 @@ import uvicorn
 from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from aisimulate_core.sdk.backends.factory import get_backend
 from aisimulate_core.sdk.common import get_default_models
-from aisimulate_core.sdk.errors import NoFeasibleConfigError
+from aisimulate_core.sdk.errors import (
+    InsufficientMemoryError,
+    KVCacheCapacityError,
+    NoFeasibleConfigError,
+)
 from aisimulate_core.sdk.memory import estimate_kv_cache
 from aisimulate_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
 from aisimulate_core.sdk.utils import get_model_config_from_model_path
@@ -5378,8 +5383,51 @@ _PERF_DATA_GAP_MESSAGE = re.compile(
 
 _PERF_DATA_GAP_TYPES = frozenset({"EmpiricalNotImplementedError", "PerfDataNotAvailableError"})
 
+#: The SDK's expected resource refusals: the model does not fit in GPU memory
+#: for any parallel config, or the requested batch exceeds KV-cache capacity
+#: for all of them. They are ``NoResultsError`` subclasses, so an in-process
+#: call carries the type. The supervised worker re-raises one as a generic
+#: ``RuntimeError`` whose message starts with the class name, and the sweep can
+#: embed only its own sentence, so the text is matched as well.
+_RESOURCE_REFUSAL_MESSAGE = re.compile(
+    r"\bInsufficientMemoryError\b"
+    r"|\bKVCacheCapacityError\b"
+    r"|does not fit in GPU memory for any"
+    r"|model does not fit in GPU memory"
+    r"|exceeds KV[- ]cache capacity",
+    re.IGNORECASE,
+)
+
+#: The KV-cache half of a resource refusal names the resource it ran out of.
+_KV_CACHE_REFUSAL_MESSAGE = re.compile(
+    r"\bKVCacheCapacityError\b|KV[- ]cache capacity",
+    re.IGNORECASE,
+)
+
 #: The op query the estimator could not price, e.g. ``[32.0, 2048.0, 1.0]``.
 _SHAPE_QUERY = re.compile(r"at query=\[([^\]]*)\]")
+
+
+class _ClientError(HTTPException):
+    """An HTTP error that also carries a stable, machine-readable code.
+
+    FastAPI's default handler returns only ``detail``, so a client that needs
+    to act on the cause (add GPUs, reduce the batch) would have to match the
+    English diagnostic. ``code`` names the condition and ``gpu_retriable``
+    says whether more GPUs can resolve it.
+    """
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        detail: str,
+        code: str,
+        gpu_retriable: bool | None = None,
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+        self.gpu_retriable = gpu_retriable
 
 
 def _exception_chain_text(error: BaseException) -> str:
@@ -5460,6 +5508,26 @@ def _unwrapped_detail(msg: str) -> str:
     return re.sub(r"^[A-Za-z_][A-Za-z0-9_]*Error: ", "", msg, count=1)
 
 
+def _resource_refusal(e: Exception) -> _ClientError:
+    """Classify an expected resource refusal, keeping the SDK's diagnostic.
+
+    Both conditions mean the same thing to a caller — this workload does not
+    fit the selected hardware — and both are GPU-retriable: more GPUs means
+    more aggregate memory and KV-cache capacity. The code still distinguishes
+    which pool ran out, so a client can name it without parsing the message.
+    """
+    text = _exception_chain_text(e)
+    kv_cache = e.__class__.__name__ == "KVCacheCapacityError" or (
+        _KV_CACHE_REFUSAL_MESSAGE.search(text) is not None
+    )
+    return _ClientError(
+        status_code=422,
+        detail=_unwrapped_detail(str(e)),
+        code="KV_CACHE_CAPACITY" if kv_cache else "INSUFFICIENT_MEMORY",
+        gpu_retriable=True,
+    )
+
+
 def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, system: str) -> None:
     # A handler that already chose a status and detail (for example the
     # capacity enumeration's no-fit 422) must keep it; re-wrapping it as a 500
@@ -5471,6 +5539,14 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
     # version that no declared version can serve. Both are client-actionable.
     if isinstance(e, _PerfDataGap):
         raise HTTPException(status_code=422, detail=e.detail())
+    # The model does not fit in GPU memory for any parallel config, or the
+    # requested batch exceeds KV-cache capacity for all of them. Both are
+    # expected `NoResultsError` outcomes that more GPUs or a smaller batch can
+    # resolve, so they are a client answer, never a service failure.
+    if isinstance(e, (InsufficientMemoryError, KVCacheCapacityError)) or (
+        _RESOURCE_REFUSAL_MESSAGE.search(_exception_chain_text(e))
+    ):
+        raise _resource_refusal(e)
     # aisimulate's recommendation stack uses NoViableParallelConfig when a
     # bounded GPU window is too small to hold the model. That is an expected
     # no-result response (the caller may try a larger window), not a server
@@ -5808,6 +5884,19 @@ app = FastAPI(
     description="GPU recommendation, performance estimation, and memory estimation for LLM inference.",
     version="1.0.0",
 )
+
+
+@app.exception_handler(_ClientError)
+async def _client_error_response(_request: Request, exc: _ClientError) -> JSONResponse:
+    """Keep ``detail`` and add the refusal's code beside it.
+
+    ``detail`` stays the SDK's diagnostic so every existing reader keeps
+    working; ``code`` and ``gpu_retriable`` are additive.
+    """
+    body: dict[str, Any] = {"detail": exc.detail, "code": exc.code}
+    if exc.gpu_retriable is not None:
+        body["gpu_retriable"] = exc.gpu_retriable
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
 # Initialize OpenTelemetry (tracing + metrics + HTTP middleware) if the optional
 # extra is present.
