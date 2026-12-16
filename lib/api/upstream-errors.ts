@@ -19,12 +19,17 @@ export interface UpstreamErrorContext {
 /**
  * Refusals the service already classified as a workload that cannot fit the
  * selected hardware. More GPUs or a smaller batch is the fix, so the UI treats
- * them as the same actionable condition rather than a capability limit.
+ * them as the same actionable condition rather than a capability limit. `OOM`
+ * is here too: a gateway in front of this service may already have normalized
+ * the refusal, and forwarding it should not lose that classification. A `Map`
+ * keeps the lookup to declared entries, so an inherited name such as
+ * `constructor` in an upstream body stays an unknown code.
  */
-const RESOURCE_REFUSAL_CODES: Record<string, string> = {
-  INSUFFICIENT_MEMORY: 'OOM',
-  KV_CACHE_CAPACITY: 'OOM',
-}
+const RESOURCE_REFUSAL_CODES = new Map<string, string>([
+  ['INSUFFICIENT_MEMORY', 'OOM'],
+  ['KV_CACHE_CAPACITY', 'OOM'],
+  ['OOM', 'OOM'],
+])
 
 /**
  * The service's own wording for a completed search that found no fit. These
@@ -54,8 +59,9 @@ export function classifyUpstreamStatus(
   if (status === 429) return 'AISIM_BUSY'
   if (status === 504) return 'AISIM_TIMEOUT'
   if (status >= 500) return 'AISIM_UNAVAILABLE'
-  if (context.code && RESOURCE_REFUSAL_CODES[context.code]) {
-    return RESOURCE_REFUSAL_CODES[context.code]
+  if (context.code) {
+    const resourceRefusal = RESOURCE_REFUSAL_CODES.get(context.code)
+    if (resourceRefusal) return resourceRefusal
   }
   if (status === 422) {
     if (context.validation) return 'INVALID_REQUEST'

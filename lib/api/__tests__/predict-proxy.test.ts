@@ -57,10 +57,32 @@ describe('POST /api/predict include forwarding', () => {
   })
 
   it('forwards a classified resource refusal as an actionable code', async () => {
+    // The message is deliberately opaque: only the top-level code can classify
+    // it, so this test fails if that read is lost.
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
-      detail: 'sweep_agg: no results — model does not fit in GPU memory for any parallel config.',
+      detail: 'Sweep found no parallel configuration that meets the request.',
       code: 'INSUFFICIENT_MEMORY',
       gpu_retriable: true,
+    }, { status: 422 }))))
+
+    const response = await handlePredict(request('/api/predict'))
+
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'failed',
+      error: { code: 'OOM' },
+    })
+  })
+
+  it('keeps a refusal another ConfigIQ gateway already normalized', async () => {
+    // The message is deliberately opaque: only the nested code can classify it,
+    // so this test fails if the code read is lost.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
+      status: 'failed',
+      error: {
+        code: 'OOM',
+        message: 'The workload exceeds the capacity of the selected hardware.',
+      },
     }, { status: 422 }))))
 
     const response = await handlePredict(request('/api/predict'))
