@@ -35,14 +35,22 @@ describe('ConfigIQPage', () => {
   it('fills its page area instead of guessing the viewport height', () => {
     act(() => root.render(<ConfigIQPage />));
 
-    const wrapper = host.firstElementChild;
-    const frame = wrapper?.querySelector('iframe');
+    const wrapper = host.firstElementChild as HTMLDivElement;
+    const frame = wrapper?.querySelector('iframe') as HTMLIFrameElement;
     expect(wrapper).toBeInstanceOf(HTMLDivElement);
     expect(frame).toBeInstanceOf(HTMLIFrameElement);
-    expect((wrapper as HTMLDivElement).style.height).toBe('100%');
-    expect((frame as HTMLIFrameElement).style.height).toBe('');
-    expect((frame as HTMLIFrameElement).style.flex).toBe('1 1 auto');
-    expect((frame as HTMLIFrameElement).style.minHeight).toBe('0');
-    expect((frame as HTMLIFrameElement).style.background).toBe('transparent');
+
+    // The wrapper is the column that asks its container for the space, with a
+    // floor so a very short pane still shows a usable frame.
+    expect(wrapper.style.display).toBe('flex');
+    expect(wrapper.style.flexDirection).toBe('column');
+    expect(wrapper.style.height).toBe('100%');
+    expect(wrapper.style.minHeight).toBe('480px');
+
+    // The frame takes the rest of the wrapper and never imposes its own height.
+    expect(frame.style.height).toBe('');
+    expect(frame.style.flex).toBe('1 1 auto');
+    expect(frame.style.minHeight).toBe('0');
+    expect(frame.style.background).toBe('transparent');
   });
 });
