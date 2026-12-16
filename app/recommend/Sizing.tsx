@@ -40,7 +40,7 @@ import { ModelInput } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
-import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
+import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
@@ -1902,21 +1902,14 @@ export default function Sizing() {
         predictionInput={classifierInput}
         predictionThroughput={result?.capacity?.performanceAvailable === false ? null : (result?.throughput.tokensPerSecond ?? null)}
         headerRight={result ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
-            <SimulatorBadge simulator={result.simulator} />
-            <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>Sizing recommendation</span>
-          </div>
+          <ResultProvenance simulator={result.simulator} label="Sizing recommendation" />
         ) : undefined}
+        notice={result && !result.memoryAvailable
+          ? 'Memory estimates are unavailable for this result; the memory tile is hidden.'
+          : undefined}
       >
-        {primaryResult && result && (coverageLine != null || !result.memoryAvailable) && (
-          <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
-            {coverageLine && <span>{coverageLine}</span>}
-            {!result.memoryAvailable && (
-              <div style={{ marginTop: coverageLine ? 4 : 0 }}>
-                Memory estimates are unavailable for this result; the memory tile is hidden.
-              </div>
-            )}
-          </div>
+        {primaryResult && coverageLine && (
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{coverageLine}</div>
         )}
       </TestedPerformanceFeedback>
 

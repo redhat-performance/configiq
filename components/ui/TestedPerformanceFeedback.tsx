@@ -1,7 +1,9 @@
 'use client'
 
-import { Label } from '@patternfly/react-core'
+import { Button, Label } from '@patternfly/react-core'
+import { AngleRightIcon } from '@patternfly/react-icons'
 import Link from 'next/link'
+import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   CanonicalClassifierInput,
@@ -24,7 +26,12 @@ interface TestedPerformanceFeedbackProps {
   predictionThroughput?: number | null
   /** Result provenance shown right-aligned on the status row, e.g. the simulator badge. */
   headerRight?: ReactNode
-  /** Supporting detail shown below the validation message, e.g. search summary. */
+  /**
+   * A capability the result is missing, e.g. hidden memory tiles. It explains a
+   * gap in the page, so it stays visible while the box is collapsed.
+   */
+  notice?: ReactNode
+  /** Supporting detail hidden behind the disclosure, e.g. what a sizing run searched. */
   children?: ReactNode
 }
 
@@ -108,29 +115,23 @@ export function TestedPerformanceFeedback({
   predictionInput,
   predictionThroughput,
   headerRight,
+  notice,
   children,
 }: TestedPerformanceFeedbackProps) {
-  if (!prediction && !isLoading && !headerRight && !children) return null
-  if (!prediction && isLoading) {
-    if (!headerRight && !children) {
-      return <div style={{ marginBottom: 20, color: 'var(--gc-text-2)', fontSize: 13 }}>Checking the tested performance envelope...</div>
-    }
+  const [expanded, setExpanded] = useState(false)
+  const detailsId = useId()
+
+  if (!prediction) {
+    if (!isLoading && !headerRight && !notice && !children) return null
     return (
       <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', borderLeft: '4px solid var(--gc-text-3)', background: 'var(--gc-bg)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <span style={{ color: 'var(--gc-text-2)', fontSize: 13 }}>Checking the tested performance envelope...</span>
+          {isLoading && (
+            <span style={{ color: 'var(--gc-text-2)', fontSize: 13 }}>Checking the tested performance envelope...</span>
+          )}
           {headerRight}
         </div>
-        {children && <div style={{ marginTop: 8 }}>{children}</div>}
-      </div>
-    )
-  }
-  if (!prediction) {
-    return (
-      <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', background: 'var(--gc-bg)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          {headerRight}
-        </div>
+        {notice && <div style={{ marginTop: 8, color: 'var(--gc-text-2)', fontSize: 13 }}>{notice}</div>}
         {children && <div style={{ marginTop: 8 }}>{children}</div>}
       </div>
     )
@@ -188,34 +189,53 @@ export function TestedPerformanceFeedback({
 
   return (
     <div style={{ marginBottom: 20, padding: '14px 18px', border: '1px solid var(--gc-border)', borderLeft: `4px solid ${BORDER_COLOR[detail.color]}`, background: 'var(--gc-bg)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <Label color={detail.color} isCompact>{detail.label}</Label>
           {confidence && <span style={{ color: 'var(--gc-text-2)', fontSize: 12 }}>{confidence}</span>}
+          <Button
+            variant="link"
+            isInline
+            style={{ fontSize: 13 }}
+            onClick={() => setExpanded(open => !open)}
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+          >
+            <AngleRightIcon
+              aria-hidden="true"
+              style={{ marginRight: 4, transform: expanded ? 'rotate(90deg)' : undefined }}
+            />
+            {expanded ? 'Hide details' : 'Show details'}
+          </Button>
         </div>
         {headerRight}
       </div>
-      <div style={{ color: 'var(--gc-text-2)', fontSize: 14 }}>{message}</div>
-      {coverageNote && (
-        <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
-          {coverageNote}
+      {notice && <div style={{ marginTop: 8, color: 'var(--gc-text-2)', fontSize: 13 }}>{notice}</div>}
+      {expanded && (
+        <div id={detailsId} style={{ marginTop: 6 }}>
+          <div style={{ color: 'var(--gc-text-2)', fontSize: 14 }}>{message}</div>
+          {coverageNote && (
+            <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
+              {coverageNote}
+            </div>
+          )}
+          {hasVerdict && hasLatencyTarget && (
+            <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
+              The measured envelope is throughput-based. It does not confirm that a TTFT, TPOT, or latency target is met.
+            </div>
+          )}
+          {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && prediction.status !== 'measured_no_envelope' && (
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--gc-text-2)', fontSize: 13 }}>
+              {prediction.reasons.map(reason => <li key={reason}>{reason}</li>)}
+            </ul>
+          )}
+          {children && <div style={{ marginTop: 8 }}>{children}</div>}
+          {href && (
+            <Link href={href} style={{ display: 'inline-block', marginTop: 8, color: 'var(--gc-link)', fontSize: 13 }}>
+              {linkLabel}
+            </Link>
+          )}
         </div>
-      )}
-      {hasVerdict && hasLatencyTarget && (
-        <div style={{ color: 'var(--gc-text-2)', fontSize: 13, marginTop: 6 }}>
-          The measured envelope is throughput-based. It does not confirm that a TTFT, TPOT, or latency target is met.
-        </div>
-      )}
-      {prediction.reasons.length > 0 && prediction.status !== 'within_validated_range' && prediction.status !== 'measured_no_envelope' && (
-        <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--gc-text-2)', fontSize: 13 }}>
-          {prediction.reasons.map(reason => <li key={reason}>{reason}</li>)}
-        </ul>
-      )}
-      {children && <div style={{ marginTop: 8 }}>{children}</div>}
-      {href && (
-        <Link href={href} style={{ display: 'inline-block', marginTop: 8, color: 'var(--gc-link)', fontSize: 13 }}>
-          {linkLabel}
-        </Link>
       )}
     </div>
   )
