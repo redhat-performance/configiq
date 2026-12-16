@@ -88,8 +88,15 @@ export async function fetchFrontier(
   const body: unknown = await res.json().catch(() => null)
 
   if (!res.ok) {
+    // A 504 with no readable body did not come from this app: the route handler
+    // always answers JSON. It is a proxy or router giving up before the sweep
+    // finished, which needs a longer timeout rather than a different request.
+    const fallback = res.status === 504 && body === null
+      ? 'Pareto sweep failed (504): a proxy timed out before the app answered. '
+        + 'Raise the route or ingress timeout above the simulator timeout.'
+      : `Pareto sweep failed (${res.status})`
     throw new FrontierRequestError(
-      formatApiError(body, `Pareto sweep failed (${res.status})`),
+      formatApiError(body, fallback),
       res.status,
       body,
     )

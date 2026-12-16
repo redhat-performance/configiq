@@ -184,6 +184,33 @@ describe('fetchFrontier', () => {
       .rejects.toThrow('body.objective: unsupported objective')
   })
 
+  it('names a proxy timeout when a 504 arrives without a body', async () => {
+    // A route handler always answers JSON, so a 504 with no readable body is a
+    // gateway giving up on the sweep, not the app's own timeout.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 504,
+      json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+    }))
+
+    await expect(fetchFrontier({ model_path: 'org/model', system: 'h200_sxm' }))
+      .rejects.toThrow(/proxy timed out before the app answered/)
+  })
+
+  it('keeps the app message for a 504 that carries one', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 504,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: { code: 'AISIM_TIMEOUT', message: 'The Pareto sweep did not finish within 90 seconds.' },
+      }),
+    }))
+
+    await expect(fetchFrontier({ model_path: 'org/model', system: 'h200_sxm' }))
+      .rejects.toThrow('The Pareto sweep did not finish within 90 seconds.')
+  })
+
   it('rejects a response that names a different simulator', async () => {
     vi.stubGlobal('fetch', mockFetchOk({ ...FRONTIER_BODY, simulator: 'blis' }))
 

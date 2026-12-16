@@ -126,4 +126,17 @@ assert.doesNotMatch(
   /site\.hfBaseUrl is set, but the chart's default image/,
 )
 
-console.log('the site chart renders the names, probes and sizing endpoint it documents')
+// The router must outlast the site's own AISimulators timeout, or a long
+// Pareto sweep dies at the router as a bare 504 instead of returning the app's
+// JSON timeout.
+assert.match(defaults, /haproxy\.router\.openshift\.io\/timeout: "120s"/m)
+assert.doesNotMatch(
+  render(['--set', 'route.timeout=']),
+  /haproxy\.router\.openshift\.io\/timeout/,
+)
+assert.match(
+  render(['--set-json', 'route.annotations={"haproxy.router.openshift.io/timeout":"300s"}']),
+  /haproxy\.router\.openshift\.io\/timeout: "?300s"?/,
+)
+
+console.log('the site chart renders the names, probes, route timeout and sizing endpoint it documents')

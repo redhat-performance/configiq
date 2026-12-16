@@ -90,6 +90,13 @@ for it.
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
 | `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
 | `route.enabled` | `true` | `false` on a cluster without the OpenShift Route API. |
+| `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`. Must outlast `AISIMULATORS_TIMEOUT_SECONDS` (90s default), or a Pareto sweep dies at the router as a bare 504. Empty inherits the platform default. |
+
+A Route installed without that annotation inherits the router's 30-second
+default. A Pareto sweep on a large model can take longer, so the failure arrives
+as an empty 504 rather than the site's own timeout message. If the page reports
+that a proxy timed out, raise `route.timeout` (or set the annotation yourself via
+`route.annotations`) above `AISIMULATORS_TIMEOUT_SECONDS`.
 
 ## Register the Dashboard plugin
 
