@@ -70,6 +70,22 @@ describe('presentApiError', () => {
     expect(presented.variant).toBe('danger')
   })
 
+  it('names which pool ran out, with the fix that matches it', () => {
+    const model = presentApiError('OOM_MODEL', null, { failureTitle: 'Estimate failed', subject })
+    const kvCache = presentApiError('OOM_KV_CACHE', null, { failureTitle: 'Estimate failed', subject })
+
+    expect(model.title).toBe('Not enough GPU memory')
+    expect(model.summary).toBe('nvidia/GLM-5.3-Flash-NVFP4 does not fit in NVIDIA H200 — 141 GB memory with vLLM.')
+
+    expect(kvCache.title).toBe('Not enough KV cache')
+    expect(kvCache.summary).toBe(
+      'The requested batch and context do not fit in NVIDIA H200 — 141 GB KV cache with vLLM.',
+    )
+
+    expect(model.variant).toBe('warning')
+    expect(kvCache.variant).toBe('warning')
+  })
+
   it('uses the page failure title for unknown codes', () => {
     const presented = presentApiError('UNRECOGNIZED', 'something broke', {
       failureTitle: 'Prediction failed',

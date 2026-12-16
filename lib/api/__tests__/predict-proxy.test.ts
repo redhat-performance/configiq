@@ -70,7 +70,7 @@ describe('POST /api/predict include forwarding', () => {
     expect(response.status).toBe(422)
     await expect(response.json()).resolves.toMatchObject({
       status: 'failed',
-      error: { code: 'OOM' },
+      error: { code: 'OOM_MODEL' },
     })
   })
 
@@ -107,7 +107,7 @@ describe('POST /api/predict include forwarding', () => {
     expect(response.status).toBe(422)
     await expect(response.json()).resolves.toMatchObject({
       status: 'failed',
-      error: { code: 'OOM' },
+      error: { code: 'OOM_KV_CACHE' },
     })
   })
 

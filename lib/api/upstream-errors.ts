@@ -18,16 +18,17 @@ export interface UpstreamErrorContext {
 
 /**
  * Refusals the service already classified as a workload that cannot fit the
- * selected hardware. More GPUs or a smaller batch is the fix, so the UI treats
- * them as the same actionable condition rather than a capability limit. `OOM`
- * is here too: a gateway in front of this service may already have normalized
- * the refusal, and forwarding it should not lose that classification. A `Map`
- * keeps the lookup to declared entries, so an inherited name such as
+ * selected hardware. They stay distinct because the cheapest fix differs: a
+ * model that does not fit needs more memory (more GPUs, a quantized variant),
+ * while a batch that exceeds the KV cache is usually resolved by lowering
+ * concurrency or shortening the context. `OOM` is here for a gateway that
+ * already normalized the refusal to the single code older builds emitted. A
+ * `Map` keeps the lookup to declared entries, so an inherited name such as
  * `constructor` in an upstream body stays an unknown code.
  */
 const RESOURCE_REFUSAL_CODES = new Map<string, string>([
-  ['INSUFFICIENT_MEMORY', 'OOM'],
-  ['KV_CACHE_CAPACITY', 'OOM'],
+  ['INSUFFICIENT_MEMORY', 'OOM_MODEL'],
+  ['KV_CACHE_CAPACITY', 'OOM_KV_CACHE'],
   ['OOM', 'OOM'],
 ])
 

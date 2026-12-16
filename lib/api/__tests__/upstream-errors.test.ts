@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { classifyUpstreamStatus } from '../upstream-errors'
 
 describe('classifyUpstreamStatus', () => {
-  it.each(['INSUFFICIENT_MEMORY', 'KV_CACHE_CAPACITY'])(
-    'turns a classified %s refusal into the actionable memory code',
-    (code) => {
-      expect(classifyUpstreamStatus(422, 'sweep_agg: no results for any parallel configuration.', { code }))
-        .toBe('OOM')
-    },
-  )
+  it.each([
+    ['INSUFFICIENT_MEMORY', 'OOM_MODEL'],
+    ['KV_CACHE_CAPACITY', 'OOM_KV_CACHE'],
+  ])('keeps a classified %s refusal distinct as %s', (code, expected) => {
+    expect(classifyUpstreamStatus(422, 'sweep_agg: no results for any parallel configuration.', { code }))
+      .toBe(expected)
+  })
 
   it('keeps a refusal a gateway already normalized', () => {
     const message = 'The model does not fit in GPU memory for any parallel config.'

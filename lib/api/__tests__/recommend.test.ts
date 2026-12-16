@@ -1245,7 +1245,7 @@ describe('callRecommend', () => {
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_NO_CONFIGURATION')
   })
 
-  it('treats a classified resource refusal as an actionable memory limit', async () => {
+  it('treats a model-memory refusal as an actionable memory limit', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false,
       status: 422,
@@ -1259,7 +1259,7 @@ describe('callRecommend', () => {
     const result = await callRecommend(VALID_REQUEST)
 
     expect(result.status).toBe('failed')
-    expect((result as RecommendErrorResponse).error.code).toBe('OOM')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
   })
 
   it('reads a KV-cache refusal code without matching its wording', async () => {
@@ -1276,7 +1276,7 @@ describe('callRecommend', () => {
     const result = await callRecommend(VALID_REQUEST)
 
     expect(result.status).toBe('failed')
-    expect((result as RecommendErrorResponse).error.code).toBe('OOM')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_KV_CACHE')
   })
 
   it('reads the code from a normalized gateway error body', async () => {
@@ -1295,7 +1295,7 @@ describe('callRecommend', () => {
     const result = await callRecommend(VALID_REQUEST)
 
     expect(result.status).toBe('failed')
-    expect((result as RecommendErrorResponse).error.code).toBe('OOM')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
     expect((result as RecommendErrorResponse).error.message).toBe(
       'The model does not fit in GPU memory for any parallel config.',
     )
