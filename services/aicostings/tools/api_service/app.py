@@ -359,11 +359,14 @@ def _parse_include(include: str | None) -> set[str]:
 
 
 # How long a source may go unrefreshed before /health calls it stale. Live
-# feeds are collected daily; the seed data ships in the image and is reloaded
-# weekly, so it is stale only if that reload has stopped.
+# feeds are collected daily; the hardware seed ships in the image and is
+# reloaded weekly. The curated catalogue is reloaded every 12 hours but stored
+# with the model catalogue's 25-hour TTL, so it is called stale before the store
+# would drop it: a longer window would report a source fresh while /models has
+# already returned empty.
 _REFRESH_INTERVALS = {
     "hardware_costs": 7 * 24 * 3600,
-    "models.curated": 7 * 24 * 3600,
+    "models.curated": 24 * 3600,
 }
 
 # Hosted-model catalogue keys. A deployment writes the ones its mode collects
@@ -590,7 +593,11 @@ def get_offers():
             for source, message in store.get_scrape_errors().items()
             if source == "offers.curated"
         }
-        return assemble_offers(store.get_curated_offers(), {}, errors)
+        return assemble_offers(
+            store.get_curated_offers(), {}, errors,
+            # No credential could change this: the mode makes no request.
+            provider_reason="Not collected in curated mode: this deployment makes no outbound request.",
+        )
     snapshots = store.get_offer_snapshots()
     errors = store.get_scrape_errors()
     # Last-success markers outlive the bounded last-good cache. Expiration

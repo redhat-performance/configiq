@@ -155,6 +155,12 @@ class TestCuratedServesImageDataOnly:
         aws = offers["sources"]["aws"]
         assert aws["state"] == "unavailable"
         assert "Collection failed" not in aws["message"]
+        # A provider this mode never contacts must not be described as waiting
+        # for a credential that would not enable anything.
+        for provider in ("aws", "azure", "coreweave", "gcp"):
+            source = offers["sources"][provider]
+            assert source["state"] == "unavailable", (provider, source["state"])
+            assert "API key" not in source["message"], (provider, source["message"])
 
     @pytest.mark.asyncio
     async def test_systems_ignore_cloud_rates_from_an_earlier_mode(self, monkeypatch):
@@ -272,6 +278,19 @@ class TestAModeChangeLeavesMarkersBehind:
 
         assert set(health["sources"]) == {"models.curated", "offers.curated"}
         assert not any(status["stale"] for status in health["sources"].values())
+
+    @pytest.mark.asyncio
+    async def test_a_curated_catalogue_past_the_store_ttl_is_stale(self, monkeypatch):
+        # The store expires a model catalogue 25 hours after its last write, and
+        # reads do not renew it, so health must not call the source fresh after
+        # that: /models is already empty by then.
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        mark("models.curated", age_hours=26)
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            health = (await client.get("/health")).json()
+
+        assert health["sources"]["models.curated"]["stale"] is True
 
     @pytest.mark.asyncio
     async def test_none_mode_reports_the_store_it_serves(self, monkeypatch):
