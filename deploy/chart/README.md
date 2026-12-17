@@ -38,9 +38,9 @@ flowchart LR
 | Route | `route.enabled=true` | Edge TLS by default; set `route.host` so the plugin and dashboard use the final URL |
 | Deployment `configiq-aisimulators` | `aisimulators.enabled=true` | CPU only; the simulator needs no GPU |
 | Service `configiq-aisimulators` | `aisimulators.enabled=true` | Port 7860; used as the site's gateway URL |
-| Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; scrapes provider catalogues on a schedule and needs egress to them |
+| Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; what it collects on a schedule follows `aicostings.scrapers` |
 | Service `configiq-aicostings` | `aicostings.enabled=true` | Port 8080; used as the site's pricing URL |
-| Deployment `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | In-memory cache, no volume; rebuilt after a restart |
+| Deployment `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | In-memory cache, no volume; refilled from providers (`all`) or the image (`curated`) after a restart, and empty in `none` |
 | Service `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | Port 6379, ClusterIP only; the store behind aicostings |
 
 If `aisimulators.enabled=false` and `site.aisimulatorsUrl` is empty, the site
@@ -92,7 +92,7 @@ referrer, a query string or `window.parent`.
 | `aicostings.image.*` | `ghcr.io/redhat-performance/aicostings` | Pricing image, tag and digest |
 | `aicostings.service.port` | `8080` | Pricing Service port |
 | `aicostings.valkeyUrl` | empty | External Valkey instead of the release's Service; setting it renders no bundled store |
-| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request and serves only what ships in the image; `none` refreshes nothing and serves the store as it stands |
+| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request and serves only what ships in the image; `none` refreshes nothing and serves the store as it stands, so point `aicostings.valkeyUrl` at a store another deployment fills — the bundled one is empty and nothing here writes to it |
 | `aicostings.existingSecret` | empty | Secret keys imported as environment variables (provider API keys). With `valkey.enabled=false` and no `valkeyUrl` it must carry `VALKEY_URL`, which is referenced by key |
 | `aicostings.extraEnv` | `[]` | Additional `{name, value}` entries |
 | `aicostings.resources` | limits `512Mi` memory | Collector plus FastAPI process |

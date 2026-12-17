@@ -98,7 +98,7 @@ for it.
 | `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
 | `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
 | `aicostings.valkeyUrl` | the release's own Service | External Valkey; setting it renders no bundled store. A URL with credentials goes in `aicostings.existingSecret` (with `valkey.enabled=false`), which references `VALKEY_URL` by key. |
-| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request and serves only what ships in the image; `none` refreshes nothing and serves the store as it stands. Any other value refuses to start. |
+| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request and serves only what ships in the image; `none` refreshes nothing and serves the store as it stands, which means an external store another deployment fills — the bundled one is empty and nothing here writes to it. Any other value refuses to start. |
 | `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true` and `aicostings.valkeyUrl` is empty. The cache keeps nothing on disk. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). It may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false`; `site.costingsUrl` wins when set. |
@@ -205,8 +205,10 @@ in-cluster services or leave them unset:
   catalogue and any bundled model overrides. Model prices are empty in that mode
   unless the image carries a `model-overrides.yaml`, and the pricing page says so
   rather than waiting on a feed. `aicostings.scrapers=none` goes further: nothing
-  is refreshed and the service serves whatever its store already holds, which is
-  for a replica sharing a cache another deployment fills. An install that should
+  is refreshed and the service serves whatever its store already holds. That is
+  only useful when `aicostings.valkeyUrl` names a store another deployment fills;
+  the bundled store is new and empty, and no job in this release writes to it.
+  An install that should
   not run pricing at all sets `aicostings.enabled=false`, which also stops
   rendering the store; point `site.costingsUrl` at a mirrored service if pricing
   lives elsewhere, or accept an unconfigured feature.

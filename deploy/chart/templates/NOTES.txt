@@ -46,8 +46,15 @@ The site calls it as AICOSTINGS_GATEWAY_URL.
 Its store is an external Valkey named by aicostings.valkeyUrl.
 {{- else if .Values.valkey.enabled }}
 Its store is {{ include "configiq.valkeyName" . }} on port
-{{ .Values.valkey.service.port }}: an in-memory cache with no volume, rebuilt
-from the providers after a restart.
+{{ .Values.valkey.service.port }}: an in-memory cache with no volume.
+{{- if eq .Values.aicostings.scrapers "all" }}
+It is rebuilt from the providers after a restart.
+{{- else if eq .Values.aicostings.scrapers "curated" }}
+It is reloaded from the image after a restart.
+{{- else }}
+Nothing in this release writes to it, so it starts empty and stays empty;
+point aicostings.valkeyUrl at the store another deployment fills.
+{{- end }}
 {{- else }}
 Its store is the VALKEY_URL key of Secret {{ .Values.aicostings.existingSecret }}.
 {{- end }}{{- if eq .Values.aicostings.scrapers "all" }}
