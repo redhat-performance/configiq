@@ -1,0 +1,133 @@
+// Assert the fleet chart renders one namespaced updater per channel.
+//
+// `helm lint` checks the chart's shape, not its output. The invariants a chart
+// edit can quietly break here are the ones that decide what a cluster does on
+// its own: which schedule each channel runs on, that the suspended channel is
+// suspended, that the updater upgrades the release the install names and never
+// reuses the release's stored values, and that nothing is rendered outside the
+// namespace. Reading the rendered text keeps this dependency-free, like
+// check-site-chart.mjs.
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+
+const chart = readFileSync('deploy/fleet/Chart.yaml', 'utf8')
+const appVersion = /^appVersion: "(.+)"$/m.exec(chart)?.[1]
+assert.ok(appVersion, 'Chart.yaml must state an appVersion')
+
+const VALUES = ['--set', 'valuesConfigMap=configiq-values']
+
+function render(args = [], { throws = false } = {}) {
+  try {
+    return execFileSync(
+      'helm',
+      ['template', 'configiq-fleet', 'deploy/fleet', '--namespace', 'configiq', ...args],
+      { encoding: 'utf8', stdio: 'pipe' },
+    )
+  } catch (error) {
+    if (throws) return String(error.stderr ?? '')
+    throw error
+  }
+}
+
+/** The rendered documents, keyed by kind. */
+function documents(text) {
+  const docs = text.split(/^---$/m).filter((part) => part.trim())
+  const byKind = new Map()
+  for (const doc of docs) {
+    const kind = /^kind: (\S+)$/m.exec(doc)?.[1]
+    assert.ok(kind, `a rendered document has no kind:\n${doc}`)
+    assert.ok(!byKind.has(kind), `two ${kind} documents rendered`)
+    byKind.set(kind, doc)
+  }
+  return byKind
+}
+
+// A cluster that follows nothing by accident: the values file is named, the
+// channel is one of three, and the channel that only runs on demand cannot be
+// given a schedule.
+assert.match(render([], { throws: true }), /valuesConfigMap is required/)
+assert.match(
+  render([...VALUES, '--set', 'channel=bogus'], { throws: true }),
+  /channel "bogus" is not one of/,
+)
+assert.match(
+  render([...VALUES, '--set', 'channel=manual', '--set', 'schedule=*/5 * * * *'], {
+    throws: true,
+  }),
+  /the manual channel is suspended/,
+)
+
+const expected = {
+  dev: { schedule: '*/5 * * * *', suspend: false },
+  release: { schedule: '17 * * * *', suspend: false },
+  manual: { schedule: '0 0 1 1 *', suspend: true },
+}
+
+for (const [channel, want] of Object.entries(expected)) {
+  const text = render([...VALUES, '--set', `channel=${channel}`])
+  const docs = documents(text)
+
+  // One namespace only. A cluster-scoped kind here would outlive the release.
+  assert.deepEqual(
+    [...docs.keys()].sort(),
+    ['CronJob', 'Role', 'RoleBinding', 'ServiceAccount'],
+    `${channel}: unexpected kinds`,
+  )
+  for (const [kind, doc] of docs) {
+    assert.match(doc, /^  namespace: configiq$/m, `${channel}: ${kind} is not namespaced here`)
+  }
+
+  const cron = docs.get('CronJob')
+  assert.match(cron, new RegExp(`^  schedule: "${want.schedule.replace(/[*]/g, '\\*')}"$`, 'm'))
+  assert.match(cron, new RegExp(`^  suspend: ${want.suspend}$`, 'm'))
+  assert.match(cron, /^  concurrencyPolicy: Forbid$/m)
+  assert.match(cron, /^ {10}restartPolicy: Never$/m)
+  assert.match(cron, /runAsNonRoot: true/)
+  assert.match(cron, /readOnlyRootFilesystem: true/)
+
+  assert.ok(
+    cron.includes(`image: "ghcr.io/redhat-performance/configiq-fleet:${appVersion}"`),
+    `${channel}: the updater image is not the chart's appVersion`,
+  )
+
+  const env = (name) => new RegExp(`- name: ${name}\\n\\s+value: "([^"]*)"`).exec(cron)?.[1]
+  assert.equal(env('CHANNEL'), channel)
+  assert.equal(env('RELEASE_NAME'), 'configiq')
+  assert.equal(env('VALUES_FILE'), '/config/values.yaml')
+
+  // The values come from the ConfigMap the install names, mounted read-only,
+  // because the updater never falls back to the release's stored values.
+  assert.match(cron, /configMap:\n\s+name: configiq-values/)
+  assert.match(cron, /mountPath: \/config\n\s+readOnly: true/)
+
+  // The identity that upgrades the release is the one bound here, in this
+  // namespace, to the Role that only covers it.
+  const account = /^  name: (\S+)$/m.exec(docs.get('ServiceAccount'))?.[1]
+  const role = /^  name: (\S+)$/m.exec(docs.get('Role'))?.[1]
+  assert.match(cron, new RegExp(`^          serviceAccountName: ${account}$`, 'm'))
+  assert.match(docs.get('RoleBinding'), new RegExp(`^  name: ${role}$`, 'm'))
+  assert.match(docs.get('RoleBinding'), new RegExp(`^    name: ${account}$`, 'm'))
+  assert.ok(!/^kind: ClusterRole/m.test(text), `${channel}: a ClusterRole was rendered`)
+}
+
+// A scheduled upgrade must never take a hand-installed release over, and the
+// channel gates have to be the ones the README promises.
+const script = readFileSync('deploy/fleet/files/update.sh', 'utf8')
+const code = script
+  .split('\n')
+  .filter((line) => !line.trimStart().startsWith('#'))
+  .join('\n')
+assert.match(code, /--values "\$values"/)
+assert.ok(!code.includes('--reuse-values'), 'the updater must not reuse stored values')
+assert.match(code, /fleet\.managed=true/)
+assert.match(code, /--atomic/)
+// `dev` compares the image's revision label with the commit it cloned, so a
+// poll during a build is a no-op instead of an upgrade to the previous image.
+assert.match(code, /org\.opencontainers\.image\.revision/)
+assert.match(code, /git ls-remote --tags/)
+// The suspended channel needs a chart the operator supplied.
+assert.match(code, /manual channel needs CHART_REF/)
+
+console.log('the fleet chart renders one namespace and the channels it documents')

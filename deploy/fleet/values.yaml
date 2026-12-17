@@ -1,0 +1,78 @@
+# Which release train this cluster follows.
+#
+#   dev      track main and the moving `dev` image tag; the lab's channel.
+#   release  track the newest vX.Y.Z tag, never a branch; production's channel.
+#   manual    upgrade only when a Job is started from the CronJob; for an
+#             air-gapped install, with the chart supplied by the operator.
+#
+# The CronJob runs with a ServiceAccount that may change the site release in
+# this namespace only. It never gets cluster-wide access.
+channel: manual
+
+# The Helm release to upgrade, in the namespace this chart is installed in.
+releaseName: configiq
+
+# The ConfigMap, in this namespace, holding the values file passed to
+# `helm upgrade`. Required: the updater never reuses the values stored in the
+# release, because a key the chart added since then would silently stay unset.
+valuesConfigMap: ""
+valuesKey: values.yaml
+
+# Override the channel's schedule. dev polls every five minutes, release
+# hourly, and manual is suspended whatever this says.
+schedule: ""
+
+# Suspend the schedule without uninstalling. The manual channel is always
+# suspended: it runs only when a Job is created from the CronJob.
+suspend: false
+
+# Where the chart comes from for dev and release. manual uses chartRef instead.
+git:
+  repository: https://github.com/redhat-performance/configiq
+  branch: main
+
+# manual channel only: a chart directory or .tgz path, or an oci:// reference.
+# An air-gapped install mounts the mirrored chart (for example at /chart) and
+# sets chartRef to that path. An oci:// reference also needs chartVersion.
+chartRef: ""
+chartVersion: ""
+
+# How long `helm upgrade --wait` may take before the release is rolled back.
+timeout: 10m
+
+# The repository the dev channel pins by digest. Its `dev` tag must report the
+# same revision label as the commit being installed, or the upgrade waits.
+siteImageRepository: ghcr.io/redhat-performance/configiq
+
+image:
+  repository: ghcr.io/redhat-performance/configiq-fleet
+  # Defaults to the chart's appVersion; pin a digest for bit-for-bit upgrades.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  # Defaults to the chart's fullname.
+  name: ""
+  annotations: {}
+
+# Create the Role and RoleBinding that let the ServiceAccount manage the site
+# release. Set false when the cluster already provides an equivalent binding.
+rbac:
+  create: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Any further environment variable for the updater, as a list of {name, value}.
+extraEnv: []

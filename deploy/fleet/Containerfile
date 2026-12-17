@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+
+# The fleet updater: helm, git and skopeo, which are exactly what the update
+# script calls. Small on purpose — it runs for seconds every few minutes.
+FROM alpine:3.21
+
+# Pinned so a run installs the same Helm everywhere. Bump it deliberately: a
+# newer Helm can change how a release's stored values are read.
+ARG HELM_VERSION=3.16.3
+
+RUN set -eux; \
+    apk add --no-cache bash ca-certificates curl git jq skopeo; \
+    case "$(apk --print-arch)" in \
+      x86_64) helm_arch=amd64 ;; \
+      aarch64) helm_arch=arm64 ;; \
+      *) echo "no helm build for $(apk --print-arch)" >&2; exit 1 ;; \
+    esac; \
+    tmp="$(mktemp -d)"; \
+    url="https://get.helm.sh/helm-v${HELM_VERSION}-linux-${helm_arch}.tar.gz"; \
+    curl -fsSLo "$tmp/helm.tar.gz" "$url"; \
+    curl -fsSLo "$tmp/helm.sha256" "$url.sha256sum"; \
+    expected="$(cut -d' ' -f1 "$tmp/helm.sha256")"; \
+    actual="$(sha256sum "$tmp/helm.tar.gz" | cut -d' ' -f1)"; \
+    [ "$expected" = "$actual" ] || { echo "helm checksum mismatch: $url" >&2; exit 1; }; \
+    tar -xzf "$tmp/helm.tar.gz" -C "$tmp"; \
+    install -m 0755 "$tmp/linux-${helm_arch}/helm" /usr/local/bin/helm; \
+    rm -rf "$tmp"; \
+    apk del curl; \
+    helm version --template '{{.Version}}\n'; \
+    skopeo --version; \
+    git --version; \
+    jq --version
+
+COPY files/update.sh /usr/local/bin/update.sh
+RUN chmod 0755 /usr/local/bin/update.sh
+
+# The CronJob's security context drops every capability and forbids
+# privilege escalation; running as an unprivileged, fixed uid also satisfies the
+# restricted profile without the pod choosing one.
+USER 1001:1001
+
+ENV HOME=/tmp \
+    HELM_CACHE_HOME=/tmp/helm/cache \
+    HELM_CONFIG_HOME=/tmp/helm/config \
+    HELM_DATA_HOME=/tmp/helm/data
+
+ENTRYPOINT ["/usr/local/bin/update.sh"]
