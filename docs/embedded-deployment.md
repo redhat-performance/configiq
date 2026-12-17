@@ -1,5 +1,8 @@
 # Embedded deployment
 
+For proposed extensions and acceptance criteria, see the
+[community plugin design and roadmap](community-plugin/README.md).
+
 > **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
 > `manifest`, and `services/aisimulators/README.md` is the contract for it. The
