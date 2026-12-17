@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from tools.api_service import app as app_module
@@ -667,6 +669,31 @@ def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
     assert sent.demand is True
     assert sent.fabric == "ib-400g"
     run_aisimulate.assert_not_called()
+
+
+def test_blis_demand_with_unavailable_concurrency_matches_documented_response():
+    outcome = _blis_demand_outcome()
+    outcome.configs[0]["concurrency"] = None
+    outcome.demand.observed_concurrency = None
+    outcome.demand.concurrency_basis = None
+    outcome.demand.replay_window_seconds = None
+    outcome.demand.replay_completion_rps = None
+
+    with patch("tools.api_service.app.run_blis_recommend", return_value=outcome):
+        response = client.post("/recommend", json=DEMAND_BODY)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["configs"][0]["concurrency"] is None
+    assert payload["demand"]["observed_concurrency"] is None
+    assert payload["demand"]["concurrency_basis"] is None
+    assert payload["demand"]["decode_tokens_per_second_per_request"] == 15.6
+
+    spec = Path(__file__).resolve().parents[3] / "docs/api/openapi.yaml"
+    schemas = yaml.safe_load(spec.read_text(encoding="utf-8"))["components"]["schemas"]
+    concurrency = schemas["RecommendConfig"]["properties"]["concurrency"]
+    assert concurrency["type"] == "integer"
+    assert concurrency["nullable"] is True
 
 
 def test_blis_recommend_forwards_the_full_prompt_and_shared_prefix():

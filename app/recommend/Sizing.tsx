@@ -464,9 +464,11 @@ export default function Sizing() {
   const demand = result?.demand;
   const perRequestThroughput = result?.throughput.tokensPerSecondPerUser;
   const demandConcurrency = demand?.concurrencyBasis ? demand.observedConcurrency : null;
-  const demandConcurrencyLabel = demand?.concurrencyBasis === 'engine_in_flight'
-    ? 'Mean in flight at the engine'
-    : 'Estimated mean requests in flight';
+  const demandConcurrencyLabel = demandConcurrency == null
+    ? 'Replay concurrency'
+    : demand?.concurrencyBasis === 'engine_in_flight'
+      ? 'Mean in flight at the engine'
+      : 'Estimated mean requests in flight';
   const demandConcurrencySummary = demandConcurrency == null
     ? 'replay concurrency unavailable'
     : `${demandConcurrency.toFixed(1)} ${demand?.concurrencyBasis === 'engine_in_flight' ? 'in flight at the engine on average' : 'estimated in flight on average'}`;

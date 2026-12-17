@@ -765,10 +765,18 @@ describe('recommend sizing shared views', () => {
     const result = recommendState.result;
     recommendState.result = {
       ...result,
-      demand: { ...result.demand!, replayWindowSeconds: null },
+      demand: {
+        ...result.demand!,
+        observedConcurrency: null,
+        concurrencyBasis: null,
+        replayWindowSeconds: null,
+        replayCompletionRps: null,
+      },
     };
     await mountAt(view);
     expect(container.textContent).toContain('replay window through final completion: unavailable');
+    expect(container.textContent).toMatch(/Replay concurrency\s*Unavailable/);
+    expect(container.textContent).not.toContain('Estimated mean requests in flight');
     expect(container.textContent).toContain('9.80 tok/s');
   });
 

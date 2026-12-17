@@ -1780,9 +1780,11 @@ components:
           description: Predicted end-to-end request latency (ms).
         concurrency:
           type: integer
+          nullable: true
           description: |
             Cluster-wide concurrency level. For demand sizing, this is the
-            rounded mean in-flight request count described by demand.concurrency_basis.
+            rounded mean in-flight request count described by demand.concurrency_basis,
+            or null when that count is unavailable.
         request_rate:
           type: number
           description: Achievable request rate (req/s).
