@@ -112,7 +112,7 @@ own the ConfigMap entry yourself:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.4 --namespace configiq \
+  --version 0.1.5 --namespace configiq \
   --set image.tag=<the tag built for this site> \
   --set registration.manage=false
 ```

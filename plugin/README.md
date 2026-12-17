@@ -164,7 +164,7 @@ in the dashboard's plugin ConfigMap:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.4 --namespace configiq --create-namespace \
+  --version 0.1.5 --namespace configiq --create-namespace \
   --take-ownership   # the Dashboard install created the shared ConfigMap first
 ```
 
@@ -195,9 +195,9 @@ Three files state a version and the release workflow checks they agree:
 
 | File | Field | Now |
 | --- | --- | --- |
-| `plugin/package.json` | `version` | 0.2.4 |
-| `chart/Chart.yaml` | `version` (chart) | 0.1.4 |
-| `chart/Chart.yaml` | `appVersion` (bundle) | 0.2.4 |
+| `plugin/package.json` | `version` | 0.2.5 |
+| `chart/Chart.yaml` | `version` (chart) | 0.1.5 |
+| `chart/Chart.yaml` | `appVersion` (bundle) | 0.2.5 |
 
 A `plugin-v<version>` tag publishes the chart package to the OCI repository and
 the bundle image. The tag must equal the chart version, and the chart's
