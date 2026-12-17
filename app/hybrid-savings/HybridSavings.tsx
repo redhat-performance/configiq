@@ -140,6 +140,7 @@ function collectionDate(value: string | null | undefined, fallback = 'Not suppli
 function collectionLabel(source: string): string {
   const labels: Record<string, string> = {
     'models.litellm': 'LiteLLM', 'models.openrouter': 'OpenRouter',
+    'models.curated': 'Curated',
   }
   return labels[source] ?? source
 }
