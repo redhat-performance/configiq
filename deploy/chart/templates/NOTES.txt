@@ -42,12 +42,14 @@ Service, so the rendered Service is unused.
 {{- else }}
 The site calls it as AICOSTINGS_GATEWAY_URL.
 {{- end }}
-{{- if .Values.valkey.enabled }}
+{{- if .Values.aicostings.valkeyUrl }}
+Its store is an external Valkey named by aicostings.valkeyUrl.
+{{- else if .Values.valkey.enabled }}
 Its store is {{ include "configiq.valkeyName" . }} on port
 {{ .Values.valkey.service.port }}: an in-memory cache with no volume, rebuilt
 from the providers after a restart.
 {{- else }}
-Its store is aicostings.valkeyUrl ({{ .Values.aicostings.valkeyUrl }}).
+Its store is the VALKEY_URL key of Secret {{ .Values.aicostings.existingSecret }}.
 {{- end }}
 
 It scrapes public provider catalogues on a schedule, so it needs egress to them.

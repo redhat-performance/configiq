@@ -1,5 +1,5 @@
 {{- include "configiq.valuesShape" . -}}
-{{- if and .Values.valkey.enabled .Values.aicostings.enabled }}
+{{- if and .Values.valkey.enabled .Values.aicostings.enabled (not .Values.aicostings.valkeyUrl) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

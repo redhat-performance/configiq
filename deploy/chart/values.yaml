@@ -31,9 +31,10 @@ site:
   # deployment controls. Nothing is guessed from a referrer or window.parent.
   embedOrigins: []
   # Where this site reaches the pricing service. Empty means the Service this
-  # release renders for `aicostings`. Leave `aicostings.enabled=false` as well
-  # to have pricing report itself as unconfigured, with that reason, rather
-  # than reach for a public host.
+  # release renders for `aicostings`. With `aicostings.enabled=false` and this
+  # empty, the variable is omitted so site.existingSecret may supply it; with
+  # neither, pricing reports itself unconfigured rather than reach for a public
+  # host.
   costingsUrl: ""
   # HF_BASE_URL. Only an image built after v0.5.2 reads it; released images
   # through v0.5.2 hardcode the public hub (see docs/kubernetes-install.md).
@@ -89,11 +90,15 @@ aicostings:
   service:
     port: 8080
   # Where this service reaches Valkey. Empty means the Service this release
-  # renders for `valkey`. A URL that carries credentials belongs in
-  # `existingSecret`, not here.
+  # renders for `valkey`; setting it means no bundled store is rendered. A URL
+  # that carries credentials is used through `existingSecret` instead, with
+  # `valkey.enabled=false`.
   valkeyUrl: ""
   # An existing Secret whose keys become environment variables: the optional
-  # provider API keys, and VALKEY_URL when it is not a plain in-cluster URL.
+  # provider API keys, and VALKEY_URL when the store is external. The bundled
+  # store's URL is set explicitly and wins over the import, so a credential-
+  # bearing URL needs `valkey.enabled=false` (VALKEY_URL is then referenced by
+  # key).
   existingSecret: ""
   # Any further environment variable, as a list of {name, value}.
   extraEnv: []
@@ -106,7 +111,8 @@ aicostings:
 
 # The store behind aicostings. It is a cache: a restart re-scrapes prices, so it
 # keeps nothing on disk and needs no volume. Rendered only while aicostings is
-# enabled; an install that points at a shared pricing service runs neither.
+# enabled and aicostings.valkeyUrl is empty; an install that points at a shared
+# pricing service runs neither.
 valkey:
   enabled: true
   image:

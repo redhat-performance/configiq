@@ -34,7 +34,7 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if not .Values.aicostings.valkeyUrl }}
+      {{- if and .Values.valkey.enabled (not .Values.aicostings.valkeyUrl) }}
       # The service exits when its store is unreachable, so wait for the one this
       # release renders instead of crash-looping while it starts.
       initContainers:
@@ -89,8 +89,16 @@ spec:
             - name: VALKEY_URL
               {{- if .Values.aicostings.valkeyUrl }}
               value: {{ .Values.aicostings.valkeyUrl | quote }}
-              {{- else }}
+              {{- else if .Values.valkey.enabled }}
               value: {{ printf "valkey://%s:%v/0" (include "configiq.valkeyName" .) .Values.valkey.service.port | quote }}
+              {{- else }}
+              # No bundled store and no plain URL: the guard required a Secret,
+              # and an explicit reference is used because an envFrom key of the
+              # same name would be shadowed by the entry above.
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.aicostings.existingSecret }}
+                  key: VALKEY_URL
               {{- end }}
             - name: HOME
               value: /tmp

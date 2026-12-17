@@ -40,14 +40,16 @@ flowchart LR
 | Service `configiq-aisimulators` | `aisimulators.enabled=true` | Port 7860; used as the site's gateway URL |
 | Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; scrapes provider catalogues on a schedule and needs egress to them |
 | Service `configiq-aicostings` | `aicostings.enabled=true` | Port 8080; used as the site's pricing URL |
-| Deployment `configiq-valkey` | `valkey.enabled=true` and `aicostings.enabled=true` | In-memory cache, no volume; rebuilt after a restart |
-| Service `configiq-valkey` | `valkey.enabled=true` and `aicostings.enabled=true` | Port 6379, ClusterIP only; the store behind aicostings |
+| Deployment `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | In-memory cache, no volume; rebuilt after a restart |
+| Service `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | Port 6379, ClusterIP only; the store behind aicostings |
 
 If `aisimulators.enabled=false` and `site.aisimulatorsUrl` is empty, the site
 renders an explicit empty gateway value rather than a URL for a Service that
 does not exist. Sizing then reports the service as unconfigured. Pricing follows
-the same rule: `aicostings.enabled=false` with no `site.costingsUrl` renders an
-empty `AICOSTINGS_GATEWAY_URL`, and pricing reports itself unconfigured.
+the same rule with one difference: `aicostings.enabled=false` with no
+`site.costingsUrl` omits the variable instead, so `site.existingSecret` can
+still supply `AICOSTINGS_GATEWAY_URL`; with neither, pricing reports itself
+unconfigured.
 
 ## Install
 
@@ -80,7 +82,7 @@ referrer, a query string or `window.parent`.
 | `site.embedOrigins` | `[]` | Dashboard origins allowed to embed and deploy |
 | `site.costingsUrl` | the release's own Service | Shared pricing service instead of the release's; unset with `aicostings.enabled=false` reports pricing unavailable |
 | `site.hfBaseUrl` | empty | `HF_BASE_URL`; only images built after v0.5.2 read it |
-| `site.existingSecret` | empty | Secret keys imported as environment variables |
+| `site.existingSecret` | empty | Secret keys imported as environment variables; it may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false` |
 | `site.extraEnv` | `[]` | Additional `{name, value}` entries |
 | `aisimulators.enabled` | `true` | Render the sizing workload |
 | `aisimulators.image.*` | `ghcr.io/redhat-performance/aisimulators` | Sizing image, tag and digest |
@@ -89,11 +91,11 @@ referrer, a query string or `window.parent`.
 | `aicostings.enabled` | `true` | Render the pricing workload and, by default, its store |
 | `aicostings.image.*` | `ghcr.io/redhat-performance/aicostings` | Pricing image, tag and digest |
 | `aicostings.service.port` | `8080` | Pricing Service port |
-| `aicostings.valkeyUrl` | empty | External Valkey instead of the release's Service; required when `valkey.enabled=false` |
-| `aicostings.existingSecret` | empty | Secret keys imported as environment variables (provider API keys, credential-bearing `VALKEY_URL`) |
+| `aicostings.valkeyUrl` | empty | External Valkey instead of the release's Service; setting it renders no bundled store |
+| `aicostings.existingSecret` | empty | Secret keys imported as environment variables (provider API keys). With `valkey.enabled=false` and no `valkeyUrl` it must carry `VALKEY_URL`, which is referenced by key |
 | `aicostings.extraEnv` | `[]` | Additional `{name, value}` entries |
 | `aicostings.resources` | limits `512Mi` memory | Collector plus FastAPI process |
-| `valkey.enabled` | `true` | Render the cache; moves with `aicostings.enabled` |
+| `valkey.enabled` | `true` | Render the cache; moves with `aicostings.enabled` and is skipped when `aicostings.valkeyUrl` is set |
 | `valkey.image.*` | `registry.redhat.io/rhel9/valkey-8:8` | Store image, tag and digest |
 | `valkey.service.port` | `6379` | Store Service port |
 | `valkey.maxmemory` | `128mb` | The store's own ceiling; keep it below `valkey.resources.limits.memory` |

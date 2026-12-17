@@ -25,11 +25,13 @@ function render(args = []) {
 
 /** The NOTES block, which only a real (dry-run) install prints. */
 function notes(args = []) {
-  return execFileSync(
+  const output = execFileSync(
     'helm',
     ['install', 'configiq', 'deploy/chart', '--dry-run', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
   )
+  const start = output.indexOf('NOTES:')
+  return start === -1 ? output : output.slice(start)
 }
 
 function objects(text, kind) {
@@ -109,7 +111,6 @@ for (const kind of ['Deployment', 'Service']) {
 const absent = render(['--set', 'aisimulators.enabled=false', '--set', 'aicostings.enabled=false'])
 assert.deepEqual(names(absent, 'Deployment'), ['configiq-site'])
 assert.equal(envValue(absent, 'AISIMULATORS_GATEWAY_URL'), '""')
-assert.equal(envValue(absent, 'AICOSTINGS_GATEWAY_URL'), '""')
 
 const shared = render([
   '--set', 'aisimulators.enabled=false',
@@ -132,7 +133,8 @@ assert.equal(envValue(overridden, 'AISIMULATORS_GATEWAY_URL'), '"https://shared.
 assert.equal(envValue(overridden, 'AICOSTINGS_GATEWAY_URL'), '"https://prices.example"')
 
 // The store moves with its only client: a shared pricing service runs neither,
-// and an external store replaces the Service instead of rendering an unused one.
+// an external URL replaces the bundled Service even while valkey.enabled is
+// left at its default, and a Secret carries the URL when there is no plain one.
 const externalStore = render([
   '--set', 'valkey.enabled=false',
   '--set', 'aicostings.valkeyUrl=valkey://cache.example:6379/0',
@@ -145,6 +147,43 @@ assert.equal(envValue(externalStore, 'VALKEY_URL'), '"valkey://cache.example:637
 assert.throws(
   () => render(['--set', 'valkey.enabled=false']),
   /aicostings needs a store/,
+)
+
+const urlReplacesStore = render([
+  '--set', 'aicostings.valkeyUrl=valkey://cache.example:6379/0',
+])
+assert.deepEqual(
+  names(urlReplacesStore, 'Deployment').sort(),
+  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site'],
+)
+
+// A credential-bearing URL belongs in a Secret. It is referenced by key, not
+// imported, because the bundled URL would shadow an envFrom entry.
+const secretStore = render([
+  '--set', 'valkey.enabled=false',
+  '--set', 'aicostings.existingSecret=store-url',
+])
+assert.deepEqual(
+  names(secretStore, 'Deployment').sort(),
+  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site'],
+)
+assert.match(secretStore, /name: VALKEY_URL\n[\s\S]*?secretKeyRef:\n\s+name: store-url\n\s+key: VALKEY_URL/)
+assert.doesNotMatch(secretStore, /initContainers:/)
+
+// The notes name the store that is actually used, and never print its URL.
+assert.match(notes(['--set', 'aicostings.valkeyUrl=valkey://u:p@cache.example:6379/0']),
+  /external Valkey named by aicostings\.valkeyUrl/)
+assert.doesNotMatch(notes(['--set', 'aicostings.valkeyUrl=valkey://u:p@cache.example:6379/0']),
+  /cache\.example/)
+assert.match(notes(['--set', 'valkey.enabled=false', '--set', 'aicostings.existingSecret=store-url']),
+  /VALKEY_URL key of Secret store-url/)
+
+// With no rendered service and no URL, the gateway variable is omitted so a
+// Secret imported by site.existingSecret can still supply it.
+assert.doesNotMatch(absent, /- name: AICOSTINGS_GATEWAY_URL/)
+assert.doesNotMatch(
+  render(['--set', 'aicostings.enabled=false', '--set', 'site.existingSecret=site-keys']),
+  /- name: AICOSTINGS_GATEWAY_URL/,
 )
 
 // The store's entrypoint execs the arguments it is given, so the first one must
