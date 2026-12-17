@@ -69,10 +69,16 @@ jobs:
           render --set image.digest=sha256:0123 > /tmp/chart-digest.yaml
           render --set registration.manage=false > /tmp/chart-unmanaged.yaml
           render --set registration.remoteName=renamed > /tmp/chart-renamed.yaml
-          python3 - <<'PY'
+          # The heredoc is quoted, so the address is handed over in the
+          # environment rather than interpolated: read from the shell, which is
+          # what the chart was rendered with, instead of restated here.
+          SITE="$site" python3 - <<'PY'
           import json
+          import os
           import re
           from pathlib import Path
+
+          site = os.environ["SITE"]
 
 
           def read(name):
