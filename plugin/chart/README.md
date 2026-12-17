@@ -64,7 +64,7 @@ for what a deployment from the page additionally needs.
 ```bash
 # --take-ownership needs Helm 3.17+; see below.
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.5 \
+  --version 0.2.0 \
   --namespace configiq --create-namespace \
   --take-ownership \
   --set siteUrl=https://configiq.apps.example.com
@@ -160,11 +160,11 @@ The chart version and the image tag are separate:
 # adopt a default a newer chart adds: pass anything you now rely on here, and
 # it is stored with the release from then on.
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.5 -n configiq --reuse-values
+  --version 0.2.0 -n configiq --reuse-values
 
 # Change the image the chart selects, and pull it rather than a cached copy.
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.5 -n configiq --reuse-values \
+  --version 0.2.0 -n configiq --reuse-values \
   --set image.tag=dev --set image.pullPolicy=Always
 ```
 
@@ -186,7 +186,7 @@ Deployment, because the pod template's checksum covers the value:
 
 ```bash
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.1.5 -n configiq --reuse-values \
+  --version 0.2.0 -n configiq --reuse-values \
   --set siteUrl=https://configiq.apps.new-example.com
 ```
 
