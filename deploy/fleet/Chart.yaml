@@ -1,6 +1,6 @@
 apiVersion: v2
 name: configiq-fleet
-description: A CronJob that upgrades this namespace's ConfigIQ site release from a channel
+description: A CronJob that upgrades this namespace's ConfigIQ releases from a channel
 type: application
 # The site chart and this chart are versioned separately from the images: the
 # release tag is the image version, and appVersion is the image this chart

@@ -1,6 +1,6 @@
 # configiq-fleet
 
-A CronJob that keeps one namespace's ConfigIQ release on the channel that
+A CronJob that keeps one namespace's ConfigIQ releases on the channel that
 cluster follows. It runs in the cluster, with a ServiceAccount scoped to that
 namespace, and upgrades the release with the chart from the channel and the
 values file an operator keeps in a ConfigMap.

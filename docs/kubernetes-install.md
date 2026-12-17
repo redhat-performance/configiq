@@ -226,7 +226,7 @@ plugin release the same way:
 ```bash
 kubectl -n configiq create configmap configiq-plugin-values \
   --from-file=values.yaml=./my-plugin-values.yaml
-helm upgrade configiq-fleet deploy/fleet -n configiq --reuse-values \
+helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
   --set plugin.enabled=true \
   --set plugin.valuesConfigMap=configiq-plugin-values
 helm upgrade configiq-plugin plugin/chart -n configiq --reuse-values \
