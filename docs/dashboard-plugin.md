@@ -8,8 +8,8 @@ who supplies the navigation and whether the page can reach a cluster.
 
 The dashboard owns the navigation. ConfigIQ appears under **Community plugins →
 ConfigIQ**, with one entry per tool: Home, Recommend sizing, Predict
-performance, KV cache calculator, Saved results, Simulator scorecard, GPU
-explorer, Settings and Documentation.
+performance, KV cache calculator, Saved results, Simulator scorecard, Hybrid
+savings, GPU explorer, Settings, Cost sources and Documentation.
 
 The page draws no second header or menu inside the frame. A link from one
 ConfigIQ tool to another moves the dashboard, so the browser's back button and

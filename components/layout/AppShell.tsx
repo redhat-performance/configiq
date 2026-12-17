@@ -178,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           } as React.CSSProperties}>
             <NavItemWithIcon
               icon={HomeIcon}
-              label="Home"
+              label="Overview"
               href="/"
               isActive={pathname === "/"}
             />

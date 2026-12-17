@@ -46,12 +46,12 @@ function toolLink(site: FrameLocator, title: string) {
     .first()
 }
 
-/** Move the console to Home the way the console's own navigation would. */
-async function openHome(page: Page): Promise<void> {
-  await page.getByRole('link', { name: 'Home', exact: true }).click()
+/** Move the console to Overview the way the console's own navigation would. */
+async function openOverview(page: Page): Promise<void> {
+  await page.getByRole('link', { name: 'Overview', exact: true }).click()
   await expect(page).toHaveURL(`${harness.parentOrigin}/configiq`)
   const site = siteFrame(page)
-  // The home document re-handshakes after the console navigates, so wait for it
+  // The landing page re-handshakes after the console navigates, so wait for it
   // to have applied the reply: the attribute is set with the advertised paths,
   // which is what arms the link interception the caller is about to exercise.
   await expect(site.locator('html')).toHaveAttribute('data-console-nav', '1')
@@ -61,7 +61,7 @@ async function openHome(page: Page): Promise<void> {
 test('moves the console when the page links to a tool it has an entry for', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
   await page.goto(harness.parentOrigin)
-  await openHome(page)
+  await openOverview(page)
 
   await toolLink(siteFrame(page), 'Predict performance').click()
 
@@ -74,17 +74,17 @@ test('moves the console when the page links to a tool it has an entry for', asyn
 
 test('keeps a link the console did not advertise inside the frame', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
-  // The console has an entry for Home only, so `/predict` is a link it cannot
+  // The console has an entry for Overview only, so `/predict` is a link it cannot
   // route to; taking it over would move the console to a page it does not have.
   await page.goto(`${harness.parentOrigin}/?entries=/`)
   await expect(page.locator('#nav a')).toHaveCount(1)
-  await openHome(page)
+  await openOverview(page)
 
   await toolLink(siteFrame(page), 'Predict performance').click()
 
   await expect.poll(() => framePaths(page)).toContain('/predict')
   expect(new URL(page.url()).pathname).toBe('/configiq')
-  await expect(page.locator('#nav a[aria-current="page"]')).toHaveText('Home')
+  await expect(page.locator('#nav a[aria-current="page"]')).toHaveText('Overview')
 })
 
 test('keeps its own navigation when the console advertises no entries', async ({ page }) => {
@@ -105,7 +105,7 @@ test('keeps its own navigation when the console advertises no entries', async ({
 test('ignores a navigation from a frame it does not own', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
   await page.goto(harness.parentOrigin)
-  await openHome(page)
+  await openOverview(page)
 
   // A second, genuine ConfigIQ frame in the same document speaks the channel
   // correctly — allowed origin, well-formed request, an advertised path — but
