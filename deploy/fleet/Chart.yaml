@@ -5,8 +5,8 @@ type: application
 # The site chart and this chart are versioned separately from the images: the
 # release tag is the image version, and appVersion is the image this chart
 # installs by default. Bump both charts' appVersion together when releasing.
-version: 0.1.0
-appVersion: "0.5.2"
+version: 0.1.1
+appVersion: "0.5.3"
 home: https://configiq.io
 sources:
   - https://github.com/redhat-performance/configiq
