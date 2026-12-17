@@ -45,12 +45,15 @@ Then install the updater in the same namespace as the site:
 ```bash
 helm install configiq-fleet deploy/fleet \
   --namespace configiq \
+  --set fullnameOverride=configiq-fleet \
   --set valuesConfigMap=configiq-values \
   --set channel=release
 ```
 
-The first run installs the site release (`helm upgrade --install`), so a fresh
-namespace needs nothing else. To bring an existing, hand-installed release
+`fullnameOverride` pins the objects to `configiq-fleet` — the CronJob, the Role
+and the ServiceAccount — instead of the release-name-plus-chart default, so the
+commands below name it directly. The first run installs the site release
+(`helm upgrade --install`), so a fresh namespace needs nothing else. To bring an existing, hand-installed release
 under the updater, mark it once:
 
 ```bash
@@ -87,6 +90,8 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | `git.repository`, `git.branch` | the ConfigIQ repository, `main` | what `dev` clones and both `dev` and `release` read tags from |
 | `chartRef`, `chartVersion` | empty | `manual` only: a chart directory, a `.tgz`, or an `oci://` reference |
 | `timeout` | `10m` | how long `helm upgrade --wait` may take before it rolls back |
+| `activeDeadlineSeconds` | `1800` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` (the upgrade, then the rollback) |
+| `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
 | `siteImageRepository` | `ghcr.io/redhat-performance/configiq` | the repository whose `dev` tag `dev` inspects |
 | `image.repository`, `image.tag`, `image.digest` | `ghcr.io/redhat-performance/configiq-fleet` | the updater's own image |
 | `rbac.create` | `true` | render the Role and RoleBinding |
@@ -94,24 +99,49 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 
 ## Permissions
 
-The Role covers this namespace only: Helm's release Secrets, and the kinds
-`deploy/chart` renders today — Deployments, Services and Routes. A resource
-kind added to the site chart needs a rule here too, or the upgrade fails part
-way through and is rolled back. The updater never gets cluster-wide access and
+The Role covers this namespace only: Helm's release Secrets, the kinds
+`deploy/chart` renders today — Deployments, Services and Routes — and read
+access to the pods and replica sets Helm's readiness check lists while
+`--wait` runs. A resource kind added to the site chart needs a rule here too,
+or the upgrade fails part way through and is rolled back. The updater never gets cluster-wide access and
 never holds a cluster credential beyond the pod's own ServiceAccount token.
 
 ## Air-gapped clusters
 
-Set `channel=manual`, mirror the site chart into the cluster (a ConfigMap or an
-image volume, for example at `/chart`), and point the release at it:
+Set `channel=manual` and let the release read the chart from a registry the
+cluster can reach:
 
 ```yaml
 # values for configiq-fleet
 channel: manual
-chartRef: /chart/configiq-0.4.0.tgz
+chartRef: oci://registry.example.com/configiq/configiq
 chartVersion: 0.4.0
 valuesConfigMap: configiq-values
 ```
+
+That needs no mount. If the cluster has no reachable registry, put the chart
+where the pod can read it and mount it — the values ConfigMap carries only the
+values file, so a separate volume is required:
+
+```yaml
+channel: manual
+chartRef: /chart/configiq-0.4.0.tgz
+chartVersion: 0.4.0
+valuesConfigMap: configiq-values
+extraVolumes:
+  - name: chart
+    configMap:
+      name: configiq-chart
+extraVolumeMounts:
+  - name: chart
+    mountPath: /chart
+    readOnly: true
+```
+
+The chart is small enough for a ConfigMap (1 MiB total). It is a tarball, so
+`kubectl create configmap configiq-chart --from-file=configiq-0.4.0.tgz` stores
+it under `binaryData` and the volume mounts it as a file; an image or CSI
+volume works the same way and takes larger archives.
 
 Start a run when you mean to upgrade:
 
@@ -120,7 +150,7 @@ kubectl -n configiq create job --from=cronjob/configiq-fleet manual-upgrade-$(da
 ```
 
 The Job is suspended while it is not running, so nothing moves without that
-command. `manual` also accepts an `oci://` reference for a mirrored registry.
+command.
 
 ## Watching it
 
@@ -131,6 +161,9 @@ kubectl -n configiq logs job/<name>
 
 A run that changes nothing logs `already at …` and exits 0. A failed upgrade
 is rolled back by `--atomic`, the Job is kept, and the next run tries again.
+`activeDeadlineSeconds` has to outlast both the wait and the rollback: if
+Kubernetes kills the pod mid-rollback, the release is left pending and the next
+run stops with a clear error rather than guessing.
 Successful Jobs are cleaned up after a day, and the release keeps the last ten
 revisions.
 
