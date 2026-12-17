@@ -106,7 +106,7 @@ Two things stay outside what the updater may do:
   the Dashboard's namespace, which this release's Role does not cover. The run
   fails before upgrading and asks for `registration.manage: false`; the
   Dashboard's owner applies the entry, as
-  [the plugin chart describes](../plugin/chart/README.md#registration).
+  [the plugin chart describes](../../plugin/chart/README.md#registration).
 - The Dashboard samples that ConfigMap at start-up and caches its proxy, so a
   new bundle is served after it restarts. The run logs the command it cannot
   perform:
