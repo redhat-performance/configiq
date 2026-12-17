@@ -1,9 +1,10 @@
 # ConfigIQ site chart
 
-Installs a ConfigIQ site and, unless you point it at a shared one, the
-AISimulators service it sizes against. The dashboard plugin is a separate chart:
-this one runs the site, and [`plugin/chart`](../../plugin/chart/README.md)
-registers it inside an OpenShift AI Dashboard.
+Installs a ConfigIQ site and, unless you point them at shared ones, the
+AISimulators service it sizes against and the pricing service it costs against,
+with the Valkey store behind it. The dashboard plugin is a separate chart: this
+one runs the site, and [`plugin/chart`](../../plugin/chart/README.md) registers
+it inside an OpenShift AI Dashboard.
 
 The full installation guide — routes, dashboard registration, air-gapped
 images, verification and removal — is
@@ -18,10 +19,14 @@ flowchart LR
   route["Route<br/>optional"]
   site["Deployment configiq-site<br/>:3000"]
   aisi["Deployment configiq-aisimulators<br/>:7860"]
+  aic["Deployment configiq-aicostings<br/>:8080"]
+  vk["Deployment configiq-valkey<br/>:6379"]
   dash["Dashboard<br/>optional"]
 
   user --> route --> site
   site -- "AISIMULATORS_GATEWAY_URL" --> aisi
+  site -- "AICOSTINGS_GATEWAY_URL" --> aic
+  aic -- "VALKEY_URL" --> vk
   dash -- "iframe + postMessage" --> route
   site -. "CONFIGIQ_EMBED_ORIGINS<br/>allow-list" .- dash
 ```
@@ -33,10 +38,16 @@ flowchart LR
 | Route | `route.enabled=true` | Edge TLS by default; set `route.host` so the plugin and dashboard use the final URL |
 | Deployment `configiq-aisimulators` | `aisimulators.enabled=true` | CPU only; the simulator needs no GPU |
 | Service `configiq-aisimulators` | `aisimulators.enabled=true` | Port 7860; used as the site's gateway URL |
+| Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; scrapes provider catalogues on a schedule and needs egress to them |
+| Service `configiq-aicostings` | `aicostings.enabled=true` | Port 8080; used as the site's pricing URL |
+| Deployment `configiq-valkey` | `valkey.enabled=true` and `aicostings.enabled=true` | In-memory cache, no volume; rebuilt after a restart |
+| Service `configiq-valkey` | `valkey.enabled=true` and `aicostings.enabled=true` | Port 6379, ClusterIP only; the store behind aicostings |
 
 If `aisimulators.enabled=false` and `site.aisimulatorsUrl` is empty, the site
 renders an explicit empty gateway value rather than a URL for a Service that
-does not exist. Sizing then reports the service as unconfigured.
+does not exist. Sizing then reports the service as unconfigured. Pricing follows
+the same rule: `aicostings.enabled=false` with no `site.costingsUrl` renders an
+empty `AICOSTINGS_GATEWAY_URL`, and pricing reports itself unconfigured.
 
 ## Install
 
@@ -67,7 +78,7 @@ referrer, a query string or `window.parent`.
 | `service.port` | `3000` | Service port; the container always listens on 3000 |
 | `site.aisimulatorsUrl` | empty | Shared AISimulators instead of the release's Service |
 | `site.embedOrigins` | `[]` | Dashboard origins allowed to embed and deploy |
-| `site.costingsUrl` | empty | `AICOSTINGS_GATEWAY_URL`; unset reports pricing unavailable |
+| `site.costingsUrl` | the release's own Service | Shared pricing service instead of the release's; unset with `aicostings.enabled=false` reports pricing unavailable |
 | `site.hfBaseUrl` | empty | `HF_BASE_URL`; only images built after v0.5.2 read it |
 | `site.existingSecret` | empty | Secret keys imported as environment variables |
 | `site.extraEnv` | `[]` | Additional `{name, value}` entries |
@@ -75,6 +86,19 @@ referrer, a query string or `window.parent`.
 | `aisimulators.image.*` | `ghcr.io/redhat-performance/aisimulators` | Sizing image, tag and digest |
 | `aisimulators.service.port` | `7860` | Sizing Service port |
 | `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates |
+| `aicostings.enabled` | `true` | Render the pricing workload and, by default, its store |
+| `aicostings.image.*` | `ghcr.io/redhat-performance/aicostings` | Pricing image, tag and digest |
+| `aicostings.service.port` | `8080` | Pricing Service port |
+| `aicostings.valkeyUrl` | empty | External Valkey instead of the release's Service; required when `valkey.enabled=false` |
+| `aicostings.existingSecret` | empty | Secret keys imported as environment variables (provider API keys, credential-bearing `VALKEY_URL`) |
+| `aicostings.extraEnv` | `[]` | Additional `{name, value}` entries |
+| `aicostings.resources` | limits `512Mi` memory | Collector plus FastAPI process |
+| `valkey.enabled` | `true` | Render the cache; moves with `aicostings.enabled` |
+| `valkey.image.*` | `registry.redhat.io/rhel9/valkey-8:8` | Store image, tag and digest |
+| `valkey.service.port` | `6379` | Store Service port |
+| `valkey.maxmemory` | `128mb` | The store's own ceiling; keep it below `valkey.resources.limits.memory` |
+| `valkey.maxmemoryPolicy` | `volatile-lru` | Evicts expiring cache entries instead of OOM-killing the pod |
+| `valkey.resources` | limits `256Mi` memory | Deliberately small: it holds price snapshots, not data of record |
 | `resources` | see `values.yaml` | Site container resources |
 | `route.enabled` | `true` | Render the OpenShift Route |
 | `route.host` | router-assigned | Set this to the name users will visit |
@@ -88,6 +112,16 @@ referrer, a query string or `window.parent`.
   for AISimulators before it answers. A one-second default would evict a healthy
   site whenever the sizing service stalled.
 - The sizing probes read `/systems`.
+- The pricing probes read `/health`, which reads the store. That is the
+  readiness this workload needs: a replica that cannot read prices has nothing
+  to serve.
+- The store is a cache, not a system of record. It has no volume, no
+  authentication and no persistence; a restart re-scrapes prices, and the
+  bundled hardware estimates load from the image.
+- `aicostings` scrapes public provider catalogues on a schedule. It does not
+  fall back to a public host for anything else, and an install without egress
+  reports the scraped sources as stale in its own `/health` while continuing to
+  serve the estimates it ships with.
 - The sizing workload is limited to 8Gi of memory because an AISim sweep starts
   simulator workers only while its host-memory budget lasts, and that budget
   follows the container limit. At 2Gi such a sweep still returns 200 but
@@ -102,27 +136,27 @@ referrer, a query string or `window.parent`.
 
 ## Upgrade and remove
 
-`helm upgrade` replaces the site and sizing pods when it changes the pod
+`helm upgrade` replaces the site and workload pods when it changes the pod
 template. The Route host and any dashboard entry are unchanged.
 
 ```bash
-helm upgrade configiq deploy/chart -n configiq --reuse-values
+helm upgrade configiq deploy/chart -n configiq --reset-then-reuse-values
 ```
 
-`--reuse-values` carries the previous release's values forward and does not pick
-up new chart defaults. A release installed before `route.timeout` or the sizing
-memory default existed keeps no Route timeout and the old limit, so pass both:
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps this release's own values
+and merges them over the chart's defaults, so an upgrade gains new defaults and
+new workloads without dropping anything the release set. `--reuse-values` alone
+is refused: it discards the chart's defaults, which last worked while every
+value the templates read was already in the release. A release installed before
+`route.timeout` or the pricing values existed is the case that fails first.
+
+An install that must not run the pricing service — air-gapped without a mirror,
+or pricing served elsewhere — disables it explicitly:
 
 ```bash
-helm upgrade configiq deploy/chart -n configiq --reuse-values \
-  --set route.timeout=120s \
-  --set aisimulators.resources.limits.memory=8Gi
+helm upgrade configiq deploy/chart -n configiq --reset-then-reuse-values \
+  --set aicostings.enabled=false
 ```
-
-Both `--set` flags replace what the release already holds. If you raised either
-value deliberately — an annotation in `route.annotations`, or a limit sized for
-concurrent sweeps or a bigger model — pass your own value on the upgrade, or
-leave it out of the command so `--reuse-values` keeps it.
 
 A moving tag does not change the template, so an upgrade that keeps
 `image.tag=dev` leaves the running pods on the image they already pulled. Roll
@@ -132,8 +166,9 @@ them after the tag moves:
 kubectl -n configiq rollout restart deploy/configiq-site
 ```
 
-Removing this release deletes the site, its Service and Route, and the sizing
-workload. It does **not** remove the plugin release, its Service, or its entry in
+Removing this release deletes the site, its Service and Route, the sizing
+workload and, when they were rendered, the pricing workload and its store. It
+does **not** remove the plugin release, its Service, or its entry in
 `community-plugins-config`; the dashboard then offers a page whose site is gone.
 Remove the ConfigMap key when decommissioning.
 
@@ -146,6 +181,8 @@ node scripts/check-site-chart.mjs
 ```
 
 CI runs the rendered-chart check. It asserts the default images, the
-suffix-preserving names at 63 characters, the probe timeouts, the gateway
-environment precedence including the unset case, and the warning shown when
-`site.hfBaseUrl` is set on an image that does not read it.
+suffix-preserving names at 63 characters, the probe timeouts, both gateway
+environment precedence chains including the unset case, the store URL and its
+refusal when aicostings is enabled with neither a rendered store nor an external
+one, and the warning shown when `site.hfBaseUrl` is set on an image that does
+not read it.

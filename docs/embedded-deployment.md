@@ -278,7 +278,7 @@ and multi-node mappings require later implementations.
 | `plugin/` | dashboard | Module Federation remote `configiq`: `src/tools.ts` lists the tools, `extensions.ts` registers the app area, the nested navigation section, one entry per tool and its route; `ConfigIQPage` frames the site at the mounted entry and mounts the adapter |
 | `plugin/src/` | dashboard | Parent-side adapter and `/api/k8s` operations |
 | `plugin/chart/` | cluster | Helm chart: the static bundle Service and its registration entry |
-| `deploy/chart/` | cluster | Helm chart: the site, its Route and the AISimulators service it sizes against |
+| `deploy/chart/` | cluster | Helm chart: the site, its Route, the AISimulators service it sizes against and the pricing service it costs against |
 | `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
 
 The site imports nothing from `plugin/` in shipped code; its embed tests import
@@ -312,7 +312,7 @@ each value says where that remote's bundle is served. There is no separate
 plugin manifest.
 
 The site this plugin frames is installed separately: `deploy/chart` runs the
-site and its AISimulators service. See
+site, its AISimulators service and its pricing service. See
 [Installing ConfigIQ on Kubernetes](kubernetes-install.md).
 
 ```bash

@@ -73,6 +73,8 @@ flowchart LR
   plugin["configiq-plugin<br/>static bundle"]
   site["configiq-site<br/>Next.js"]
   aisi["configiq-aisimulators"]
+  aic["configiq-aicostings"]
+  vk["configiq-valkey"]
   k8s["Kubernetes API"]
 
   cm -. "registration" .-> dash
@@ -81,6 +83,8 @@ flowchart LR
   console -- "renders" --> frame
   frame --> site
   site --> aisi
+  site --> aic
+  aic --> vk
   frame -. "capabilities, navigation, deploy" .-> console
   console -- "/api/k8s<br/>signed-in user" --> k8s
 ```

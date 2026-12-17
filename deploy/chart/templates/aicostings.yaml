@@ -1,0 +1,139 @@
+{{- include "configiq.valuesShape" . -}}
+{{- include "configiq.costingsStore" . -}}
+{{- if .Values.aicostings.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "configiq.aicostingsName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.aicostingsName" . }}
+    app.kubernetes.io/component: aicostings
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "configiq.aicostingsName" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        checksum/values: {{ .Values.aicostings | toJson | sha256sum }}
+      labels:
+        app.kubernetes.io/name: {{ include "configiq.aicostingsName" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: configiq
+        app.kubernetes.io/component: aicostings
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if not .Values.aicostings.valkeyUrl }}
+      # The service exits when its store is unreachable, so wait for the one this
+      # release renders instead of crash-looping while it starts.
+      initContainers:
+        - name: wait-for-valkey
+          image: {{ include "configiq.image" (dict "root" . "image" .Values.valkey.image) }}
+          imagePullPolicy: {{ .Values.valkey.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - until valkey-cli -h {{ include "configiq.valkeyName" . }} -p {{ .Values.valkey.service.port }} ping 2>/dev/null | grep -q PONG; do sleep 2; done
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+          env:
+            - name: HOME
+              value: /tmp
+      {{- end }}
+      containers:
+        - name: aicostings
+          image: {{ include "configiq.image" (dict "root" . "image" .Values.aicostings.image) }}
+          imagePullPolicy: {{ .Values.aicostings.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # /health reads the store, so it only answers once Valkey does. That
+          # is the readiness this workload needs: a replica that cannot read
+          # prices has nothing to serve.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 3
+          env:
+            - name: VALKEY_URL
+              {{- if .Values.aicostings.valkeyUrl }}
+              value: {{ .Values.aicostings.valkeyUrl | quote }}
+              {{- else }}
+              value: {{ printf "valkey://%s:%v/0" (include "configiq.valkeyName" .) .Values.valkey.service.port | quote }}
+              {{- end }}
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            {{- with .Values.aicostings.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.aicostings.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.aicostings.existingSecret }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.aicostings.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "configiq.aicostingsName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.aicostingsName" . }}
+    app.kubernetes.io/component: aicostings
+spec:
+  selector:
+    app.kubernetes.io/name: {{ include "configiq.aicostingsName" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.aicostings.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

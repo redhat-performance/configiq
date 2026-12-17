@@ -89,8 +89,9 @@ plugin/                 # Dashboard community plugin. Module Federation remote
                         # it. May import only shared/.
 shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
                         # iframe validate with
-deploy/chart/           # Site chart: the Next.js site, its Route and the
-                        # AISimulators service it sizes against
+deploy/chart/           # Site chart: the Next.js site, its Route, the
+                        # AISimulators service it sizes against and the pricing
+                        # service it costs against with its Valkey store
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as

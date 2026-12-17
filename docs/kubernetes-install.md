@@ -1,8 +1,9 @@
 # Installing ConfigIQ on Kubernetes
 
-`deploy/chart` installs the ConfigIQ site and the AISimulators service it sizes
-against. The [plugin chart](../plugin/chart/README.md) is separate: this chart
-runs the site, and that one registers the site inside an OpenShift AI Dashboard.
+`deploy/chart` installs the ConfigIQ site, the AISimulators service it sizes
+against, and the pricing service it costs against with the Valkey store behind
+it. The [plugin chart](../plugin/chart/README.md) is separate: this chart runs
+the site, and that one registers the site inside an OpenShift AI Dashboard.
 
 ```mermaid
 flowchart LR
@@ -10,10 +11,14 @@ flowchart LR
   route["Route configiq"]
   site["configiq-site<br/>:3000"]
   aisi["configiq-aisimulators<br/>:7860"]
+  aic["configiq-aicostings<br/>:8080"]
+  vk["configiq-valkey<br/>:6379"]
   dash["Dashboard<br/>optional"]
 
   user --> route --> site
   site -- "AISIMULATORS_GATEWAY_URL" --> aisi
+  site -- "AICOSTINGS_GATEWAY_URL" --> aic
+  aic -- "VALKEY_URL" --> vk
   dash -- "iframe + postMessage" --> route
   site -. "CONFIGIQ_EMBED_ORIGINS" .- dash
 ```
@@ -36,6 +41,10 @@ model deployment from the page, check
 | Route `configiq` | Optional. Edge TLS by default. |
 | Deployment `configiq-aisimulators` | The sizing service. CPU only: it runs the simulator and never needs a GPU. |
 | Service `configiq-aisimulators` | Port 7860, used as `AISIMULATORS_GATEWAY_URL` by the site. |
+| Deployment `configiq-aicostings` | The pricing service. CPU only; it scrapes provider catalogues on a schedule and serves them from its store. |
+| Service `configiq-aicostings` | Port 8080, used as `AICOSTINGS_GATEWAY_URL` by the site. |
+| Deployment `configiq-valkey` | The store behind the pricing service. An in-memory cache with no volume. |
+| Service `configiq-valkey` | Port 6379, ClusterIP only, reached through `VALKEY_URL`. |
 
 The site is anonymous by design. It reads no cluster API and holds no token:
 deployment actions happen in the Dashboard that frames it, under the signed-in
@@ -86,7 +95,10 @@ for it.
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
 | `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. |
 | `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
-| `site.costingsUrl` | unset | `AICOSTINGS_GATEWAY_URL`. Unset reports the feature unavailable. |
+| `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
+| `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
+| `aicostings.valkeyUrl` | the release's own Service | External Valkey. Required when `valkey.enabled=false`; a URL with credentials belongs in `aicostings.existingSecret`. |
+| `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true`. The cache keeps nothing on disk. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
 | `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
@@ -151,28 +163,47 @@ before a deployment from the page can become Ready is in
 
 ## Upgrades and removal
 
-`helm upgrade` replaces the site and sizing pods; the Route host and the
-Dashboard entry are unchanged. An upgrade with `--reuse-values` keeps the old
-release's values, so pass `--set route.timeout=120s` and
-`--set aisimulators.resources.limits.memory=8Gi` there if the release was
-installed before those values existed. Both flags overwrite what the release
-holds, so keep your own value if you raised either deliberately. Removing the
-release deletes the site and the sizing service. The plugin release is
-separate: its Service and its `configiq` key in `community-plugins-config` stay,
-so the Dashboard keeps offering the page and the frame then loads a site that is
-no longer there. Remove the key when decommissioning, or reinstall the site.
+`helm upgrade` replaces the site and workload pods; the Route host and the
+Dashboard entry are unchanged.
+
+```bash
+helm upgrade configiq deploy/chart -n configiq --reset-then-reuse-values
+```
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps this release's own values
+and merges them over the chart's defaults, so an upgrade gains new defaults and
+new workloads without dropping anything the release set. `--reuse-values` alone
+is refused: it discards the chart's defaults, which last worked while every
+value the templates read was already in the release. A release installed before
+`route.timeout` or, in chart 0.2.0, the pricing workloads is the case that fails
+first. An install that must not run the pricing service passes
+`--set aicostings.enabled=false`; one whose pricing lives elsewhere passes
+`site.costingsUrl` as well.
+
+Removing the release deletes the site, the sizing service and, when rendered,
+the pricing service and its store. The plugin release is separate: its Service
+and its `configiq` key in `community-plugins-config` stay, so the Dashboard
+keeps offering the page and the frame then loads a site that is no longer
+there. Remove the key when decommissioning, or reinstall the site.
 
 ## Air-gapped installs
 
-Mirror both images and pin them by digest, then point the optional features at
+Mirror the images and pin them by digest, then point the optional features at
 in-cluster services or leave them unset:
 
 - `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
   to its own Service; an air-gapped install that uses a shared one sets
   `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports
   `AISIM_NOT_CONFIGURED` instead of reaching a public host.
-- `AICOSTINGS_GATEWAY_URL` may be a mirrored service or unset, and unset is
-  reported as unavailable.
+- `AICOSTINGS_GATEWAY_URL` may be a mirrored service, or the release's own one.
+  The pricing service and its Valkey store are CPU-only and need no public
+  endpoint to start: the hardware estimates ship in the image, and the store is
+  an in-memory cache. Scraping the provider catalogues does need egress, so an
+  install without it reports those sources as stale in the pricing service's
+  `/health` and keeps serving the bundled estimates. An install that should not
+  try at all sets `aicostings.enabled=false`, which also stops rendering the
+  store; point `site.costingsUrl` at a mirrored service if pricing lives
+  elsewhere, or accept an unconfigured feature.
 - `HF_BASE_URL` points model-config lookups at a mirror, but only an image built
   after v0.5.2 reads it; released images through v0.5.2 hardcode the public hub.
   An air-gapped install that needs a mirror, or the no-public-fallback behavior
