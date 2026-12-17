@@ -98,7 +98,7 @@ for it.
 | `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
 | `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
 | `aicostings.valkeyUrl` | the release's own Service | External Valkey; setting it renders no bundled store. A URL with credentials goes in `aicostings.existingSecret` (with `valkey.enabled=false`), which references `VALKEY_URL` by key. |
-| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request, serves only what ships in the image and replaces whatever a previous mode left in the store; `none` refreshes nothing and serves the store as it stands, so it needs one that already has data — an external store another deployment fills (`aicostings.valkeyUrl` or `VALKEY_URL` from `aicostings.existingSecret`), or a bundled store an earlier `all`/`curated` release filled. A fresh bundled store is empty and nothing here writes to it. Any other value refuses to start. |
+| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request, serves only what ships in the image and replaces whatever a previous mode left in the store; `none` refreshes nothing and serves the store as it stands, so it needs one that already has data — an external store another deployment fills (`aicostings.valkeyUrl` or `VALKEY_URL` from `aicostings.existingSecret`), or a bundled store an earlier `all`/`curated` release filled. A fresh bundled store is empty and nothing here writes to it. Entries expire on their own TTLs (25 hours for a model catalogue, seven days for cloud rates and hardware) and reads do not renew them. Any other value refuses to start. |
 | `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true` and `aicostings.valkeyUrl` is empty. The cache keeps nothing on disk. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). It may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false`; `site.costingsUrl` wins when set. |
@@ -211,8 +211,10 @@ in-cluster services or leave them unset:
   holds. That is useful only when the store already has data — an external one
   named by `aicostings.valkeyUrl` or by `VALKEY_URL` in
   `aicostings.existingSecret` and filled by another deployment, or the bundled
-  store of a release that ran in `all` or `curated` before, whose entries remain
-  until they expire. A fresh install with the bundled store renders an empty
+  store of a release that ran in `all` or `curated` before. Reads do not renew
+  the store's entries, so that cache empties on their TTLs: 25 hours for a model
+  catalogue, seven days for cloud rates, hardware entries and offer snapshots.
+  A fresh install with the bundled store renders an empty
   cache and no job in this release writes to it. An install that should
   not run pricing at all sets `aicostings.enabled=false`, which also stops
   rendering the store; point `site.costingsUrl` at a mirrored service if pricing
