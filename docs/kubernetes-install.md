@@ -219,6 +219,27 @@ helm upgrade configiq deploy/chart -n configiq --reuse-values \
   --set fleet.managed=true
 ```
 
+A cluster that also serves the Dashboard plugin can have the updater move that
+release too. Its values are a second ConfigMap, and enabling this adopts the
+plugin release the same way:
+
+```bash
+kubectl -n configiq create configmap configiq-plugin-values \
+  --from-file=values.yaml=./my-plugin-values.yaml
+helm upgrade configiq-fleet deploy/fleet -n configiq --reuse-values \
+  --set plugin.enabled=true \
+  --set plugin.valuesConfigMap=configiq-plugin-values
+helm upgrade configiq-plugin plugin/chart -n configiq --reuse-values \
+  --set fleet.managed=true
+```
+
+`release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
+plugin chart must leave `registration.manage=false`: the registration ConfigMap
+lives in the Dashboard's namespace, which the updater's Role does not cover, so
+it refuses a chart that renders one. A new bundle is served after the Dashboard
+restarts; the run prints the command, because that is outside its namespace
+too.
+
 [deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
 permissions and the air-gapped workflow. Upgrading the site chart by hand is
 still supported; the updater is a convenience, not a second contract.
