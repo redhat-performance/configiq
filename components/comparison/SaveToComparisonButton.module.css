@@ -54,6 +54,9 @@
    label readable and let the tooltip explain why it is unavailable. */
 .button:disabled {
   color: var(--gc-text-3, #54585c);
+  /* PatternFly's disabled link picks up the global disabled fill; keep the
+     link-style control transparent so its label stays on the page surface. */
+  background: transparent;
   --pf-v6-c-button--disabled__icon--Color: var(--gc-text-3, #54585c);
   opacity: 1;
 }
@@ -91,6 +94,7 @@
    icon; the tooltip carries the reason. */
 .iconButton.iconButton:disabled {
   color: var(--gc-text-3, #54585c);
+  background: transparent;
   opacity: 1;
   --pf-v6-c-button--disabled--Color: var(--gc-text-3, #54585c);
   --pf-v6-c-button--disabled__icon--Color: var(--gc-text-3, #54585c);

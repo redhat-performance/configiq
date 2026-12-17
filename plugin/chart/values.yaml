@@ -1,0 +1,76 @@
+# Defaults for the ConfigIQ plugin chart.
+#
+# One image serves every deployment. The site it frames is read at run time
+# from a `site.json` this chart mounts beside the bundle, so there is no
+# per-site build and no image tag that selects a site.
+
+# The ConfigIQ site this plugin frames, as an exact HTTPS origin.
+#
+# There is no default. This value decides which site a signed-in console can
+# send deployment operations to, so the install states it rather than
+# inheriting one; rendering fails while it is empty or malformed. It must also
+# already be the form the browser reports: `https://` in lowercase, a lowercase
+# host, and no default port or path, because that origin is compared with the
+# one the frame sends.
+siteUrl: ""
+
+image:
+  repository: ghcr.io/redhat-performance/configiq-plugin
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  # When set, the image is referenced by digest and `tag` is ignored.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1
+
+service:
+  # The Service port, and the port the Dashboard is told to reach. The
+  # container always listens on 8080 (the image's nginx configuration), so the
+  # Service targets that regardless of this value.
+  port: 8080
+
+# A static bundle: a fixed two-worker nginx keeps this footprint flat whatever
+# the node's core count, so these defaults are the real budget rather than a
+# guess. The release workflow starts the image under this memory limit, so an
+# image that outgrows it fails there instead of looping in a cluster.
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+# How the plugin becomes visible to the Dashboard.
+#
+# The Dashboard reads one installer-owned ConfigMap and nothing else. Each key
+# in it is a Module Federation remote name; the value declares where that
+# remote's bundle is served. This chart owns the key below, and merges into the
+# ConfigMap instead of replacing it, so other community plugins keep their
+# entries.
+registration:
+  # Set false when something else owns the ConfigMap, for example an install
+  # shared with other community plugins: the chart then renders only the
+  # workload, and you apply the entry yourself with upsert semantics.
+  manage: true
+  namespace: redhat-ods-community-plugins
+  configMapName: community-plugins-config
+  # A JavaScript identifier, and the route prefix the Dashboard generates
+  # (`/community-plugins/<remoteName>/...`). It must match the Module Federation
+  # remote name in `plugin/webpack.config.js`, and must not collide with a
+  # Dashboard module or another community remote.
+  remoteName: configiq
+  remoteEntryPath: /remoteEntry.js
+  # Forward the caller's bearer token to the plugin Service. The bundle is
+  # static files, so this stays false unless a proxyService needs the token.
+  authorize: false
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

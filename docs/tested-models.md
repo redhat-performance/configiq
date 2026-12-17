@@ -58,6 +58,56 @@ that list: it returns `no_measurements` with a reason instead of applying an
 envelope trained on a different runtime. Bundles that predate `backends` are
 treated as unknown and stay permissive.
 
+Coverage also records `workloads` (each `{isl, osl, turns}`) and
+`tensorParallelSizes`. Both are additive: a bundle that omits them is not
+claiming the dimension was unmeasured, it predates the field. Support omits an
+absent dimension rather than inferring it from the chart, the manifest, or the
+GPU specification. A run whose upstream record stores `isl` or `osl` as zero
+did not record its workload shape; it is not a measured zero-token workload.
+Those rows are excluded from `workloads` and from envelope training instead of
+widening the measured range down to 0. They stay in the published dataset as
+provenance. A missing turn count is a single-turn run, matching how training
+and the dashboard read it, so the measured shape is kept rather than hidden.
+
+### Measured support
+
+`POST /api/tested-models/classify` returns `support` beside the classifier
+band. The band (`within_validated_range`, `near_validated_boundary`,
+`outside_validated_range`) is the classifier's probability. `support` is the
+distance from measured coverage and is computed from `coverage`, never from the
+classifier score or a simulator name:
+
+- `measured` — every recorded range contains the request.
+- `near_extrapolation` — the request is outside at least one recorded range,
+  or asks for an unmeasured set value such as a tensor-parallel width, but not
+  far enough for `far_extrapolation`.
+- `far_extrapolation` — concurrency, sequence length, or tensor parallel
+  exceeds its measured maximum by more than 1.5×. A request below a measured
+  minimum stays `near`: it asks for less work, not for a measured load the data
+  cannot cover. A tensor-parallel width between two measured widths stays
+  `near` too: it was never run, but it is not a larger load.
+- `unknown` — the pair has no validated envelope, or no coverage to assess. It
+  is not a passing range.
+
+`drivers` names each dimension that missed, with the requested value and the
+measured bounds. A backend-version family has no ordering, so its driver has a
+null ratio. `distance` is the largest relative overshoot above a measured
+maximum (0.5 means 50% above); it is 0 inside and null when no above-maximum
+overshoot was quantified. A below-minimum gap stays on the driver, because its
+ratio grows without bound as the request shrinks. `ranges` lists only ranges
+the bundle records.
+`exact_workload_measured` is true only when the request's ISL/OSL shape appears
+in `workloads`; null means the bundle did not record workloads. The classify
+request carries no turn count, so turn counts do not affect an exact match.
+
+A live bundle built before `workloads` and `tensorParallelSizes` were added
+assesses concurrency and backend version only. The pair page shows the ranges
+the bundle records and says when a dimension was not recorded.
+
+Support is throughput-based. It does not confirm that a TTFT, TPOT, or latency
+target is met, and the feedback banner says so whenever the request carries one
+of those targets.
+
 ### Measurement families
 
 Rows come in two throughput families that must never be averaged together:
@@ -351,6 +401,43 @@ shape caveats are published as `diagnostics.warnings` for both validated and
 measured pairs, while `diagnostics.reasons` stays a direct mirror of the
 quality gate so a caveat is never mistaken for a gate failure.
 
+### Decision boundary
+
+A model's probability scale is not comparable across pairs, so each classifier
+fits its own `within_region_probability` boundary instead of assuming one cut
+fits every model. The boundary is chosen from out-of-fold scores: training rows
+are scored by models that never saw their configuration group, and the cut that
+maximizes out-of-fold F1 is adopted only when it also keeps precision at or
+above 0.90, emits at least five positive predictions, and beats the default 0.85
+cut by 0.02 F1. Otherwise the pair keeps 0.85 and records why in
+`threshold_calibration.reason`.
+
+Calibration fits on training rows only and hyperparameters are still chosen on
+validation, so the held-out splits keep measuring a boundary they did not set.
+The gate scores `test.f1` at the published boundary, and each model also records
+the same held-out rows at the reference 0.85 cut in
+`test_at_reference_threshold`, so the effect of moving the boundary stays
+auditable. A lower boundary is not a weaker envelope: it is the same ranking
+judged at a cut that the pair's own measurements support, and it may not fall
+below the precision floor to buy recall.
+
+The near-boundary band is derived from the confident one:
+`uncertain_probability` is 80% of `within_region_probability`, capped at the
+historical 0.50 so a pair that keeps the default boundary keeps its published
+mid point. A classifier whose bands would cross would report every confident
+result as "near", so the registry refuses to publish one.
+
+Envelope labels are fitted from throughput, efficiency, latency, and curvature.
+A run is an envelope failure when it completes no successful requests, reports
+no throughput, or fails more than 5% of its attempted requests
+(`errored / (errored + successful)`). Healthy measurements commonly report
+about 1% client or overload errors while still producing a usable throughput
+point; genuinely failed runs sit far above the ceiling. The ceiling is recorded
+as `error_rate_ceiling` in `label-rules.json` and in each classifier's recorded
+label rules. The 5% value separates the observed healthy and overloaded
+regimes; it is not an SLO and does not make `within_tested_region` a latency
+guarantee.
+
 `legacy_mvp.py` remains only as a migration reference. It is not part of the
 production build and must not be used to publish artifacts.
 
@@ -386,8 +473,11 @@ model/system pair:
   `/tested-models?model=<modelId>&system=<systemId>`
 
 The classifier API returns `dashboard_href` and `boundary_href` for the same
-locations. When the prediction carries an aggregate throughput, the sizing
-pages build the pair link with the snapshot above so the reader sees their own
-point against the measured curve. The API never substitutes a different
-simulator or classifier; a pair without a validated envelope returns
-`measured_no_envelope` with no verdict.
+locations, plus `support` beside the verdict. `support.level` is independent of
+`confidence`: the classifier can be confident while the request is far from
+measured coverage, and the banner reports both. When the prediction carries an
+aggregate throughput, the sizing pages build the pair link with the snapshot
+above so the reader sees their own point against the measured curve. The API
+never substitutes a different simulator or classifier; a pair without a
+validated envelope returns `measured_no_envelope` with no verdict and
+`support.level: unknown`.

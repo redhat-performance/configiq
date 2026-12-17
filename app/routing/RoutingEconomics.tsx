@@ -339,7 +339,7 @@ export default function RoutingEconomics() {
                   min={0} max={100} value={tier.pct}
                   onChange={e => handlePctChange(tier.id, parseInt(e.target.value))}
                   style={{
-                    background: `linear-gradient(to right, ${config.color} ${tier.pct}%, var(--gc-bg-3, #e0e0e0) ${tier.pct}%)`,
+                    background: `linear-gradient(to right, ${config.color} ${tier.pct}%, var(--gc-bg-3, var(--gc-border)) ${tier.pct}%)`,
                   }}
                 />
                 <span className={styles.tierSliderLabel}>{tier.pct}%</span>

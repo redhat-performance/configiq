@@ -138,6 +138,11 @@
   color: var(--t2);
   font: 400 12.5px var(--sans);
 }
+.rangeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
 
 /* ---------- panels ---------- */
 .panel {
@@ -242,7 +247,7 @@
 .chip {
   font: 500 11.5px var(--mono);
   color: var(--t2);
-  background: #f2f2f2;
+  background: var(--bg2);
   border-radius: 3px;
   padding: 2px 6px;
   white-space: nowrap;
@@ -340,7 +345,7 @@
   text-decoration: underline;
   cursor: pointer;
 }
-.inlineButton:hover { color: #004080; }
+.inlineButton:hover { color: var(--gc-link-hover); }
 
 /* ---------- chart legend ---------- */
 .legend {
@@ -419,8 +424,8 @@ button.legendItem:hover { border-color: var(--line2); }
   line-height: 1.5;
 }
 .checkList strong { color: var(--t); }
-.checkPass { border-left: 4px solid #3e8635 !important; }
-.checkWarn { border-left: 4px solid #f0ab00 !important; }
+.checkPass { border-left: 4px solid var(--gc-success) !important; }
+.checkWarn { border-left: 4px solid var(--gc-warn) !important; }
 .checkMark {
   display: inline-flex;
   align-items: center;
@@ -431,8 +436,8 @@ button.legendItem:hover { border-color: var(--line2); }
   font: 700 11.5px var(--mono);
   flex-shrink: 0;
 }
-.checkPass .checkMark { background: #e9f5e9; color: #3e8635; }
-.checkWarn .checkMark { background: #fff4d6; color: #8a5a00; }
+.checkPass .checkMark { background: var(--gc-success-bg); color: var(--gc-success); }
+.checkWarn .checkMark { background: var(--gc-warn-bg); color: var(--gc-warn-text); }
 
 /* ---------- feature importance ---------- */
 .barRow {
@@ -451,7 +456,7 @@ button.legendItem:hover { border-color: var(--line2); }
 }
 .barTrack {
   height: 9px;
-  background: #e7e7e7;
+  background: var(--gc-border);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -472,7 +477,7 @@ button.legendItem:hover { border-color: var(--line2); }
   gap: 8px;
   align-items: center;
   padding: 8px 0;
-  border-bottom: 1px solid #ededed;
+  border-bottom: 1px solid var(--gc-border);
   font: 12px var(--mono);
 }
 .kneeRow:last-child { border-bottom: 0; }

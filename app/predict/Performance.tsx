@@ -36,7 +36,7 @@ import { ModelInput, type ModelStatus } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
-import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
+import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useCatalog, systemMemoryFraction, engineVersionSupport, type ModelSpec } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
@@ -72,6 +72,8 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
+import { useEmbed } from '@/contexts/EmbedContext';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
 
 /**
@@ -231,8 +233,10 @@ interface AccordionSection {
 }
 
 export default function Performance() {
-  console.log('Performance component mounting');
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
+  // Framed, one Deploy control creates the resource; standalone, the same
+  // position holds the artifact download. They never render together.
+  const { canDeploy } = useEmbed();
   const costings = useCostings(costingsEnabled, pricingSource);
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
 
@@ -913,9 +917,6 @@ export default function Performance() {
     let cancelled = false;
     const fetchConfig = async () => {
       setIsFetchingConfig(true);
-      console.log('🔄 Fetching config from HuggingFace for:', model);
-      console.log('🔑 HF Token:', hfToken ? `Provided (${hfToken.substring(0, 7)}...)` : 'Not provided');
-
       const result = await fetchModelConfig(model, hfToken);
 
       // Ignore a response for a model the user has since moved away from — the
@@ -929,14 +930,12 @@ export default function Performance() {
         setTestErrorCode(null);
         setTestErrorSubject(null);
         setIsUsingFallback(false);
-        console.log('✅ Fetched HF config:', result.config);
       } else {
         // Fetch failed - will use fallback estimation
         setHfConfig(null);
         setHfConfigModel('');
         setIsUsingFallback(true);
         setFallbackReason(result.error || 'Unknown error');
-        console.warn('⚠️ Failed to fetch HF config, will use estimation:', result.error);
       }
 
       setIsFetchingConfig(false);
@@ -1267,6 +1266,12 @@ export default function Performance() {
         ? 'The inputs changed after this result; recalculate so the artifact matches them.'
         : null;
 
+  // The model config belongs to the request that produced the displayed
+  // result, not to the form. It travels in the same snapshot the classifier
+  // uses, so a model or config edit after the request started cannot change
+  // the facts the deployment resolves.
+  const deployModelConfigData = testClassifierInput?.model_config ?? null;
+
   const buildComparisonEntry = () => {
     if (testResult == null || isCalculating || inputsDirty) return null;
     return buildPredictEntry({
@@ -1289,6 +1294,7 @@ export default function Performance() {
       cloudRatePerHour: gpuPricePerHour,
       hardwareCostUsd: catalogGpuForPricing?.hardware_cost_usd ?? null,
       result: testResult,
+      modelInfo: testResult.modelInfo ?? null,
       deploymentModelConfigData: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
     });
   };
@@ -1706,17 +1712,26 @@ export default function Performance() {
               buildEntry={buildComparisonEntry}
               disabledReason={comparisonDisabledReason}
             />
-            {deploymentEnabled && (
-              <DeployArtifactButton
+            {canDeploy
+              ? <ClusterDeployButton
                 engine={testResult?.engine ?? null}
                 system={gpu}
                 isl={testISL}
                 osl={testOSL}
                 concurrency={testConcurrentUsers}
-                modelConfigData={needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null}
+                disabledReason={deployDisabledReason}
+                modelConfigData={deployModelConfigData}
+              />
+              : deploymentEnabled && <DeployArtifactButton
+                engine={testResult?.engine ?? null}
+                system={gpu}
+                isl={testISL}
+                osl={testOSL}
+                concurrency={testConcurrentUsers}
+                modelConfigData={deployModelConfigData}
                 disabledReason={deployDisabledReason}
               />
-            )}
+            }
             <CopyLinkButton getUrl={shared.build} />
             <TourButton />
           </div>
@@ -1757,14 +1772,14 @@ export default function Performance() {
         </div>
 
         {simulatorUnavailable && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
             so it cannot predict performance. Choose another simulator in Settings.
           </div>
         )}
 
         {modelUnsupported && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             <strong>{model}</strong> is not in the {support ? support.label : 'selected simulator'} model catalog,
             which lists every model that simulator can price. Choose a catalog model or switch simulators in Settings.
           </div>
@@ -1788,7 +1803,7 @@ export default function Performance() {
       {/* ---------- workload presets ---------- */}
       {hydrated && (
         <div data-tour="workload-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Workload:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Workload:</span>
           <Button className="gc-preset-button" variant={activePreset === DEFAULT_WORKLOAD.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === DEFAULT_WORKLOAD.key} onClick={resetToDefaults}>Default</Button>
           {getAppConfig().workloadPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activePreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === p.key} onClick={() => applyPreset(p)}>
@@ -1801,7 +1816,7 @@ export default function Performance() {
       {/* ---------- concurrency presets ---------- */}
       {hydrated && getAppConfig().concurrencyPresets.length > 0 && (
         <div data-tour="concurrency-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Concurrency:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Concurrency:</span>
           {getAppConfig().concurrencyPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activeConcurrencyPreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activeConcurrencyPreset === p.key} onClick={() => applyConcurrencyPreset(p)}>
               {p.label}
@@ -1823,8 +1838,8 @@ export default function Performance() {
         <div style={{
           padding: '16px 20px',
           marginBottom: '20px',
-          background: '#e7f4ff',
-          border: '2px solid #0066cc',
+          background: 'var(--pf-t--global--color--brand--subtle--default)',
+          border: '2px solid var(--gc-link)',
           borderRadius: '8px',
           display: 'flex',
           gap: '12px',
@@ -1832,18 +1847,18 @@ export default function Performance() {
         }}>
           <span style={{ fontSize: '24px', flexShrink: 0 }}>ℹ️</span>
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: '600', color: '#004085', marginBottom: '8px', fontSize: '16px' }}>
+            <div style={{ fontWeight: '600', color: 'var(--gc-link-hover)', marginBottom: '8px', fontSize: '16px' }}>
               Using estimated architecture
             </div>
-            <div style={{ fontSize: '14px', color: '#004085', lineHeight: '1.6', marginBottom: '8px' }}>
+            <div style={{ fontSize: '14px', color: 'var(--gc-link-hover)', lineHeight: '1.6', marginBottom: '8px' }}>
               Could not fetch model configuration from HuggingFace. Using estimated values based on model size.
               Results may be less accurate.
             </div>
-            <div style={{ fontSize: '13px', color: '#004085' }}>
+            <div style={{ fontSize: '13px', color: 'var(--gc-link-hover)' }}>
               <strong>Reason:</strong> {fallbackReason}
             </div>
             {!hfToken && fallbackReason.includes('gated') && (
-              <div style={{ fontSize: '13px', color: '#004085', marginTop: '8px' }}>
+              <div style={{ fontSize: '13px', color: 'var(--gc-link-hover)', marginTop: '8px' }}>
                 💡 <strong>Tip:</strong> Add a HuggingFace token above for accurate results with gated models.
               </div>
             )}
@@ -1856,19 +1871,19 @@ export default function Performance() {
         <div style={{
           padding: '16px 20px',
           marginBottom: '20px',
-          background: '#fff8e1',
-          border: '2px solid #f0ab00',
+          background: 'var(--gc-warn-bg)',
+          border: '2px solid var(--gc-warn)',
           borderRadius: '8px',
           display: 'flex',
           gap: '12px',
           alignItems: 'flex-start'
         }}>
-          <ExclamationTriangleIcon style={{ fontSize: '24px', color: '#f0ab00', flexShrink: 0 }} />
+          <ExclamationTriangleIcon style={{ fontSize: '24px', color: 'var(--gc-warn)', flexShrink: 0 }} />
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: '600', color: '#795600', marginBottom: '8px', fontSize: '16px' }}>
+            <div style={{ fontWeight: '600', color: 'var(--gc-warn-text)', marginBottom: '8px', fontSize: '16px' }}>
               Manual override validation warnings
             </div>
-            <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '14px', color: '#795600', lineHeight: '1.6' }}>
+            <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '14px', color: 'var(--gc-warn-text)', lineHeight: '1.6' }}>
               {validationWarnings.map((warning, i) => (
                 <li key={i}>{warning}</li>
               ))}
@@ -1886,13 +1901,22 @@ export default function Performance() {
           subject={testErrorSubject ?? undefined}
           testId="predict-error"
         >
-          {testErrorCode === 'OOM' ? (
+          {testErrorCode === 'OOM' || testErrorCode === 'OOM_MODEL' ? (
             <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
-              <p style={{ margin: '8px 0 6px' }}>Try one of:</p>
+              <p style={{ margin: '8px 0 6px' }}>The weights and runtime state do not fit. Try one of:</p>
               <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
                 <li><strong>Increase tensor parallel size</strong> in the options above — double it and try again</li>
                 <li><strong>Use a quantized variant</strong> — look for FP8 or INT4 versions of this model on HuggingFace</li>
                 <li><strong>Select a larger GPU system</strong> — switch to a system with more VRAM per GPU</li>
+              </ul>
+            </div>
+          ) : testErrorCode === 'OOM_KV_CACHE' ? (
+            <div style={{ fontSize: '14px', color: 'var(--gc-text-2)', lineHeight: '1.6' }}>
+              <p style={{ margin: '8px 0 6px' }}>The batch does not fit the KV cache. Try one of:</p>
+              <ul style={{ margin: '0', paddingLeft: '20px', lineHeight: '1.8' }}>
+                <li><strong>Lower target concurrency</strong> — fewer sequences need less cache</li>
+                <li><strong>Shorten the context</strong> — reduce input or output length</li>
+                <li><strong>Increase tensor parallel size</strong>, which also splits the cache across GPUs</li>
               </ul>
             </div>
           ) : testErrorCode === 'AUTH_REQUIRED' ? (
@@ -1923,6 +1947,12 @@ export default function Performance() {
         systemId={testClassifierInput?.effective.system_id ?? gpu}
         predictionInput={testClassifierInput}
         predictionThroughput={testResult?.performance?.throughput_tokens_per_sec ?? null}
+        headerRight={testResult ? (
+          <ResultProvenance simulator={testResult.simulator} label="Performance prediction" />
+        ) : undefined}
+        notice={testResult && !testResult.memory_available
+          ? 'Memory estimates are unavailable for this result; memory tiles are hidden.'
+          : undefined}
       />
 
       {/* ---------- result tiles ---------- */}
@@ -1932,18 +1962,9 @@ export default function Performance() {
           <GpuChipLoader elapsed={elapsed} timeoutSeconds={gatewayTimeout} />
         </div>
       )}
-      {testResult && (
+      {testResult && testResult.warnings.length > 0 && (
         <div className={styles.card} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 16px' }}>
-          <SimulatorBadge simulator={testResult.simulator} />
-          <span style={{ fontSize: 13, color: '#3c3f42' }}>Performance prediction</span>
-          {testResult.warnings.length > 0 && (
-            <span style={{ fontSize: 13, color: '#3c3f42' }}>{testResult.warnings.join(' ')}</span>
-          )}
-          {!testResult.memory_available && testResult.warnings.length === 0 && (
-            <span style={{ fontSize: 13, color: '#3c3f42' }}>
-              Memory estimates are unavailable for this result; memory tiles are hidden.
-            </span>
-          )}
+          <span style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{testResult.warnings.join(' ')}</span>
         </div>
       )}
       {(testResult || isCalculating) && (
@@ -2133,8 +2154,8 @@ export default function Performance() {
 
         {testResult && !inputsDirty && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
           <div style={{
-            border: '1px solid #d2d2d2', borderRadius: '6px', padding: '14px',
-            fontSize: '13px', fontFamily: 'var(--font-mono)', color: '#54585c',
+            border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
+            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-3)',
           }}>
             <DollarSignIcon /> Cloud rate unavailable for this GPU — pick a
             provider on the Cost sources page or choose a GPU with published rates to
@@ -2183,7 +2204,7 @@ export default function Performance() {
                     const selfHostedMonthly = (catalogGpuForPricing.hardware_cost_usd * Math.round(gpus)) / AMORT_MONTHS_5YR
                     const diff = cloudMonthly - selfHostedMonthly
                     const cheaper = diff >= 0 ? 'On-prem' : 'Cloud'
-                    const color = diff >= 0 ? '#3d7317' : '#8250df'
+                    const color = diff >= 0 ? 'var(--gc-success)' : '#8250df'
                     return (
                       <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-display)', fontWeight: 600, color, marginTop: '8px' }}>
                         {cheaper} saves ${(Math.abs(diff) / 1000).toFixed(1)}K/mo
@@ -2229,7 +2250,7 @@ export default function Performance() {
                       <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                         {(testResult.performance.request_latency_ms / 1000).toFixed(1)}s
                       </div>
-                      <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                         End-to-end for {testOSL} output tokens
                       </div>
                     </div>
@@ -2238,7 +2259,7 @@ export default function Performance() {
                       <div data-testid="predict-ttft" style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                         {testResult.performance.ttft_ms.toFixed(1)} ms
                       </div>
-                      <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                         Time to first token
                       </div>
                     </div>
@@ -2247,7 +2268,7 @@ export default function Performance() {
                       <div data-testid="predict-throughput" style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                         {testResult.performance.throughput_tokens_per_sec.toFixed(1)} tok/s
                       </div>
-                      <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                         Output tokens per second
                       </div>
                     </div>
@@ -2256,7 +2277,7 @@ export default function Performance() {
                       <div data-testid="predict-tpot" style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                         {testResult.performance.tpot_ms.toFixed(1)} ms
                       </div>
-                      <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                         Time per output token
                       </div>
                     </div>
@@ -2273,36 +2294,36 @@ export default function Performance() {
         <div className={styles.card} style={{ marginBottom: 20 }}>
           <div className={styles.cardHead} style={{ paddingBottom: 0 }}>
             <span className={styles.cardTitle}>Disaggregated pools</span>
-            <span style={{ fontSize: 13, color: '#3c3f42', marginLeft: 'auto' }}>
+            <span style={{ fontSize: 13, color: 'var(--gc-text-2)', marginLeft: 'auto' }}>
               {testResult.disagg.prefill.workers * testResult.disagg.prefill.gpusPerWorker} prefill GPUs + {testResult.disagg.decode.workers * testResult.disagg.decode.gpusPerWorker} decode GPUs
             </span>
           </div>
           <div className={styles.cardBody}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
               {/* Prefill pool */}
-              <div style={{ padding: 12, background: '#f5f5f5', borderRadius: 4 }}>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', color: '#3c3f42', marginBottom: 12 }}>
+              <div style={{ padding: 12, background: 'var(--gc-bg-2)', borderRadius: 4 }}>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', color: 'var(--gc-text-2)', marginBottom: 12 }}>
                   Prefill pool
                 </div>
                 <div style={{ fontFamily: 'var(--mono)', fontSize: 28, fontWeight: 700, lineHeight: 1, marginBottom: 8 }}>
                   {testResult.disagg.prefill.workers * testResult.disagg.prefill.gpusPerWorker}
-                  <span style={{ fontSize: 16, fontWeight: 600, color: '#3c3f42', marginLeft: 4 }}>GPUs</span>
+                  <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--gc-text-2)', marginLeft: 4 }}>GPUs</span>
                 </div>
-                <div style={{ fontSize: 13, color: '#3c3f42' }}>
+                <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                   {testResult.disagg.prefill.workers} worker{testResult.disagg.prefill.workers === 1 ? '' : 's'} × {testResult.disagg.prefill.gpusPerWorker} GPU/worker<br/>
                   TP{testResult.disagg.prefill.tp_size} · PP{testResult.disagg.prefill.pp_size} · batch {testResult.disagg.prefill.batch_size}
                 </div>
               </div>
               {/* Decode pool */}
-              <div style={{ padding: 12, background: '#f5f5f5', borderRadius: 4 }}>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', color: '#3c3f42', marginBottom: 12 }}>
+              <div style={{ padding: 12, background: 'var(--gc-bg-2)', borderRadius: 4 }}>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', color: 'var(--gc-text-2)', marginBottom: 12 }}>
                   Decode pool
                 </div>
                 <div style={{ fontFamily: 'var(--mono)', fontSize: 28, fontWeight: 700, lineHeight: 1, marginBottom: 8 }}>
                   {testResult.disagg.decode.workers * testResult.disagg.decode.gpusPerWorker}
-                  <span style={{ fontSize: 16, fontWeight: 600, color: '#3c3f42', marginLeft: 4 }}>GPUs</span>
+                  <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--gc-text-2)', marginLeft: 4 }}>GPUs</span>
                 </div>
-                <div style={{ fontSize: 13, color: '#3c3f42' }}>
+                <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                   {testResult.disagg.decode.workers} worker{testResult.disagg.decode.workers === 1 ? '' : 's'} × {testResult.disagg.decode.gpusPerWorker} GPU/worker<br/>
                   TP{testResult.disagg.decode.tp_size} · PP{testResult.disagg.decode.pp_size} · batch {testResult.disagg.decode.batch_size}
                 </div>
@@ -2326,7 +2347,7 @@ export default function Performance() {
               justifyContent: 'space-between',
               padding: '16px 20px'
             }}
-            onMouseEnter={(e) => e.currentTarget.style.background = '#f5f5f5'}
+            onMouseEnter={(e) => e.currentTarget.style.background = 'var(--gc-bg-2)'}
             onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
           >
             <span className={styles.cardTitle}>Why this GPU count?</span>
@@ -2335,11 +2356,11 @@ export default function Performance() {
                 <span style={{
                   fontSize: '11.5px',
                   fontFamily: 'var(--font-mono)',
-                  background: '#f5f5f5',
-                  border: '1px solid #d2d2d2',
+                  background: 'var(--gc-bg-2)',
+                  border: '1px solid var(--gc-border)',
                   borderRadius: '4px',
                   padding: '3px 8px',
-                  color: '#3c3f42',
+                  color: 'var(--gc-text-2)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px'
@@ -2357,7 +2378,7 @@ export default function Performance() {
                   transform: whyGpuExpanded ? 'rotate(0deg)' : 'rotate(-90deg)'
                 }}
               >
-                <path d="M4 6 L8 10 L12 6" stroke="#3c3f42" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M4 6 L8 10 L12 6" stroke="var(--gc-text-2)" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </div>
           </div>
@@ -2369,8 +2390,8 @@ export default function Performance() {
             <div style={{ overflow: 'hidden' }}>
               <div className={styles.cardBody}>
                 <div style={{ display: 'grid', gap: '12px' }}>
-                  <div style={{ padding: '12px', background: '#f5f5f5', borderRadius: '4px' }}>
-                    <strong style={{ color: '#0066cc' }}>Memory Breakdown</strong>
+                  <div style={{ padding: '12px', background: 'var(--gc-bg-2)', borderRadius: '4px' }}>
+                    <strong style={{ color: 'var(--gc-link)' }}>Memory Breakdown</strong>
                     <div style={{ marginTop: '8px', fontSize: '13px', lineHeight: '1.6' }}>
                       • Weight memory: <strong>{testResult.memory_analysis.weight_gb.toFixed(1)} GB</strong> ({actualWeightPrecision})<br/>
                       • Weight per GPU: <strong>{testResult.memory_analysis.weight_gb_per_gpu.toFixed(1)} GB</strong><br/>
@@ -2391,8 +2412,8 @@ export default function Performance() {
                     </div>
                   </div>
 
-                  <div style={{ padding: '12px', background: '#fffbf0', borderRadius: '4px' }}>
-                    <strong style={{ color: '#995c00' }}>Workload Sizing</strong>
+                  <div style={{ padding: '12px', background: 'var(--gc-warn-bg)', borderRadius: '4px' }}>
+                    <strong style={{ color: 'var(--gc-warn-text)' }}>Workload Sizing</strong>
                     <div style={{ marginTop: '8px', fontSize: '13px', lineHeight: '1.6' }}>
                       • KV cache used: <strong>{testResult.memory_analysis.kv_cache_used_gb?.toFixed(1) || '—'} GB</strong> ({testKVCachePrecision}, {testConcurrentUsers} users)<br/>
                       • max_num_seqs: <strong>{testResult.vllm_config.max_num_seqs}</strong><br/>
@@ -2400,8 +2421,8 @@ export default function Performance() {
                     </div>
                   </div>
 
-                  <div style={{ padding: '12px', background: '#f0f9ff', borderRadius: '4px' }}>
-                    <strong style={{ color: '#0066cc' }}>Bottleneck Analysis</strong>
+                  <div style={{ padding: '12px', background: 'var(--pf-t--global--color--brand--subtle--default)', borderRadius: '4px' }}>
+                    <strong style={{ color: 'var(--gc-link)' }}>Bottleneck Analysis</strong>
                     <div style={{ marginTop: '8px', fontSize: '13px', lineHeight: '1.6' }}>
                       • Primary bottleneck: <strong>{testResult.bottleneck_analysis.primary}</strong><br/>
                       • Risk: {testResult.bottleneck_analysis.risk}<br/>
@@ -2431,16 +2452,16 @@ export default function Performance() {
                 height: '40px',
                 borderRadius: '4px',
                 overflow: 'hidden',
-                border: '1px solid #ddd'
+                border: '1px solid var(--gc-border)'
               }}>
                 {/* Weights */}
                 <div style={{
                   width: `${(testResult.memory_analysis.weight_gb_per_gpu / memUsablePerGpu) * 100}%`,
-                  background: '#0066cc',
+                  background: 'var(--gc-link)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#fff',
+                  color: 'var(--gc-bg)',
                   fontSize: '12px',
                   fontWeight: '600'
                 }}>
@@ -2449,11 +2470,11 @@ export default function Performance() {
                 {/* KV Cache */}
                 <div style={{
                   width: `${((testResult.memory_analysis.kv_cache_used_gb || 0) / memUsablePerGpu) * 100}%`,
-                  background: '#f59e0b',
+                  background: 'var(--gc-warn)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#fff',
+                  color: 'var(--gc-bg)',
                   fontSize: '12px',
                   fontWeight: '600'
                 }}>
@@ -2462,7 +2483,7 @@ export default function Performance() {
                 {/* Reserved/Overhead */}
                 <div style={{
                   flex: 1,
-                  background: '#e0e0e0',
+                  background: 'var(--gc-border)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -2475,15 +2496,15 @@ export default function Performance() {
             </div>
             <div style={{ display: 'flex', gap: '16px', fontSize: '13px' }}>
               <span>
-                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: '#0066cc', marginRight: '6px', borderRadius: '2px' }}></span>
+                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: 'var(--gc-link)', marginRight: '6px', borderRadius: '2px' }}></span>
                 Weights: <strong>{testResult.memory_analysis.weight_gb_per_gpu.toFixed(1)} GB</strong>
               </span>
               <span>
-                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: '#f59e0b', marginRight: '6px', borderRadius: '2px' }}></span>
+                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: 'var(--gc-warn)', marginRight: '6px', borderRadius: '2px' }}></span>
                 KV Cache: <strong>{(testResult.memory_analysis.kv_cache_used_gb || 0).toFixed(1)} GB</strong>
               </span>
               <span>
-                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: '#e0e0e0', marginRight: '6px', borderRadius: '2px' }}></span>
+                <span style={{ display: 'inline-block', width: '12px', height: '12px', background: 'var(--gc-border)', marginRight: '6px', borderRadius: '2px' }}></span>
                 Reserved: <strong>{(memTotalVram - memUsablePerGpu).toFixed(1)} GB</strong>
               </span>
             </div>
@@ -2506,7 +2527,7 @@ export default function Performance() {
           padding: '12px 0',
           borderRadius: '4px'
         }}
-        onMouseEnter={(e) => !assumptionsHighlight && (e.currentTarget.style.background = '#f5f5f5')}
+        onMouseEnter={(e) => !assumptionsHighlight && (e.currentTarget.style.background = 'var(--gc-bg-2)')}
         onMouseLeave={(e) => !assumptionsHighlight && (e.currentTarget.style.background = 'transparent')}
       >
         <span className={styles.assumptionsTitle}>Want to change assumptions?</span>
@@ -2521,7 +2542,7 @@ export default function Performance() {
               transform: assumptionsExpanded ? 'rotate(0deg)' : 'rotate(-90deg)'
             }}
           >
-            <path d="M4 6 L8 10 L12 6" stroke="#3c3f42" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+            <path d="M4 6 L8 10 L12 6" stroke="var(--gc-text-2)" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
         </div>
       </div>
@@ -2592,7 +2613,7 @@ export default function Performance() {
                     {f.invalid && f.error && f.errorId ? (
                       <div
                         id={f.errorId}
-                        style={{ fontSize: '12px', color: '#c9190b', marginTop: '4px', lineHeight: '1.5' }}
+                        style={{ fontSize: '12px', color: 'var(--gc-danger)', marginTop: '4px', lineHeight: '1.5' }}
                       >
                         {f.error}
                       </div>
@@ -2657,10 +2678,10 @@ export default function Performance() {
                             Disaggregated
                           </Button>
                           {servingMode === 'disagg' && (
-                            <span style={{ fontSize: '12px', fontWeight: 400, color: '#54585c' }}>Prefill and decode run on separate GPU pools.</span>
+                            <span style={{ fontSize: '12px', fontWeight: 400, color: 'var(--gc-text-3)' }}>Prefill and decode run on separate GPU pools.</span>
                           )}
                           {!disaggSupported && (
-                            <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                            <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                               The selected simulator does not model prefill/decode disaggregation for vLLM {backendVersion || engineBackend?.defaultVersion}.
                             </span>
                           )}
@@ -2697,7 +2718,7 @@ export default function Performance() {
                           ))}
                         </FormSelect>
                         {availableNetworks.length === 0 && (
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             No network fabrics were returned by the simulator catalog.
                           </div>
                         )}
@@ -2769,4 +2790,3 @@ export default function Performance() {
     </div>
   );
 }
-

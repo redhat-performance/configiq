@@ -30,6 +30,43 @@ const inferencex: DatasetRow = {
 }
 
 describe('shared measured backend filters', () => {
+  it('offers every workload value initially and narrows each list by the other workload choices', () => {
+    const model = 'google/gemma-4-31B-it'
+    const workloadRows: DatasetRow[] = [
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 50, osl: 300 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 500, osl: 4000 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 1000, osl: 8000 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 1, isl: 15000, osl: 500 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 2, isl: 2048, osl: 4096 },
+      { ...internal, model: 'other/model', backend_version: 'vLLM-0.31.0', tp: 1, isl: 25000, osl: 25000 },
+      { ...internal, model, accelerator: 'B200', backend_version: 'vLLM-0.31.0', tp: 1, isl: 30000, osl: 30000 },
+      { ...internal, model, backend_version: 'vLLM-0.31.0', tp: 2, isl: 35000, osl: 35000 },
+      { ...internal, model, backend_version: 'vLLM-0.32.0', tp: 1, isl: 40000, osl: 40000 },
+    ]
+    const selected: BenchmarkFilters = {
+      ...filters,
+      model,
+      backendVersion: 'v0.31.0',
+      isl: '',
+      osl: '',
+      tp: '',
+    }
+
+    const options = getFilterOptions(workloadRows, selected)
+
+    expect(options.isl).toEqual(['50', '500', '1000', '2048', '15000', '35000'])
+    expect(options.osl).toEqual(['300', '500', '4000', '4096', '8000', '35000'])
+    expect(options.tp).toEqual(['1', '2'])
+
+    const selectedIsl = getFilterOptions(workloadRows, { ...selected, isl: '15000' })
+    expect(selectedIsl.osl).toEqual(['500'])
+    expect(selectedIsl.tp).toEqual(['1'])
+
+    const selectedTp = getFilterOptions(workloadRows, { ...selected, tp: '2' })
+    expect(selectedTp.isl).toEqual(['2048', '35000'])
+    expect(selectedTp.osl).toEqual(['4096', '35000'])
+  })
+
   it('finds Red Hat and InferenceX under the same vLLM release without merging their provenance', () => {
     const rows = [internal, inferencex]
     expect(getFilterOptions(rows, { ...filters, backendVersion: '' }).backendVersion).toEqual(['v0.24.0'])

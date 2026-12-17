@@ -40,9 +40,13 @@ import "@patternfly/react-styles/css/components/Tooltip/tooltip.css";
 import "./globals.css";
 import "./theme.css";
 import { AppShell } from "@/components/layout/AppShell";
+import { ThemeProvider } from "@/contexts/ThemeContext";
+import { themeBootScript } from "@/lib/theme/color-scheme";
 import { RecommendProvider } from "@/contexts/RecommendContext";
 import { SettingsProvider } from "@/contexts/SettingsContext";
 import { CostAssumptionsProvider } from "@/contexts/CostAssumptionsContext";
+import { EmbedProvider } from "@/contexts/EmbedContext";
+import { FramedNavigation } from "@/components/embed/FramedNavigation";
 
 const redHatDisplay = Red_Hat_Display({
   subsets: ["latin"],
@@ -74,15 +78,39 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/*
+          Apply the stored / OS color scheme before first paint so a dark
+          preference does not flash a light page. ThemeProvider takes over
+          after hydration.
+        */}
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body className={`${redHatDisplay.variable} ${redHatText.variable} ${redHatMono.variable}`}>
-        <RecommendProvider>
-          <SettingsProvider>
-            <CostAssumptionsProvider>
-              <AppShell>{children}</AppShell>
-            </CostAssumptionsProvider>
-          </SettingsProvider>
-        </RecommendProvider>
+        {/* Before the shell is painted: a framed document hides its own chrome,
+            because a dashboard is almost certainly about to replace it, and a
+            second navigation appearing and vanishing is worse than none for a
+            moment. Presentation only — `FramedNavigation` gives the chrome back
+            when the dashboard offers no entries, and deployment controls always
+            require the pinned handshake. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: "if (window.top !== window.self) document.documentElement.dataset.framed = '1';",
+          }}
+        />
+        <ThemeProvider>
+          <RecommendProvider>
+            <SettingsProvider>
+              <CostAssumptionsProvider>
+                <EmbedProvider>
+                  <FramedNavigation />
+                  <AppShell>{children}</AppShell>
+                </EmbedProvider>
+              </CostAssumptionsProvider>
+            </SettingsProvider>
+          </RecommendProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

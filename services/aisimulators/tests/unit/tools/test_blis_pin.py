@@ -1,14 +1,15 @@
 """Tests for the BLIS pin smoke gate's static contract.
 
-The gate builds a Go program, so the suite cannot make it cheap. These tests
-cover the half that needs no toolchain: that the Containerfile the gate reads
-still agrees with the runtime defaults the image reports, and that a version or
+The gate pulls a container image, so the suite cannot make it cheap. These tests
+cover the half that needs no registry: that the Containerfile the gate reads
+still agrees with the runtime defaults the image states, and that a version or
 catalog report the gate would reject is rejected with the fact that was wrong.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -36,14 +37,12 @@ def _load_gate() -> Any:
 gate = _load_gate()
 
 
-def _pin(version: str = "0.19.1", *, base_tag: str = "v0.19.1") -> Any:
+def _pin(version: str = "0.19.1", *, image: str | None = None) -> Any:
     return gate.BlisPin(
-        repository="https://example.invalid/blis.git",
-        commit="a" * 40,
-        base_tag=base_tag,
-        fetch_depth="25",
-        go_version="1.27.2",
+        image=image or f"example.invalid/blis:v{version}",
+        digest=f"sha256:{'0' * 64}",
         version=version,
+        commit="a" * 40,
     )
 
 
@@ -53,49 +52,95 @@ def test_the_image_pin_matches_the_runtime_defaults():
 
     assert pin.commit == blis_runtime.DEFAULT_BLIS_COMMIT
     assert pin.version == blis_runtime.DEFAULT_BLIS_VERSION
-    assert pin.base_tag == blis_runtime.DEFAULT_BLIS_RELEASE
     assert pin.release == blis_runtime.DEFAULT_BLIS_RELEASE
 
 
-def test_the_pin_names_where_and_how_to_build():
+def test_the_pin_names_a_published_release_image_by_digest():
     pin = gate.parse_containerfile()
 
-    assert pin.repository.startswith("https://")
-    assert pin.repository.endswith(".git")
+    assert re.fullmatch(r"ghcr\.io/[a-z0-9._/-]+:v\d+\.\d+\.\d+", pin.image)
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", pin.digest)
     assert re.fullmatch(r"[0-9a-f]{40}", pin.commit)
-    assert pin.base_tag.startswith("v")
-    assert re.fullmatch(r"\d+\.\d+\.\d+", pin.go_version)
-    # The pseudo-version's toolchain derives the commit against the base tag, so
-    # a single-commit fetch cannot produce the version the image states.
-    assert int(pin.fetch_depth) > 1
+    # The pull resolves the digest, so the tag cannot move the pin.
+    assert pin.reference == f"{pin.image}@{pin.digest}"
 
 
-def test_the_pin_version_states_what_the_build_will_print():
-    """A pseudo-version names the commit; a release build names its tag."""
+def test_the_image_tag_states_the_release_the_image_reports():
     pin = gate.parse_containerfile()
 
-    if "-0." in pin.version:
-        assert pin.version.endswith(f"-{pin.commit[:12]}")
-        assert pin.release == pin.base_tag
-    else:
-        assert re.fullmatch(r"\d+\.\d+\.\d+", pin.version)
-        assert pin.release == f"v{pin.version}"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pin.version)
+    assert pin.release == f"v{pin.version}"
+    assert pin.image.endswith(f":{pin.release}")
 
 
 def test_a_containerfile_without_the_pin_is_rejected(tmp_path: Path):
     containerfile = tmp_path / "Containerfile"
     containerfile.write_text("ARG BLIS_COMMIT=abc\n")
 
-    with pytest.raises(gate.SmokeFailure, match="BLIS_REPOSITORY"):
+    with pytest.raises(gate.SmokeFailure, match="BLIS_IMAGE"):
         gate.parse_containerfile(containerfile)
 
 
 def test_a_containerfile_whose_stages_disagree_is_rejected(tmp_path: Path):
     containerfile = tmp_path / "Containerfile"
-    containerfile.write_text(gate.DEFAULT_CONTAINERFILE.read_text() + "\nARG BLIS_BASE_TAG=v9.9.9\n")
+    containerfile.write_text(gate.DEFAULT_CONTAINERFILE.read_text() + "\nARG BLIS_VERSION=9.9.9\n")
 
-    with pytest.raises(gate.SmokeFailure, match="BLIS_BASE_TAG"):
+    with pytest.raises(gate.SmokeFailure, match="BLIS_VERSION"):
         gate.parse_containerfile(containerfile)
+
+
+def test_a_pin_whose_image_tag_and_version_differ_is_rejected(tmp_path: Path):
+    major, minor, patch = gate.parse_containerfile().version.split(".")
+    # Any other version breaks the agreement between the tag and BLIS_VERSION.
+    other = f"{major}.{minor}.{int(patch) + 1}"
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(
+        gate.DEFAULT_CONTAINERFILE.read_text().replace(
+            f"ARG BLIS_VERSION={major}.{minor}.{patch}", f"ARG BLIS_VERSION={other}"
+        )
+    )
+
+    with pytest.raises(gate.SmokeFailure, match="have to agree"):
+        gate.parse_containerfile(containerfile)
+
+
+def test_a_pin_that_does_not_copy_the_image_by_digest_is_rejected(tmp_path: Path):
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(
+        gate.DEFAULT_CONTAINERFILE.read_text().replace(
+            "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis", "FROM ${BLIS_IMAGE} AS blis"
+        )
+    )
+
+    with pytest.raises(gate.SmokeFailure, match="has to copy the pinned image"):
+        gate.parse_containerfile(containerfile)
+
+
+def test_a_pin_that_survives_only_in_a_comment_is_rejected(tmp_path: Path):
+    """The gate reads instructions, so a commented pin cannot stand in for one."""
+    original = gate.DEFAULT_CONTAINERFILE.read_text()
+    commented = original.replace(
+        "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis",
+        "# FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis\nFROM ${BLIS_IMAGE} AS blis",
+    )
+    assert commented != original
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(commented)
+
+    with pytest.raises(gate.SmokeFailure, match="has to copy the pinned image"):
+        gate.parse_containerfile(containerfile)
+
+
+def test_an_active_pin_with_a_trailing_comment_still_copies_by_digest(tmp_path: Path):
+    containerfile = tmp_path / "Containerfile"
+    containerfile.write_text(
+        gate.DEFAULT_CONTAINERFILE.read_text().replace(
+            "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis",
+            "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis  # pinned release",
+        )
+    )
+
+    assert gate.parse_containerfile(containerfile).digest.startswith("sha256:")
 
 
 def test_a_report_that_hangs_fails_instead_of_waiting(monkeypatch: pytest.MonkeyPatch):
@@ -108,6 +153,78 @@ def test_a_report_that_hangs_fails_instead_of_waiting(monkeypatch: pytest.Monkey
         gate._blis_json(Path("/bin/true"), "version")
 
 
+def _completed(command: list[str], returncode: int = 0, stdout: str = "", stderr: str = "") -> Any:
+    return gate.subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+
+def _catalog_with_tdp() -> dict[str, Any]:
+    return {
+        "models": [{"name": "yi-34b"}],
+        "chips": [{"name": "h100", "tdp_watts": 700}],
+        "fabrics": [{"name": "roce-200g"}],
+    }
+
+
+def test_the_catalog_schema_is_skipped_when_the_build_publishes_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        return _completed(command, 2, stderr='no schema for document "catalog"')
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+    assert not (tmp_path / "catalog.json").exists()
+
+
+def test_the_catalog_schema_validates_the_report_the_build_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> Any:
+        calls.append(command)
+        return _completed(command, 0, "catalog contract ok" if command[2] == "validate" else "{}")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+    document = tmp_path / "catalog.json"
+    assert calls == [
+        ["/opt/blis", "schema", "catalog"],
+        ["/opt/blis", "schema", "validate", "catalog", str(document)],
+    ]
+    assert json.loads(document.read_text()) == _catalog_with_tdp()
+
+
+def test_a_catalog_report_the_build_refuses_fails_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        if command[2] == "validate":
+            return _completed(command, 1, stderr="catalog: models[0] names no model")
+        return _completed(command, 0, "{}")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(gate.SmokeFailure, match="refused its own catalog report"):
+        gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+
+def test_a_broken_schema_command_is_not_mistaken_for_a_missing_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def run(command: list[str], **kwargs: Any) -> Any:
+        return _completed(command, 2, stderr="panic: embedded schema unreadable")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(gate.SmokeFailure, match="blis schema catalog failed"):
+        gate.check_catalog_schema(Path("/opt/blis"), _catalog_with_tdp(), tmp_path)
+
+
 def _version_report(inference_sim: str, engines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "inference_sim": inference_sim,
@@ -117,23 +234,95 @@ def _version_report(inference_sim: str, engines: list[dict[str, Any]] | None = N
     }
 
 
-def test_a_release_build_reports_its_tag_without_a_commit():
-    # A release build reports its own tag, not a base tag it descends from.
-    pin = _pin("0.20.0", base_tag="v0.19.1")
+def test_a_binary_that_reports_only_the_release_tag_is_accepted():
+    # A build that does stamp itself prints its tag and no build suffix.
+    pin = _pin("0.21.0")
 
-    assert pin.release == "v0.20.0"
-    releases = gate.check_version(_version_report("v0.20.0"), pin)
+    assert pin.release == "v0.21.0"
+    releases = gate.check_version(_version_report("v0.21.0"), pin)
 
     assert releases == {"vllm": "0.31.0"}
 
 
-def test_the_pinned_pseudo_version_with_its_commit_is_accepted():
-    """The pinned build prints `v<version>+<full commit>`; that must pass."""
+def test_the_pinned_release_with_its_commit_is_accepted():
+    """A binary that states the pinned commit after `+` still passes."""
     pin = gate.parse_containerfile()
 
     releases = gate.check_version(_version_report(f"v{pin.version}+{pin.commit}"), pin)
 
     assert releases == {"vllm": "0.31.0"}
+
+
+def test_a_release_image_that_does_not_stamp_its_build_is_accepted():
+    # The published image is built without VCS stamping, so its binary reports
+    # `unknown`; the image's own labels are the release proof.
+    pin = gate.parse_containerfile()
+
+    releases = gate.check_version(_version_report("unknown"), pin, image_labels=True)
+
+    assert releases == {"vllm": "0.31.0"}
+
+
+def test_an_unstamped_binary_without_label_proof_is_rejected():
+    # A supplied binary that names no build identity has nothing to prove it is
+    # the pin, so the gate refuses it rather than trusting the caller.
+    with pytest.raises(gate.SmokeFailure, match="no build identity"):
+        gate.check_version(_version_report("unknown"), gate.parse_containerfile())
+
+
+def _labels(*, version: str = "v0.19.1", revision: str = "a" * 40) -> dict[str, str]:
+    return {
+        "org.opencontainers.image.version": version,
+        "org.opencontainers.image.revision": revision,
+    }
+
+
+def test_the_image_labels_that_match_the_pin_are_accepted():
+    assert gate._check_image_labels(_pin(), _labels()) == ("v0.19.1", "a" * 40)
+
+
+@pytest.mark.parametrize("missing", ["org.opencontainers.image.version", "org.opencontainers.image.revision"])
+def test_an_image_without_its_provenance_labels_is_rejected(missing: str):
+    labels = _labels()
+    del labels[missing]
+
+    with pytest.raises(gate.SmokeFailure, match="label"):
+        gate._check_image_labels(_pin(), labels)
+
+
+def test_image_labels_for_another_release_are_rejected():
+    with pytest.raises(gate.SmokeFailure, match="BLIS_VERSION"):
+        gate._check_image_labels(_pin(), _labels(version="v0.19.2"))
+
+
+def test_image_labels_for_another_commit_are_rejected():
+    with pytest.raises(gate.SmokeFailure, match="BLIS_COMMIT"):
+        gate._check_image_labels(_pin(), _labels(revision="b" * 40))
+
+
+def test_a_hung_cleanup_does_not_replace_the_copy_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The copy that failed is the failure to report, not the cleanup after it."""
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        if "inspect" in command:
+            return _completed(command, stdout=json.dumps(_labels()))
+        if "create" in command:
+            return _completed(command, stdout="container-id\n")
+        if "cp" in command:
+            raise gate.SmokeFailure("cp failed")
+        return _completed(command)
+
+    def hang(*args: Any, **kwargs: Any) -> None:
+        raise gate.subprocess.TimeoutExpired(["podman"], gate._REPORT_TIMEOUT_SECONDS)
+
+    monkeypatch.setattr(gate, "_container_engine", lambda: "podman")
+    monkeypatch.setattr(gate, "_run", fake_run)
+    monkeypatch.setattr(gate.subprocess, "run", hang)
+
+    with pytest.raises(gate.SmokeFailure, match="cp failed"):
+        gate.pull_pinned_binary(_pin(), tmp_path)
 
 
 @pytest.mark.parametrize("roles", [[None], ["colocated", ""], ["colocated", 1]])
@@ -172,17 +361,17 @@ def test_board_power_on_a_chip_the_adapter_discards_is_not_enough():
 
 
 def test_a_version_that_does_not_match_the_pin_is_rejected():
-    pin = _pin("0.19.2-0.20261127005804-aaaaaaaaaaaa")
+    pin = _pin("0.19.2")
 
     with pytest.raises(gate.SmokeFailure, match="BLIS_VERSION"):
         gate.check_version(_version_report("v0.19.3"), pin)
 
 
-def test_a_pseudo_version_from_another_commit_is_rejected():
-    pin = _pin("0.19.2-0.20261127005804-aaaaaaaaaaaa")
+def test_a_build_suffix_from_another_commit_is_rejected():
+    pin = _pin("0.19.2")
 
     with pytest.raises(gate.SmokeFailure, match="commit 'bbbbbbbbbbbb'"):
-        gate.check_version(_version_report("v0.19.2-0.20261127005804-aaaaaaaaaaaa+bbbbbbbbbbbb"), pin)
+        gate.check_version(_version_report(f"v0.19.2+{'b' * 12}"), pin)
 
 
 def test_an_engine_without_a_modelled_release_is_rejected():

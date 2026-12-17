@@ -42,6 +42,7 @@ import {
   type ThroughputCurve,
   type Workload,
 } from '@/lib/tested-models/throughput-series'
+import { formatSupportValue } from '@/lib/tested-models/support'
 import { formatThroughput } from '@/lib/utils/format'
 import { TestedModelsShell } from '../TestedModelsShell'
 import { GoBackButton } from '../GoBackButton'
@@ -68,15 +69,15 @@ interface TestedModelPairProps {
 }
 
 /** Distinguishable, high-contrast line colours, assigned in TP order. */
-const TP_COLORS = ['#0066cc', '#3e8635', '#c9190b', '#8a4fbf', '#009596', '#a15c00']
+const TP_COLORS = ['var(--gc-link)', 'var(--gc-success)', 'var(--gc-danger)', '#8a4fbf', '#009596', '#a15c00']
 
 const PREDICTION_COLORS: Record<string, string> = {
-  within_validated_range: '#3e8635',
-  near_validated_boundary: '#f0ab00',
-  outside_validated_range: '#c9190b',
-  measured_no_envelope: '#0066cc',
-  no_measurements: '#8a8d90',
-  validation_unavailable: '#8a8d90',
+  within_validated_range: 'var(--gc-success)',
+  near_validated_boundary: 'var(--gc-warn)',
+  outside_validated_range: 'var(--gc-danger)',
+  measured_no_envelope: 'var(--gc-link)',
+  no_measurements: 'var(--gc-text-3)',
+  validation_unavailable: 'var(--gc-text-3)',
 }
 
 function metric(value: number | null | undefined): string {
@@ -90,6 +91,21 @@ function testMetrics(pair: PublicRegistryPair): { roc_auc?: number | null; f1?: 
 function percent(value: number): string {
   const rounded = Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1)
   return `${value > 0 ? '+' : ''}${rounded}%`
+}
+
+type CoverageRangeDimension = 'concurrency' | 'sequence_length' | 'tensor_parallel'
+
+const COVERAGE_RANGE_LABELS: Record<CoverageRangeDimension, string> = {
+  concurrency: 'Concurrency',
+  sequence_length: 'Sequence length',
+  tensor_parallel: 'Tensor parallel',
+}
+
+/** Join names the way the notice reads: "A", "A and B", "A, B, and C". */
+function joinDimensions(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? ''
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
 }
 
 /** Track the rendered chart width so Victory matches the card. */
@@ -305,7 +321,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const xMax = xMin === xMaxRaw ? xMaxRaw + 1 : xMaxRaw
   const maxY = Math.max(...yCandidates, 1) * 1.12
 
-  const predictionColor = PREDICTION_COLORS[prediction?.status ?? ''] ?? '#54585c'
+  const predictionColor = PREDICTION_COLORS[prediction?.status ?? ''] ?? 'var(--gc-text-3)'
   const predictionLabel = prediction?.status
     ? prediction.status.replaceAll('_', ' ')
     : 'from your prediction'
@@ -317,6 +333,45 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
   const gpuLabel = gpuSystemLabel(pair.systemId, catalogGpus)
   const gpuSpecs = gpuSystemSpecs(pair.systemId, catalogGpus)
   const modelChips = modelFacetChips(pair.modelId, modelSpecs.get(pair.modelId))
+
+  // Only ranges the bundle actually recorded are shown. A missing range is
+  // omitted, never reconstructed from the chart or the GPU spec. The same
+  // guards decide which dimensions the notice names as unrecorded.
+  const measuredRanges: Array<{
+    dimension: CoverageRangeDimension
+    label: string
+    value: string
+    note: string
+  }> = []
+  if (coverage?.concurrencyLevels.length) {
+    const levels = coverage.concurrencyLevels
+    measuredRanges.push({
+      dimension: 'concurrency',
+      label: COVERAGE_RANGE_LABELS.concurrency,
+      value: `${formatSupportValue('concurrency', Math.min(...levels))} – ${formatSupportValue('concurrency', Math.max(...levels))}`,
+      note: `${levels.length} measured levels`,
+    })
+  }
+  if (coverage?.workloads?.length) {
+    const budgets = coverage.workloads.map(workload => workload.isl + workload.osl)
+    measuredRanges.push({
+      dimension: 'sequence_length',
+      label: COVERAGE_RANGE_LABELS.sequence_length,
+      value: `${formatSupportValue('sequence_length', Math.min(...budgets))} – ${formatSupportValue('sequence_length', Math.max(...budgets))}`,
+      note: `${coverage.workloads.length} measured workload shapes`,
+    })
+  }
+  if (coverage?.tensorParallelSizes?.length) {
+    measuredRanges.push({
+      dimension: 'tensor_parallel',
+      label: COVERAGE_RANGE_LABELS.tensor_parallel,
+      value: coverage.tensorParallelSizes.join(', '),
+      note: 'Measured widths',
+    })
+  }
+  const missingDimensions = (Object.keys(COVERAGE_RANGE_LABELS) as CoverageRangeDimension[])
+    .filter(dimension => !measuredRanges.some(range => range.dimension === dimension))
+    .map(dimension => COVERAGE_RANGE_LABELS[dimension])
 
   const predictionWorkloadNote = predictionWorkload && workload
     && !isSameWorkload(workload, predictionWorkload)
@@ -442,6 +497,29 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
         </section>
       </div>
 
+      {measuredRanges.length > 0 && (
+        <section className={styles.panel} aria-label="Measured coverage ranges">
+          <div className={styles.panelHeader}>
+            <h2 className={styles.panelTitle}>Measured coverage</h2>
+            <span className={styles.panelHint}>Ranges a verdict is measured against</span>
+          </div>
+          <div className={styles.rangeGrid}>
+            {measuredRanges.map(range => (
+              <div className={styles.metricItem} key={range.label}>
+                <span className={styles.metricLabel}>{range.label}</span>
+                <strong className={styles.metricValue}>{range.value}</strong>
+                <span className={styles.cardSub}>{range.note}</span>
+              </div>
+            ))}
+          </div>
+          {missingDimensions.length > 0 && (
+            <p className={styles.panelNote}>
+              Not recorded in this bundle: {joinDimensions(missingDimensions)}. Support never guesses an unrecorded range.
+            </p>
+          )}
+        </section>
+      )}
+
       <section className={styles.panel} aria-label="Validation gate">
         <div className={styles.panelHeader}>
           <h2 className={styles.panelTitle}>Validation gate</h2>
@@ -530,7 +608,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                 tickFormat={(tick: number) => tick >= 1_000 ? `${Number((tick / 1_000).toFixed(1))}k` : `${Math.round(tick)}`}
                 style={{
                   axisLabel: { padding: 52, fontSize: 12, fontFamily: 'var(--gc-font-sans)' },
-                  grid: { stroke: '#d2d2d2', strokeDasharray: '3,4' },
+                  grid: { stroke: 'var(--gc-chart-grid)', strokeDasharray: '3,4' },
                   tickLabels: { fontSize: 11.5, fontFamily: 'var(--gc-font-mono)' },
                 }}
               />
@@ -546,7 +624,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                       axis: { stroke: 'transparent' },
                       ticks: { stroke: 'transparent' },
                       tickLabels: { fill: 'transparent' },
-                      grid: { stroke: '#54585c', strokeDasharray: '4,4', strokeWidth: 1 },
+                      grid: { stroke: 'var(--gc-text-3)', strokeDasharray: '4,4', strokeWidth: 1 },
                     }}
                   />
                   <ChartAxis
@@ -556,7 +634,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                       axis: { stroke: 'transparent' },
                       ticks: { stroke: 'transparent' },
                       tickLabels: { fill: 'transparent' },
-                      grid: { stroke: '#54585c', strokeDasharray: '4,4', strokeWidth: 1 },
+                      grid: { stroke: 'var(--gc-text-3)', strokeDasharray: '4,4', strokeWidth: 1 },
                     }}
                   />
                 </>
@@ -587,7 +665,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
                   style={{
                     data: {
                       fill: predictionColor,
-                      stroke: '#151515',
+                      stroke: 'var(--gc-text)',
                       strokeWidth: 1.5,
                     },
                   }}

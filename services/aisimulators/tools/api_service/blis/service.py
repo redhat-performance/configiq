@@ -22,6 +22,7 @@ from .catalog import (
 )
 from .engines import BlisEngine, cached_engines
 from .errors import BlisUnsupportedRequest
+from .front import build_front
 from .memory import PoolMemory, pool_memory_from_result
 from .router import router_config
 from .runner import (
@@ -302,6 +303,10 @@ class BlisRecommendation:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     #: Candidate-ID lists for the simulator-computed Pareto views.
     views: dict[str, list[str]] | None = None
+    #: The decision stage's prediction over the same Pareto Results, when the
+    #: build carries it. It is separate from the measured frontier above and
+    #: never replaces it.
+    front: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -464,10 +469,12 @@ def _provenance(
 
 
 def _modeled_engine_release(resolved: _ResolvedRequest) -> str | None:
-    """The release the build models for the selected engine kind, when it says.
+    """The upstream tree the build models for the selected engine kind, when it says.
 
-    A build that cannot report its engines names no release, and nothing here
-    invents one.
+    The report identifies the tree and commit the build's kernel behaviour was
+    recorded from, which can be ahead of the last tagged release and is not
+    necessarily a released version a client could select. A build that cannot
+    report its engines names no release, and nothing here invents one.
     """
     if resolved.engine is not None and resolved.engine.modeled_version:
         return resolved.engine.modeled_version
@@ -475,15 +482,18 @@ def _modeled_engine_release(resolved: _ResolvedRequest) -> str | None:
 
 
 def _reported_engine_version(result: dict[str, Any], resolved: _ResolvedRequest) -> str | None:
-    """The engine release whose serving behaviour a run of the selected kind priced.
+    """The engine tree whose serving behaviour a run of the selected kind priced.
 
     The build's own engine report is the answer: its ``modeled_version`` is by
-    definition the release the kernel's behaviour encodes for that kind, and it
-    is per kind. A run's kernel assumptions can also disclose a release, but that
+    definition the tree the kernel's behaviour encodes for that kind, and it is
+    per kind. That identifier can be a build of the tree rather than a tagged
+    release, so it is reported as provenance; a client must not read it as the
+    tag of a released version that can be selected independently. A run's kernel
+    assumptions can also disclose an identifier, but that
     disclosure names the latency kernel's shared behaviour and not this kind's
-    release, so it is used only for a build that cannot report its engines. The
-    build's engine snapshot is neither: it is provenance, not a release a
-    benchmark can be compared against.
+    tree, so it is used only for a build that cannot report its engines. The
+    build's engine snapshot is neither: it is provenance, not the tree its
+    benchmarked behaviour was recorded from.
     """
     modeled = _modeled_engine_release(resolved)
     if modeled is not None:
@@ -2174,6 +2184,11 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     total_budget_seconds = min(max(request.search_budget_seconds, 1), int(_MAX_RECOMMEND_BUDGET_SECONDS))
     started = time.monotonic()
     ledger: list[dict[str, Any]] = []
+    # The decision stage reads the same Results the measured frontier was built
+    # from. Keep each one under the candidate id every ledger row already uses,
+    # and let the optional prediction fail to unavailable without touching the
+    # measured answer.
+    front_results: list[tuple[str, dict[str, Any]]] = []
     evaluated: list[_RecommendCandidate] = []
     timed_out = False
     stop = False
@@ -2207,6 +2222,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     num_requests=concurrency,
                     candidate_id=candidate_id,
                 )
+                front_results.append((candidate_id, result))
                 raw = normalize_result(result)
                 pools = pool_memory_from_result(result) if request.include_memory else ()
                 if engine_version is None:
@@ -2373,6 +2389,17 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     summary["candidate_configurations"] = len(candidates) * len(levels)
     summary["max_candidates"] = summary["candidate_configurations"]
     summary["evaluated_configurations"] = len(ledger)
+    # The prediction is optional, so it may only spend what remains of the
+    # search budget. Spending its own default timeout after the search would
+    # push a completed measured frontier past the caller's deadline.
+    front_budget_seconds = total_budget_seconds - (time.monotonic() - started)
+    front = build_front(
+        resolved.runtime,
+        front_results,
+        isl=request.isl,
+        osl=request.osl,
+        timeout_seconds=max(0.0, front_budget_seconds),
+    )
     return BlisRecommendation(
         configs=[row["config"] for row in top_rows if row["config"] is not None],
         search_summary=summary,
@@ -2386,6 +2413,7 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             ],
             "top_n": [row["candidate"]["candidate_id"] for row in top_rows],
         },
+        front=front,
     )
 
 

@@ -1,0 +1,106 @@
+{{- include "configiq.valuesShape" . -}}
+ConfigIQ {{ .Chart.AppVersion }} installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+{{- if .Values.route.enabled }}
+
+Site: {{- if .Values.route.host }} https://{{ .Values.route.host }}{{- else }} the Route {{ include "configiq.fullname" . }} in this namespace (no host was set, so the router assigned one; read it with `oc get route {{ include "configiq.fullname" . }} -n {{ .Release.Namespace }}`){{- end }}
+{{- else }}
+
+No Route was rendered (route.enabled=false). Reach the site through the
+{{ include "configiq.siteName" . }} Service on port {{ .Values.service.port }}.
+{{- end }}
+
+{{- if .Values.aisimulators.enabled }}
+
+Sizing service: {{ include "configiq.aisimulatorsName" . }} on port
+{{ .Values.aisimulators.service.port }}.
+{{- if .Values.site.aisimulatorsUrl }}
+The site calls site.aisimulatorsUrl ({{ .Values.site.aisimulatorsUrl }})
+instead of this Service, so the rendered Service is unused.
+{{- else }}
+The site calls it as AISIMULATORS_GATEWAY_URL. It is CPU-only; sizing never
+needs a GPU.
+{{- end }}
+{{- else if .Values.site.aisimulatorsUrl }}
+
+This release rendered no sizing service, so the site calls
+site.aisimulatorsUrl ({{ .Values.site.aisimulatorsUrl }}).
+{{- else }}
+
+This release rendered no sizing service and site.aisimulatorsUrl is empty, so
+AISIMULATORS_GATEWAY_URL is unset. Sizing requests report AISIM_NOT_CONFIGURED
+until one of them is set.
+{{- end }}
+
+{{- if .Values.aicostings.enabled }}
+
+Pricing service: {{ include "configiq.aicostingsName" . }} on port
+{{ .Values.aicostings.service.port }}.
+{{- if .Values.site.costingsUrl }}
+The site calls site.costingsUrl ({{ .Values.site.costingsUrl }}) instead of this
+Service, so the rendered Service is unused.
+{{- else }}
+The site calls it as AICOSTINGS_GATEWAY_URL.
+{{- end }}
+{{- if .Values.aicostings.valkeyUrl }}
+Its store is an external Valkey named by aicostings.valkeyUrl.
+{{- else if .Values.valkey.enabled }}
+Its store is {{ include "configiq.valkeyName" . }} on port
+{{ .Values.valkey.service.port }}: an in-memory cache with no volume, rebuilt
+from the providers after a restart.
+{{- else }}
+Its store is the VALKEY_URL key of Secret {{ .Values.aicostings.existingSecret }}.
+{{- end }}
+
+It scrapes public provider catalogues on a schedule, so it needs egress to them.
+An install without egress still serves the hardware estimates bundled in the
+image and reports the other sources as stale in its own /health.
+{{- else if .Values.site.costingsUrl }}
+
+This release rendered no pricing service, so the site calls site.costingsUrl
+({{ .Values.site.costingsUrl }}).
+{{- else }}
+
+This release rendered no pricing service and site.costingsUrl is empty, so
+AICOSTINGS_GATEWAY_URL is unset. Pricing requests report COSTINGS_UNCONFIGURED
+until one of them is set.
+{{- end }}
+
+{{- if and .Values.site.hfBaseUrl (not .Values.image.tag) (not .Values.image.digest) }}
+
+site.hfBaseUrl is set, but the chart's default image ({{ .Chart.AppVersion }})
+ignores HF_BASE_URL and calls the public Hub. Pin image.tag or image.digest to
+an image built after v0.5.2 until the next release; see
+docs/kubernetes-install.md#air-gapped-installs.
+{{- end }}
+
+{{- if .Values.site.embedOrigins }}
+
+Framing and deployment actions are enabled for:
+{{- range .Values.site.embedOrigins }}
+  - {{ . }}
+{{- end }}
+{{- else }}
+
+CONFIGIQ_EMBED_ORIGINS is empty, so the site is standalone: it sizes normally
+and offers no deployment controls. Set site.embedOrigins to the exact https
+origin of the Dashboard that will frame it, for example
+--set 'site.embedOrigins[0]=https://rh-ai.apps.example.com'
+{{- end }}
+
+Next, register the Dashboard community plugin. One image serves every site: the
+page reads the site it frames from this chart's `siteUrl`.
+
+  helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+    --version 0.2.0 --namespace {{ .Release.Namespace }} \
+    --set siteUrl=https://configiq.apps.example.com \
+    --set registration.manage=false
+
+The Dashboard owns redhat-ods-community-plugins/community-plugins-config, so
+add the entry yourself (the chart prints it). Because the Dashboard samples that
+ConfigMap without watching it, roll the Dashboard once after changing it:
+
+  oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+
+The Dashboard must also be allowed to reach the plugin Service across
+namespaces; see docs/kubernetes-install.md.

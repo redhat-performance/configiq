@@ -14,7 +14,7 @@
 }
 
 .icon {
-  color: #0066cc;
+  color: var(--gc-link);
   flex-shrink: 0;
   width: 16px;
   height: 16px;

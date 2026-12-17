@@ -1,0 +1,206 @@
+name: Plugin release
+
+# The plugin ships on its own schedule: `plugin-v*.*.*` tags cut plugin releases
+# and never a site release, and site tags (`v*.*.*`) do not rebuild the plugin.
+#
+# One image serves every deployment: the site it frames is read at run time from
+# a `site.json` the chart mounts, so a build is identified by its commit and
+# nothing else. A `main` push moves `dev`; a `plugin-v*` tag promotes the tested
+# digest under the bundle version, which is the tag the chart selects by default.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugin/**'
+      - 'shared/embed-protocol/**'
+      - '.github/workflows/plugin.yml'
+    tags:
+      - 'plugin-v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  bundle:
+    name: Build, smoke and push the plugin bundle
+    runs-on: ubuntu-latest
+    if: github.repository == 'redhat-performance/configiq'
+    outputs:
+      candidate: ${{ steps.tags.outputs.candidate }}
+      promote: ${{ steps.tags.outputs.promote }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every build lands under an immutable candidate tag; the moving tag is
+      # promoted only after the image answers for its bundle. A release is
+      # promoted under the bundle version, which is what the chart selects when
+      # `image.tag` is empty; the chart's own `version` is a separate sequence,
+      # so promoting under it would publish an image no default install asks for.
+      - name: Tags
+        id: tags
+        run: |
+          set -euo pipefail
+          image=ghcr.io/redhat-performance/configiq-plugin
+          {
+            echo "candidate=$image:sha-${GITHUB_SHA::12}"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              bundle="$(node -p "require('./plugin/package.json').version")"
+              echo "promote=$image:$bundle"
+            elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              echo "promote=$image:dev"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push candidate
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./plugin/Containerfile
+          push: true
+          # Both platforms are published: a cluster may schedule this workload
+          # on an arm64 node, and a manifest that names only amd64 leaves the
+          # pod in ImagePullBackOff.
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.tags.outputs.candidate }}
+          cache-from: type=gha,scope=configiq-plugin
+          cache-to: type=gha,mode=max,scope=configiq-plugin
+
+      # The same check pull-request CI runs, so an image that outgrows the
+      # chart's default footprint fails on the branch rather than in a cluster.
+      # This runner is amd64, so it smokes the amd64 half of the manifest; the
+      # job below smokes the other half.
+      - name: Smoke test the served bundle
+        run: plugin/scripts/smoke-image.sh "${{ steps.tags.outputs.candidate }}"
+
+  # The manifest is only as good as the half nobody built on. An arm64 runner
+  # pulls the arm64 image the multi-platform build just pushed and runs the same
+  # smoke test, so a base image or a bundled tool that exists for one
+  # architecture only fails here instead of on a customer's node.
+  bundle-arm64:
+    name: Smoke the arm64 bundle
+    runs-on: ubuntu-24.04-arm
+    needs: bundle
+    if: github.repository == 'redhat-performance/configiq'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # State the platform the pull produced. Without this, a manifest that
+      # resolved to the wrong architecture would be smoked as if it were arm64.
+      - name: Pull and check the platform
+        run: |
+          set -euo pipefail
+          image="${{ needs.bundle.outputs.candidate }}"
+          docker pull "$image"
+          platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")"
+          echo "pulled ${platform} from ${image}"
+          test "${platform}" = "linux/arm64"
+
+      - name: Smoke test the served bundle
+        run: plugin/scripts/smoke-image.sh "${{ needs.bundle.outputs.candidate }}"
+
+  # Promotion happens after both halves have answered for their bundle, so a
+  # moving tag never names an image that has only been tested on one platform.
+  promote:
+    name: Promote the tested digest
+    runs-on: ubuntu-latest
+    needs: [bundle, bundle-arm64]
+    if: needs.bundle.outputs.promote != ''
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A tag is a promise about a version. Three files state it, so check they
+      # agree before the release image moves: promotion under a bundle version
+      # that an already-published chart selects would change what that chart
+      # installs, and a mistyped tag would do it before the chart job noticed.
+      - name: Check the tag agrees with the chart and bundle
+        if: startsWith(github.ref, 'refs/tags/plugin-v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#plugin-v}"
+          chart="$(sed -n 's/^version: *//p' plugin/chart/Chart.yaml)"
+          app="$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' plugin/chart/Chart.yaml)"
+          bundle="$(node -p "require('./plugin/package.json').version")"
+          test "$tag" = "$chart" || {
+            echo "::error::tag plugin-v$tag does not match Chart.yaml version $chart"
+            exit 1
+          }
+          test "$app" = "$bundle" || {
+            echo "::error::Chart.yaml appVersion $app does not match plugin/package.json version $bundle"
+            exit 1
+          }
+
+      - name: Promote the tested digest
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            --tag "${{ needs.bundle.outputs.promote }}" \
+            "${{ needs.bundle.outputs.candidate }}"
+
+  chart:
+    name: Lint, verify and push the chart
+    runs-on: ubuntu-latest
+    # The chart's default image is the bundle version, so publishing it before
+    # that image exists would release a chart whose default install cannot pull.
+    # The image is promoted first, and the chart follows the promotion.
+    needs: [bundle, bundle-arm64, promote]
+    if: github.repository == 'redhat-performance/configiq'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: helm lint plugin/chart --set siteUrl=https://configiq.example.com
+
+      # A chart that renders without naming a site would frame whatever the
+      # default was, so this is checked here rather than discovered as an empty
+      # page in a console that can deploy.
+      - name: Refuse to render without a site URL
+        run: |
+          if helm template check plugin/chart >/dev/null 2>&1; then
+            echo "::error::plugin/chart rendered without siteUrl"
+            exit 1
+          fi
+
+      - name: Package
+        run: helm package plugin/chart --destination dist
+
+      # The OCI repository default is overridable: a package name that already
+      # belongs to another repository cannot be pushed by this one's token.
+      - name: Push
+        if: startsWith(github.ref, 'refs/tags/plugin-v')
+        env:
+          OCI_REPOSITORY: ${{ vars.HELM_OCI_REPOSITORY || 'ghcr.io/redhat-performance/charts' }}
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push dist/configiq-plugin-*.tgz "oci://${OCI_REPOSITORY}"

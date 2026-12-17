@@ -450,7 +450,7 @@ export function ComboBox({ value, onChange, items, placeholder, id, allowCustom 
                   <div>New model? <a href={getAppConfig().modelRequestUrl + encodeURIComponent(value)} target="_blank" rel="noopener" className={styles.requestLink}>Request testing →</a></div>
                 )}
                 {hfToken ? (
-                  <div style={{ color: '#0066cc', fontWeight: 500 }}>HF token active</div>
+                  <div style={{ color: 'var(--gc-link)', fontWeight: 500 }}>HF token active</div>
                 ) : (
                   <div>Gated model? <a href="/settings" className={styles.requestLink}>Add your HF token in Settings →</a></div>
                 )}

@@ -18,8 +18,8 @@ Next.js App Router
   |-- same-origin /api route handlers
   |     |-- AISimulators proxy and response adapters
   |     |-- aicostings proxies
-  |     |-- Hugging Face config lookup
-  |     `-- application metrics and health
+  |     |-- model config lookup (configured model source)
+  |     `-- application metrics, capabilities, and health
   |
   `--> AISimulators REST service
        `-- aisimulate SDK: GPU sizing, performance, and memory estimation
@@ -28,9 +28,13 @@ Next.js server routes --> aicostings REST service
                           `-- cloud GPU, hardware, and hosted-model pricing
 ```
 
-In production, deployment is managed outside this repository. The documented
-deployment contract is a standalone Next.js container plus the two Python
-services, typically behind nginx. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md).
+In production, deployment is managed outside this repository for the public
+hosts, and by the charts in `deploy/chart` and `plugin/chart` for Kubernetes
+installs. The public host contract is a standalone Next.js container plus the
+two Python services, typically behind nginx; the Kubernetes and dashboard
+shapes are described below. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md),
+[kubernetes-install.md](./kubernetes-install.md) and
+[community-plugin.md](./community-plugin.md).
 
 ## Frontend structure
 
@@ -51,6 +55,58 @@ services, typically behind nginx. See [RELEASE_PROCESS.md](./RELEASE_PROCESS.md)
 
 React components own presentation and user interaction. They should not contain
 GPU sizing formulas or call external service URLs directly from the browser.
+
+## Dashboard embedding
+
+The same site runs standalone or framed by an OpenShift AI dashboard. Embedding
+is runtime configuration (`CONFIGIQ_EMBED_ORIGINS`) plus a browser handshake; it
+is not iframe detection, a hostname check or a second build.
+
+```mermaid
+flowchart LR
+  subgraph browser["Browser"]
+    console["Dashboard console"]
+    frame["ConfigIQ iframe"]
+  end
+  dash["rhods-dashboard"]
+  cm["community-plugins-config"]
+  plugin["configiq-plugin<br/>static bundle"]
+  site["configiq-site<br/>Next.js"]
+  aisi["configiq-aisimulators"]
+  aic["configiq-aicostings"]
+  vk["configiq-valkey"]
+  k8s["Kubernetes API"]
+
+  cm -. "registration" .-> dash
+  console --> dash
+  dash -- "/_mf/configiq" --> plugin
+  console -- "renders" --> frame
+  frame --> site
+  site --> aisi
+  site --> aic
+  aic --> vk
+  frame -. "capabilities, navigation, deploy" .-> console
+  console -- "/api/k8s<br/>signed-in user" --> k8s
+```
+
+| Component | Location | Responsibility |
+| --- | --- | --- |
+| Protocol | `shared/embed-protocol/` | Channel name, schemas, origin rule, configuration and review TTL |
+| Site configuration | `lib/embed/config.ts`, `app/api/integration/route.ts` | Parse the exact-origin allow-list and report `standalone` or `embedded` |
+| Site bridge | `lib/embed/bridge.ts`, `components/embed/` | Probe, validate and pin the reply; hide and restore chrome; move offered links |
+| Plugin entries | `plugin/src/tools.ts`, `plugin/extensions.ts` | One navigation entry and one route per site path |
+| Parent adapter | `plugin/src/adapter.ts` | Frame and origin checks, capability reply, navigation offer, operation dispatch |
+| Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
+| Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
+
+The site imports nothing from `plugin/` in shipped code; its embed tests import
+the adapter on purpose, to prove the seam without a dashboard. The plugin
+imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
+pinned capability reply, not the standalone Deployment artifacts setting. The
+object to create is rendered by `POST /deploy` in AISimulators, reviewed through
+the dashboard proxy, and submitted unchanged. See
+[embedded-deployment.md](./embedded-deployment.md) for the message contract and
+[community-plugin.md](./community-plugin.md) for install and operations.
 
 ## Request flows
 
@@ -168,19 +224,26 @@ GPU sizing formulas or call external service URLs directly from the browser.
    Measured runtime configurations retain their source and serving settings; a
    selection returns only its own source's rows. If either dataset fails to
    load, measurements from the other remain available.
-3. The page starts from the shared model and GPU defaults, then exposes input
-   and output tokens, tensor parallel size, and the measured runtime
-   configuration. Serving backend and version come from Settings and are never
+3. The page starts from the shared model and GPU defaults, with input tokens,
+   output tokens, and tensor parallel size blank. The user can choose any one
+   workload field first; the other two option lists narrow to workload tuples
+   measured for the current model, GPU, backend, version, and selected values.
+   Runtime configurations become available after all three workload fields are
+   selected. Serving backend and version come from Settings and are never
    repaired implicitly: a backend/version the benchmark did not measure produces
    an explicit empty state linking to Settings. When Settings leaves the version
    at the simulator default, the resolver uses the newest measured release for
    that backend and GPU and explains the substitution via `versionFallback`.
-4. Invalid workload selections repair to the nearest measured value instead of
-   clearing the form. The model is never changed silently; the GPU repairs only
-   when the model has no data there, and ISL/OSL/TP repair to the nearest
-   measured value. Every repair is returned as an adjustment reason and shown in
-   the UI.
-5. Selected measurements are grouped by source and concurrency. The page asks
+4. Changing the model or GPU clears the workload fields so the user can choose
+   among that selection's measured tuples. Invalid supplied selections, such as
+   values from an older shared link, repair to the nearest measured value. The
+   model is never changed silently; the GPU repairs only when the model has no
+   data there. Every repair is returned as an adjustment reason and shown in the
+   UI.
+5. Dataset availability alerts remain visible while the page refreshes filter
+   options. A fresh response clears an alert when that dataset is available
+   again, avoiding repeated disappearance and reappearance during selection.
+6. Selected measurements are grouped by source and concurrency. The page asks
    every simulator in the catalog that supports the selected model, GPU, and
    serving backend to predict at up to 24 measured concurrency levels, with at
    most three requests in flight. The Settings simulator does not restrict this
@@ -188,13 +251,13 @@ GPU sizing formulas or call external service URLs directly from the browser.
    instead of being substituted. The measured release is sent only when that
    simulator lists it for the GPU; otherwise the field is omitted and the
    service resolves its own default.
-6. Prediction assumptions default to the selected benchmark run's serving mode
+7. Prediction assumptions default to the selected benchmark run's serving mode
    and precision. Pipeline, data, and expert parallelism are not recorded by the
    benchmark and default to the simulator's own resolution; changing any
    assumption requires an explicit override and labels the affected series.
    Percentage differences are hidden when a prediction's resolved version,
    serving mode, or assumptions differ from the measurement.
-7. PatternFly flip tiles show source-labeled measured and predicted values for
+8. PatternFly flip tiles show source-labeled measured and predicted values for
    TTFT, TPOT, throughput, throughput per user, and request latency. Clicking a
    tile, or activating its table button from the keyboard, flips it to a table
    of that metric with the benchmark value, each simulator's value, and the
@@ -236,12 +299,15 @@ GPU sizing formulas or call external service URLs directly from the browser.
 | `/api/tested-models/classify` | POST | Gate-aware envelope classification; no verdict for non-validated pairs or a backend the pair was not measured on |
 | `/api/tested-models/dashboard/[pairId]` | GET | Sanitized measured graph data for one model/system pair |
 | `/api/gpus` | GET | AISimulators systems transformed to the legacy GPU shape |
-| `/api/hf-config` | GET | Hugging Face model configuration lookup |
+| `/api/hf-config` | GET | Model configuration lookup against the configured model source; reports `unconfigured` when the deployment has none |
 | `/api/costings/models` | GET | aicostings hosted-model pricing |
 | `/api/costings/systems` | GET | aicostings GPU cloud and hardware pricing |
 | `/api/costings/health` | GET | aicostings source health |
 | `/api/costings/sources` | GET | aicostings source metadata |
 | `/api/costings/offers` | GET | Versioned complete-instance/server pricing and collection status |
+| `/api/capabilities` | GET | Which optional services this deployment has configured, with a reason for each one it lacks |
+| `/api/integration` | GET | Standalone or embedded, and the exact dashboard origins allowed to frame the site |
+| `/api/version` | GET | Build version, commit and process identity for preflight and e2e |
 | `/api/health` | GET | Application and gateway health |
 | `/api/metrics` | GET | Application metrics |
 

@@ -4,33 +4,50 @@
      ──────────────────────────────────────────────────────────────────────── */
 
   /* Text hierarchy */
-  --text:       #151515;   /* primary — headings, values, key labels */
-  --text-2:     #3c3f42;   /* body, descriptions, detail rows */
-  --text-3:     #54585c;   /* lightest allowed — captions only */
+  --text:       var(--gc-text);      /* primary — headings, values, key labels */
+  --text-2:     var(--gc-text-2);    /* body, descriptions, detail rows */
+  --text-3:     var(--gc-text-3);    /* lightest allowed — captions only */
 
   /* Interactive */
-  --link:       #0066cc;   /* all links, buttons, interactive */
-  --action:     #0066cc;   /* same as link */
-  --link-hover: #004080;
+  --link:       var(--gc-link);      /* all links, buttons, interactive */
+  --action:     var(--gc-link);      /* same as link */
+  --link-hover: var(--gc-link-hover);
 
   /* Brand */
-  --brand-primary: #0066cc;
+  --brand-primary: var(--gc-link);
 
   /* Status colors */
-  --success:    #3e8635;
-  --warn:       #f0ab00;
-  --warn-text:  #8c5b00;   /* text on warning backgrounds */
-  --danger:     #c9190b;
-  --info:       #2b9af3;
+  --success:    var(--gc-success);
+  --warn:       var(--gc-warn);
+  --warn-text:  var(--gc-warn-text);   /* text on warning backgrounds */
+  --danger:     var(--gc-danger);
+  --info:       var(--gc-info);
 
   /* Backgrounds & borders */
-  --bg-page:    #ffffff;
-  --bg-card:    #ffffff;
-  --border:     #d2d2d2;
-  --border-light: #e0e0e0;
+  --bg-page:    var(--gc-bg-2);
+  --bg-card:    var(--gc-bg);
+  --border:     var(--gc-border);
+  --border-light: var(--gc-border);
+
+  /* Shared aliases used by page modules. Defined once here so they follow the
+     active color scheme instead of falling back to a light-only literal. */
+  --t:  var(--gc-text);
+  --t2: var(--gc-text-2);
+  --t3: var(--gc-text-3);
+  --bg:  var(--gc-bg);
+  --bg2: var(--gc-bg-2);
+  --bg3: var(--gc-bg-3);
+  --bg-secondary: var(--gc-bg-2);
+  --bg-tertiary:  var(--gc-bg-3);
+  --surface: var(--gc-bg);
+  --line:   var(--gc-border);
+  --gc-line: var(--gc-border);
+  --border-strong: var(--gc-border-strong);
+  --blue:  var(--gc-link);
+  --radius: 6px;
 
   /* Legacy grayscale (keep for compatibility) */
-  --rh-red-50:       #ffeaea;
+  --rh-red-50:       var(--gc-selected-bg);
   --rh-red-muted:    rgba(238, 0, 0, 0.22);
   --rh-black:        #000000;
   --rh-white:        #ffffff;
@@ -39,9 +56,9 @@
   --rh-gray-70:      #3c3f42;
   --rh-gray-60:      #4f5255;
   --rh-gray-50:      #6a6e73;
-  --rh-gray-40:      #8a8d90;
-  --rh-gray-20:      #d2d2d2;
-  --rh-gray-10:      #f0f0f0;
+  --rh-gray-40:      var(--gc-border-strong);
+  --rh-gray-20:      var(--gc-border);
+  --rh-gray-10:      var(--gc-bg-2);
 
   /* Typography fonts */
   --font-display: "Red Hat Display", Arial, sans-serif;
@@ -63,8 +80,8 @@
   --pf-t--global--color--brand--default:    #0066cc;
   --pf-t--global--color--brand--hover:      #004d99;
   --pf-t--global--color--brand--clicked:    #003d7a;
-  --pf-t--global--color--link--default:    #0066cc;
-  --pf-t--global--color--link--hover:      #004d99;
+  --pf-t--global--color--link--default:    var(--gc-link);
+  --pf-t--global--color--link--hover:      var(--gc-link-hover);
   --pf-t--global--text--color--regular:    var(--gc-text);
   --pf-t--global--text--color--subtle:     var(--gc-text-2);
 
@@ -131,10 +148,10 @@ code, pre, .pf-v6-u-font-family-mono {
   inset: 0;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  border: 1px solid #d2d2d2;
+  border: 1px solid var(--gc-border);
   border-radius: 6px;
   padding: 1rem;
-  background: #ffffff;
+  background: var(--gc-bg);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -143,7 +160,7 @@ code, pre, .pf-v6-u-font-family-mono {
 
 .rh-flip-card__face--back {
   transform: rotateY(180deg);
-  background: #ffffff;
+  background: var(--gc-bg);
 }
 
 .rh-flip-card__hint {
@@ -156,7 +173,7 @@ code, pre, .pf-v6-u-font-family-mono {
 
 /* Selectable card: RH red-50 tint for selected state */
 .pf-v6-c-card.pf-m-selectable.pf-m-selected {
-  --pf-v6-c-card--BackgroundColor: var(--rh-red-50, #ffeaea);
+  --pf-v6-c-card--BackgroundColor: var(--gc-selected-bg);
 }
 
 /* Button overrides: primary buttons use brand blue */
@@ -290,7 +307,7 @@ code, pre, .pf-v6-u-font-family-mono {
   border-radius: 6px;
   padding: 10px 12px;
   cursor: pointer;
-  background: white;
+  background: var(--gc-bg);
   position: relative;
   transition: border-color 0.15s;
   user-select: none;
@@ -336,7 +353,7 @@ code, pre, .pf-v6-u-font-family-mono {
   border-radius: 8px;
   padding: 14px 16px;
   cursor: pointer;
-  background: white;
+  background: var(--gc-bg);
   transition: border-color 0.15s;
   flex: 1;
   min-width: 0;
@@ -352,7 +369,7 @@ code, pre, .pf-v6-u-font-family-mono {
   border: 1.5px solid var(--rh-gray-20);
   border-radius: 6px;
   cursor: pointer;
-  background: white;
+  background: var(--gc-bg);
   text-align: center;
   transition: border-color 0.12s, background 0.12s;
   user-select: none;
@@ -499,4 +516,32 @@ code, pre, .pf-v6-u-font-family-mono {
 /* PatternFly Switch — match page font size so labels feel native */
 .pf-v6-c-switch__label {
   font-size: 13px;
+}
+
+/* The dashboard owns the masthead and the navigation, so a framed page renders
+   its content and nothing else. `data-framed` is set before the first paint, so
+   the frame never flashes a second navigation; `data-standalone-chrome` brings
+   it back when the dashboard turns out to offer no entries, because then the
+   site's own sidebar is the only way to reach another tool. Presentation only —
+   deployment controls always require the pinned handshake. */
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-masthead {
+  display: none;
+}
+
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page {
+  grid-template-areas: "main";
+  grid-template-columns: 1fr;
+}
+
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page__sidebar {
+  display: none;
+}
+
+html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page__main-container {
+  --pf-v6-c-page__main-container--MarginInlineStart: 0;
+  --pf-v6-c-page__main-container--MarginInlineEnd: 0;
+  --pf-v6-c-page__main-container--MaxHeight: none;
+  --pf-v6-c-page__main-container--BorderRadius: 0;
+  --pf-v6-c-page__main-container--BorderBlockStartWidth: 0;
+  --pf-v6-c-page__main-container--BorderBlockEndWidth: 0;
 }

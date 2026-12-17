@@ -42,6 +42,10 @@ This document defines the repeatable design patterns, component guidelines, and 
 - **No uppercase label lighter than #3c3f42** (--text-secondary)
 - **Letter-spacing on uppercase labels ≤ 0.08em**
 - All number displays: `font-variant-numeric: tabular-nums`
+- Hero panels keep the same floors on their own ladder: `--gc-hero-text-2`
+  (#3c3f42) for labels and values, `--gc-hero-text-3` (#54585c) for captions.
+  Never reuse the page's `--gc-text-*` inside a hero — in dark mode the hero is
+  a light surface and page text would vanish.
 
 ## Color System
 
@@ -57,17 +61,96 @@ This document defines the repeatable design patterns, component guidelines, and 
 
 ### Surface Colors
 ```css
---bg-page: #ffffff
---bg-card: #ffffff
---bg-secondary: #f5f5f5      /* Subtle backgrounds */
---bg-tertiary: #e0e0e0       /* Disabled states */
+--gc-bg:    #ffffff   /* Highlight surfaces: cards, tiles, popovers */
+--gc-bg-2:  #f5f5f5   /* The app canvas behind everything */
+--gc-bg-3:  #e0e0e0   /* Tracks, disabled fills */
+--gc-bg-inset: #fafafa /* Inset rows and read-only blocks */
 ```
+
+**Canvas rule**: the app has one gray canvas (`--gc-bg-2`) with white
+highlight surfaces (`--gc-bg`). Pages do not repaint the canvas. The
+PatternFly page main container shows `--gc-bg-2`, every `PageSection` is
+transparent, and pages create emphasis with cards instead of a different
+background shade. Do not add `backgroundColor` to a page wrapper or
+`minHeight: 100vh` to a section. A framed page is the one exception: it borrows
+the host console's surface ladder instead (see Themes).
+
+The dark scheme re-points the same tokens (canvas `#151515`, cards `#1f1f1f`,
+borders `#4d4d4d`) so modules written against these tokens need no
+per-theme branching.
+
+### Hero (inverse) surface
+A primary result panel — the GPU count on Predict, the sizing result on
+Recommend, the KV-cache and routing heroes, the monthly-cost hero — is the
+loudest block on the page, so it is the **inverse of the canvas**: black on a
+light page, light on a dark one.
+
+```css
+--gc-hero-bg       /* black in light, #f2f2f2 in dark   */
+--gc-hero-bg-back  /* flipped tile's back face           */
+--gc-hero-border   /* matches the fill, so one surface    */
+--gc-hero-text / -2 / -3   /* the hero's own text ladder  */
+--gc-hero-accent   /* formula highlights                  */
+--gc-hero-success  /* savings figures                     */
+--gc-hero-shadow   /* hover lift                          */
+```
+
+**Inverse rule**: never spell a hero surface as a literal hex. `#151515` is the
+dark canvas itself, so a hardcoded fill disappears into the page exactly
+(contrast 1:1) and the panel stops reading as the primary result. Paint heroes
+with `--gc-hero-*` only, including their text: the hero's text ladder is not the
+page's, because a light panel in dark mode needs dark ink. Helpers rendered
+inside a hero (the glossary "?" button) pick up `--gc-hero-text-3` from the
+`--t3` re-point in the hero class.
+
+Accent and success are part of the ladder too: in dark mode they sit on a light
+face, so they are darker than their page values and must clear 4.5:1 on both
+tile faces and on any tinted panel inside the hero. Do not copy `#0066cc` or
+`#3e8635` into the dark hero.
+
+`lib/hero-surface.test.ts` enforces both halves of that rule for
+`.tileDark`, `.heroDark` and `.hero` blocks, and pins the dark accent/success
+contrast.
 
 ### Border Colors
 ```css
---border-default: #d2d2d2
---border-strong: #b8bbbe
+--gc-border: #d2d2d2
+--gc-border-strong: #b8bbbe
 ```
+
+### Themes
+The masthead carries a segmented System / Light / Dark toggle. System follows
+`prefers-color-scheme`; Light and Dark are explicit. The preference is stored
+in `localStorage` under `configiq-color-scheme` and applied before first paint
+by a boot script, so a dark reload never flashes white.
+
+- Theme plumbing lives in `lib/theme/color-scheme.ts` and
+  `contexts/ThemeContext.tsx`.
+- PatternFly's `pf-v6-theme-dark` class on `<html>` is the switch. `theme.css`
+  re-points the `--gc-*` tokens under that class.
+- Keep the dark masthead and sidebar in both schemes: they are chrome, not
+  content.
+- Style with `--gc-*` tokens. Raw hex surfaces (`#fff`, `#f5f5f5`) do not
+  follow the theme and will strand light patches in dark mode.
+- Hero panels are the exception that inverts: they use `--gc-hero-*` so they
+  stay the loudest surface in either scheme (see Hero (inverse) surface). A
+  framed page keeps that behaviour — the hero tokens follow the color scheme,
+  not the host's surface ladder, because a dark host has no surface bright
+  enough to read as "primary result".
+- Filled controls with white labels use `--gc-link-fill` (and
+  `--gc-link-fill-hover`), which stays the strong brand blue in dark mode even
+  though `--gc-link` goes pale for text.
+- When ConfigIQ is embedded in a host (for example the RHOAI dashboard), render
+  `ThemeProvider` with `ownTheme={false}`. It then mirrors the host's class,
+  hides the masthead toggle, and lets the host own the preference.
+- A framed page also borrows the host's PatternFly surface ladder instead of
+  ConfigIQ's standalone canvas: the page canvas is
+  `--pf-t--global--background--color--secondary--default` and cards are
+  `--pf-t--global--background--color--primary--default`. `theme.css` applies
+  that under `html[data-framed]`, so a tool page matches the dashboard pages
+  around it (gray canvas with white cards in light, `#151515` with `#292929`
+  cards in dark) and does not paint a second, differently shaded surface inside
+  the console's page area.
 
 ### Status Colors
 ```css
@@ -227,7 +310,7 @@ Tiles that flip on click to reveal the math/formula behind a metric.
 
 ```tsx
 <FlipTile
-  dark={boolean}  // true for hero tiles with dark background
+  dark={boolean}  // hero tile: inverse of the page, not "dark background"
   front={<>/* Display value */}</>}
   back={<>/* Formula/explanation */}</>}
 />

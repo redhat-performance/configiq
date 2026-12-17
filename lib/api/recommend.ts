@@ -1,8 +1,14 @@
 import type { RecommendRequest } from './schemas'
 import { parseEngineSection, type EngineSection } from './engine'
+import { parseModelInfo, type ModelInfo } from './model-info'
 import { gatewayTimeoutSeconds } from './timeout'
 import { classifyUpstreamStatus } from './upstream-errors'
-import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierSweep,
+} from '../types/pareto'
 import { isRecord, parseFrontierBody } from '../pareto/parse'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
 
@@ -245,6 +251,11 @@ export interface RecommendResult {
    */
   engine?: EngineSection | null
   /**
+   * Architecture facts the run resolved from its model config, when the API
+   * returned `include=model_info`. Null means the run did not ask for them.
+   */
+  modelInfo?: ModelInfo | null
+  /**
    * Quantization the chosen configuration resolved, when it reported one.
    * Null names an unreported mode, not a default.
    */
@@ -394,7 +405,7 @@ export function baseRequestPayload(request: RecommendRequest): Record<string, un
 
 export async function callRecommend(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<RecommendResponse> {
   const requestId = generateRequestId()
   const startTime = performance.now()
@@ -434,7 +445,8 @@ export async function callRecommend(
     // optional include flag; the sizing result renders that value directly.
     // `debug` adds the commands and input files that reproduce the answer, so
     // the Debug panel can show them beside the request and response.
-    const recommendUrl = `${baseUrl}/recommend?include=memory,engine,debug`
+    const include = ['memory', 'engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    const recommendUrl = `${baseUrl}/recommend?include=${include.join(',')}`
     response = await fetch(recommendUrl, {
       method: 'POST',
       headers: {
@@ -471,7 +483,10 @@ export async function callRecommend(
       detail.includes('no deployment_mode has a viable parallel config')
     const code = noViableWindow
       ? 'AISIM_NO_CONFIGURATION'
-      : classifyUpstreamStatus(response.status, detail, { validation: validationError })
+      : classifyUpstreamStatus(response.status, detail, {
+          validation: validationError,
+          code: parsedDetail?.code ?? undefined,
+        })
     return makeError(requestId, code, detail)
   }
 
@@ -859,6 +874,7 @@ function parseRecommendPayload(
     memoryAvailable,
     engineVersion,
     engine: parseEngineSection(best.engine),
+    modelInfo: parseModelInfo(rawData.model_info),
     precision,
     metadata: {
       modelPath: request.model_path,
@@ -942,8 +958,12 @@ export interface ParetoResult {
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  /** The decision stage's prediction, when the service reported one. */
+  front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug?: DebugRecord | null
+  /** Architecture facts resolved for the swept model, when requested. */
+  modelInfo?: ModelInfo | null
 }
 
 export interface ParetoErrorResponse {
@@ -960,7 +980,7 @@ export type ParetoResponse = ParetoResult | ParetoErrorResponse
  */
 export async function callPareto(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<ParetoResponse> {
   // Whether a simulator can sweep a frontier is its own capability. The caller
   // gates the action on the catalog's `objectives`; an unsupported request is
@@ -1006,7 +1026,8 @@ export async function callPareto(
   }
   let response: Response
   try {
-    response = await fetch(`${baseUrl}/recommend?include=engine,debug`, {
+    const include = ['engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    response = await fetch(`${baseUrl}/recommend?include=${include.join(',')}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ ...basePayload, objective: 'pareto' }),
@@ -1042,7 +1063,10 @@ export async function callPareto(
         ? body.error.message
         : `Pareto sweep failed (${response.status})`)
     const validationError = parsedDetail?.validation === true
-    const code = classifyUpstreamStatus(response.status, detail, { validation: validationError })
+    const code = classifyUpstreamStatus(response.status, detail, {
+      validation: validationError,
+      code: parsedDetail?.code ?? undefined,
+    })
     return { status: 'failed', error: { code, message: detail } }
   }
 
@@ -1072,7 +1096,9 @@ export async function callPareto(
     candidates: parsed.candidates,
     views: parsed.views,
     sweep: parsed.sweep,
+    front: parsed.front,
     debug: parsed.debug,
+    modelInfo: parsed.modelInfo,
   }
 }
 
@@ -1096,20 +1122,33 @@ function makeError(requestId: string, code: string, message: string): RecommendE
  * the request we built was malformed rather than the workload infeasible — the
  * two must not collapse into the same "no configuration" state.
  */
-function parseErrorDetail(body: unknown): { message: string; validation: boolean } | null {
+function parseErrorDetail(body: unknown): {
+  message: string
+  validation: boolean
+  code: string | null
+} | null {
   if (!isRecord(body)) return null
   // A ConfigIQ gateway normalizes failures as { error: { code, message } };
-  // the AISimulators service itself sends FastAPI's { detail }. Read both so a
-  // forwarded response keeps the backend's explanation.
+  // the AISimulators service itself sends FastAPI's { detail } and adds a
+  // top-level `code` when it classified the condition. Read all three so a
+  // forwarded response keeps both the explanation and the code.
   if (isRecord(body.error)) {
     const message = body.error.message
     if (typeof message === 'string' && message.length > 0) {
-      return { message, validation: false }
+      return {
+        message,
+        validation: false,
+        code: typeof body.error.code === 'string' ? body.error.code : null,
+      }
     }
   }
   const raw = body.detail
   if (typeof raw === 'string' && raw.length > 0) {
-    return { message: raw, validation: false }
+    return {
+      message: raw,
+      validation: false,
+      code: typeof body.code === 'string' ? body.code : null,
+    }
   }
   if (Array.isArray(raw)) {
     const parts = raw
@@ -1126,6 +1165,7 @@ function parseErrorDetail(body: unknown): { message: string; validation: boolean
     return {
       message: parts.length > 0 ? parts.join('; ') : 'Request validation failed',
       validation: true,
+      code: null,
     }
   }
   return null

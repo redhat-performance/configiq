@@ -242,6 +242,10 @@ def _sglang_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None
         engine["kv_cache_dtype"] = cache_dtype
     if pool.prefix_caching is not None:
         engine["disable_radix_cache"] = not pool.prefix_caching
+    if pool.role in {"prefill", "decode"}:
+        # The engine's default transfer backend is not the one the build
+        # simulates, so every disaggregated pool names the modelled backend.
+        engine["disaggregation_transfer_backend"] = "nixl"
     return engine
 
 

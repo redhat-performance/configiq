@@ -1,13 +1,23 @@
-import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierSweep,
+} from '../types/pareto'
 import type { DebugRecord } from '../debug/types'
+import type { ModelInfo } from './model-info'
 import { formatApiError, parseFrontierBody } from '../pareto/parse'
 
 export interface FrontierResponse {
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  /** The decision stage's prediction, when the service reported one. */
+  front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug: DebugRecord | null
+  /** Architecture facts resolved for the swept model, when requested. */
+  modelInfo?: ModelInfo | null
 }
 
 /** A failed Pareto request, carrying the status and body for the Debug panel. */
@@ -78,8 +88,15 @@ export async function fetchFrontier(
   const body: unknown = await res.json().catch(() => null)
 
   if (!res.ok) {
+    // A 504 with no readable body did not come from this app: the route handler
+    // always answers JSON. It is a proxy or router giving up before the sweep
+    // finished, which needs a longer timeout rather than a different request.
+    const fallback = res.status === 504 && body === null
+      ? 'Pareto sweep failed (504): a proxy timed out before the app answered. '
+        + 'Raise the route or ingress timeout above the simulator timeout.'
+      : `Pareto sweep failed (${res.status})`
     throw new FrontierRequestError(
-      formatApiError(body, `Pareto sweep failed (${res.status})`),
+      formatApiError(body, fallback),
       res.status,
       body,
     )

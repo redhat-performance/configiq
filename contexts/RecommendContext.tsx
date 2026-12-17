@@ -337,6 +337,8 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
           candidates: response.candidates,
           views: response.views,
           sweep: response.sweep,
+          front: response.front,
+          modelInfo: response.modelInfo ?? null,
         });
         // Keep the debug record with the payload the panel reads, so the Debug
         // panel can show the commands behind the sweep.
@@ -344,6 +346,8 @@ export function RecommendProvider({ children }: { children: React.ReactNode }) {
           candidates: response.candidates,
           views: response.views,
           sweep: response.sweep,
+          front: response.front,
+          modelInfo: response.modelInfo ?? null,
           debug: response.debug,
         };
       })

@@ -31,8 +31,8 @@
 
 /* ── Individual section card ── */
 .section {
-  background: white;
-  border: 1px solid var(--border);
+  background: var(--gc-bg);
+  border: 1px solid var(--gc-border);
   border-radius: 6px;
   padding: 20px 24px 22px;
 }
@@ -106,7 +106,10 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--gc-text-2);
-  display: block;
+  /* Keep the "?" help trigger off the label text instead of flush against it. */
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ── Model input with in-line catalog chip ── */
@@ -117,12 +120,12 @@
 .modelInput {
   width: 100%;
   height: 42px;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 130px 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   box-sizing: border-box;
 }
@@ -147,12 +150,12 @@
 .textInput {
   height: 42px;
   width: 100%;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   box-sizing: border-box;
 }
@@ -175,16 +178,19 @@
   max-width: none;
 }
 .tokenRow :global(.pf-v6-c-button) {
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 0 4px 4px 0;
   height: 42px;
   flex-shrink: 0;
-  background: white;
+  background: var(--gc-bg);
 }
 
 /* ── Backend + version side-by-side ── */
 .backendRow  { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
 .backendField { display: flex; flex-direction: column; gap: 6px; }
+/* A lone select sits in a column flex parent, which would stretch it across the
+   card. Keep it at its intrinsic width, like the selects inside backendRow. */
+.simulatorField { align-self: flex-start; }
 .versionField { display: flex; flex-direction: column; gap: 6px; }
 .versionToggle {
   min-width: 160px;
@@ -201,12 +207,12 @@
 .selectInput {
   height: 42px;
   min-width: 200px;
-  border: 1px solid var(--border-light, #b8bbbe);
+  border: 1px solid var(--gc-border-strong);
   border-radius: 4px;
   padding: 7px 12px;
   font-size: 14px;
   font-family: var(--sans);
-  background: white;
+  background: var(--gc-bg);
   color: var(--gc-text);
   cursor: pointer;
   appearance: auto;

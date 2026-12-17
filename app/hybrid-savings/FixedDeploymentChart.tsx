@@ -169,7 +169,7 @@ export default function FixedDeploymentChart({
             crossAxis={false}
             tickFormat={axisCurrency}
             style={{
-              grid: { stroke: '#d2d2d2', strokeDasharray: '3,4' },
+              grid: { stroke: 'var(--gc-chart-grid)', strokeDasharray: '3,4' },
               tickLabels: { fontSize: 11.5, fontFamily: 'var(--mono)' },
             }}
           />
@@ -180,13 +180,13 @@ export default function FixedDeploymentChart({
             />
             <ChartLine
               data={hardwareSeries}
-              style={{ data: { stroke: path === 'rented' ? '#ee0000' : '#db8b1d', strokeWidth: 3 } }}
+              style={{ data: { stroke: path === 'rented' ? 'var(--gc-red)' : '#db8b1d', strokeWidth: 3 } }}
             />
             {currentLine.length > 0 && (
               <ChartLine
                 data={currentLine}
                 name="current-workload"
-                style={{ data: { stroke: '#151515', strokeDasharray: '5,5', strokeWidth: 1 } }}
+                style={{ data: { stroke: 'var(--gc-text)', strokeDasharray: '5,5', strokeWidth: 1 } }}
               />
             )}
             {currentCapacityUsedPct !== null && currentCapacityUsedPct >= 0 && currentCapacityUsedPct <= 100 && (() => {
@@ -198,8 +198,8 @@ export default function FixedDeploymentChart({
                   data={[{ x: currentCapacityUsedPct, y, name: 'hardware' }]}
                   size={5}
                   style={{ data: {
-                    fill: path === 'rented' ? '#ee0000' : '#db8b1d',
-                    stroke: '#ffffff', strokeWidth: 2,
+                    fill: path === 'rented' ? 'var(--gc-red)' : '#db8b1d',
+                    stroke: 'var(--gc-bg)', strokeWidth: 2,
                   } }}
                 />
               )

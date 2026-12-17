@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CanonicalClassifierInput, ClassifierPrediction } from '@/lib/tested-models/types'
+import type { MeasuredSupport } from '@/lib/tested-models/support'
 import { TestedPerformanceFeedback } from './TestedPerformanceFeedback'
 
 vi.mock('next/link', () => ({
@@ -90,6 +91,19 @@ async function mount(element: React.ReactElement) {
   await act(async () => root.render(element))
 }
 
+function detailsToggle(): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes('Show details') || button.textContent?.includes('Hide details'))
+}
+
+async function expand() {
+  const toggle = detailsToggle()
+  expect(toggle, 'details toggle').toBeDefined()
+  await act(async () => toggle!.click())
+  expect(toggle!.getAttribute('aria-expanded')).toBe('true')
+  expect(host.textContent).toContain('Hide details')
+}
+
 function linkUrl(): URL {
   const link = host.querySelector('a')
   expect(link).not.toBeNull()
@@ -105,6 +119,7 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         predictionThroughput={1234.5}
       />,
     )
+    await expand()
 
     const url = linkUrl()
     expect(url.pathname).toBe('/tested-models/google_gemma_4_31b_it__h200')
@@ -138,6 +153,7 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         predictionThroughput={null}
       />,
     )
+    await expand()
 
     const url = linkUrl()
     expect(url.pathname).toBe('/tested-models/google_gemma_4_31b_it__h200')
@@ -154,6 +170,7 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         systemId="h200_sxm"
       />,
     )
+    await expand()
 
     const url = linkUrl()
     expect(url.pathname).toBe('/tested-models')
@@ -175,6 +192,7 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         }}
       />,
     )
+    await expand()
 
     const occurrences = host.textContent?.match(/no classifier passes the validation gate/g) ?? []
     expect(occurrences).toHaveLength(1)
@@ -195,6 +213,7 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         predictionThroughput={1234.5}
       />,
     )
+    await expand()
 
     expect(host.textContent).toContain('the measured graph could not be loaded')
     expect(host.textContent).not.toContain('The graph is available')
@@ -203,6 +222,60 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
     // The overlay would land on an empty chart, so the snapshot is suppressed.
     expect(url.searchParams.get('predThroughput')).toBeNull()
     expect(host.textContent).toContain('View pair details')
+  })
+
+  it('shows how far the request is from measured coverage', async () => {
+    const support: MeasuredSupport = {
+      level: 'far_extrapolation',
+      distance: 1,
+      drivers: [{
+        dimension: 'concurrency',
+        requested: 64,
+        measuredMin: 1,
+        measuredMax: 32,
+        ratio: 2,
+      }],
+      ranges: { concurrency: { min: 1, max: 32 } },
+      exact_workload_measured: false,
+    }
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{ ...prediction, support }}
+        predictionInput={input}
+      />,
+    )
+    await expand()
+
+    // Confidence and coverage are separate: the classifier can be confident
+    // while the request sits far outside measured coverage.
+    expect(host.textContent).toContain('87% confidence')
+    expect(host.textContent).toContain('Measured concurrency 1–32.')
+    expect(host.textContent).toContain('Your concurrency (64) is 2× the measured maximum (32).')
+  })
+
+  it('does not imply a latency target is met by a throughput envelope', async () => {
+    const sloInput: CanonicalClassifierInput = {
+      ...input,
+      request: { ...input.request, target_ttft_ms: 500 },
+    }
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={prediction}
+        predictionInput={sloInput}
+      />,
+    )
+    await expand()
+
+    expect(host.textContent).toContain(
+      'does not confirm that a TTFT, TPOT, or latency target is met',
+    )
+  })
+
+  it('omits the SLO caveat when no latency target is set', async () => {
+    await mount(<TestedPerformanceFeedback prediction={prediction} predictionInput={input} />)
+    await expand()
+
+    expect(host.textContent).not.toContain('TTFT, TPOT, or latency target')
   })
 
   it('still shows reasons that add detail beyond the status message', async () => {
@@ -216,7 +289,83 @@ describe('TestedPerformanceFeedback measured-envelope link', () => {
         }}
       />,
     )
+    await expand()
 
     expect(host.textContent).toContain('The measured pair names a different backend version than this request.')
+  })
+})
+
+describe('TestedPerformanceFeedback disclosure', () => {
+  it('starts collapsed with the verdict and provenance, and expands on demand', async () => {
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={{
+          ...prediction,
+          status: 'validation_unavailable',
+          confidence: null,
+          pair_id: null,
+          dashboard_href: null,
+          reasons: ['No tested measurements are available for this model and GPU system.'],
+        }}
+        modelId="google/gemma-4-31b-it"
+        systemId="h200_sxm"
+        headerRight={<span>Simulator provenance</span>}
+      />,
+    )
+
+    expect(host.textContent).toContain('Validation unavailable')
+    expect(host.textContent).toContain('Simulator provenance')
+    expect(host.textContent).not.toContain('The tested-model registry or classifier could not be evaluated.')
+    expect(host.textContent).not.toContain('No tested measurements are available')
+    expect(host.textContent).not.toContain('View the measured performance envelope')
+
+    const toggle = detailsToggle()!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    const panelId = toggle.getAttribute('aria-controls')!
+    expect(panelId).toBeTruthy()
+    expect(document.getElementById(panelId)).toBeNull()
+
+    await expand()
+
+    const panel = document.getElementById(panelId)
+    expect(panel).not.toBeNull()
+    expect(panel!.textContent).toContain('The tested-model registry or classifier could not be evaluated.')
+    expect(panel!.textContent).toContain('No tested measurements are available for this model and GPU system.')
+    expect(panel!.textContent).toContain('View the measured performance envelope')
+
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById(panelId)).toBeNull()
+  })
+
+  it('hides supporting detail until expanded', async () => {
+    await mount(
+      <TestedPerformanceFeedback prediction={prediction}>
+        <span>Searched 1–8 GPUs</span>
+      </TestedPerformanceFeedback>,
+    )
+
+    expect(host.textContent).not.toContain('Searched 1–8 GPUs')
+    await expand()
+    expect(host.textContent).toContain('Searched 1–8 GPUs')
+  })
+
+  it('keeps an unavailable-result notice visible while collapsed', async () => {
+    await mount(
+      <TestedPerformanceFeedback
+        prediction={prediction}
+        notice="Memory estimates are unavailable for this result; the memory tile is hidden."
+      />,
+    )
+
+    expect(host.textContent).toContain('Memory estimates are unavailable for this result; the memory tile is hidden.')
+    expect(host.textContent).not.toContain('This configuration is inside the measured performance range')
+  })
+
+  it('shows no disclosure when there is nothing to reveal', async () => {
+    await mount(<TestedPerformanceFeedback prediction={null} headerRight={<span>Simulator provenance</span>} />)
+
+    expect(host.textContent).toContain('Simulator provenance')
+    expect(detailsToggle()).toBeUndefined()
   })
 })

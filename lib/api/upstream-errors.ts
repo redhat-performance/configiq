@@ -12,7 +12,25 @@
 export interface UpstreamErrorContext {
   /** The upstream returned a request-validation list instead of one message. */
   validation?: boolean
+  /** The service's machine-readable code, when the body carries one. */
+  code?: string
 }
+
+/**
+ * Refusals the service already classified as a workload that cannot fit the
+ * selected hardware. They stay distinct because the cheapest fix differs: a
+ * model that does not fit needs more memory (more GPUs, a quantized variant),
+ * while a batch that exceeds the KV cache is usually resolved by lowering
+ * concurrency or shortening the context. `OOM` is here for a gateway that
+ * already normalized the refusal to the single code older builds emitted. A
+ * `Map` keeps the lookup to declared entries, so an inherited name such as
+ * `constructor` in an upstream body stays an unknown code.
+ */
+const RESOURCE_REFUSAL_CODES = new Map<string, string>([
+  ['INSUFFICIENT_MEMORY', 'OOM_MODEL'],
+  ['KV_CACHE_CAPACITY', 'OOM_KV_CACHE'],
+  ['OOM', 'OOM'],
+])
 
 /**
  * The service's own wording for a completed search that found no fit. These
@@ -32,6 +50,15 @@ export function isNoFitMessage(message: string): boolean {
   return NO_FIT_PHRASES.some(phrase => lower.includes(phrase))
 }
 
+/**
+ * The UI code for a refusal the upstream already classified, or undefined when
+ * the code is absent or unrecognized. A caller that must not lose the
+ * classification to a later wording fallback asks this directly.
+ */
+export function resourceRefusalCode(code: string | undefined): string | undefined {
+  return code === undefined ? undefined : RESOURCE_REFUSAL_CODES.get(code)
+}
+
 export function classifyUpstreamStatus(
   status: number,
   message: string,
@@ -42,6 +69,8 @@ export function classifyUpstreamStatus(
   if (status === 429) return 'AISIM_BUSY'
   if (status === 504) return 'AISIM_TIMEOUT'
   if (status >= 500) return 'AISIM_UNAVAILABLE'
+  const resourceRefusal = resourceRefusalCode(context.code)
+  if (resourceRefusal) return resourceRefusal
   if (status === 422) {
     if (context.validation) return 'INVALID_REQUEST'
     return isNoFitMessage(message) ? 'AISIM_NO_CONFIGURATION' : 'AISIM_UNSUPPORTED'

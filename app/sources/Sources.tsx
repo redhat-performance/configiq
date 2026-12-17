@@ -39,15 +39,15 @@ function relativeTime(iso: string | null): string {
 
 function SourceBadge({ status }: { status: SourceStatus }) {
   if (status.last_error && status.stale) {
-    return <span className={styles.error}><span className={styles.dot} style={{ background: '#c9190b' }} />Error</span>;
+    return <span className={styles.error}><span className={styles.dot} style={{ background: 'var(--gc-danger)' }} />Error</span>;
   }
   if (status.stale) {
-    return <span className={styles.stale}><span className={styles.dot} style={{ background: '#795600' }} />Stale</span>;
+    return <span className={styles.stale}><span className={styles.dot} style={{ background: 'var(--gc-warn-text)' }} />Stale</span>;
   }
   if (status.last_success) {
-    return <span className={styles.fresh}><span className={styles.dot} style={{ background: '#3e8635' }} />Fresh</span>;
+    return <span className={styles.fresh}><span className={styles.dot} style={{ background: 'var(--gc-success)' }} />Fresh</span>;
   }
-  return <span className={styles.unknown}><span className={styles.dot} style={{ background: '#6a6e73' }} />Unknown</span>;
+  return <span className={styles.unknown}><span className={styles.dot} style={{ background: 'var(--gc-text-3)' }} />Unknown</span>;
 }
 
 function newProfile(): OnPremCostProfile {
@@ -264,7 +264,7 @@ export default function Sources() {
             )}
             {healthError && (
               <tr className={styles.loadingRow}>
-                <td colSpan={4} style={{ color: '#c9190b' }}>
+                <td colSpan={4} style={{ color: 'var(--gc-danger)' }}>
                   Could not reach the aicostings service — {healthError}
                 </td>
               </tr>
@@ -280,7 +280,7 @@ export default function Sources() {
                   {status.last_error && (
                     <div className={styles.errorMsg}>
                       {status.last_error.message}
-                      <div style={{ color: '#6a6e73', marginTop: 2 }}>{relativeTime(status.last_error.at)}</div>
+                      <div style={{ color: 'var(--gc-text-3)', marginTop: 2 }}>{relativeTime(status.last_error.at)}</div>
                     </div>
                   )}
                 </td>
@@ -349,7 +349,7 @@ export default function Sources() {
           </div>
           {preferredCloudProvider && (
             <button
-              style={{ fontSize: '12px', color: '#6a6e73', background: 'none', border: 'none', cursor: 'pointer', padding: '4px 8px' }}
+              style={{ fontSize: '12px', color: 'var(--gc-text-3)', background: 'none', border: 'none', cursor: 'pointer', padding: '4px 8px' }}
               onClick={() => setPreferredCloudProvider(null)}
             >
               Clear
@@ -462,7 +462,7 @@ export default function Sources() {
                       onClick={() => setEditingProfile({ ...p })}>Edit</button>
                     <button style={{ fontSize: 12, color: 'var(--blue)', background: 'none', border: 'none', cursor: 'pointer' }}
                       onClick={() => { const j = exportProfile(p.id); navigator.clipboard.writeText(j) }}>Copy JSON</button>
-                    <button style={{ fontSize: 12, color: '#c9190b', background: 'none', border: 'none', cursor: 'pointer' }}
+                    <button style={{ fontSize: 12, color: 'var(--gc-danger)', background: 'none', border: 'none', cursor: 'pointer' }}
                       onClick={() => deleteProfile(p.id)}>Delete</button>
                   </td>
                 </tr>
@@ -502,7 +502,7 @@ export default function Sources() {
               ))}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button style={{ fontSize: 13, padding: '6px 14px', background: 'var(--blue)', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', fontWeight: 600 }}
+              <button style={{ fontSize: 13, padding: '6px 14px', background: 'var(--blue)', color: 'var(--gc-bg)', border: 'none', borderRadius: 4, cursor: 'pointer', fontWeight: 600 }}
                 onClick={() => { saveProfile(editingProfile!); setEditingProfile(null) }}>Save</button>
               <button style={{ fontSize: 13, padding: '6px 14px', background: 'none', border: '1px solid var(--gc-line)', borderRadius: 4, cursor: 'pointer' }}
                 onClick={() => setEditingProfile(null)}>Cancel</button>

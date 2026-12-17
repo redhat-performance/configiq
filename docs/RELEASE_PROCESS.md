@@ -14,8 +14,12 @@ The deployment contract consists of five container images:
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
 - `ghcr.io/redhat-performance/tritonserver` (FIL classifiers; carries the
   assistant's vLLM runtime)
+- `ghcr.io/redhat-performance/configiq-plugin` (dashboard community plugin
+  bundle; released by its own tag, not with the site images)
 
 Keep the image versions compatible when releasing the frontend and services.
+The dashboard plugin has its own chart and version sequence; see
+[Plugin and chart releases](#plugin-and-chart-releases).
 
 `build.yml` builds four of them; `tritonserver.yml` builds the fifth. The
 `configiq-mcp` image is built by the matrix leg named `mcp-gateway`, so read a
@@ -51,10 +55,8 @@ The sidebar footer shows:
   in that endpoint's order. Versions use the leading `v` the upstream projects
   tag releases with. Each simulator reports the commit of the artifact this
   image runs: AISim's comes from the SDK wheel's direct-URL release tag; BLIS's
-  from the `BLIS_COMMIT` build arg. A BLIS commit build reports the upstream
-  release it descends from, not the pseudo-version that names the commit, so
-  the footer stays one line. `revision` is null when the artifact does not
-  report a commit, and the footer then shows the version only.
+  from the `BLIS_COMMIT` build arg. `revision` is null when the artifact does
+  not report a commit, and the footer then shows the version only.
 
 The footer lives in `components/layout/AppShell.tsx` and reads simulator identity
 from the catalog API, so adding a simulator needs no footer change.
@@ -66,11 +68,14 @@ When the five images are released together, they carry the same tag set:
 - **`latest`** - Most recent tagged release (release-tracking; the `configiq.io` host follows this)
 - **`dev`** - Latest commit from `main` (commit-tracking; the `.dev` host follows this)
 - **`X.Y.Z`** - Specific version tags
-- **`sha-<12>`** - Immutable candidate for every build, published before any of
-  the tags above. The build starts that image and polls its health path; only a
-  healthy container is promoted, so a broken image never moves `latest`, `dev`,
-  or a version tag. A failed candidate stays published under its `sha-` tag for
-  inspection or a manual rollback.
+- **`sha-<12>`** - The tested image for that commit, promoted after the build
+  starts its candidate and polls its health path. Only a healthy container is
+  promoted, so a broken image never moves `latest`, `dev`, or a version tag.
+- **`sha-<12>-<run>-<attempt>`** - This run's candidate, built and tested before
+  any tag above moves. The run id keeps two builds of one commit, such as the
+  push to `main` and the release tag created on it, from replacing each other's
+  candidate before promotion. A failed candidate stays published for inspection
+  or a manual rollback.
 
 The Triton image workflow is path-filtered for `services/tritonserver/**`. The
 image starts from the standard `nvcr.io/nvidia/tritonserver:26.09-py3` image so
@@ -94,28 +99,41 @@ Published containers:
 
 ## Bumping the simulation SDK
 
-The `aisimulators` and `aicostings` services install the **aisim** SDK as a
-single unified wheel from the Red Hat `redhat-performance/aisimulate` fork's
-GitHub Release assets — not PyPI. The distribution is named `aisim`, while the
-import packages keep their historical names: the services import the
-`aisimulate` / `aisimulate_core` namespaces (`aisimulators` directly for
-sizing; `aicostings` indirectly via `configiq.systems` for the GPU catalog). It
-is referenced by **exact download URL** rather than `name==version`, because
-the wheel is published only via the fork's Release (never PyPI); a direct URL
-forces pip to install that exact artifact. The requirement name must match the
-wheel metadata (`aisim @ …/aisim-<version>-…whl`), or the install is rejected.
+The `aisimulators` and `aicostings` services install the **aisim** SDK from the
+Red Hat `redhat-performance/aisimulate` fork's GitHub Release assets — not PyPI.
+The distribution is named `aisim`, while the import packages keep their
+historical names: the services import the `aisimulate` / `aisimulate_core`
+namespaces (`aisimulators` directly for sizing; `aicostings` indirectly via
+`configiq.systems` for the GPU catalog). Each service lists one requirement per
+Linux architecture, referenced by **exact download URL** rather than
+`name==version`, because the wheels are published only via the fork's Release
+(never PyPI); a direct URL forces pip to install that exact artifact. The
+requirement name must match the wheel metadata (`aisim @ …/aisim-<version>-…whl`),
+or the install is rejected.
 
-To move to a new SDK build, update the single `aisim @ …` wheel URL — keep it
+Both requirements carry markers so the resolver picks one per target:
+`…x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'` and
+`…aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'`.
+The wheels are `manylinux_2_28` `abi3` builds, so a host needs Linux with glibc
+2.28 or newer and CPython 3.11 or newer to install one. Hosts that match
+neither marker — macOS (including Intel, which reports `x86_64`) and Windows —
+skip the SDK, and musl-based Linux (Alpine) matches the marker but cannot
+install a manylinux wheel; all of those must use the container.
+
+To move to a new SDK build, update both `aisim @ …` wheel URLs — keep them
 **identical in both files** — in `[project.dependencies]`, then regenerate each
 `uv.lock` (`uv lock`):
 
 1. `services/aisimulators/pyproject.toml`
 2. `services/aicostings/pyproject.toml`
 
-The URL points at a specific `deploy-api-v<version>+<hash>` release asset (the
+The URLs point at specific `deploy-api-v<version>+<hash>` release assets (the
 `+` in the tag is URL-encoded as `%2B`); never the rolling `deploy-api-latest`,
-so rebuilds are reproducible. The wheel is produced by the fork's
-`deploy-api-wheels.yml` workflow on its `deploy/api` branch.
+so rebuilds are reproducible. The wheels are produced by the fork's
+`deploy-api-wheels.yml` workflow on its `deploy/api` branch, which builds
+`manylinux_2_28_x86_64` and `manylinux_2_28_aarch64` and refuses to publish
+unless both are present. Bump the two URLs in the same commit whenever the
+release changes, so the architectures never drift.
 
 > **Note:** the aisim wheel pulls in a large JAX/optimization dependency
 > stack (jax, jaxlib, optax, google-vizier, tfp-nightly) as base dependencies,
@@ -129,60 +147,66 @@ is an explicit unsupported response rather than a build-time import.
 
 ## Bumping BLIS
 
-BLIS normally comes from the upstream multi-arch release image
-`ghcr.io/inference-sim/blis:<tag>`, pinned by index digest. Until a release
-carries the reports the adapter reads (`blis version --json` with each modelled
-engine release, each pool's memory on the run's Result, `blis catalog list`;
-inference-sim#2693, #2694, #2695), the Containerfile builds
-the binary from a pinned commit of the fork's `deploy/api` branch instead — the
-upstream `main` commit that tag names, plus those changes, tagged in the fork so
-a rewrite of the branch cannot orphan it. BLIS v0.19 embeds its catalog and
-coefficient registry, so the Containerfile clones no data tree at all: the API
-reads the same facts from the binary with `blis catalog list --json`, and the
-image cannot pair a binary with a different build's catalog:
+BLIS comes from the upstream multi-arch release image
+`ghcr.io/inference-sim/blis:<tag>`, pinned by tag and index digest. The
+Containerfile copies `/usr/local/bin/blis` from it, so the image carries exactly
+the binary upstream published and no Go toolchain is involved. v0.25.0 carries
+every report the adapter reads, including `blis version --json`
+(inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
+run's Result (#2694), the chip board power (#2696), and the version and catalog
+document schemas (#2763, #2764). BLIS v0.19 embeds its catalog and coefficient
+registry, so the Containerfile clones no data tree at all: the API reads the
+same facts from the binary with `blis catalog list --json`, and the image cannot
+pair a binary with a different build's catalog:
 
 | Argument | Upstream |
 |---|---|
-| `BLIS_REPOSITORY` | the fork holding the `deploy/api` branch, while the build is a source build |
-| `BLIS_COMMIT` | the commit the binary and `/simulators` revision report |
-| `BLIS_BASE_TAG` | the highest release the pinned commit descends from; the fetch reaches back to it so the toolchain can name the commit's pseudo-version, and naming an older release makes that version claim a pre-release of code the build already contains. It is also the `v`-prefixed release `/simulators` reports for a commit build |
-| `BLIS_FETCH_DEPTH` | how far back that fetch goes; it must reach `BLIS_BASE_TAG` |
-| `BLIS_GO_VERSION` | the `go` directive of that commit |
-| `BLIS_VERSION` | what `blis version` prints for it, without the leading `v` (a Go pseudo-version while no release tag contains the commit); the build proves the binary matches it |
+| `BLIS_IMAGE` | the published release image, tagged `vX.Y.Z` |
+| `BLIS_IMAGE_DIGEST` | the release's multi-arch index digest; the pull resolves it for the build's platform, so the tag alone cannot move the pin |
+| `BLIS_VERSION` | the release without the leading `v`, reported by `/simulators`. The release image is built without VCS stamping, so its binary names no release; the image's OCI labels and the pin's digest are what prove it |
+| `BLIS_COMMIT` | the commit the release tag points at, matching the image's `org.opencontainers.image.revision` label. The binary embeds no revision, so the image states it |
 
 `services/aisimulators/scripts/smoke_blis_pin.py` runs in the
-`aisimulators API — lint and test` CI job on every pull request. It builds the
-pinned commit with the Go toolchain `BLIS_GO_VERSION` names and reads it the way
-the adapter does: `blis version --json` (pseudo-version, commit, each engine's
-modelled release and roles), `blis catalog list --json` (models, chips,
-fabrics, and chip board power), one catalog-backed prediction, and one
-disaggregated prediction that reports memory for both pools. Run it locally
+`aisimulators API — lint and test` CI job on every pull request. It pulls the
+pinned `image@digest` with `docker` or `podman` (or `$CONTAINER_ENGINE`),
+extracts the binary, and reads it the way the adapter does: it checks the
+image's OCI `version`/`revision` labels against the pin, then `blis version
+--json` (build identity when the binary states one, each engine's modelled
+release and roles), `blis catalog list --json` (models, chips, fabrics, and chip
+board power), one catalog-backed prediction, and one disaggregated prediction
+that reports memory for both pools. When the build publishes the catalog
+document schema, the gate also runs `blis schema validate catalog` on that
+report. Run it locally
 from `services/aisimulators` with `uv run python scripts/smoke_blis_pin.py`
-before opening a pin-bump pull request; `--binary` checks an already-built
-binary instead of compiling the pin again. The gate proves the pinned source
-still answers the adapter. It does not build or start the image and does not
-touch a deployment; steps 4 and 5 below cover those. It reads the source
-build's arguments, so the move back to a published release image (step 1)
-removes them: rework the gate to read that image in the same change, or retire
-it with a replacement that does.
+before opening a pin-bump pull request; `--binary` checks an already-extracted
+binary instead of pulling the image again, and that binary has to state the
+release itself because no image labels are checked. The gate proves the pinned
+artifact still answers the adapter. It does not build or start the service image
+and does not touch a deployment; steps 4 and 5 below cover those.
+
+That gate runs on an amd64 host, so it reads the amd64 half of the index: the
+`aisimulators API — arm64 image` CI job builds the same Containerfile natively
+on an arm64 runner, starts it, and checks the container is `aarch64` with a
+working `blis`, `kustomize`, and SDK import. Both halves of the pinned index are
+therefore exercised on every pull request, and the arm64 job is one of the
+required checks that gate a merge (see `scripts/required-checks.mjs`).
 
 To move to a new BLIS build:
 
-1. For a release, resolve the release image's multi-arch index digest and put
-   the tag plus digest in the build stage, replacing the source build; set
-   `BLIS_VERSION` to that release without the leading `v`. For a commit build,
-   set `BLIS_REPOSITORY`, `BLIS_COMMIT`, `BLIS_BASE_TAG` and
-   `BLIS_GO_VERSION`, and `BLIS_VERSION` to the pseudo-version `blis version`
-   prints. The reported version is a build fact, never a literal that can drift
-   from the binary: the build fails if `blis version --json` reports a version
-   other than the one `BLIS_VERSION` states. `/simulators` shows the upstream
-   release (`v`-prefixed) beside the pinned commit; a pseudo-version names a
-   commit, not a release, so the footer does not print it.
+1. Resolve the release image's multi-arch index digest and put the tag and
+   digest in `BLIS_IMAGE` and `BLIS_IMAGE_DIGEST`; set `BLIS_VERSION` to the
+   release without the leading `v`. The release image is built without VCS
+   stamping, so its binary reports no release: the build proves the binary runs
+   and its reports parse, and the smoke gate proves the image's OCI
+   `version`/`revision` labels against the pin. The tag alone cannot move the
+   pin because the pull resolves the digest. `/simulators` shows the release
+   (`v`-prefixed) beside the pinned commit.
 2. Set `BLIS_COMMIT` to the commit the release tag points at (`git rev-parse
    vX.Y.Z`): the binary embeds no revision, so this is the only source for the
-   git commit the footer shows. The default `BLIS_VERSION` may omit it, because
-   the service resolves the default build's commit; any other build without a
-   commit reports no revision.
+   git commit the footer shows. It has to match the image's
+   `org.opencontainers.image.revision` label, which the smoke gate checks. The
+   default `BLIS_COMMIT` may be omitted, because the service resolves the
+   default build's commit; any other build without a commit reports no revision.
 3. Update `DEFAULT_BLIS_RELEASE`, `DEFAULT_BLIS_VERSION`, and
    `DEFAULT_BLIS_COMMIT` in `tools/api_service/blis/runtime.py`. Do not add an
    engine-version table: the build reports the release its kernel prices, and
@@ -198,6 +222,67 @@ BLIS never fetches at run time, so its catalog and registry must be baked into
 the binary. The binary's own `catalog list` report is the only source of BLIS
 support facts: model graphs, chips, and fabrics.
 
+
+## Plugin and chart releases
+
+The dashboard plugin ships on its own schedule, from its own tag. A
+`plugin-v*` tag never builds a site release, and a site tag never rebuilds the
+plugin.
+
+Two versions move independently:
+
+| File | Field | Meaning |
+| --- | --- | --- |
+| `plugin/chart/Chart.yaml` | `version` | Chart version; must equal the tag after `plugin-v` |
+| `plugin/package.json` | `version` | Bundle version |
+| `plugin/chart/Chart.yaml` | `appVersion` | Bundle version the chart selects when `image.tag` is empty |
+
+The workflow checks two pairs before it promotes anything: the release tag must
+equal `Chart.yaml` `version`, and `appVersion` must equal
+`plugin/package.json` `version`. The chart version and the bundle version are
+separate sequences and need not match. It publishes the bundle image under the
+bundle version, then publishes the chart. Publishing the chart first would
+release an install whose default image does not exist.
+
+A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
+builds a candidate and moves the moving `dev` tag; it publishes no chart and no
+version tag. That is why a merged plugin fix does not appear in a chart-based
+install until a release is cut: the site can redeploy on every commit, but the
+frame's own code only reaches the dashboard through the plugin image the chart
+selects.
+
+To cut a plugin release:
+
+1. Bump the bundle version in `plugin/package.json` and `plugin/chart/Chart.yaml`
+   `appVersion` to the same value, and bump `plugin/chart/Chart.yaml` `version`
+   to the next chart version. Merge those changes to `main` with a signed
+   commit.
+2. Tag the merged commit `plugin-v<chart version>` (for example
+   `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
+   tag and `version` disagree, or when `appVersion` and the bundle version
+   disagree.
+3. The workflow builds a `sha-<12 commit characters>` candidate for
+   `linux/amd64` and `linux/arm64`, smoke-tests each half on a runner of that
+   architecture, then promotes the digest under the bundle version and publishes
+   the chart only after the image exists.
+4. Upgrade with the chart (its default image is `appVersion`), roll the
+   dashboard so it re-reads the registration, and hard-reload the browser: the
+   Module Federation remote entry is cached per origin.
+
+`dev` is the only tag that moves. An install that tracks it must pull it rather
+than reuse a node's cached copy (`image.pullPolicy=Always`), or pin a digest;
+otherwise restarting the pod after a `dev` rebuild keeps serving the old
+bundle.
+
+A release image is not tied to a site: it reads the site from the `site.json`
+its chart mounts, so the public, dev, lab and air-gapped deployments install the
+same published image and differ only in `siteUrl`. After changing the image, the
+`siteUrl` or `community-plugins-config`, roll the dashboard: it samples the
+ConfigMap and proxies `/_mf/configiq` at start-up.
+Upgrade and rollback details are in
+[`plugin/chart/README.md`](../plugin/chart/README.md); the capability model and
+troubleshooting are in
+[`docs/community-plugin.md`](community-plugin.md).
 
 ## Deployment
 
@@ -255,5 +340,8 @@ they stay in the version lockstep they shipped in):
 podman pull ghcr.io/redhat-performance/configiq:X.Y.Z
 ```
 
-An immutable `sha-<12>` tag also exists for every build, which is the one to
-use when the previous good image was a `main` commit rather than a release.
+A `sha-<12>` tag names the tested image for each commit, which is the one to
+use when the previous good image was a `main` commit rather than a release. It
+points at the last build of that commit to pass its smoke test, so a rebuild of
+the same commit replaces it; this run's own tested image stays under
+`sha-<12>-<run>-<attempt>`.

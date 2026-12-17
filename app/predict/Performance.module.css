@@ -145,8 +145,8 @@
 .hfToggleRow {
   margin-top: 18px;
   padding: 16px 18px;
-  background: #f8f8f8;
-  border: 1px solid #d2d2d2;
+  background: var(--bg2);
+  border: 1px solid var(--line);
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -160,13 +160,13 @@
 .hfToggleRow :global(.pf-v6-c-switch__label) {
   font-size: 14px;
   font-weight: 500;
-  color: #151515;
+  color: var(--t);
 }
 .hfPanel {
   margin-top: 14px;
   padding: 14px;
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 4px;
   display: flex;
   flex-wrap: wrap;
@@ -367,15 +367,23 @@
   z-index: 2;
 }
 
-.tileDark .flipFront { background: #151515; border-color: #151515; color: #fff; }
-.tileDark .flipBack { background: #1f1f1f; border-color: #1f1f1f; color: #fff; }
+.tileDark {
+  /* The hero is the inverse of the page, so it re-points the text ladder
+     instead of borrowing the page's. The `--t3` line reaches helpers rendered
+     inside the tile, such as the glossary "?" button. The faces paint the
+     surface; this wrapper stays transparent so the flip shows the faces only. */
+  --t3: var(--gc-hero-text-3);
+}
+.tileDark .flipFront { background: var(--gc-hero-bg); border-color: var(--gc-hero-border); color: var(--gc-hero-text); }
+.tileDark .flipBack { background: var(--gc-hero-bg-back); border-color: var(--gc-hero-bg-back); color: var(--gc-hero-text); }
+.tileDark:hover { box-shadow: var(--gc-hero-shadow); }
 
 .tileLabel {
   font-family: var(--mono); font-size: 13px; font-weight: 600;
   letter-spacing: 0.04em; text-transform: uppercase; color: var(--t2);
   display: flex; align-items: center; gap: 7px;
 }
-.tileDark .tileLabel { color: rgba(255,255,255,0.82); }
+.tileDark .tileLabel { color: var(--gc-hero-text-2); }
 .tileValue {
   font-family: var(--display);
   font-weight: 700;
@@ -386,14 +394,14 @@
 }
 .tileDark .tileValue { font-size: 40px; }
 .tileUnit { font-family: var(--display); font-size: 0.42em; font-weight: 600; color: var(--t3); margin-left: 6px; }
-.tileDark .tileUnit { color: rgba(255,255,255,0.7); }
+.tileDark .tileUnit { color: var(--gc-hero-text-3); }
 .tileSub {
   font-family: var(--sans);
   font-size: 13px;
-  color: #3c3f42;
+  color: var(--t2);
   margin-top: 10px;
 }
-.tileDark .tileSub { color: rgba(255,255,255,0.78); }
+.tileDark .tileSub { color: var(--gc-hero-text-2); }
 .gqaChip {
   display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 600;
   color: var(--c-purple); background: color-mix(in srgb, var(--c-purple) 12%, transparent);
@@ -405,9 +413,9 @@
   font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em;
   color: var(--t3); display: inline-flex; align-items: center; gap: 5px;
 }
-.tileDark .seeMath { color: rgba(255,255,255,0.6); }
+.tileDark .seeMath { color: var(--gc-hero-text-3); }
 .flip:hover .seeMath { color: var(--blue); }
-.tileDark:hover .seeMath { color: #fff; }
+.tileDark:hover .seeMath { color: var(--gc-hero-text); }
 
 .backTitle {
   font-family: var(--mono);
@@ -418,7 +426,7 @@
   color: var(--t2);
   margin-bottom: 10px;
 }
-.tileDark .backTitle { color: rgba(255,255,255,0.6); }
+.tileDark .backTitle { color: var(--gc-hero-text-3); }
 
 .formula {
   font-family: var(--mono);
@@ -428,13 +436,13 @@
   word-wrap: break-word;
   overflow-wrap: break-word;
 }
-.tileDark .formula { color: #ffffff; }
+.tileDark .formula { color: var(--gc-hero-text); }
 
 .em {
   color: var(--gc-link, #0066cc);
   font-weight: 600;
 }
-.tileDark .em { color: #7cc4ff; font-weight: 600; }
+.tileDark .em { color: var(--gc-hero-accent); font-weight: 600; }
 
 /* ---------- two-column band ---------- */
 .twoCol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
@@ -612,7 +620,7 @@
     background: transparent;
   }
   10% {
-    background: #fff8c5;
+    background: var(--amber-bg);
   }
   100% {
     background: transparent;

@@ -166,6 +166,40 @@ the render-gate checks that verified them, and any accepted departure (such as a
 deliberate engine release mismatch). Add `?format=zip` for the same bundle as an
 archive with the scripts' executable bit preserved.
 
+`POST /recommend` and `POST /predict` accept `include=model_info`, which reports
+whether a model has expert layers using the same model config and MoE check the
+renderer uses. It is not a sizing result: it answers whether expert
+tensor/expert parallelism apply at all, so a client that assembles its own
+manifest does not have to guess from a model name or from a missing
+`num_experts` value. `is_moe: false` means those limits are inapplicable and
+must not be mapped; tensor parallelism is unchanged. `is_moe: true` means they
+apply, and whether a specific expert layout is supported remains the caller's
+mapping decision. The model id is resolved as a Hugging Face repository id, or
+supply the checkpoint's `config.json` as `model_config_data` to make it
+authoritative for a custom or unresolvable id.
+
+The facts are classified once, before evaluation, and the evaluation is handed
+the same config, so they describe the run. A config that ships inside the
+service image (a bundled catalog model) is reported as `source: "resolved"`; a
+supplied `model_config_data` is reported as `source: "supplied-config"`. A
+config the request cannot pin is reported `available: false` with a reason
+instead of being looked up again and claimed equal: that covers an id whose
+config would be fetched from the model hub at evaluation time, and a local
+checkpoint directory whose files can change before or during the run. For
+BLIS, a supplied config is not the simulator's input at all — it prices its own
+catalog graph — so the section is explicitly unavailable there.
+
+The section travels beside the evaluated answer: `{model, available, is_moe,
+architecture, source, reason}`. A model whose architecture cannot be established
+does not fail the sizing answer; the section reports `available: false` with a
+`reason`, and the facts stay null. It is never reported as dense. That
+classification failure is separate from evaluation: a request the simulator
+rejects still returns that error. The SDK's classification is authoritative:
+the section reports its dense or MoE verdict and does not reinterpret raw expert
+counts to overturn it. Omitting the include leaves the field null, and a service
+image that predates it reports no section; clients must state that capability
+gap rather than infer an architecture.
+
 A validated recipe often needs settings no engine limit names: an attention
 backend, a tool-call parser, an environment variable. Each role's `extra_args`
 and `env` carry them, and the artifact appends them verbatim to that role's

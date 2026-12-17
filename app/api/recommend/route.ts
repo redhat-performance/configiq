@@ -3,6 +3,7 @@ import { RecommendRequestSchema } from '@/lib/api/schemas'
 import { callPareto, callRecommend, generateRequestId, type RecommendProgressEvent } from '@/lib/api/recommend'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
+import { embeddingEnabled } from '@/lib/embed/config'
 
 const ERROR_STATUS_MAP: Record<string, number> = {
   INVALID_REQUEST: 400,
@@ -13,6 +14,9 @@ const ERROR_STATUS_MAP: Record<string, number> = {
   AISIM_NO_CONFIGURATION: 422,
   AISIM_BUSY: 429,
   AISIM_UNSUPPORTED: 422,
+  OOM: 422,
+  OOM_MODEL: 422,
+  OOM_KV_CACHE: 422,
   SIMULATOR_MISMATCH: 502,
   INTERNAL_ERROR: 500,
 }
@@ -103,6 +107,7 @@ async function proxyToGateway(body: Record<string, unknown>, req: NextRequest, i
 function streamRecommendation(
   request: ReturnType<typeof RecommendRequestSchema.parse>,
   requestSignal: AbortSignal,
+  includeModelInfo: boolean,
 ): NextResponse {
   const encoder = new TextEncoder()
   const abortController = new AbortController()
@@ -124,7 +129,10 @@ function streamRecommendation(
       }
 
       try {
-        const response = await callRecommend(request, { signal: abortController.signal })
+        const response = await callRecommend(request, {
+          signal: abortController.signal,
+          includeModelInfo,
+        })
         send({ type: 'completed', response })
         finish()
       } catch (err: unknown) {
@@ -185,11 +193,17 @@ export async function POST(req: NextRequest) {
     }
 
     const validated = RecommendRequestSchema.parse(body)
+    // An embedded deployment records the model's architecture facts beside a
+    // saved run. The browser sends no simulator-specific include; the server's
+    // configuration owns that decision, so standalone browsing is unchanged.
+    const includeModelInfo = embeddingEnabled({
+      CONFIGIQ_EMBED_ORIGINS: process.env.CONFIGIQ_EMBED_ORIGINS,
+    })
 
     // A Pareto sweep is a companion request, not a sizing search. It returns
     // the ledger and views as JSON; it is never streamed or run as GPU windows.
     if (validated.objective === 'pareto') {
-      const pareto = await callPareto(validated, { signal: req.signal })
+      const pareto = await callPareto(validated, { signal: req.signal, includeModelInfo })
       if (pareto.status === 'failed') {
         const httpStatus = ERROR_STATUS_MAP[pareto.error.code] ?? 500
         recordErrorCode('/api/recommend', pareto.error.code, httpStatus, validated.model_path)
@@ -202,9 +216,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (req.headers.get('accept')?.includes('text/event-stream')) {
-      return streamRecommendation(validated, req.signal)
+      return streamRecommendation(validated, req.signal, includeModelInfo)
     }
-    const result = await callRecommend(validated)
+    const result = await callRecommend(validated, { includeModelInfo })
 
     if (result.status === 'failed') {
       const httpStatus = ERROR_STATUS_MAP[result.error.code] ?? 500

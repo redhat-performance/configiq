@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import styles from './cluster-cost.module.css'
 import { fetchAllProviders, getEffectiveRate, loadUserOverrides, setUserOverride, clearUserOverride, loadSelectedGpus, saveSelectedGpu, type Provider } from '@/lib/pricing/providerPricing'
 import { useCostings, resolveCloudRate, type CostingsData } from '@/lib/hooks/useCostings'
+import { useCapabilities } from '@/lib/hooks/useCapabilities'
 import { useSettings } from '@/contexts/SettingsContext'
 import Link from 'next/link'
 import { useCostAssumptions } from '@/contexts/CostAssumptionsContext'
@@ -103,12 +104,12 @@ const BACKEND_DEFAULTS = {
 
 // Layer metadata
 const LAYER_META: Record<string, { c: string; label: string; order: number }> = {
-  gpu:      { c: '#ee0000', label: 'GPU Compute',   order: 0 },
+  gpu:      { c: 'var(--gc-red)', label: 'GPU Compute',   order: 0 },
   power:    { c: '#94a3b8', label: 'Power & Colo',  order: 1 },
-  network:  { c: '#0066cc', label: 'Network',        order: 2 },
+  network:  { c: 'var(--gc-link)', label: 'Network',        order: 2 },
   control:  { c: '#7c3aed', label: 'Control Plane',  order: 3 },
-  ops:      { c: '#10b981', label: 'Support & Ops',  order: 4 },
-  storage:  { c: '#f59e0b', label: 'Storage',        order: 5 },
+  ops:      { c: 'var(--gc-success)', label: 'Support & Ops',  order: 4 },
+  storage:  { c: 'var(--gc-warn)', label: 'Storage',        order: 5 },
   software: { c: '#0d9488', label: 'Software',       order: 6 },
 }
 
@@ -351,6 +352,33 @@ function useParticles(ref: React.RefObject<HTMLCanvasElement | null>, breakdown:
     }
     resize()
 
+    // The 2D context parses colours itself; it cannot resolve `var(--gc-*)`
+    // strings, and an unparsed assignment leaves the previous fill in place.
+    // Resolve the layer colours against the canvas, and re-read them when the
+    // theme class changes so the particles follow light/dark.
+    const resolveLayerColors = () => {
+      const computed = getComputedStyle(canvas)
+      const resolve = (value: string) => {
+        const token = value.match(/^var\((--[\w-]+)\)$/)
+        return token ? computed.getPropertyValue(token[1]).trim() || value : value
+      }
+      return {
+        layers: Object.fromEntries(
+          Object.entries(LAYER_META).map(([id, meta]) => [id, resolve(meta.c)]),
+        ),
+        fallback: resolve('var(--gc-text)'),
+        overflow: resolve('var(--gc-red)'),
+      }
+    }
+    let palette = resolveLayerColors()
+    const themeObserver = new MutationObserver(() => {
+      palette = resolveLayerColors()
+    })
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    })
+
     const pts = Array.from({ length: 16 }, () => ({
       x: Math.random() * (canvas.width || 200),
       y: Math.random() * (canvas.height || 300),
@@ -366,9 +394,9 @@ function useParticles(ref: React.RefObject<HTMLCanvasElement | null>, breakdown:
       for (const s of order) {
         const sh = (s.pct / 100) * h
         rem -= sh
-        if (y >= rem) return LAYER_META[s.id]?.c || '#151515'
+        if (y >= rem) return palette.layers[s.id] || palette.fallback
       }
-      return '#ee0000'
+      return palette.overflow
     }
 
     let raf: number
@@ -404,6 +432,7 @@ function useParticles(ref: React.RefObject<HTMLCanvasElement | null>, breakdown:
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      themeObserver.disconnect()
     }
   }, [breakdown, ref])
 }
@@ -487,6 +516,7 @@ export default function ClusterCostPage() {
   const { overrides: sharedOverrides } = useCostAssumptions()
   const { costingsEnabled, preferredCloudProvider, pricingSource } = useSettings()
   const costings = useCostings(costingsEnabled, pricingSource)
+  const capabilities = useCapabilities()
 
   const DEFAULT_CLUSTER = (): Cluster => ({
     id: Date.now(),
@@ -812,6 +842,14 @@ export default function ClusterCostPage() {
     <div style={{ padding: '16px 24px 0' }}>
       <h1 style={{ fontFamily: 'var(--display, sans-serif)', fontSize: 30, fontWeight: 700, letterSpacing: '-0.01em', margin: '8px 0 4px' }}>Cluster cost</h1>
     </div>
+    {costingsEnabled && !capabilities.costings.available && (
+      <div style={{ margin: '12px 24px 0', padding: '10px 14px', borderLeft: '3px solid var(--gc-danger)', background: 'var(--gc-danger-bg)', fontSize: 13, lineHeight: 1.5, color: 'var(--gc-text-2)' }}>
+        <strong>Live pricing is unavailable here.</strong>{' '}
+        {capabilities.costings.reason ?? 'This deployment has no pricing service configured.'}{' '}
+        The figures below use the built-in fallback rates in the override panel, so treat them
+        as illustrative rather than as current prices.
+      </div>
+    )}
     <div className={styles.content} ref={contentRef}>
       {/* LEFT PANEL */}
       <div className={`${styles.lp} ${styles.panel}`} style={{ width: cols[0], flexShrink: 0 }}>
@@ -848,7 +886,7 @@ export default function ClusterCostPage() {
                   </span>
                   {clusters.length > 1 && (
                     <button
-                      style={{ background: 'none', border: 'none', color: '#c0c0c0', cursor: 'pointer', fontSize: 14, padding: '0 2px' }}
+                      style={{ background: 'none', border: 'none', color: 'var(--gc-text-3)', cursor: 'pointer', fontSize: 14, padding: '0 2px' }}
                       onClick={e => {
                         e.stopPropagation()
                         removeCluster(cl.id)
@@ -862,7 +900,7 @@ export default function ClusterCostPage() {
               </div>
               <div className={`${styles.clusterBody} ${cl.open ? styles.open : ''}`}>
                 <div className={styles.clusterInner}>
-                  <div style={{ marginBottom: 8, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: '#a0a0a0' }}>
+                  <div style={{ marginBottom: 8, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--gc-text-3)' }}>
                     GPU node groups
                   </div>
                   {cl.nodeGroups.map((ng, i) => (
@@ -893,14 +931,14 @@ export default function ClusterCostPage() {
                     + Add GPU type
                   </button>
 
-                  <div style={{ marginTop: 12, marginBottom: 6, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: '#a0a0a0' }}>
+                  <div style={{ marginTop: 12, marginBottom: 6, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--gc-text-3)' }}>
                     Storage tiers (TB)
                   </div>
                   <div className={styles.storGrid}>
                     {([
-                      ['hotTB', 'Hot', '#ee0000'],
-                      ['warmTB', 'Warm', '#f59e0b'],
-                      ['coldTB', 'Cold', '#0066cc'],
+                      ['hotTB', 'Hot', 'var(--gc-red)'],
+                      ['warmTB', 'Warm', 'var(--gc-warn)'],
+                      ['coldTB', 'Cold', 'var(--gc-link)'],
                     ] as const).map(([k, l, c]) => (
                       <div key={k} className={styles.storCell}>
                         <div className={styles.storLbl} style={{ color: c }}>
@@ -917,13 +955,13 @@ export default function ClusterCostPage() {
                     ))}
                   </div>
 
-                  <div style={{ marginTop: 12, marginBottom: 5, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: '#a0a0a0' }}>
+                  <div style={{ marginTop: 12, marginBottom: 5, fontFamily: 'JetBrains Mono', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--gc-text-3)' }}>
                     Egress (TB/mo)
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <input
                       type="range"
-                      style={{ flex: 1, accentColor: '#ee0000', cursor: 'pointer' }}
+                      style={{ flex: 1, accentColor: 'var(--gc-red)', cursor: 'pointer' }}
                       min={0}
                       max={100}
                       step={1}
@@ -956,17 +994,17 @@ export default function ClusterCostPage() {
                 </span>
               )}
             </span>
-            <span style={{ color: '#a0a0a0', fontSize: 11, fontFamily: 'JetBrains Mono' }}>{providerOpen ? '▲' : '▼'}</span>
+            <span style={{ color: 'var(--gc-text-3)', fontSize: 11, fontFamily: 'JetBrains Mono' }}>{providerOpen ? '▲' : '▼'}</span>
           </div>
           {providerOpen && (
             <div style={{ marginTop: 12 }}>
-              {providerLoading && <div style={{ fontSize: 12, color: '#8a8a8a', padding: '8px 0' }}>Loading providers...</div>}
+              {providerLoading && <div style={{ fontSize: 12, color: 'var(--gc-text-3)', padding: '8px 0' }}>Loading providers...</div>}
               {providerError && (
                 <div style={{
                   fontSize: 11.5,
-                  color: '#92400e',
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
+                  color: 'var(--gc-warn-text)',
+                  background: 'var(--gc-warn-bg)',
+                  border: '1px solid var(--gc-warn)',
                   borderRadius: 4,
                   padding: '8px 10px',
                   marginBottom: 10,
@@ -982,7 +1020,7 @@ export default function ClusterCostPage() {
                     }}
                     style={{
                       fontSize: 11,
-                      color: '#0066cc',
+                      color: 'var(--gc-link)',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
@@ -1000,7 +1038,7 @@ export default function ClusterCostPage() {
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
                       <thead>
-                        <tr style={{ borderBottom: '1px solid #e0e0e0' }}>
+                        <tr style={{ borderBottom: '1px solid var(--gc-border)' }}>
                           <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500 }}></th>
                           <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500 }}>Provider</th>
                           <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500 }}>GPU</th>
@@ -1015,7 +1053,7 @@ export default function ClusterCostPage() {
                           const overrideKey = `${p.id}_${gpu}`
                           const hasOverride = priceOverrides[overrideKey] !== undefined
                           return (
-                            <tr key={p.id} style={{ borderBottom: '1px solid #f0f0f0' }}>
+                            <tr key={p.id} style={{ borderBottom: '1px solid var(--gc-bg-2)' }}>
                               <td style={{ padding: '6px 8px' }}>
                                 <input
                                   type="radio"
@@ -1039,9 +1077,9 @@ export default function ClusterCostPage() {
                                   style={{
                                     fontSize: 11,
                                     padding: '4px 6px',
-                                    border: '1px solid #e0e0e0',
+                                    border: '1px solid var(--gc-border)',
                                     borderRadius: 3,
-                                    background: '#fafafa',
+                                    background: 'var(--gc-bg-inset)',
                                     cursor: 'pointer',
                                   }}
                                 >
@@ -1068,9 +1106,9 @@ export default function ClusterCostPage() {
                                     width: 70,
                                     fontSize: 11,
                                     padding: '4px 6px',
-                                    border: hasOverride ? '1.5px solid #0066cc' : '1px solid #e0e0e0',
+                                    border: hasOverride ? '1.5px solid var(--gc-link)' : '1px solid var(--gc-border)',
                                     borderRadius: 3,
-                                    background: hasOverride ? '#f0f9ff' : '#fff',
+                                    background: hasOverride ? 'var(--pf-t--global--color--brand--subtle--default)' : 'var(--gc-bg)',
                                     fontFamily: 'JetBrains Mono',
                                   }}
                                 />
@@ -1090,10 +1128,10 @@ export default function ClusterCostPage() {
                                       fontSize: 10,
                                       padding: '3px 7px',
                                       border: 'none',
-                                      background: '#f0f0f0',
+                                      background: 'var(--gc-bg-2)',
                                       borderRadius: 3,
                                       cursor: 'pointer',
-                                      color: '#555',
+                                      color: 'var(--gc-text-2)',
                                     }}
                                   >
                                     reset
@@ -1115,7 +1153,7 @@ export default function ClusterCostPage() {
                   >
                     + add provider
                   </button>
-                  <div style={{ fontSize: 10, color: '#8a8a8a', marginTop: 8, fontFamily: 'JetBrains Mono' }}>
+                  <div style={{ fontSize: 10, color: 'var(--gc-text-3)', marginTop: 8, fontFamily: 'JetBrains Mono' }}>
                     Last updated: {new Date().toLocaleTimeString()}
                   </div>
                 </>
@@ -1130,7 +1168,7 @@ export default function ClusterCostPage() {
             Software &amp; licenses
             {licMonthly > 0 && <span className={styles.chipG}>${Math.round(licMonthly).toLocaleString()}/mo</span>}
           </div>
-          <div style={{ fontSize: 11.5, color: '#8a8a8a', marginBottom: 10, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--gc-text-3)', marginBottom: 10, lineHeight: 1.5 }}>
             Add any platform, inference server, monitoring or observability subscriptions running on this cluster.
           </div>
           {licenses.length === 0 && (
@@ -1185,7 +1223,7 @@ export default function ClusterCostPage() {
             <div className={styles.licTotal}>
               <span>Total</span>
               <span className={styles.v}>${Math.round(licMonthly).toLocaleString()}/mo</span>
-              <span style={{ color: '#a0a0a0' }}>·</span>
+              <span style={{ color: 'var(--gc-text-3)' }}>·</span>
               <span className={styles.v}>${Math.round(licMonthly * 12).toLocaleString()}/yr</span>
               <span style={{ fontSize: 10, color: '#6ee7b7', marginLeft: 'auto' }}>Annual subscriptions ÷ 12</span>
             </div>
@@ -1213,13 +1251,13 @@ export default function ClusterCostPage() {
         {/* Cluster load */}
         <div className={styles.ps}>
           <div className={styles.pst}>Cluster load (capacity check)</div>
-          <div style={{ fontSize: 11.5, color: '#8a8a8a', marginBottom: 8, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--gc-text-3)', marginBottom: 8, lineHeight: 1.5 }}>
             Informational only — does not change cost. A fixed cluster costs the same whether idle or busy.
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <input
               type="range"
-              style={{ flex: 1, accentColor: '#ee0000', cursor: 'pointer' }}
+              style={{ flex: 1, accentColor: 'var(--gc-red)', cursor: 'pointer' }}
               min={10}
               max={100}
               step={5}
@@ -1238,7 +1276,7 @@ export default function ClusterCostPage() {
           <div className={styles.ratesAcc}>
             <div className={styles.ratesHdr} onClick={() => setRatesOpen(o => !o)}>
               <span>⚙ Override cost rates</span>
-              <span style={{ color: '#a0a0a0', fontSize: 11, fontFamily: 'JetBrains Mono' }}>{ratesOpen ? '▲' : '▼'}</span>
+              <span style={{ color: 'var(--gc-text-3)', fontSize: 11, fontFamily: 'JetBrains Mono' }}>{ratesOpen ? '▲' : '▼'}</span>
             </div>
             <div className={`${styles.ratesBody} ${ratesOpen ? styles.open : ''}`}>
               <div className={styles.rateGroup}>☁ Cloud other rates</div>
@@ -1294,7 +1332,7 @@ export default function ClusterCostPage() {
               <div style={{ padding: '10px 12px' }}>
                 <button
                   onClick={() => setRates(JSON.parse(JSON.stringify(BACKEND_DEFAULTS)))}
-                  style={{ width: '100%', padding: 7, borderRadius: 4, border: '1.5px solid #e0e0e0', background: '#fafafa', fontSize: 12, cursor: 'pointer', color: '#707070' }}
+                  style={{ width: '100%', padding: 7, borderRadius: 4, border: '1.5px solid var(--gc-border)', background: 'var(--gc-bg-inset)', fontSize: 12, cursor: 'pointer', color: 'var(--gc-text-3)' }}
                 >
                   Reset page-specific rates to defaults
                 </button>
@@ -1349,15 +1387,15 @@ export default function ClusterCostPage() {
         </div>
         <div className={styles.flowbar}>
           <div className={styles.fnode}>
-            <span style={{ color: '#0066cc' }}>⬇</span>inputs
+            <span style={{ color: 'var(--gc-link)' }}>⬇</span>inputs
           </div>
           <span className={styles.farrow}>→</span>
           <div className={styles.fnode}>
-            <span style={{ color: '#ee0000' }}>◈</span>cost layers
+            <span style={{ color: 'var(--gc-red)' }}>◈</span>cost layers
           </div>
           <span className={styles.farrow}>→</span>
           <div className={styles.fnode}>
-            <span style={{ color: '#10b981' }}>$</span>comparison
+            <span style={{ color: 'var(--gc-success)' }}>$</span>comparison
           </div>
         </div>
       </div>
@@ -1368,19 +1406,19 @@ export default function ClusterCostPage() {
       {/* RIGHT PANEL */}
       <div className={`${styles.rp} ${styles.panel}`} style={{ width: cols[1], flexShrink: 0 }}>
         {/* Capacity status */}
-        <div className={`${styles.capBar} ${styles[capStatus.cls]}`} style={{ borderBottom: '1px solid #f0f0f0' }}>
+        <div className={`${styles.capBar} ${styles[capStatus.cls]}`} style={{ borderBottom: '1px solid var(--gc-bg-2)' }}>
           {capStatus.msg}
         </div>
 
         {/* Hero */}
         <div className={styles.hero}>
-          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', color: '#555', marginBottom: 10 }}>
+          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--cc-muted)', marginBottom: 10 }}>
             Monthly cost{dr ? ' · DR included' : ''}
           </div>
           <div className={styles.cmpGrid}>
             {([
-              { cls: 'cloud', lbl: '☁ Cloud', spotColor: '#0066cc', side: cloud },
-              { cls: 'onprem', lbl: '🖥 Self-hosted', spotColor: '#10b981', side: onprem },
+              { cls: 'cloud', lbl: '☁ Cloud', spotColor: 'var(--gc-link)', side: cloud },
+              { cls: 'onprem', lbl: '🖥 Self-hosted', spotColor: 'var(--gc-success)', side: onprem },
             ] as const).map(({ cls, lbl, spotColor, side }) => (
               <div key={cls} className={`${styles.cmpCol} ${styles[cls]}`}>
                 <div className={styles.cmpLbl}>
@@ -1417,7 +1455,7 @@ export default function ClusterCostPage() {
           <div className={styles.costDiffRows}>
             <div className={styles.costDiffRow}>
               <span className={styles.costDiffLabel}>☁ Cloud</span>
-              <span className={styles.costDiffVal} style={{ color: '#0066cc' }}>
+              <span className={styles.costDiffVal} style={{ color: 'var(--gc-link)' }}>
                 {cloud.total * 60 >= 1e6
                   ? `$${((cloud.total * 60) / 1e6).toFixed(2)}M`
                   : `$${Math.round((cloud.total * 60) / 1000)}K`}
@@ -1425,7 +1463,7 @@ export default function ClusterCostPage() {
             </div>
             <div className={styles.costDiffRow}>
               <span className={styles.costDiffLabel}>🖥 Self-hosted</span>
-              <span className={styles.costDiffVal} style={{ color: '#10b981' }}>
+              <span className={styles.costDiffVal} style={{ color: 'var(--gc-success)' }}>
                 {onprem.total * 60 >= 1e6
                   ? `$${((onprem.total * 60) / 1e6).toFixed(2)}M`
                   : `$${Math.round((onprem.total * 60) / 1000)}K`}
@@ -1433,7 +1471,7 @@ export default function ClusterCostPage() {
             </div>
             <div className={`${styles.costDiffRow} ${styles.costDiffTotal}`}>
               <span className={styles.costDiffLabel}>Difference</span>
-              <span className={styles.costDiffVal} style={{ color: '#151515' }}>
+              <span className={styles.costDiffVal} style={{ color: 'var(--gc-text)' }}>
                 {Math.abs(saving * 60) >= 1e6
                   ? `$${(Math.abs(saving * 60) / 1e6).toFixed(2)}M`
                   : `$${Math.round(Math.abs(saving * 60) / 1000)}K`}
@@ -1476,8 +1514,8 @@ export default function ClusterCostPage() {
                   <td>
                     <span style={{ fontFamily: 'JetBrains Mono' }}>{totalGPUs}</span>
                   </td>
-                  <td style={{ color: '#0066cc' }}>${Math.round(cloud.total / 1000)}K</td>
-                  <td style={{ color: '#10b981' }}>${Math.round(onprem.total / 1000)}K</td>
+                  <td style={{ color: 'var(--gc-link)' }}>${Math.round(cloud.total / 1000)}K</td>
+                  <td style={{ color: 'var(--gc-success)' }}>${Math.round(onprem.total / 1000)}K</td>
                 </tr>
               </tbody>
             </table>
@@ -1495,8 +1533,8 @@ export default function ClusterCostPage() {
         <div className={styles.fiveyr}>
           <div className={styles.sectLbl}>5-year total cost</div>
           {([
-            { lbl: '☁ Cloud', v: cloud.total * 60, c: '#0066cc' },
-            { lbl: '🖥 Self-hosted', v: onprem.total * 60, c: '#10b981' },
+            { lbl: '☁ Cloud', v: cloud.total * 60, c: 'var(--gc-link)' },
+            { lbl: '🖥 Self-hosted', v: onprem.total * 60, c: 'var(--gc-success)' },
           ] as const).map(r => (
             <div key={r.lbl} className={styles.fyRow}>
               <div className={styles.fyHd}>
@@ -1541,8 +1579,8 @@ export default function ClusterCostPage() {
                   />
                 </div>
                 <div className={styles.bkNote}>
-                  <span style={{ color: '#0066cc' }}>{cS.pct.toFixed(0)}%</span>
-                  <span style={{ color: '#10b981' }}>{oS.pct.toFixed(0)}%</span>
+                  <span style={{ color: 'var(--gc-link)' }}>{cS.pct.toFixed(0)}%</span>
+                  <span style={{ color: 'var(--gc-success)' }}>{oS.pct.toFixed(0)}%</span>
                 </div>
               </div>
             )
@@ -1552,15 +1590,15 @@ export default function ClusterCostPage() {
         {/* Multipliers */}
         <div className={styles.multGrid}>
           {([
-            { lbl: '☁ Cloud', sc: '#0066cc', side: cloud, suffix: 'headline' },
-            { lbl: '🖥 Self-hosted', sc: '#10b981', side: onprem, suffix: 'amort' },
+            { lbl: '☁ Cloud', sc: 'var(--gc-link)', side: cloud, suffix: 'headline' },
+            { lbl: '🖥 Self-hosted', sc: 'var(--gc-success)', side: onprem, suffix: 'amort' },
           ] as const).map(({ lbl, sc, side, suffix }) => (
             <div key={lbl} className={styles.mc}>
               <div className={styles.mcLbl}>
                 <span className={styles.mcSpot} style={{ background: sc }} />
                 {lbl}
               </div>
-              <div className={styles.mcVal} style={{ color: side.mult >= 2.5 ? '#dc2626' : '#d97706' }}>
+              <div className={styles.mcVal} style={{ color: side.mult >= 2.5 ? 'var(--gc-danger)' : 'var(--gc-warn-text)' }}>
                 {side.mult.toFixed(2)}×
               </div>
               <div className={styles.mcSub}>

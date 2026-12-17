@@ -174,14 +174,13 @@ describe('ComparisonPreview', () => {
       .find(th => th.textContent?.trim() === label)
       ?.style.color
 
-    // Red Hat red is readable on the striped header; InferenceX orange,
-    // AISim green, and BLIS blue use darker shades of the same hue that
-    // still clear 4.5:1 there.
-    expect(headerColor('Red Hat')).toBe('#c9190b')
-    expect(headerColor('InferenceX')).toBe('#9e4a00')
-    expect(headerColor('AISim')).toBe('#4a6e00')
-    expect(headerColor('BLIS')).toBe('#0043ce')
-    expect(headerColor('Δ BLIS')).toBe('#0043ce')
+    // Heading shades are tokens: the hue stays per series, and the shade clears
+    // 4.5:1 against the table header in either color scheme.
+    expect(headerColor('Red Hat')).toBe('var(--gc-sim-benchmark-text)')
+    expect(headerColor('InferenceX')).toBe('var(--gc-sim-inferencex-text)')
+    expect(headerColor('AISim')).toBe('var(--gc-sim-aisim-text)')
+    expect(headerColor('BLIS')).toBe('var(--gc-sim-blis-text)')
+    expect(headerColor('Δ BLIS')).toBe('var(--gc-sim-blis-text)')
     // The row selector stays neutral.
     expect(headerColor('Concurrency')).toBe('')
   })

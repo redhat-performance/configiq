@@ -1,0 +1,39 @@
+# Build context: ConfigIQ repository root.
+FROM registry.access.redhat.com/ubi9/nodejs-24:latest AS builder
+USER 0
+WORKDIR /opt/app-root/src
+# Only this package's dependencies are build inputs: the bundle imports the
+# shared protocol, and webpack resolves zod from plugin/node_modules.
+COPY plugin/package.json plugin/package-lock.json plugin/
+RUN npm ci --prefix plugin --ignore-scripts
+COPY . .
+RUN npm run build --prefix plugin
+RUN chmod -R a+rX plugin/dist
+
+FROM registry.access.redhat.com/ubi9/nginx-124:latest
+COPY --from=builder --chown=1001:0 /opt/app-root/src/plugin/dist /opt/app-root/src
+# A static bundle gains nothing from one worker per core, and the stock
+# `worker_processes auto` counts the host's CPUs rather than the container's
+# limit: on a 160-core node that is 160 processes, which runs past a chart
+# default measured in tens of MiB and is killed before it can serve a file.
+# Two workers are plenty for static assets and keep the footprint flat as nodes
+# grow. The release workflow starts this image under the chart's default memory
+# limit, so the two cannot drift apart again.
+USER 0
+RUN sed -i 's/^worker_processes auto;/worker_processes 2;/' /etc/nginx/nginx.conf \
+    && grep -qx 'worker_processes 2;' /etc/nginx/nginx.conf
+# The chart mounts `site.json` beside the bundle and the page reads it on every
+# load. The dashboard's `/_mf` proxy otherwise gives a `.json` file the long
+# cache it gives a static asset, which would pin an open console to the site an
+# install had before its address changed. This is a location in the default
+# server block the image already includes.
+RUN printf '%s\n' \
+      '# site.json names the framed site and is read per page load.' \
+      'location = /site.json {' \
+      '    add_header Cache-Control "no-store" always;' \
+      '}' \
+    > /opt/app-root/etc/nginx.default.d/site-json.conf \
+    && test -s /opt/app-root/etc/nginx.default.d/site-json.conf
+USER 1001
+EXPOSE 8080
+CMD ["/usr/libexec/s2i/run"]

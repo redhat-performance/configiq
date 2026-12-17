@@ -43,7 +43,7 @@ export function SharedViewProvenance({
         marginBottom: '16px',
         border: '1px solid var(--gc-link)',
         borderRadius: '8px',
-        background: '#e7f4ff',
+        background: 'var(--pf-t--global--color--brand--subtle--default)',
         color: 'var(--gc-text)',
         fontSize: '14px',
       }}

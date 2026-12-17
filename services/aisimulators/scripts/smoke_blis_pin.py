@@ -1,33 +1,39 @@
 #!/usr/bin/env python3
-"""Prove the pinned BLIS build still answers everything this service reads.
+"""Prove the pinned BLIS image still answers everything this service reads.
 
-The image builds BLIS from the commit ``services/aisimulators/Containerfile``
-pins, so a bump replaces the binary the adapter was written against. This gate
-builds that same commit and reads it the way the service does, before a bump
-merges:
+The image copies BLIS from the release image ``services/aisimulators/Containerfile``
+pins by tag and index digest, so a bump replaces the binary the adapter was
+written against. This gate pulls that same image, extracts its binary, and reads
+it the way the service does, before a bump merges:
 
-* ``blis version --json`` names the pinned pseudo-version and commit, and lists
-  the serving engines with the roles each one models;
+* the image's OCI `version`/`revision` labels name the pinned release and commit,
+  and ``blis version --json`` lists the serving engines with the roles each one
+  models (the release image is built without VCS stamping, so the binary itself
+  reports no build identity);
 * ``blis catalog list --json`` carries the catalog's models, chips, and
-  fabrics, and a chip states its board power;
+  fabrics, and a chip states its board power; when the build publishes the
+  catalog document schema, the report also validates against it;
 * a catalog-backed prediction succeeds and reports the catalog's modelled
   engine release, its own provenance, and the pool memory the build states;
 * a disaggregated prediction reports memory for both its prefill and decode
   pools.
 
 It is deliberately narrower than ``docs/RELEASE_PROCESS.md`` steps 4 and 5:
-the built image and the deployed API are checked there, because this gate runs
-where no image exists yet. Everything here is read from the pinned source, so a
-rewritten pin, a dropped command, or a catalog the adapter cannot parse fails
-with the pin named.
+the service image and the deployed API are checked there, and this gate does not
+build either. Everything here is read from the pinned artifact, so a rewritten
+pin, a digest that resolved to another release, a dropped command, or a catalog
+the adapter cannot parse fails with the pin named.
 
 Run from ``services/aisimulators``:
 
     uv run python scripts/smoke_blis_pin.py
 
-Pass ``--binary`` to check an already-built binary instead of compiling the
-pin again. A failed run keeps its checkout so the binary that failed can be
-inspected; ``--keep`` keeps it after a passing run too.
+The pull uses ``docker`` or ``podman`` (or ``$CONTAINER_ENGINE``) and resolves
+the multi-arch index to this host's platform, so no Go toolchain is involved.
+Pass ``--binary`` to check an already-extracted binary instead of pulling the
+image again; because that path has no image labels to check, the binary has to
+state the release itself. A failed run keeps its work directory so the binary
+that failed can be inspected; ``--keep`` keeps it after a passing run too.
 """
 
 from __future__ import annotations
@@ -71,8 +77,21 @@ _PREFERRED_MODELS = (
 _PREFERRED_SYSTEMS = ("h100_sxm", "h200_sxm", "a100_sxm", "l40s", "b200_sxm")
 _PREFERRED_TP = (2, 1, 4)
 _MAX_PREDICT_ATTEMPTS = 18
-#: Catalog and version reports are local reads; minutes mean the build is stuck.
+#: Catalog and version reports are local reads; minutes mean the binary is stuck.
 _REPORT_TIMEOUT_SECONDS = 120
+#: A first pull of the release image; minutes mean the registry is stuck.
+_PULL_TIMEOUT_SECONDS = 600
+#: The tag-and-digest form the Containerfile has to use for its BLIS stage.
+_BLIS_FROM = "FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis"
+#: An uncommented instruction, not a mention of one in a comment: a commented
+#: pin beside an active `FROM ${BLIS_IMAGE}` would pass a substring search while
+#: the build used the tag alone.
+_BLIS_FROM_INSTRUCTION = re.compile(
+    r"^FROM\s+\$\{BLIS_IMAGE\}@\$\{BLIS_IMAGE_DIGEST\}\s+AS\s+blis(\s|$)"
+)
+_IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/-]*:v\d+\.\d+\.\d+$")
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
 class SmokeFailure(RuntimeError):
@@ -81,37 +100,48 @@ class SmokeFailure(RuntimeError):
 
 @dataclass(frozen=True)
 class BlisPin:
-    """The build facts the Containerfile states for the image's BLIS binary."""
+    """The release facts the Containerfile states for the image's BLIS binary."""
 
-    repository: str
-    commit: str
-    base_tag: str
-    fetch_depth: str
-    go_version: str
+    image: str
+    digest: str
     version: str
+    commit: str
+
+    @property
+    def reference(self) -> str:
+        """The image reference the pull uses: the tag and the index digest."""
+        return f"{self.image}@{self.digest}"
 
     @property
     def release(self) -> str:
-        """The upstream release `/simulators` reports for this build.
+        """The upstream release `/simulators` reports for this build."""
+        return f"v{self.version}"
 
-        A pseudo-version names a commit, so the release it descends from is the
-        base tag. A release build reports its own tag.
-        """
-        version = self.version.removeprefix("v")
-        return self.base_tag if "-0." in version else f"v{version}"
+
+@dataclass(frozen=True)
+class PulledImage:
+    """The extracted binary plus the OCI labels that prove which release it is."""
+
+    binary: Path
+    #: The release the image's `org.opencontainers.image.version` label states.
+    version: str
+    #: The commit the image's `org.opencontainers.image.revision` label states.
+    revision: str
 
 
 def parse_containerfile(path: Path = DEFAULT_CONTAINERFILE) -> BlisPin:
-    """Read the BLIS build args the image pins.
+    """Read the BLIS release pin the image states.
 
-    Some args are declared in two stages: the build stage states the pin and the
-    final stage repeats the release it reports, documenting that the two stay in
-    step. An empty re-declaration (``BLIS_COMMIT=""``) defers to the first value,
-    but two different non-empty values mean the stages disagree about the build,
-    so the gate rejects them instead of checking only the first.
+    The pin is one release image, named by tag and multi-arch index digest. The
+    digest is what the pull resolves, so the tag alone cannot move it; the final
+    stage repeats the release and the commit it reports, documenting that they
+    stay in step with the copied image. Two different non-empty values for one
+    argument mean the stages disagree about the pin, so the gate rejects them
+    instead of checking only the first.
     """
+    text = path.read_text()
     values: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         match = _ARG.match(line.strip())
         if match is None:
             continue
@@ -126,68 +156,159 @@ def parse_containerfile(path: Path = DEFAULT_CONTAINERFILE) -> BlisPin:
                 f"{path} states {key}={pinned!r} and {key}={value!r}; the stages have to agree on the pin"
             )
     required = {
-        "BLIS_REPOSITORY": "repository",
-        "BLIS_COMMIT": "commit",
-        "BLIS_BASE_TAG": "base_tag",
-        "BLIS_FETCH_DEPTH": "fetch_depth",
-        "BLIS_GO_VERSION": "go_version",
+        "BLIS_IMAGE": "image",
+        "BLIS_IMAGE_DIGEST": "digest",
         "BLIS_VERSION": "version",
+        "BLIS_COMMIT": "commit",
     }
     missing = [key for key in required if key not in values]
     if missing:
         raise SmokeFailure(f"{path} does not pin {', '.join(missing)}")
-    return BlisPin(**{field: values[key] for key, field in required.items()})
+    pin = BlisPin(**{field: values[key] for key, field in required.items()})
+
+    if not _IMAGE.fullmatch(pin.image):
+        raise SmokeFailure(f"{path} names BLIS_IMAGE={pin.image!r}; want a registry image tagged vX.Y.Z")
+    if not _DIGEST.fullmatch(pin.digest):
+        raise SmokeFailure(f"{path} names BLIS_IMAGE_DIGEST={pin.digest!r}; want a sha256 index digest")
+    if pin.image.rsplit(":", 1)[-1] != pin.release:
+        raise SmokeFailure(
+            f"{path} names BLIS_IMAGE={pin.image!r} but BLIS_VERSION={pin.version!r}; "
+            "the image tag and the version the image states have to agree"
+        )
+    if not _COMMIT.fullmatch(pin.commit):
+        raise SmokeFailure(f"{path} names BLIS_COMMIT={pin.commit!r}; want a full commit id")
+    if not _copies_the_pinned_image(text):
+        raise SmokeFailure(
+            f"{path} has no active {_BLIS_FROM!r}; the BLIS stage has to copy the pinned image by tag and digest"
+        )
+    return pin
 
 
-def _run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+def _copies_the_pinned_image(text: str) -> bool:
+    """Return whether an uncommented instruction copies the pin by tag and digest.
+
+    Dockerfile comments cannot be distinguished from instructions by substring,
+    so a commented-out pin beside an active tag-only `FROM` would otherwise pass
+    this gate while the image built without the digest.
+    """
+    for line in text.splitlines():
+        instruction = line.strip()
+        if instruction.startswith("#"):
+            continue
+        if _BLIS_FROM_INSTRUCTION.match(instruction):
+            return True
+    return False
+
+
+def _run(
+    command: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
-        subprocess.run(command, cwd=cwd, env=env, check=True, capture_output=True, text=True)
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
     except FileNotFoundError as exc:
-        raise SmokeFailure(f"{command[0]} is required to build the pin: {exc}") from exc
+        raise SmokeFailure(f"{command[0]} is required to read the pin: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise SmokeFailure(f"{' '.join(command)} timed out after {exc.timeout}s") from exc
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
         raise SmokeFailure(f"{' '.join(command)} failed:\n{detail}") from exc
 
 
-def build_pinned_binary(pin: BlisPin, workdir: Path) -> Path:
-    """Fetch the pinned commit and build it with the pin's own toolchain.
+def _container_engine() -> str:
+    """The container CLI the gate pulls and extracts with."""
+    named = os.environ.get("CONTAINER_ENGINE", "").strip()
+    if named:
+        return named
+    for candidate in ("docker", "podman"):
+        if shutil.which(candidate):
+            return candidate
+    raise SmokeFailure("docker or podman is required to pull the pinned BLIS image; set CONTAINER_ENGINE")
 
-    ``GOTOOLCHAIN`` names the Go version the Containerfile's build stage uses, so
-    a host with another Go resolves the pin's toolchain instead of silently
-    building with something else. The build needs the module proxy, like the
-    image's own build.
+
+def _check_image_labels(pin: BlisPin, labels: dict[str, Any]) -> tuple[str, str]:
+    """Prove the pulled image states the release and commit the pin names.
+
+    A release image is built without VCS stamping, so its binary reports no
+    build identity. The image's OCI labels are the release's own statement of
+    what it is; the tag plus digest select the artifact, and these labels tie
+    that artifact to the release and commit the service reports.
     """
-    source = workdir / "src"
-    source.mkdir()
-    _run(["git", "init", "--quiet", str(source)])
-    _run(["git", "-C", str(source), "remote", "add", "origin", pin.repository])
-    # The fetch has to reach back to the base tag so the toolchain can derive
-    # the commit's pseudo-version, exactly as the image's build stage does.
-    _run(
-        [
-            "git",
-            "-C",
-            str(source),
-            "fetch",
-            "--depth",
-            pin.fetch_depth,
-            "origin",
-            pin.commit,
-            f"+refs/tags/{pin.base_tag}:refs/tags/{pin.base_tag}",
-        ]
-    )
-    _run(["git", "-C", str(source), "checkout", "--quiet", "--detach", "FETCH_HEAD"])
+    version = labels.get("org.opencontainers.image.version")
+    revision = labels.get("org.opencontainers.image.revision")
+    if not isinstance(version, str) or not version:
+        raise SmokeFailure(f"{pin.reference} states no org.opencontainers.image.version label")
+    if not isinstance(revision, str) or not revision:
+        raise SmokeFailure(f"{pin.reference} states no org.opencontainers.image.revision label")
+    if version.removeprefix("v") != pin.version:
+        raise SmokeFailure(
+            f"{pin.reference} labels itself {version!r}, but the pin states BLIS_VERSION={pin.version!r}"
+        )
+    if revision != pin.commit:
+        raise SmokeFailure(
+            f"{pin.reference} labels commit {revision!r}, but the pin states BLIS_COMMIT={pin.commit!r}"
+        )
+    return version, revision
+
+
+def pull_pinned_binary(pin: BlisPin, workdir: Path) -> PulledImage:
+    """Pull the pinned release image, prove its labels, and extract its binary.
+
+    The pull names the index digest, so it resolves to this host's platform and
+    the gate reads exactly the artifact the Containerfile copies, with no
+    toolchain in between.
+    """
+    engine = _container_engine()
     binary = workdir / "blis"
-    _run(
-        ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(binary), "."],
-        cwd=source,
-        env={
-            **os.environ,
-            "CGO_ENABLED": "0",
-            "GOTOOLCHAIN": f"go{pin.go_version}",
-        },
-    )
-    return binary
+    _run([engine, "pull", pin.reference], timeout=_PULL_TIMEOUT_SECONDS)
+    try:
+        labels = json.loads(
+            _run(
+                [engine, "image", "inspect", "--format", "{{json .Config.Labels}}", pin.reference],
+                timeout=_REPORT_TIMEOUT_SECONDS,
+            ).stdout
+            or "{}"
+        )
+    except json.JSONDecodeError as exc:
+        raise SmokeFailure(f"{engine} did not report {pin.reference}'s labels as JSON: {exc}") from exc
+    version, revision = _check_image_labels(pin, labels or {})
+    created = _run([engine, "create", pin.reference], timeout=_REPORT_TIMEOUT_SECONDS).stdout.strip()
+    if not created:
+        raise SmokeFailure(f"{engine} create {pin.reference} named no container")
+    try:
+        _run(
+            [engine, "cp", f"{created}:/usr/local/bin/blis", str(binary)],
+            timeout=_REPORT_TIMEOUT_SECONDS,
+        )
+    finally:
+        # The container exists only to be copied from; never leave it behind,
+        # even when the copy failed. Cleanup is best effort: a hung or failing
+        # `rm` must not replace the copy failure that sent us here.
+        try:
+            subprocess.run(
+                [engine, "rm", "--force", created],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_REPORT_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"warning: {engine} rm {created} timed out; the container may linger", file=sys.stderr)
+    if not binary.is_file():
+        raise SmokeFailure(f"{pin.reference} carries no /usr/local/bin/blis")
+    binary.chmod(0o755)
+    return PulledImage(binary=binary, version=version, revision=revision)
 
 
 def _blis_json(binary: Path, *arguments: str) -> dict[str, Any]:
@@ -198,7 +319,7 @@ def _blis_json(binary: Path, *arguments: str) -> dict[str, Any]:
             capture_output=True,
             text=True,
             # A report that never returns would leave the job hanging instead of
-            # failing it, and keep the checkout the gate retains on failure.
+            # failing it, and keep the work directory the gate retains on failure.
             timeout=_REPORT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
@@ -215,21 +336,36 @@ def _blis_json(binary: Path, *arguments: str) -> dict[str, Any]:
     return document
 
 
-def check_version(version_report: dict[str, Any], pin: BlisPin) -> dict[str, str]:
-    """Prove the binary is the pinned commit and report each engine's release."""
+def check_version(
+    version_report: dict[str, Any], pin: BlisPin, *, image_labels: bool = False
+) -> dict[str, str]:
+    """Prove the binary is the pinned release and report each engine's release.
+
+    The published release image is built without VCS stamping, so its binary
+    reports its build as ``unknown``. That is accepted only when the caller has
+    proved the release and commit from the pulled image's own labels
+    (``image_labels``); a supplied binary with no label proof has to state the
+    release itself. Any release it does state has to be the pinned one.
+    """
     reported = version_report.get("inference_sim")
     if not isinstance(reported, str) or not reported:
         raise SmokeFailure(f"blis version --json names no inference_sim build: {version_report!r}")
     base, _, suffix = reported.removeprefix("v").partition("+")
-    if base != pin.version:
+    if base == "unknown":
+        if not image_labels:
+            raise SmokeFailure(
+                "the binary reports no build identity and no image labels were checked; "
+                "pull the pinned image or pass a binary that states its release"
+            )
+    elif base != pin.version:
         raise SmokeFailure(
             f"the pinned binary reports {base!r}, but the image states BLIS_VERSION={pin.version!r}; "
-            "set BLIS_VERSION to the version this commit prints, not a hand-written one"
+            "a digest that resolved to another release has to fail, not be renamed"
         )
-    # A pseudo-version build embeds the commit after `+`; a release build reports
-    # its tag and carries no suffix, so only the pseudo-version is proven here.
-    if "-0." in pin.version and suffix != pin.commit:
-        raise SmokeFailure(f"the pinned binary reports commit {suffix or 'none'!r}, but the image pins {pin.commit!r}")
+    # A release image prints its tag alone. A build suffix, when the binary
+    # carries one, is the commit: it has to be the commit the tag pins.
+    if suffix and suffix != pin.commit:
+        raise SmokeFailure(f"the pinned binary reports commit {suffix!r}, but the image pins {pin.commit!r}")
     engines = version_report.get("engines")
     if not isinstance(engines, list) or not engines:
         raise SmokeFailure("blis version --json reports no serving engines")
@@ -271,6 +407,54 @@ def check_catalog(catalog_report: dict[str, Any]) -> None:
         raise SmokeFailure(
             "no parsed catalog chip states a positive board power (tdp_watts); the power report would be unavailable"
         )
+
+
+def check_catalog_schema(binary: Path, catalog_report: dict[str, Any], workdir: Path) -> None:
+    """Validate the catalog report against the schema the build publishes.
+
+    The document schema is optional: a build that predates its publication reads
+    and prices exactly the same catalog, so the gate reports that the build has
+    no schema to validate against rather than failing a pin the adapter can
+    still read. A build that publishes the schema must accept its own report.
+    """
+    try:
+        published = subprocess.run(
+            [str(binary), "schema", "catalog"],
+            capture_output=True,
+            text=True,
+            timeout=_REPORT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SmokeFailure(f"blis schema catalog timed out after {exc.timeout}s") from exc
+    if published.returncode != 0:
+        detail = (published.stderr or published.stdout).strip()[-600:]
+        if "no schema for document" in detail:
+            print("  schema: the build publishes no catalog document schema; skipped")
+            return
+        raise SmokeFailure(
+            f"blis schema catalog failed (exit {published.returncode}): {detail or 'no diagnostics'}"
+        )
+
+    document = workdir / "catalog.json"
+    document.write_text(json.dumps(catalog_report))
+    try:
+        validated = subprocess.run(
+            [str(binary), "schema", "validate", "catalog", str(document)],
+            capture_output=True,
+            text=True,
+            timeout=_REPORT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SmokeFailure(f"blis schema validate catalog timed out after {exc.timeout}s") from exc
+    if validated.returncode != 0:
+        detail = (validated.stderr or validated.stdout).strip()[-600:]
+        raise SmokeFailure(
+            "the build refused its own catalog report under the published schema: "
+            f"{detail or f'exit {validated.returncode}'}"
+        )
+    print("  schema: the catalog report validates against the published document schema")
 
 
 def _candidate_models() -> list[str]:
@@ -378,17 +562,17 @@ def check_disaggregated_prediction(model: str, system: str, tp: int, catalog: di
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--containerfile", type=Path, default=DEFAULT_CONTAINERFILE)
-    parser.add_argument("--binary", type=Path, help="check this binary instead of building the pinned commit")
-    parser.add_argument("--keep", action="store_true", help="keep the build directory for inspection")
+    parser.add_argument("--binary", type=Path, help="check this binary instead of pulling the pinned image")
+    parser.add_argument("--keep", action="store_true", help="keep the work directory for inspection")
     args = parser.parse_args(argv)
 
     try:
         pin = parse_containerfile(args.containerfile)
         print(
-            f"BLIS pin: {pin.commit} ({pin.base_tag}, version {pin.version})\n"
-            f"  repository {pin.repository}, go {pin.go_version}, fetch depth {pin.fetch_depth}"
+            f"BLIS pin: {pin.release} ({pin.commit})\n"
+            f"  image {pin.reference}"
         )
-        # A failed check keeps the checkout it was run against: the version or
+        # A failed check keeps the pull it was run against: the version or
         # catalog that did not parse is the evidence, and deleting it would
         # leave the failure to be reproduced from scratch.
         workdir = Path(tempfile.mkdtemp(prefix="blis-pin-"))
@@ -406,19 +590,25 @@ def main(argv: list[str] | None = None) -> int:
                 binary = workdir / "blis"
                 shutil.copy2(supplied, binary)
                 print(f"  using the supplied binary: {supplied}")
+                labels_verified = False
             else:
-                binary = build_pinned_binary(pin, workdir)
+                pulled = pull_pinned_binary(pin, workdir)
+                binary = pulled.binary
+                print(
+                    f"  using the extracted binary: {binary}\n"
+                    f"  image labels: {pulled.version} ({pulled.revision})"
+                )
+                labels_verified = True
             # Report and price with the pin under test, not the runtime
             # defaults this checkout happens to state.
             os.environ["BLIS_BINARY"] = str(binary)
             os.environ["BLIS_VERSION"] = pin.version
             os.environ["BLIS_COMMIT"] = pin.commit
-            os.environ["BLIS_BASE_TAG"] = pin.base_tag
-            # The gate names the binary it built; an inherited BLIS_HOME would
+            # The gate names the binary it pulled; an inherited BLIS_HOME would
             # only reject it for living outside a layout the image does not have.
             os.environ.pop("BLIS_HOME", None)
             version_report = _blis_json(binary, "version")
-            releases = check_version(version_report, pin)
+            releases = check_version(version_report, pin, image_labels=labels_verified)
             print(f"  version: {', '.join(f'{kind} {release}' for kind, release in sorted(releases.items()))}")
 
             catalog = _blis_json(binary, "catalog", "list")
@@ -427,18 +617,19 @@ def main(argv: list[str] | None = None) -> int:
                 f"  catalog: {len(catalog['models'])} models, "
                 f"{len(catalog['chips'])} chips, {len(catalog['fabrics'])} fabrics"
             )
+            check_catalog_schema(binary, catalog, workdir)
 
             model, system, tp = check_prediction(pin, releases)
             check_disaggregated_prediction(model, system, tp, catalog)
         except Exception:
             # A prediction can fail with an adapter error rather than a
-            # SmokeFailure; the checkout that produced the failure is the
+            # SmokeFailure; the pull that produced the failure is the
             # evidence either way.
             keep = True
             raise
         finally:
             if keep:
-                print(f"  kept the build directory: {workdir}")
+                print(f"  kept the work directory: {workdir}")
             else:
                 shutil.rmtree(workdir, ignore_errors=True)
     except SmokeFailure as exc:

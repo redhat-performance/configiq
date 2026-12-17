@@ -58,6 +58,12 @@ podman build -f services/aicostings/Containerfile -t aicostings .
 podman compose up --build
 ```
 
+On Kubernetes, the site chart (`deploy/chart`) runs this service and a Valkey
+store by default, and points `VALKEY_URL` at the store's Service. The store is a
+cache: it sits on no volume, so a restart re-scrapes. The Red Hat Valkey image
+carries no password and defaults to loopback, so the chart starts it with
+`--bind 0.0.0.0 --protected-mode no` behind a ClusterIP Service.
+
 ## Data sources
 
 ### Frontier model pricing

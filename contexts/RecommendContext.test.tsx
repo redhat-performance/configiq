@@ -15,7 +15,7 @@ vi.mock('@/lib/api/pareto', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/api/pareto')>()
   return {
     ...actual,
-    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, debug: null }),
+    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, front: null, debug: null }),
   }
 })
 
@@ -336,6 +336,7 @@ describe('RecommendContext action modes', () => {
       }],
       views: { pareto_front: ['candidate-000001'], top_n: ['candidate-000001'] },
       sweep: null,
+      front: null,
       debug: null,
     })
     await render()
@@ -376,6 +377,7 @@ describe('RecommendContext action modes', () => {
       candidates: [],
       views: null,
       sweep: null,
+      front: null,
       debug,
     })
     await render()

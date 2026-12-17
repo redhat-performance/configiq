@@ -1,0 +1,36 @@
+{{- if .Values.route.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "configiq.fullname" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.siteName" . }}
+    app.kubernetes.io/component: site
+  {{- $extra := .Values.route.annotations | default dict }}
+  {{- $timeout := .Values.route.timeout }}
+  {{- if or $timeout $extra }}
+  annotations:
+    {{- if and $timeout (not (hasKey $extra "haproxy.router.openshift.io/timeout")) }}
+    haproxy.router.openshift.io/timeout: {{ $timeout | quote }}
+    {{- end }}
+    {{- with $extra }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- with .Values.route.host }}
+  host: {{ . | quote }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ include "configiq.siteName" . }}
+    weight: 100
+  port:
+    targetPort: http
+  {{- with .Values.route.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  wildcardPolicy: None
+{{- end }}

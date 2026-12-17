@@ -76,7 +76,7 @@ function GpuChipSvg() {
   return (
     <svg className={styles.chip} viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
       {/* Outer chip package */}
-      <rect x="40" y="40" width="120" height="120" rx="4" fill="#151515" stroke="#3c3f42" strokeWidth="1.5" />
+      <rect x="40" y="40" width="120" height="120" rx="4" fill="var(--gc-text)" stroke="var(--gc-text-2)" strokeWidth="1.5" />
 
       {/* Substrate border */}
       <rect x="46" y="46" width="108" height="108" rx="2" fill="none" stroke="#2a2a2a" strokeWidth="1" />

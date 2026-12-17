@@ -85,6 +85,15 @@ const deploymentSchema = z.object({
   modelConfigData: z.record(z.string(), z.unknown()).nullable(),
 })
 
+const modelInfoSchema = z.object({
+  model: z.string().min(1),
+  available: z.boolean(),
+  isMoe: z.boolean().nullable(),
+  architecture: z.string().nullable(),
+  source: z.enum(['resolved', 'supplied-config']).nullable(),
+  reason: z.string().nullable(),
+})
+
 const topologySchema = z.object({
   tp: positiveInt.nullable(),
   pp: positiveInt.nullable(),
@@ -126,6 +135,9 @@ const sharedEntryFields = {
   backendVersion: z.string().nullable(),
   topology: topologySchema,
   figures: figuresSchema,
+  // Absent from a snapshot saved before the facts include existed; null when
+  // the run requested none or reported them unavailable.
+  modelInfo: modelInfoSchema.nullable().optional(),
   deployment: deploymentSchema.nullable().optional(),
 }
 

@@ -32,6 +32,7 @@ import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -39,7 +40,7 @@ import { ModelInput } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
-import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
+import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
@@ -51,7 +52,9 @@ import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton, DeploymentDialog } from '@/components/deploy/ClusterDeployButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
+import { useEmbed } from '@/contexts/EmbedContext';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
 import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
@@ -236,7 +239,15 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 
 export default function Sizing() {
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  // Framed, one Deploy control creates the resource; standalone, the same
+  // position holds the artifact download. They never render together.
+  const { canDeploy } = useEmbed();
+  // A framed deployment follows the dashboard's capability reply; a standalone
+  // one follows the experimental setting. Every deployment action on the page
+  // uses this one value so the header, the rows and the dialogs cannot disagree.
+  const deployEnabled = canDeploy || deploymentEnabled;
   const costings = useCostings(costingsEnabled, pricingSource);
+  const capabilities = useCapabilities();
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support.
@@ -1191,6 +1202,7 @@ export default function Sizing() {
       cloudRatePerHour: cloudRate,
       hardwareCostUsd,
       result,
+      modelInfo: result.modelInfo ?? null,
       deploymentModelConfigData: params.model_config ?? null,
     });
   };
@@ -1215,6 +1227,7 @@ export default function Sizing() {
       cloudRatePerHour: cloudRate,
       hardwareCostUsd,
       candidate,
+      modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
       deploymentModelConfigData: params.model_config ?? null,
     });
   };
@@ -1246,8 +1259,18 @@ export default function Sizing() {
               disabledReason={save.disabledReason}
               accessibleName={save.accessibleName ?? undefined}
             />
-            {deploymentEnabled && (
-              <DeployArtifactButton
+            {canDeploy
+              ? <ClusterDeployButton
+                engine={deploy.target?.engine ?? null}
+                system={deploy.target?.system ?? ''}
+                isl={deploy.target?.isl ?? 0}
+                osl={deploy.target?.osl ?? 0}
+                concurrency={deploy.target?.concurrency ?? null}
+                disabledReason={deploy.disabledReason}
+                modelConfigData={deploy.target?.modelConfigData ?? null}
+                accessibleName={deploy.target?.accessibleName ?? undefined}
+              />
+              : deploymentEnabled && <DeployArtifactButton
                 engine={deploy.target?.engine ?? null}
                 system={deploy.target?.system ?? ''}
                 isl={deploy.target?.isl ?? 0}
@@ -1257,7 +1280,7 @@ export default function Sizing() {
                 disabledReason={deploy.disabledReason}
                 accessibleName={deploy.target?.accessibleName ?? undefined}
               />
-            )}
+            }
             <CopyLinkButton getUrl={shared.build} />
             <TourButton />
           </div>
@@ -1297,14 +1320,14 @@ export default function Sizing() {
         </div>
 
         {simulatorUnavailable && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
             so it cannot size workloads. Choose another simulator in Settings.
           </div>
         )}
 
         {modelUnsupported && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             <strong>{model}</strong> is not in the {support ? support.label : 'selected simulator'} model catalog,
             which lists every model that simulator can price. Choose a catalog model or switch simulators in Settings.
           </div>
@@ -1366,7 +1389,7 @@ export default function Sizing() {
             ) : servingMode == null ? (
               // An unpinned mode sends no fabric, so naming one here would
               // decide the deployment the page just left to the service.
-              <div style={{ fontSize: 13, color: '#3c3f42' }}>
+              <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                 The service chooses the fabric.
               </div>
             ) : (
@@ -1442,12 +1465,12 @@ export default function Sizing() {
           </Button>
         </div>
         {invalidPrefix && (
-          <div style={{ fontSize: 13, color: '#c9190b', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-danger)', marginTop: 6, textAlign: 'right' }}>
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
         {modelFromSettingsApplied && !catalogLoading && paretoDisabledReason && (
-          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>
         )}
@@ -1465,7 +1488,7 @@ export default function Sizing() {
 
       {hydrated && (
         <div data-tour="workload-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Workload:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Workload:</span>
           <Button className="gc-preset-button" variant={activePreset === DEFAULT_WORKLOAD.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === DEFAULT_WORKLOAD.key} onClick={resetToDefaults}>Default</Button>
           {getAppConfig().workloadPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activePreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === p.key} onClick={() => applyPreset(p)}>
@@ -1478,7 +1501,7 @@ export default function Sizing() {
       {/* ---------- concurrency presets ---------- */}
       {!isDemand && hydrated && getAppConfig().concurrencyPresets.length > 0 && (
         <div data-tour="concurrency-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Concurrency:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Concurrency:</span>
           {getAppConfig().concurrencyPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activeConcurrencyPreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activeConcurrencyPreset === p.key} onClick={() => applyConcurrencyPreset(p)}>
               {p.label}
@@ -1560,7 +1583,7 @@ export default function Sizing() {
         <div className={`${styles.card}`} style={{ marginBottom: 16 }}>
           <div className={styles.cardBody}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>
                 Serving mode: <Term k="servingMode" />
               </span>
               {!noLatencySlaGoal && (
@@ -1589,16 +1612,16 @@ export default function Sizing() {
                 </span>
               )}
               {!noLatencySlaGoal && disaggregatedView && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>Separate prefill and decode inputs.</span>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>Separate prefill and decode inputs.</span>
               )}
               {!noLatencySlaGoal && pinnedViewServedDifferently && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   The last run returned
                   {reportedServingMode === 'agg' ? ' an aggregated' : ' a disaggregated'} recommendation instead.
                 </span>
               )}
               {!noLatencySlaGoal && !disaggSelectable && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {!disaggSupported
                     ? `The selected simulator does not model prefill/decode disaggregation for ${modeledBackendLabel || 'the selected backend'}.`
                     : availableNetworks.length === 0
@@ -1607,7 +1630,7 @@ export default function Sizing() {
                 </span>
               )}
               {noLatencySlaGoal && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {isCapacity
                     ? capacityOffersDisagg
                       ? 'Capacity sizing reports aggregated and disaggregated options; it does not search one serving mode.'
@@ -1692,7 +1715,7 @@ export default function Sizing() {
                   <div
                     id="recommend-shared-prefix-error"
                     className={styles.helperText}
-                    style={{ color: '#c9190b' }}
+                    style={{ color: 'var(--gc-danger)' }}
                   >
                     Shared prefix cannot exceed the input length or context limit.
                   </div>
@@ -1896,21 +1919,14 @@ export default function Sizing() {
         predictionInput={classifierInput}
         predictionThroughput={result?.capacity?.performanceAvailable === false ? null : (result?.throughput.tokensPerSecond ?? null)}
         headerRight={result ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
-            <SimulatorBadge simulator={result.simulator} />
-            <span style={{ fontSize: 13, color: '#3c3f42' }}>Sizing recommendation</span>
-          </div>
+          <ResultProvenance simulator={result.simulator} label="Sizing recommendation" />
         ) : undefined}
+        notice={result && !result.memoryAvailable
+          ? 'Memory estimates are unavailable for this result; the memory tile is hidden.'
+          : undefined}
       >
-        {primaryResult && result && (coverageLine != null || !result.memoryAvailable) && (
-          <div style={{ fontSize: 13, color: '#3c3f42' }}>
-            {coverageLine && <span>{coverageLine}</span>}
-            {!result.memoryAvailable && (
-              <div style={{ marginTop: coverageLine ? 4 : 0 }}>
-                Memory estimates are unavailable for this result; the memory tile is hidden.
-              </div>
-            )}
-          </div>
+        {primaryResult && coverageLine && (
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{coverageLine}</div>
         )}
       </TestedPerformanceFeedback>
 
@@ -2249,8 +2265,9 @@ export default function Sizing() {
               }
             />}
 
-            {/* Est. monthly cost — only when costings is enabled and a rate is available */}
-            {costingsEnabled && monthlyCost != null && pricePerHour != null && (
+            {/* Est. monthly cost — only when costings is enabled, the deployment
+                has a pricing service, and a rate is available */}
+            {costingsEnabled && capabilities.costings.available && monthlyCost != null && pricePerHour != null && (
               <FlipTile
                 front={
                   <>
@@ -2292,8 +2309,16 @@ export default function Sizing() {
             </div>
           )}
 
-          {costingsEnabled && monthlyCost == null && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#54585c' }}>
+          {costingsEnabled && !capabilities.costings.available && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Cost estimates are unavailable here.{' '}
+              {capabilities.costings.reason
+                ?? 'This deployment has no pricing service configured.'}
+            </div>
+          )}
+
+          {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-3)' }}>
               <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
               pick a provider on the Cost sources page or choose a GPU with published rates
               to see the estimated monthly cost.
@@ -2315,7 +2340,7 @@ export default function Sizing() {
                 <AccordionContent>
                   <div className={styles.cardBody}>
                     {resultIsCapacity && !result.capacity?.performanceAvailable ? (
-                      <div style={{ fontSize: 13, color: '#3c3f42' }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                         Performance simulation was unavailable for this configuration
                         {result.capacity?.performanceUnavailableReason
                           ? `: ${result.capacity.performanceUnavailableReason}`
@@ -2328,7 +2353,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {(result.performance.requestLatencyMs / 1000).toFixed(1)}s
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             End-to-end for {osl} output tokens
                           </div>
                         </div>
@@ -2337,7 +2362,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {result.performance.concurrency}
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             Concurrent users supported
                           </div>
                         </div>
@@ -2346,7 +2371,7 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {result.performance.tpotMs.toFixed(1)} ms
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             Time per output token
                           </div>
                         </div>
@@ -2365,7 +2390,7 @@ export default function Sizing() {
             <div className={styles.warningsList}>
               {result.warnings.map((w, i) => (
                 <div key={i} className={styles.warningItem}>
-                  <ExclamationTriangleIcon style={{ color: '#f0ab00', flexShrink: 0, marginTop: 1 }} />
+                  <ExclamationTriangleIcon style={{ color: 'var(--gc-warn)', flexShrink: 0, marginTop: 1 }} />
                   <span>{w.message}</span>
                 </div>
               ))}
@@ -2397,7 +2422,7 @@ export default function Sizing() {
           onRetry={handlePareto}
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
-          deploymentEnabled={deploymentEnabled}
+          deployEnabled={deployEnabled}
           onDeploy={setDeployCandidate}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -2406,18 +2431,38 @@ export default function Sizing() {
         />
       )}
 
-      {deploymentEnabled && (
-        <DeployArtifactDialog
-          isOpen={deployCandidate != null}
-          onClose={() => setDeployCandidate(null)}
-          engine={deployCandidate?.engine ?? null}
-          system={params?.system ?? ''}
-          isl={params?.isl ?? 0}
-          osl={params?.osl ?? 0}
-          concurrency={params?.target_concurrency ?? null}
-          modelConfigData={params?.model_config ?? null}
-        />
-      )}
+      {/* A projected row was measured at the sizing target; a sweep row was
+          measured at a load the sweep chose, so it is not claimed here. This
+          mirrors the header action's resolution for the same row. */}
+      {deployEnabled && (canDeploy
+        ? deployCandidate?.engine != null && (
+          <DeploymentDialog
+            engine={deployCandidate.engine}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
+            modelConfigData={params?.model_config ?? null}
+            disabledReason={deployBlockedReason}
+            onClose={() => setDeployCandidate(null)}
+          />
+        )
+        : (
+          <DeployArtifactDialog
+            isOpen={deployCandidate != null}
+            onClose={() => setDeployCandidate(null)}
+            engine={deployCandidate?.engine ?? null}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
+            modelConfigData={params?.model_config ?? null}
+          />
+        ))}
 
       {/* ─── Debug panel ─── */}
       <DebugPanel

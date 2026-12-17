@@ -1,0 +1,163 @@
+# Defaults for the ConfigIQ site chart.
+#
+# One release runs the site and the AISimulators service it sizes against, so
+# the site never has to guess where its sizing service is. An installation that
+# points at a shared AISimulators sets `aisimulators.enabled=false` and
+# `site.aisimulatorsUrl`, and nothing is created for it here.
+
+image:
+  repository: ghcr.io/redhat-performance/configiq
+  # Defaults to .Chart.AppVersion when empty. Pin a digest for reproduciblity.
+  tag: ""
+  digest: ""
+  # A released tag is immutable; `dev` moves, so an install that tracks it needs
+  # `Always`.
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1
+
+service:
+  # The Service port. The container always listens on 3000, which this targets.
+  port: 3000
+
+site:
+  # Where this site reaches AISimulators. Empty means the release's own Service.
+  aisimulatorsUrl: ""
+  # Dashboard origins allowed to frame this site and offer deployment actions,
+  # as exact https origins, for example https://rh-ai.apps.example.com
+  # An empty list keeps the site standalone: it sizes normally and shows no
+  # deployment controls. Nothing is guessed from a referrer or window.parent.
+  embedOrigins: []
+  # Where this site reaches the pricing service. Empty means the Service this
+  # release renders for `aicostings`. With `aicostings.enabled=false` and this
+  # empty, the variable is omitted so site.existingSecret may supply it; with
+  # neither, pricing reports itself unconfigured rather than reach for a public
+  # host.
+  costingsUrl: ""
+  # HF_BASE_URL. Only an image built after v0.5.2 reads it; released images
+  # through v0.5.2 hardcode the public hub (see docs/kubernetes-install.md).
+  hfBaseUrl: ""
+  # Any further environment variable, as a list of {name, value}.
+  extraEnv: []
+  # An existing Secret whose keys become environment variables. Use it for
+  # values that should not sit in a values file, such as INFERENCEX_HF_TOKEN.
+  existingSecret: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# The sizing service. AISimulators is CPU-only: it runs the simulator, it does
+# not use a GPU.
+aisimulators:
+  enabled: true
+  image:
+    repository: ghcr.io/redhat-performance/aisimulators
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 7860
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      # A sweep starts simulator workers only while the host-memory budget
+      # lasts, and marks every candidate it cannot afford `resource_limited`
+      # rather than failing. That budget follows this limit: the pinned aisim
+      # SDK clamps its host view to the container's cgroup `memory.max`. On the
+      # released aisimulators:0.5.2 image at 2Gi a 20-trial sweep evaluated
+      # nothing; at 8Gi it evaluated all 20 and stayed near 1.1GiB resident.
+      memory: 8Gi
+
+# The pricing service. It scrapes public provider catalogues into Valkey on a
+# schedule, so it needs egress to those catalogues. An install without egress
+# still serves the hardware estimates bundled in the image and reports the
+# scraped sources as stale in /health.
+aicostings:
+  enabled: true
+  image:
+    repository: ghcr.io/redhat-performance/aicostings
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080
+  # Where this service reaches Valkey. Empty means the Service this release
+  # renders for `valkey`; setting it means no bundled store is rendered. A URL
+  # that carries credentials is used through `existingSecret` instead, with
+  # `valkey.enabled=false`.
+  valkeyUrl: ""
+  # An existing Secret whose keys become environment variables: the optional
+  # provider API keys, and VALKEY_URL when the store is external. The bundled
+  # store's URL is set explicitly and wins over the import, so a credential-
+  # bearing URL needs `valkey.enabled=false` (VALKEY_URL is then referenced by
+  # key).
+  existingSecret: ""
+  # Any further environment variable, as a list of {name, value}.
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# The store behind aicostings. It is a cache: a restart re-scrapes prices, so it
+# keeps nothing on disk and needs no volume. Rendered only while aicostings is
+# enabled and aicostings.valkeyUrl is empty; an install that points at a shared
+# pricing service runs neither.
+valkey:
+  enabled: true
+  image:
+    # The Red Hat build: OpenShift clusters already carry registry.redhat.io
+    # credentials, and it runs as a non-root user. Air-gapped installs mirror it
+    # like the other images; a different build is a value change.
+    repository: registry.redhat.io/rhel9/valkey-8
+    tag: "8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 6379
+  # The cache's own ceiling. Keep it below resources.limits.memory so eviction
+  # happens instead of the kernel killing the container.
+  maxmemory: 128mb
+  maxmemoryPolicy: volatile-lru
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+route:
+  enabled: true
+  # Empty lets the router assign one. Set it to the name users will visit.
+  host: ""
+  annotations: {}
+  # The router's response timeout. A Pareto sweep and a large recommendation can
+  # run for most of the site's AISimulators timeout (90s by default), and a
+  # router that gives up first replaces the app's JSON error with a bare 504.
+  # Keep this above AISIMULATORS_TIMEOUT_SECONDS; set it empty to inherit the
+  # platform default. An entry in `annotations` with this key wins.
+  timeout: 120s
+  tls:
+    # edge: the router terminates TLS. The site serves plain HTTP behind it.
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+nodeSelector: {}
+tolerations: []
+affinity: {}

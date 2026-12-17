@@ -39,13 +39,18 @@ import { getVersionString, getShortCommit } from "@/lib/version";
 import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import { useSettings } from "@/contexts/SettingsContext";
 import { useCatalog } from "@/lib/hooks/useCatalog";
+import { useCapabilities } from "@/lib/hooks/useCapabilities";
 import { PageTourProvider } from "@/components/help/PageTourProvider";
 import { HelpMenu } from "@/components/help/HelpMenu";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { useTheme } from "@/contexts/ThemeContext";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { costingsEnabled } = useSettings();
   const { simulators } = useCatalog();
+  const capabilities = useCapabilities();
+  const { canControlTheme } = useTheme();
 
   const masthead = (
     <Masthead display={{ default: 'inline' }} style={{ backgroundColor: "#1a1a1a", borderBottom: "1px solid #2d2d2d" }}>
@@ -96,6 +101,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </MastheadMain>
       <MastheadContent>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+          <ThemeToggle />
           <HelpMenu />
           <a href="https://github.com/redhat-performance/configiq" target="_blank" rel="noopener" aria-label="GitHub repository" style={{ color: 'rgba(255,255,255,0.7)', display: 'flex', padding: 8 }}>
             <GithubIcon style={{ width: 21, height: 21 }} />
@@ -172,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           } as React.CSSProperties}>
             <NavItemWithIcon
               icon={HomeIcon}
-              label="Home"
+              label="Overview"
               href="/"
               isActive={pathname === "/"}
             />
@@ -228,12 +234,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div style={groupLabelStyle}>COSTINGS</div>
 
-            <NavItemWithIcon
-              icon={HybridSavingsIcon}
-              label="Hybrid savings"
-              href="/hybrid-savings"
-              isActive={pathname === "/hybrid-savings"}
-            />
+            {/* The page compares priced options, so it is only advertised when
+                this deployment has a pricing service. An unanswered probe
+                counts as available, so a degraded read keeps the link. */}
+            {capabilities.costings.available && (
+              <NavItemWithIcon
+                icon={HybridSavingsIcon}
+                label="Hybrid savings"
+                href="/hybrid-savings"
+                isActive={pathname === "/hybrid-savings"}
+              />
+            )}
             <NavItemWithIcon
               icon={ChartBarIcon}
               label="GPU explorer"
@@ -314,7 +325,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         sidebar={sidebar}
         isManagedSidebar
         defaultManagedSidebarIsOpen={true}
-        style={{ backgroundColor: "#f5f5f5" }}
+        isContentFilled
+        className={canControlTheme ? undefined : "gc-embedded"}
       >
         {children}
       </Page>

@@ -319,7 +319,7 @@ function SizingFailuresAlert({
             <pre style={{
               margin: 0,
               padding: '8px 10px',
-              background: '#f5f5f5',
+              background: 'var(--gc-bg-2)',
               borderRadius: 4,
               fontFamily: 'var(--mono)',
               fontSize: 12.5,

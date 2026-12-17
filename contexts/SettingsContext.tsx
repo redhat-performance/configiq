@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { loadAppConfig } from '@/lib/app-config';
 import { useCatalog } from '@/lib/hooks/useCatalog';
+import { isFramed } from '@/lib/embed/framed';
 import { normalizeSimulatorId, simulatorIdMigrations } from '@/lib/simulator-ids';
 
 export type InferenceBackend = 'vllm' | 'tensorrt-llm' | 'sglang';
@@ -121,10 +122,16 @@ interface SettingsState {
    */
   deploymentEnabled: boolean;
   /**
-   * Deployment target saved by the reader, or null to use the service default.
-   * The service owns which target is default; this is only an override.
+   * Deployment target saved by the reader, or null to use a default. The
+   * service owns which target is its default; this is only an override.
    */
   deploymentTarget: string | null;
+  /**
+   * Deployment target this deployment starts framed pages on, or null. Used
+   * only while the reader has saved no target of their own; the target catalog
+   * still decides whether that id exists and is available here.
+   */
+  defaultDeploymentTarget: string | null;
   preferredCloudProvider: string | null;
   pricingSource: PricingSource;
   setDefaultModel: (v: string) => void;
@@ -156,6 +163,7 @@ const SettingsContext = React.createContext<SettingsState>({
   costingsEnabled: false,
   deploymentEnabled: false,
   deploymentTarget: null,
+  defaultDeploymentTarget: null,
   preferredCloudProvider: null,
   pricingSource: 'merged',
   setDefaultModel: () => {},
@@ -192,6 +200,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [costingsEnabled, setCostingsEnabledState] = React.useState(false);
   const [deploymentEnabled, setDeploymentEnabledState] = React.useState(false);
   const [deploymentTarget, setDeploymentTargetState] = React.useState<string | null>(null);
+  const [defaultDeploymentTarget, setDefaultDeploymentTargetState] = React.useState<string | null>(null);
   const [preferredCloudProvider, setPreferredCloudProviderState] = React.useState<string | null>(null);
   const [pricingSource, setPricingSourceState] = React.useState<PricingSource>(DEFAULT_PRICING_SOURCE);
 
@@ -205,6 +214,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     async function init() {
       // Load config.json first — gives us the defaults to fall back to
       const config = await loadAppConfig();
+
+      // A framed page is a plugin page, and the deployment may want it to start
+      // from different assumptions than the same site visited directly. Read at
+      // call time, because the frame — and therefore this answer — is per
+      // document, not per build. These are only defaults: a saved choice below
+      // always wins, and nothing here grants an action.
+      const embedded = isFramed(window) ? config.embeddedDefaults : null;
 
       // localStorage overrides config; null means "never saved by user" so use config default
       const savedModel = localStorage.getItem(STORAGE_KEYS.defaultModel);
@@ -226,7 +242,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       // reading it as the current id is a data migration, not a substitution.
       const rawSimulator = localStorage.getItem(STORAGE_KEYS.simulator) ?? '';
       const savedSimulator = normalizeSimulatorId(rawSimulator);
-      setSimulatorChoiceState(savedSimulator);
+
+      // A deployment-configured default is a suggestion, so it only applies
+      // when the catalogue offers that simulator. One this service does not
+      // list is dropped here, and the catalogue's own default applies instead —
+      // a page must never start on an id it cannot select.
+      const preferredSimulator = embedded?.simulator ?? '';
+      const profileSimulator = preferredSimulator !== ''
+        && simulators.some(entry => entry.id === preferredSimulator)
+        ? preferredSimulator
+        : '';
+      // What this profile rests on when the reader has not chosen: their saved
+      // simulator, else the configured default, else the catalogue's own.
+      const restingSimulator = savedSimulator || profileSimulator || defaultSimulator;
+      setSimulatorChoiceState(savedSimulator || profileSimulator);
 
       // A pin saved before a simulator rename sits under the retired id,
       // whichever simulator the profile rests on: an explicit choice, or the
@@ -236,8 +265,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       // including an explicit empty string.
       const carriedVersions = migrateRetiredVersions();
 
-      const activeSimulator = savedSimulator || defaultSimulator;
-      const activeVersionKey = versionStorageKey(activeSimulator);
+      const activeVersionKey = versionStorageKey(restingSimulator);
       // The legacy unsuffixed key only ever held the default simulator's pin,
       // so migrate it to the simulator this profile actually resolves to.
       const legacyVersion = localStorage.getItem(STORAGE_KEYS.backendVersion);
@@ -254,10 +282,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setCostingsEnabledState(savedCostings === 'true');
 
       const savedDeployment = localStorage.getItem(STORAGE_KEYS.deploymentEnabled);
-      setDeploymentEnabledState(savedDeployment === 'true');
+      setDeploymentEnabledState(savedDeployment !== null
+        ? savedDeployment === 'true'
+        : embedded?.deploymentEnabled === true);
 
-      // An absent key means "service default"; do not persist a resolved id.
+      // An absent key means "no saved override"; do not persist a resolved id.
       setDeploymentTargetState(localStorage.getItem(STORAGE_KEYS.deploymentTarget));
+      // The configured default is not a saved choice: the deploy dialogs read
+      // it as a fallback, and the target catalog has the final say.
+      setDefaultDeploymentTargetState(embedded?.deploymentTarget ?? null);
 
       setPreferredCloudProviderState(localStorage.getItem(STORAGE_KEYS.preferredCloudProvider));
 
@@ -272,7 +305,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setHydrated(true);
     }
     init();
-  }, [catalogLoading, defaultSimulator]);
+  }, [catalogLoading, defaultSimulator, simulators]);
 
   const setDefaultModel = React.useCallback((v: string) => {
     setDefaultModelState(v);
@@ -364,13 +397,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<SettingsState>(
     () => ({
       hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-      costingsEnabled, deploymentEnabled, deploymentTarget, preferredCloudProvider, pricingSource,
+      costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
       setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
       applyViewForSession,
       setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
     }),
     [hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-     costingsEnabled, deploymentEnabled, deploymentTarget, preferredCloudProvider, pricingSource,
+     costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
      setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
      applyViewForSession,
      setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],

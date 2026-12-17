@@ -90,7 +90,7 @@ beforeEach(async () => {
     hydrated: true, defaultModel: 'Qwen/Qwen3-8B', defaultSystem: 'l40s',
     hfToken: '', backendVersion: '', inferenceBackend: 'vllm', simulator: 'aisim',
     costingsEnabled: true, preferredCloudProvider: null, pricingSource: 'merged',
-    deploymentEnabled: false, deploymentTarget: null,
+    deploymentEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null,
     setDefaultModel: vi.fn(), setDefaultSystem: vi.fn(), setHfToken: vi.fn(), setInferenceBackend: vi.fn(), setSimulator: vi.fn(),
     setBackendVersion: vi.fn(), setCostingsEnabled: vi.fn(), setDeploymentEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
@@ -896,7 +896,9 @@ describe('Hybrid page composition', () => {
     await act(async () => root.render(<CostAssumptionsProvider><HybridSavingsPage /></CostAssumptionsProvider>))
     const section = host.querySelector<HTMLElement>('.pf-v6-c-page__main-section')!
     expect(section).not.toBeNull()
-    expect(section.style.backgroundColor).toBe('#f5f5f5')
+    // The canvas comes from the page container; sections stay transparent so a
+    // page cannot repaint it with a different shade.
+    expect(section.style.backgroundColor).toBe('')
     expect(section.style.padding).toBe('0px')
     const heading = section.querySelector('h1')!
     expect(heading.textContent).toBe('Hybrid savings')

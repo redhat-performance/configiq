@@ -1,0 +1,129 @@
+{{- include "configiq.valuesShape" . -}}
+{{- if and .Values.valkey.enabled .Values.aicostings.enabled (not .Values.aicostings.valkeyUrl) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "configiq.valkeyName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.valkeyName" . }}
+    app.kubernetes.io/component: valkey
+spec:
+  replicas: 1
+  # One replica holds the whole cache, so replace it rather than run two pods
+  # over the same Service during an upgrade.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "configiq.valkeyName" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        checksum/values: {{ .Values.valkey | toJson | sha256sum }}
+      labels:
+        app.kubernetes.io/name: {{ include "configiq.valkeyName" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: configiq
+        app.kubernetes.io/component: valkey
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: valkey
+          image: {{ include "configiq.image" (dict "root" . "image" .Values.valkey.image) }}
+          imagePullPolicy: {{ .Values.valkey.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+          # Nothing is persisted: the cache is rebuilt from the providers after
+          # a restart, so the container needs no volume and the kernel evicts
+          # at maxmemory rather than keeping a stale copy on disk.
+          #
+          # The command is repeated because this image's entrypoint execs its
+          # arguments as given; without it the first flag is exec'd as a binary.
+          args:
+            - valkey-server
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+            # The Service is ClusterIP only. Without a password this build's
+            # default config would answer nothing but loopback, so name the
+            # interface and turn off the Internet-exposure guard that only
+            # applies to a public listener.
+            - --bind
+            - 0.0.0.0
+            - --protected-mode
+            - "no"
+            - --dir
+            - /tmp
+            - --maxmemory
+            - {{ .Values.valkey.maxmemory | quote }}
+            - --maxmemory-policy
+            - {{ .Values.valkey.maxmemoryPolicy | quote }}
+          ports:
+            - name: valkey
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: valkey
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: valkey
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          env:
+            - name: HOME
+              value: /tmp
+          resources:
+            {{- toYaml .Values.valkey.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "configiq.valkeyName" . }}
+  labels:
+    {{- include "configiq.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "configiq.valkeyName" . }}
+    app.kubernetes.io/component: valkey
+spec:
+  # Cluster internal only. aicostings is the only client, and the cache needs
+  # no authentication beyond being unreachable from outside the cluster.
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "configiq.valkeyName" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: valkey
+      port: {{ .Values.valkey.service.port }}
+      targetPort: valkey
+      protocol: TCP
+{{- end }}

@@ -48,7 +48,7 @@ const CHART_TOP_PADDING = 6;
 const CHART_BOTTOM_PADDING = 34;
 
 /** Light wash on alternating configurations, so a pair of bars reads as one row. */
-const ROW_BAND_FILL = '#f5f5f5';
+const ROW_BAND_FILL = 'var(--gc-bg-2)';
 
 interface RowBandsProps {
   rowCount: number;
@@ -105,10 +105,12 @@ function truncateLabel(value: string, maxChars: number): string {
 }
 
 const AXIS_STYLE = {
-  axis: { stroke: '#8a8d90', strokeWidth: 1 },
-  grid: { stroke: '#f0f0f0', strokeWidth: 1 },
-  ticks: { stroke: '#b8bbbe' },
-  tickLabels: { fontSize: 11.5, fill: '#3c3f42', fontFamily: 'var(--mono)' },
+  axis: { stroke: 'var(--gc-text-3)', strokeWidth: 1 },
+  // Grid lines sit over the alternating row bands, so they need the grid
+  // token rather than the band fill they would otherwise disappear into.
+  grid: { stroke: 'var(--gc-chart-grid)', strokeWidth: 1 },
+  ticks: { stroke: 'var(--gc-border-strong)' },
+  tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)', fontFamily: 'var(--mono)' },
 } as const;
 
 /** Track the rendered width so the SVG never draws wider than its card. */
@@ -256,7 +258,7 @@ export default function ErrorBarChart({
                   style={{
                     data: { fill: entry.color },
                     labels: {
-                      fill: '#3c3f42',
+                      fill: 'var(--gc-text-2)',
                       fontFamily: 'var(--mono)',
                       fontSize: 11.5,
                     },

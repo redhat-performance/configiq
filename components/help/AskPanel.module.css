@@ -3,7 +3,7 @@
   flex-direction: column;
   gap: 8px;
   padding-top: 12px;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--gc-border);
 }
 
 .label {
@@ -51,7 +51,7 @@
 }
 
 .check {
-  color: #3e8635;
+  color: var(--gc-success);
   font-weight: 700;
 }
 
@@ -104,7 +104,7 @@
 
 .citation:hover,
 .citation:focus-visible {
-  background: #f0f4f8;
+  background: var(--pf-t--global--color--brand--subtle--default);
   text-decoration: underline;
 }
 
@@ -150,13 +150,13 @@
 }
 
 .primaryLink {
-  background: var(--gc-link);
+  background: var(--gc-link-fill);
   color: #ffffff;
 }
 
 .primaryLink:hover,
 .primaryLink:focus-visible {
-  background: #004080;
+  background: var(--gc-link-fill-hover);
   color: #ffffff;
   text-decoration: none;
 }
@@ -168,7 +168,7 @@
 
 .secondaryLink:hover,
 .secondaryLink:focus-visible {
-  background: #f0f7ff;
+  background: var(--pf-t--global--color--brand--subtle--default);
   text-decoration: none;
 }
 

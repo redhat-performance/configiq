@@ -1,5 +1,4 @@
 .page {
-  background: #f5f5f5;
   min-height: 100%;
   padding: 24px 32px 64px;
 }
@@ -53,8 +52,8 @@
 .sourceBadge {
   display: grid;
   gap: 4px;
-  border: 1px solid #b8bbbe;
-  background: #fff;
+  border: 1px solid var(--gc-border-strong);
+  background: var(--gc-bg);
   border-radius: 6px;
   padding: 9px 12px;
   font-size: 12px;
@@ -81,8 +80,8 @@
 
 .filterCard,
 .assumptionsCard {
-  background: #fff;
-  border: 1px solid #d2d2d2;
+  background: var(--gc-bg);
+  border: 1px solid var(--gc-border);
   border-radius: 8px;
   padding: 22px 24px;
   margin-bottom: 20px;
@@ -108,6 +107,18 @@
 }
 
 .cardHead { margin-bottom: 18px; }
+
+.resolveStatus {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 132px;
+  min-height: 21px;
+  color: var(--gc-text-2);
+  font: 400 12.5px/1.5 var(--gc-font-sans);
+  white-space: nowrap;
+}
 
 .cardHead h2,
 .resultsHead h2 {
@@ -188,7 +199,7 @@
 
 .settingsRow {
   align-items: center;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--gc-border);
   margin-top: 20px;
   padding-top: 16px;
 }
@@ -226,7 +237,7 @@
 .assumptionsCard {
   margin-top: 20px;
   margin-bottom: 18px;
-  background: #fbfbfb;
+  background: var(--gc-bg-inset);
 }
 
 .assumptionsHead {
@@ -303,7 +314,7 @@
 .assumptionNote { margin-top: 2px; }
 
 .assumptionsFootnote {
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--gc-border);
   margin-top: 18px;
   padding-top: 12px;
 }
@@ -317,6 +328,14 @@
 .buttonSpinner { margin-right: 8px; }
 
 .results { margin-top: 28px; }
+
+.staleResultsNote {
+  min-height: 20px;
+  margin: -8px 0 12px;
+  color: var(--gc-text-2);
+  font: 500 12.5px/1.5 var(--gc-font-sans);
+  white-space: nowrap;
+}
 
 .resultsHead {
   align-items: flex-end;
@@ -382,8 +401,8 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border: 1px solid #d2d2d2;
+  background: var(--gc-bg);
+  border: 1px solid var(--gc-border);
   border-radius: 8px;
   padding: 16px 18px 12px;
   backface-visibility: hidden;
@@ -396,7 +415,7 @@
 .flipBack {
   opacity: 0;
   transform: rotateY(180deg);
-  background: #fff;
+  background: var(--gc-bg);
 }
 
 .flipped .flipFront { opacity: 0; }
@@ -446,7 +465,7 @@
   width: 100%;
   height: 278px;
   border-radius: 6px;
-  background: linear-gradient(90deg, #f7f7f7, #eeeeee, #f7f7f7);
+  background: linear-gradient(90deg, var(--gc-bg-2), var(--gc-bg-3), var(--gc-bg-2));
 }
 
 .chartFoot {
@@ -486,7 +505,7 @@
   gap: 12px;
   margin-bottom: 10px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid var(--gc-border);
 }
 
 .backClose {
@@ -524,7 +543,7 @@
 .metricTable th,
 .metricTable td {
   padding: 7px 8px;
-  border-bottom: 1px solid #eeeeee;
+  border-bottom: 1px solid var(--gc-border);
   text-align: right;
   white-space: nowrap;
 }
@@ -536,12 +555,12 @@
   letter-spacing: .04em;
   position: sticky;
   top: 0;
-  background: #e8e8e8;
-  border-bottom: 1px solid #c7c7c7;
+  background: var(--gc-bg-3);
+  border-bottom: 1px solid var(--gc-border-strong);
 }
 
 .metricTable tbody tr:nth-child(even) {
-  background: #f5f5f5;
+  background: var(--gc-bg-2);
 }
 
 .metricTable tbody th,
@@ -559,8 +578,8 @@
 }
 
 .emptyResults {
-  background: #fff;
-  border: 1px dashed #b8bbbe;
+  background: var(--gc-bg);
+  border: 1px dashed var(--gc-border-strong);
   border-radius: 8px;
   padding: 28px 24px;
   text-align: center;
@@ -618,6 +637,7 @@
   .assumptionsHead,
   .filterFooter,
   .settingsRow { flex-direction: column; align-items: flex-start; }
+  .resolveStatus { justify-content: flex-start; }
   .flipCard { min-height: 460px; }
 }
 

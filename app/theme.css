@@ -13,7 +13,39 @@
   --gc-text-3:      #54585c;  /* lightest allowed — short captions only      */
   --gc-link:        #0066cc;  /* links, buttons, all interactive             */
   --gc-link-hover:  #004080;
+  /* Filled control background: white labels need the stronger brand blue in
+     both schemes, so this does not follow the pale dark-mode link color. */
+  --gc-link-fill:       #0066cc;
+  --gc-link-fill-hover: #004d99;
   --gc-brand-red:   #ee0000;  /* Red Hat brand — used when RH user signs in   */
+  --gc-red:         #ee0000;
+
+  /* ---- Surfaces & borders ----
+     One gray canvas (--gc-bg-2) under white highlight surfaces (--gc-bg).
+     Pages never repaint the canvas; they use cards for highlights. */
+  --gc-bg:            #ffffff;
+  --gc-bg-2:          #f5f5f5;
+  --gc-bg-3:          #e0e0e0;
+  --gc-bg-inset:      #fafafa;
+  --gc-border:        #d2d2d2;
+  --gc-border-strong: #b8bbbe;
+  --gc-hover:         #f0f0f0;
+  --gc-selected-bg:   #ffeaea;
+
+  /* ---- Hero (inverse) surface ----
+     A primary result panel is the inverse of the canvas, so it stays the
+     loudest block in either scheme: black on a light page, light on a dark
+     one. Never spell this as a literal hex — `#151515` is the dark canvas
+     itself, so a hardcoded hero fill disappears into it exactly. */
+  --gc-hero-bg:       #151515;
+  --gc-hero-bg-back:  #1f1f1f;
+  --gc-hero-border:   #151515;
+  --gc-hero-text:     #ffffff;
+  --gc-hero-text-2:   rgba(255, 255, 255, 0.82);
+  --gc-hero-text-3:   rgba(255, 255, 255, 0.6);
+  --gc-hero-accent:   #7cc4ff;
+  --gc-hero-success:  #87bb62;
+  --gc-hero-shadow:   0 16px 40px rgba(0, 0, 0, 0.14);
 
   /* Status */
   --gc-success: #3e8635;
@@ -21,6 +53,10 @@
   --gc-warn-text: #8c5b00;
   --gc-danger:  #c9190b;
   --gc-info:    #2b9af3;
+  --gc-warn-bg:    #fdf7e7;
+  --gc-info-bg:    #e7f4ff;
+  --gc-success-bg: color-mix(in srgb, var(--gc-success) 12%, var(--gc-bg));
+  --gc-danger-bg:  color-mix(in srgb, var(--gc-danger) 12%, var(--gc-bg));
 
   /* Chart palette (PatternFly categorical) */
   --gc-c-blue:   #0066cc;
@@ -30,6 +66,21 @@
   --gc-c-orange: #b8390e;
   --gc-c-teal:   #009596;
   --gc-c-cyan:   #2b9af3;
+  --gc-chart-1:  #0066cc;
+  --gc-chart-2:  #009596;
+  --gc-chart-3:  #5752d1;
+  --gc-chart-4:  #ec7a08;
+  --gc-chart-5:  #ec7a08;
+  --gc-chart-grid: #d2d2d2;
+  --gc-chart-axis: var(--gc-text-2);
+
+  /* Simulator heading shades: dark enough for the light table header. The
+     dark block re-points them so the same hue stays readable on the dark
+     header without changing the series' chart colour. */
+  --gc-sim-aisim-text:      #446600;
+  --gc-sim-blis-text:       #0043ce;
+  --gc-sim-inferencex-text: #9e4a00;
+  --gc-sim-benchmark-text:  #b5150a;
 
   /* ---- Type scale (base 15px) ---- */
   --gc-fs-page-title:  26px;
@@ -117,6 +168,154 @@ html, body {
   --pf-v6-c-button--m-clicked--BackgroundColor: var(--pf-t--global--color--brand--subtle--200, #b9dafc);
   --pf-v6-c-button--m-clicked--BorderColor: var(--pf-t--global--border--color--brand--subtle--clicked, #92c5f9);
   --pf-v6-c-button--m-clicked--Color: var(--pf-t--global--text--color--regular, #151515);
+}
+
+/* ============================================================
+   App canvas
+   The masthead/sidebar are dark chrome. The content is one gray
+   canvas with white highlight surfaces (cards, tiles, alerts).
+   PF's page main container shows the canvas; every PageSection is
+   transparent so a page cannot repaint it with a different shade.
+   ============================================================ */
+:root .pf-v6-c-page {
+  --pf-v6-c-page--BackgroundColor: var(--gc-bg-2);
+  --pf-v6-c-page__main-container--BackgroundColor: var(--gc-bg-2);
+}
+
+:root .pf-v6-c-page__main-section {
+  --pf-v6-c-page__main-section--BackgroundColor: transparent;
+}
+
+/* Flatten PF's inset card so the canvas reaches the pane edges. */
+:root .pf-v6-c-page__main-container {
+  --pf-v6-c-page__main-container--MarginInlineStart: 0;
+  --pf-v6-c-page__main-container--MarginInlineEnd: 0;
+  --pf-v6-c-page__main-container--MarginBlockStart: 0;
+  --pf-v6-c-page__main-container--BorderColor: transparent;
+  --pf-v6-c-page__main-container--BorderRadius: 0;
+  --pf-v6-c-page__main-container--BoxShadow: none;
+  --pf-v6-c-page__main-container--MaxHeight: none;
+}
+
+/* The page's last section grows so the canvas fills the pane instead of
+   stopping at content height. */
+:root .pf-v6-c-page__main > .pf-v6-c-page__main-section:last-child {
+  flex-grow: 1;
+}
+
+/* Embedded in a host pane: fill the pane, never the viewport. */
+.pf-v6-c-page.gc-embedded {
+  height: 100%;
+  min-height: 100%;
+  max-height: 100%;
+}
+
+/* Theme toggle lives on the dark masthead, so it needs light-on-dark chrome
+   in both color schemes. */
+.pf-v6-c-toggle-group.gc-theme-toggle {
+  --pf-v6-c-toggle-group__button--BackgroundColor: transparent;
+  --pf-v6-c-toggle-group__button--Color: rgba(255, 255, 255, 0.8);
+  --pf-v6-c-toggle-group__button--before--BorderColor: rgba(255, 255, 255, 0.3);
+  --pf-v6-c-toggle-group__icon--Color: currentColor;
+  --pf-v6-c-toggle-group__button--hover--BackgroundColor: rgba(255, 255, 255, 0.12);
+  --pf-v6-c-toggle-group__button--hover--Color: #ffffff;
+  --pf-v6-c-toggle-group__button--hover--before--BorderColor: rgba(255, 255, 255, 0.5);
+  --pf-v6-c-toggle-group__icon--hover--Color: #ffffff;
+  /* The masthead is dark chrome in both schemes, so the selected segment keeps
+     the brand blue instead of following the scheme-aware link token (which
+     goes pale in dark mode and would leave white on pale blue). */
+  --pf-v6-c-toggle-group__button--m-selected--BackgroundColor: #0066cc;
+  --pf-v6-c-toggle-group__button--m-selected--Color: #ffffff;
+  --pf-v6-c-toggle-group__button--m-selected--before--BorderColor: #0066cc;
+  --pf-v6-c-toggle-group__button--m-selected--after--BorderColor: #0066cc;
+  --pf-v6-c-toggle-group__icon--m-selected--Color: #ffffff;
+}
+
+/* ============================================================
+   Dark color scheme
+   PatternFly adds .pf-v6-theme-dark to <html>; re-point our tokens
+   so the same CSS modules render on dark surfaces. Text keeps the
+   same hierarchy (primary / body / caption) at accessible contrast.
+   ============================================================ */
+html.pf-v6-theme-dark {
+  --gc-text:        #f0f0f0;
+  --gc-text-2:      #c7c7c7;
+  --gc-text-3:      #a3a3a3;
+  --gc-link:        #92c5f9;
+  --gc-link-hover:  #b9dafc;
+
+  --gc-bg:            #1f1f1f;
+  --gc-bg-2:          #151515;
+  --gc-bg-3:          #3d3d3d;
+  --gc-bg-inset:      #262626;
+  --gc-border:        #4d4d4d;
+  --gc-border-strong: #707070;
+  --gc-hover:         #2d2d2d;
+  --gc-selected-bg:   #3d2020;
+
+  /* The canvas is #151515 here, so the hero inverts to PatternFly's own
+     inverse surface (gray-10) and carries dark text. Accent and success are
+     darker than their page values: they sit on a light surface, and the accents
+     clear 4.5:1 on the flipped face (#e0e0e0) and on the cost hero's tinted
+     columns. */
+  --gc-hero-bg:       #f2f2f2;
+  --gc-hero-bg-back:  #e0e0e0;
+  --gc-hero-border:   #f2f2f2;
+  --gc-hero-text:     #151515;
+  --gc-hero-text-2:   #3c3f42;
+  --gc-hero-text-3:   #54585c;
+  --gc-hero-accent:   #00509e;
+  --gc-hero-success:  #2f6414;
+  --gc-hero-shadow:   0 16px 40px rgba(0, 0, 0, 0.55);
+
+  --gc-success: #87bb62;
+  --gc-warn:    #f0ab00;
+  --gc-warn-text: #f4c145;
+  --gc-danger:  #f56e6e;
+  --gc-info:    #92c5f9;
+  --gc-warn-bg:    #312611;
+  --gc-info-bg:    #1b2b3a;
+
+  --gc-c-blue:   #4dabf7;
+  --gc-c-gold:   #f4c145;
+  --gc-c-green:  #87bb62;
+  --gc-c-purple: #b2a3f6;
+  --gc-c-orange: #f89b78;
+  --gc-c-teal:   #63d1d1;
+  --gc-c-cyan:   #92c5f9;
+  --gc-chart-1:  #4dabf7;
+  --gc-chart-2:  #63d1d1;
+  --gc-chart-3:  #b2a3f6;
+  --gc-chart-4:  #f4c145;
+  --gc-chart-5:  #f4c145;
+  --gc-chart-grid: #4d4d4d;
+  --gc-chart-axis: var(--gc-text-2);
+
+  --gc-sim-aisim-text:      #a3d977;
+  --gc-sim-blis-text:       #92c5f9;
+  --gc-sim-inferencex-text: #ffb070;
+  --gc-sim-benchmark-text:  #ff9d9d;
+
+  --pf-t--global--text--color--regular: var(--gc-text);
+  --pf-t--global--text--color--subtle: var(--gc-text-2);
+  --pf-t--global--text--color--link--default: var(--gc-link);
+  --pf-t--global--text--color--link--hover: var(--gc-link-hover);
+  --pf-t--global--color--brand--default: var(--gc-link);
+}
+
+/* A framed page lives inside the host's page area, so it borrows PatternFly's
+   surface ladder instead of painting ConfigIQ's standalone canvas. A dashboard
+   page draws its content on the secondary surface and lifts cards to the
+   primary one; following that keeps the frame flush with the pages around it in
+   either color scheme. Declared after the dark block so it holds in both. */
+html[data-framed] {
+  --gc-bg:    var(--pf-t--global--background--color--primary--default);
+  --gc-bg-2:  var(--pf-t--global--background--color--secondary--default);
+  --gc-hover: var(--pf-t--global--background--color--primary--hover);
+  /* The console's surface ladder has no fourth step above a card, so an inset
+     block reads as a highlight surface: a table header keeps its fill and is
+     separated from the card by its rule. */
+  --gc-bg-inset: var(--pf-t--global--background--color--primary--default);
 }
 
 /* ============================================================

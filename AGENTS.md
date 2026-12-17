@@ -38,6 +38,11 @@ performance predictions, memory estimates, and capability catalogs.
   - API architecture and type system
   - Current integration status and roadmap
 
+- **[docs/community-plugin.md](docs/community-plugin.md)** - Dashboard embedding map
+  - How the site, plugin, protocol and charts fit together
+  - Install order, capability gates and troubleshooting
+  - Links to the browser contract, chart references and prerequisites
+
 **Critical**: Follow DESIGN_SYSTEM.md for UI work and ARCHITECTURE_DETAILED.md for understanding how components interact.
 
 ## Project structure
@@ -60,7 +65,8 @@ app/                    # Next.js App Router pages
     gpus/               # GET — GPU catalog from AISimulators
     catalog/            # GET — combined systems/models/backends/network-fabrics catalog
     estimate/           # POST — compatibility alias for predict
-    hf-config/          # GET — Hugging Face model config lookup
+    hf-config/          # GET — model config lookup against the configured hub
+    capabilities/       # GET — which optional services this deployment configured
     health/             # GET — health check
     version/            # GET — build version and commit for e2e preflight
     costings/           # Proxies for the aicostings pricing service
@@ -78,6 +84,14 @@ lib/
                         # fetches from the browser
   utils/
     format.ts           # Number/unit formatting helpers
+plugin/                 # Dashboard community plugin. Module Federation remote
+                        # + Helm chart (plugin/chart) that serves and registers
+                        # it. May import only shared/.
+shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
+                        # iframe validate with
+deploy/chart/           # Site chart: the Next.js site, its Route, the
+                        # AISimulators service it sizes against and the pricing
+                        # service it costs against with its Valkey store
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as
@@ -183,6 +197,44 @@ no fallback. Treat the service-specific documentation as the source of the
 current capability matrix rather than assuming all simulators support the same
 features.
 
+## Dashboard embedding
+
+The public site stays anonymous and standalone. A deployment becomes embedded
+only by listing dashboard origins in `CONFIGIQ_EMBED_ORIGINS` (server runtime,
+comma-separated exact HTTPS origins; empty or unset means standalone).
+`/api/integration` serves that list and the browser validates it with the same
+schema.
+
+- Deployment controls appear only after a validated capability reply from the
+  framing dashboard. No reply, an unreadable `/api/integration`, or a top-level
+  visit means no controls — never disabled placeholders.
+- The page pins the origin that answered. Do not trust a referrer, query string
+  or `window.parent` alone, and never send a deployment operation before a pin
+  exists.
+- The channel grants no cluster access. The plugin executes operations with the
+  signed-in user's credentials through the dashboard's own `/api/k8s` proxy and
+  re-checks authorization at review, submit and status.
+- The iframe carries no credential. Do not add tokens, kubeconfigs or service
+  accounts to the message protocol or to `/api/integration`.
+- Both sides validate with `shared/embed-protocol/`. The site never imports
+  `plugin/`; a protocol change must break both in one `tsc` run.
+- The dashboard owns the navigation. `plugin/src/tools.ts` is one row per tool
+  and `extensions.ts` derives its entry and route from that row; do not add a
+  plugin header, menu or breadcrumb that duplicates the console's. The framed
+  site hides its own chrome before the first paint (`data-framed`) and gives it
+  back (`data-standalone-chrome`) when the console offers no entries —
+  presentation only, never authority.
+- A cross-tool link moves the console, not the frame, and only for a path the
+  console offered after the capability reply (`navigation:offer`). Everything
+  else stays inside the frame. Never widen the capability reply itself — it is
+  validated strictly by sites that are already deployed. See
+  [docs/decisions/2026-12-15-plugin-native-navigation.md](docs/decisions/2026-12-15-plugin-native-navigation.md).
+- A framed page may start from the deployment's `embeddedDefaults` in
+  `public/config.json` instead of the site defaults. Those are defaults only: a
+  saved preference wins, the simulator and target catalogs decide whether a
+  configured value exists, and the block grants no capability. Never move a
+  capability flag into it.
+
 ## Generic frontend requirement
 
 The Next.js frontend must stay simulator-generic. It may select a simulator and
@@ -267,13 +319,40 @@ npm run dev        # Start dev server on localhost:3000
 npm run build      # Production build
 npm run lint       # ESLint
 npm run type-check # TypeScript check without build
+npm run test:e2e:embedded # Build, then serve the site inside a real dashboard origin
 ```
+
+### Plugin releases
+
+The plugin ships from its own tag, not with the site: a push to `main` that
+touches `plugin/**` only rebuilds the moving `dev` image and publishes no chart,
+so a dashboard install keeps its old bundle until `plugin-v*` is tagged. A
+release bumps `plugin/package.json` and `plugin/chart/Chart.yaml` `appVersion`
+together, bumps the chart `version`, merges to `main`, then tags the merge
+commit `plugin-v<chart version>`. The workflow checks both pairs before it
+promotes the image and publishes the chart. Full steps and the tag/`pullPolicy`
+pitfalls are in
+[docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md#plugin-and-chart-releases).
 
 ### Commits
 
 Every commit must carry a `Signed-off-by:` trailer matching the committer
 identity. Use `git commit -s` (or `git commit --amend -s` to fix an existing
 commit).
+
+### Adopted upstream commits
+
+The dashboard plugin was adopted from Thameem Abbas's fork and merged, not
+reimplemented. Pull from it with a merge so the upstream SHAs survive:
+
+```bash
+git fetch thameem
+git merge --signoff --no-ff thameem/feat/rhoai-mode
+```
+
+Never rebase or cherry-pick those commits: rewriting their SHAs makes the next
+pull replay the same work as new commits. See
+[docs/contributing-guide.md](docs/contributing-guide.md#adopted-upstream-work).
 
 ### Pull request descriptions
 

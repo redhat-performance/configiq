@@ -71,6 +71,13 @@
       "description": "Simulator, backend, and version choices, and how shared links behave."
     },
     {
+      "slug": "dashboard-plugin",
+      "title": "Using ConfigIQ in a dashboard",
+      "file": "docs/dashboard-plugin.md",
+      "order": 75,
+      "description": "How the page behaves inside a dashboard: console navigation, deploy controls, and saved preferences."
+    },
+    {
       "slug": "costs",
       "title": "Costs",
       "file": "docs/costs.md",

@@ -20,6 +20,9 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => settings,
 }));
 
+const embed = vi.hoisted(() => ({ canDeploy: false }));
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => embed }));
+
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
 
@@ -176,6 +179,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('localStorage', memoryStorage());
   settings.deploymentEnabled = false;
+  embed.canDeploy = false;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -399,6 +403,25 @@ describe('CompareResults', () => {
     expect(deploy[1].getAttribute('aria-label')).toContain('Llama · H100');
     expect(deploy[0].getAttribute('aria-label'))
       .toContain('Saved before deployment artifacts were available');
+  });
+
+  it('replaces the download with the cluster action when a dashboard frames the page', async () => {
+    writeComparison(doc([entry()]));
+    // The capability reply is what allows a framed deployment; the artifact
+    // setting controls the standalone download.
+    settings.deploymentEnabled = false;
+    embed.canDeploy = true;
+    await render();
+
+    // The console's own adapter creates the resource, so the row offers Deploy
+    // and never the standalone download.
+    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+    const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label^="Deploy unavailable for "]',
+    ));
+    expect(deploy).toHaveLength(1);
+    expect(deploy[0].getAttribute('aria-label')).toContain('Llama · H200');
+    expect(deploy[0].disabled).toBe(true);
   });
 
   it('exports the set as CSV', async () => {

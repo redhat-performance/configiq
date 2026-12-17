@@ -1,5 +1,10 @@
 {
   "defaultBackend": "vllm",
+  "embeddedDefaults": {
+    "simulator": "blis",
+    "deploymentEnabled": true,
+    "deploymentTarget": "llminferenceservice"
+  },
   "defaultSystem": "h200_sxm",
   "defaultModel": "Qwen/Qwen3-32B",
   "defaultOpenModel": "Qwen/Qwen3-32B",
