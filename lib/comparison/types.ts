@@ -12,14 +12,14 @@ import type { ModelInfo } from '../api/model-info'
  */
 
 /**
- * Version 2 added the candidate entry kind. Version 1 documents stay readable
- * and are upgraded in memory; a build that predates the new kind reports the
- * version it cannot read rather than misinterpreting one entry as another.
+ * Version 3 stores demand replay concurrency separately from the workload.
+ * Version 2 added the candidate entry kind. Earlier documents are upgraded
+ * in memory when read.
  */
-export const COMPARISON_SCHEMA_VERSION = 2 as const
+export const COMPARISON_SCHEMA_VERSION = 3 as const
 
 /** The schema version this build can still read. */
-export const COMPARISON_READABLE_VERSIONS = [1, 2] as const
+export const COMPARISON_READABLE_VERSIONS = [1, 2, 3] as const
 
 /** Browser-local storage key. Nothing is sent to a ConfigIQ service. */
 export const COMPARISON_STORAGE_KEY = 'gc-comparison-set'
@@ -54,7 +54,7 @@ export interface ComparisonSizingGoal {
 export interface ComparisonWorkload {
   isl: number
   osl: number
-  concurrency: number
+  concurrency: number | null
   weightPrecision: string
   kvPrecision: string
 }
@@ -142,6 +142,11 @@ export interface ComparisonResultEntry extends ComparisonEntryBase {
   kind: 'result'
   /** Sizing target, when the snapshot came from a recommendation. */
   goal?: ComparisonSizingGoal | null
+  /** Observed or estimated mean load from a demand replay. */
+  demandReplay?: {
+    meanInFlight: number
+    basis: 'engine_in_flight' | 'estimated_in_flight'
+  } | null
   mode: ComparisonMode
   workload: ComparisonWorkload
 }

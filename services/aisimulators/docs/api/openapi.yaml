@@ -1207,27 +1207,46 @@ components:
           type: number
           nullable: true
           description: |
-            Request rate sustained over the arrival window of the selected
-            candidate (req/s). A replay is timed to its final completion, so
-            `completed / duration` includes one response drain; this value
-            subtracts the mean E2E latency instead and is directly comparable
-            to `target_rps`.
+            Request rate used by the sizing search (req/s). The search
+            estimates an arrival window by subtracting mean end-to-end latency
+            from the replay duration when possible.
         met:
           type: boolean
           description: |
-            True when the selected candidate sustained target_rps within a small
-            relative tolerance. This is the best of the evaluated candidates,
-            not a capacity guarantee.
+            True when the selected candidate passed the sizing search's
+            target and completion checks. The estimate can be biased by
+            queueing in a short replay.
         observed_concurrency:
           type: number
           nullable: true
-          description: Little's-law estimate, achieved_rps x mean E2E latency / 1000. Omitted when the run completed no work.
+          description: Average in-flight requests during the replay. See concurrency_basis for the source.
+        concurrency_basis:
+          type: string
+          enum: [engine_in_flight, estimated_in_flight]
+          nullable: true
+          description: |
+            Engine-reported mean in-flight count, or an estimate from the
+            replay completion rate times mean end-to-end latency, capped by
+            completed_requests. Null when unavailable.
         window_seconds:
           type: number
           nullable: true
           description: |
-            Arrival window in seconds: the replay duration minus one mean E2E
-            latency. Excludes the final response drain.
+            Window used by the sizing estimate, in seconds. When the drain
+            correction is usable, this is the replay duration minus mean
+            end-to-end latency.
+        replay_window_seconds:
+          type: number
+          nullable: true
+          description: Measurement window through the final completion, including drain.
+        replay_completion_rps:
+          type: number
+          nullable: true
+          description: Completed requests divided by replay_window_seconds, when available.
+        decode_tokens_per_second_per_request:
+          type: number
+          nullable: true
+          description: Per-request decode speed from the run, independent of the replay duration.
         completed_requests:
           type: integer
           nullable: true
@@ -1239,7 +1258,7 @@ components:
         best_observed_rps:
           type: number
           nullable: true
-          description: Highest sustained arrival-window rate across evaluated candidates, reported when the target is unmet.
+          description: Highest sizing rate estimate across evaluated candidates.
         simulator:
           type: string
           description: Simulator that produced the result, as reported by the service.
@@ -1744,6 +1763,11 @@ components:
           nullable: true
           description: Context parallel size.
 
+        bs:
+          type: integer
+          nullable: true
+          description: Batch size. For aggregate demand sizing, this is the evaluated scheduler sequence limit when available.
+
         # Performance
         ttft:
           type: number
@@ -1756,7 +1780,9 @@ components:
           description: Predicted end-to-end request latency (ms).
         concurrency:
           type: integer
-          description: Cluster-wide concurrency level at which these metrics hold.
+          description: |
+            Cluster-wide concurrency level. For demand sizing, this is the
+            rounded mean in-flight request count described by demand.concurrency_basis.
         request_rate:
           type: number
           description: Achievable request rate (req/s).
@@ -1770,7 +1796,10 @@ components:
           description: Tokens/s per GPU.
         tokens_per_second_per_user:
           type: number
-          description: Tokens/s per concurrent user.
+          nullable: true
+          description: |
+            Tokens/s per concurrent user. For demand sizing, this is decode
+            speed per request when available.
 
         # Memory and metadata
         memory:

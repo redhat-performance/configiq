@@ -163,6 +163,29 @@ describe('parseComparisonDocument', () => {
     if (parsed.ok) expect(parsed.document.entries).toHaveLength(1)
   })
 
+  it('reads older demand snapshots without presenting their derived figures as measured', () => {
+    const legacyEntry = entry({
+      goal: {
+        kind: 'throughput',
+        targetRequestLatencyMs: null,
+        targetTtftMs: null,
+        targetTpotMs: null,
+        targetRequestRate: 10,
+        targetConcurrency: null,
+      },
+    })
+    const parsed = parseComparisonDocument({ schemaVersion: 2, entries: [legacyEntry] })
+
+    expect(parsed).toMatchObject({
+      ok: true,
+      document: { entries: [{
+        workload: { concurrency: null },
+        demandReplay: null,
+        figures: { tokensPerSecondPerUser: null, kvCachePerRequestMb: null, kvCacheUsedGb: 80 },
+      }] },
+    })
+  })
+
   it('accepts a snapshot with a sizing goal', () => {
     const parsed = parseComparisonDocument(document([entry({
       goal: {
@@ -295,11 +318,11 @@ describe('parseComparisonDocument', () => {
   })
 
   it('names the version it cannot read instead of accepting a guess', () => {
-    const parsed = parseComparisonDocument({ schemaVersion: 3, entries: [] })
+    const parsed = parseComparisonDocument({ schemaVersion: 4, entries: [] })
 
     expect(parsed).toEqual({
       ok: false,
-      problem: 'Unsupported comparison version 3; this build reads versions 1 and 2.',
+      problem: 'Unsupported comparison version 4; this build reads versions 1, 2, 3.',
     })
   })
 
@@ -548,7 +571,7 @@ describe('importComparison', () => {
   it('refuses an invalid document and leaves the saved set alone', () => {
     writeComparison(document([entry()]))
 
-    const result = importComparison(JSON.stringify({ schemaVersion: 3, entries: [] }))
+    const result = importComparison(JSON.stringify({ schemaVersion: 4, entries: [] }))
 
     expect(result.ok).toBe(false)
     expect(loadComparison().document.entries).toHaveLength(1)

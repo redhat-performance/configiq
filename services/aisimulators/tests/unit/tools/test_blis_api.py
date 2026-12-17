@@ -593,7 +593,7 @@ def _blis_demand_outcome() -> SimpleNamespace:
             "total_gpus_needed": 2,
             "replicas_needed": 1,
             "num_total_gpus": 2,
-            "bs": 32,
+            "bs": 50,
             "ttft": 80,
             "tpot": 20,
             "request_latency": 2640,
@@ -607,10 +607,10 @@ def _blis_demand_outcome() -> SimpleNamespace:
             "simulator": "blis",
             "provenance": _prediction().provenance,
             "prefill_config": {
-                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 50,
             },
             "decode_config": {
-                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 50,
             },
         }],
         demand=SimpleNamespace(
@@ -618,7 +618,11 @@ def _blis_demand_outcome() -> SimpleNamespace:
             achieved_rps=12.0,
             met=True,
             observed_concurrency=31.7,
+            concurrency_basis="engine_in_flight",
             window_seconds=4.2,
+            replay_window_seconds=6.2,
+            replay_completion_rps=50 / 6.2,
+            decode_tokens_per_second_per_request=15.6,
             completed_requests=50,
             evaluated_configurations=3,
             best_observed_rps=12.0,
@@ -649,6 +653,10 @@ def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
     assert payload["simulator"] == "blis"
     assert payload["demand"]["met"] is True
     assert payload["demand"]["simulator"] == "blis"
+    assert payload["demand"]["concurrency_basis"] == "engine_in_flight"
+    assert payload["demand"]["replay_window_seconds"] == 6.2
+    assert payload["demand"]["replay_completion_rps"] == pytest.approx(50 / 6.2)
+    assert payload["demand"]["decode_tokens_per_second_per_request"] == 15.6
     assert payload["chosen_mode"] == "disagg"
     # The fabric is a reported assumption, not echoed request state a client
     # has to reconstruct.

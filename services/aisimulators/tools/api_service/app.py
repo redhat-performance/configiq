@@ -61,6 +61,7 @@ from .blis.service import estimate as run_blis_estimate
 from .blis.service import memory as blis_memory
 from .blis.service import recommend as run_blis_recommend
 from .blis.service import supported_model_ids
+from .demand_metrics import ConcurrencyBasis, DemandReplayMetrics, demand_replay_metrics
 from .deploy import (
     TARGETS as DEPLOY_TARGETS,
 )
@@ -897,15 +898,18 @@ class DecisionFrontReport(BaseModel):
 class DemandOutcome(BaseModel):
     """Measured outcome of a throughput-demand sizing run.
 
-    Every value is read from the selected candidate's replay report; nothing is
-    inferred from the requested target. `met` is the best of the evaluated
-    candidates, not a guarantee.
+    Replay metrics and sizing estimates come from the selected candidate.
+    `met` describes the search's sizing estimate.
     """
     target_rps: float
     achieved_rps: float | None = None
     met: bool
     observed_concurrency: float | None = None
+    concurrency_basis: ConcurrencyBasis | None = None
     window_seconds: float | None = None
+    replay_window_seconds: float | None = None
+    replay_completion_rps: float | None = None
+    decode_tokens_per_second_per_request: float | None = None
     completed_requests: int | None = None
     evaluated_configurations: int | None = None
     best_observed_rps: float | None = None
@@ -2521,7 +2525,14 @@ def _demand_config_from_record(
     )
     metrics = record.metrics or {}
     mode = "disagg" if topology.get("deployment_mode") == "disagg" else "agg"
-    concurrency = _recommendation_concurrency(metrics, req)
+    replay = _aisim_demand_replay(metrics)
+    concurrency = round(replay.concurrency) if replay.concurrency is not None else None
+    evaluated_engine = (
+        _engine_section_from_config(record.prediction_config, model=req.model_path)
+        if mode == "agg" or (include and "engine" in include)
+        else None
+    )
+    scheduler_limit = evaluated_engine.agg.max_num_seqs.value if evaluated_engine and evaluated_engine.agg else None
     replicas = int(topology.get("replicas") or 1)
     config = RecommendConfig(
         total_gpus_needed=record.used_gpus,
@@ -2542,12 +2553,13 @@ def _demand_config_from_record(
         cp=topology.get("context"),
         moe_tp=topology.get("moe_tp"),
         moe_ep=topology.get("moe_ep"),
+        bs=_coerce_int(scheduler_limit),
         ttft=_metric(metrics, "ttft_ms", "mean_ttft_ms"),
         tpot=_metric(metrics, "tpot_ms", "mean_tpot_ms", "itl_ms"),
         request_latency=_metric(metrics, "e2e_latency_ms", "mean_e2e_latency_ms"),
         tokens_per_second=_metric(metrics, "output_throughput_tok_s", "tokens_per_second"),
         tokens_per_second_per_gpu=_per_gpu_throughput(metrics, record.used_gpus),
-        tokens_per_second_per_user=_per_user_throughput(metrics, concurrency),
+        tokens_per_second_per_user=_per_user_throughput(metrics, None),
         memory=_metric(metrics, "memory_gb", "memory", "peak_memory_gb"),
         concurrency=concurrency,
         request_rate=_measured_request_rate(metrics, open_loop=req.target_request_rate is not None),
@@ -2580,11 +2592,7 @@ def _demand_config_from_record(
             backend_version=req.backend_version,
         )
     if include and "engine" in include:
-        # A demand winner is a ledger record, which keeps the prediction config
-        # it was measured with when the sweeper supports one.
-        config.engine = _engine_section_from_config(
-            record.prediction_config, model=req.model_path
-        )
+        config.engine = evaluated_engine
     return config
 
 
@@ -2645,8 +2653,8 @@ def _demand_sustained_rate(metrics: dict[str, Any]) -> float | None:
     cluster that keeps up still appends one request's latency to the measured
     window. `completed / duration` consequently reports a rate below the
     offered one for every candidate with a non-zero latency, and comparing that
-    value with the target marks correctly sized clusters unmet. Removing one
-    mean latency recovers the arrival window.
+    value with the target can mark correctly sized clusters unmet. Removing one
+    mean latency estimates the arrival window.
 
     The correction assumes that drain tail is about one latency. In a short
     overloaded replay the mean latency is dominated by queue growth, so
@@ -2662,11 +2670,8 @@ def _demand_sustained_rate(metrics: dict[str, Any]) -> float | None:
     completed = _finite_metric(metrics, "completed_requests")
     if completed is not None and completed <= 0:
         return None
-    duration_ms = _finite_metric(metrics, "duration_ms")
-    if duration_ms is None:
-        duration_s = _finite_metric(metrics, "vllm_estimated_duration_s")
-        duration_ms = duration_s * 1000.0 if duration_s is not None else None
-    if achieved is None or completed is None or duration_ms is None or duration_ms <= 0:
+    duration_ms = _demand_replay_duration_ms(metrics)
+    if achieved is None or completed is None or duration_ms is None:
         return achieved
     e2e_ms = _finite_metric(
         metrics, "mean_e2e_latency_ms", "e2e_latency_ms", "request_latency"
@@ -2681,8 +2686,8 @@ def _measured_request_rate(metrics: dict[str, Any], *, open_loop: bool) -> float
     """Request rate for reported configs, preferring the arrival window.
 
     `completed / duration` includes the final response drain, so using it for
-    the config's `request_rate` (and for Little's-law concurrency) would
-    understate a cluster that kept up. The correction only holds for open-loop
+    the config's `request_rate` would understate a cluster that kept up.
+    The correction only holds for open-loop
     traffic, where arrivals are spread over a window; a closed-loop replay
     starts every request together, so its duration is roughly one wave and
     subtracting a mean latency would inflate the rate.
@@ -2696,22 +2701,33 @@ def _measured_request_rate(metrics: dict[str, Any], *, open_loop: bool) -> float
     )
 
 
+def _demand_replay_duration_ms(metrics: dict[str, Any]) -> float | None:
+    duration_ms = _finite_metric(metrics, "duration_ms")
+    if duration_ms is None:
+        duration_s = _finite_metric(metrics, "vllm_estimated_duration_s")
+        duration_ms = duration_s * 1000.0 if duration_s is not None else None
+    return duration_ms if duration_ms is not None and duration_ms > 0 else None
+
+
 def _demand_window_seconds(metrics: dict[str, Any]) -> float | None:
-    """Arrival window a demand replay covered, in seconds."""
-    duration = _finite_metric(metrics, "vllm_estimated_duration_s")
-    if duration is not None and duration > 0:
-        duration_ms = duration * 1000.0
-    else:
-        duration_ms = _finite_metric(metrics, "duration_ms")
-    if duration_ms is None or duration_ms <= 0:
+    """Return the window used by the demand sizing estimate."""
+    duration_ms = _demand_replay_duration_ms(metrics)
+    if duration_ms is None:
         return None
     e2e_ms = _finite_metric(
         metrics, "mean_e2e_latency_ms", "e2e_latency_ms", "request_latency"
     ) or 0.0
     arrival_ms = duration_ms - e2e_ms
-    if arrival_ms <= 0:
-        return duration_ms / 1000.0
-    return arrival_ms / 1000.0
+    return (arrival_ms if arrival_ms > 0 else duration_ms) / 1000.0
+
+
+def _aisim_demand_replay(metrics: dict[str, Any]) -> DemandReplayMetrics:
+    duration_ms = _demand_replay_duration_ms(metrics)
+    return demand_replay_metrics(
+        duration_s=duration_ms / 1000.0 if duration_ms is not None else None,
+        completed=_finite_metric(metrics, "completed_requests"),
+        mean_latency_ms=_finite_metric(metrics, "mean_e2e_latency_ms", "e2e_latency_ms", "request_latency"),
+    )
 
 
 def _gpu_count_for_ranking(record: Any) -> float:
@@ -2824,29 +2840,24 @@ def _demand_outcome(
 ) -> DemandOutcome:
     """Build the demand block from the selected candidate's replay metrics.
 
-    `achieved_rps` is the rate sustained over the arrival window, so it is the
-    value comparable to `target_rps`. `window_seconds` is that arrival window,
-    excluding the final response drain.
+    `achieved_rps` is the rate used for sizing, generally over an estimate of
+    the arrival window. Replay completion rate includes the final drain.
     """
     metrics = record.metrics or {}
     achieved = _demand_sustained_rate(metrics)
-    e2e_ms = _finite_metric(
-        metrics, "mean_e2e_latency_ms", "e2e_latency_ms", "request_latency"
-    )
     completed = _finite_metric(metrics, "completed_requests")
-    # Little's law: only meaningful on a run that completed work.
-    observed = (
-        achieved * e2e_ms / 1000.0
-        if achieved is not None and e2e_ms is not None and (completed is None or completed > 0)
-        else None
-    )
+    replay = _aisim_demand_replay(metrics)
     window_seconds = _demand_window_seconds(metrics)
     return DemandOutcome(
         target_rps=float(target_rps),
         achieved_rps=round(achieved, 3) if achieved is not None else None,
         met=met,
-        observed_concurrency=round(observed, 1) if observed is not None else None,
+        observed_concurrency=round(replay.concurrency, 1) if replay.concurrency is not None else None,
+        concurrency_basis=replay.concurrency_basis,
         window_seconds=round(window_seconds, 3) if window_seconds is not None else None,
+        replay_window_seconds=replay.window_seconds,
+        replay_completion_rps=replay.completion_rps,
+        decode_tokens_per_second_per_request=_per_user_throughput(metrics, None),
         completed_requests=int(completed) if completed is not None else None,
         evaluated_configurations=evaluated,
         best_observed_rps=(
@@ -6277,7 +6288,11 @@ def post_recommend(
                         achieved_rps=blis_demand.achieved_rps,
                         met=blis_demand.met,
                         observed_concurrency=blis_demand.observed_concurrency,
+                        concurrency_basis=blis_demand.concurrency_basis,
                         window_seconds=blis_demand.window_seconds,
+                        replay_window_seconds=blis_demand.replay_window_seconds,
+                        replay_completion_rps=blis_demand.replay_completion_rps,
+                        decode_tokens_per_second_per_request=blis_demand.decode_tokens_per_second_per_request,
                         completed_requests=blis_demand.completed_requests,
                         evaluated_configurations=blis_demand.evaluated_configurations,
                         best_observed_rps=blis_demand.best_observed_rps,
@@ -6491,18 +6506,24 @@ def post_recommend(
                         default=None,
                     )
             else:
-                if "config" in includes:
+                # Demand concurrency describes average replay load. Config and
+                # memory sizing need the evaluated scheduler limit instead.
+                sizing_batch = (
+                    cfg.bs if demand is not None else cfg.bs or req.target_concurrency or cfg.concurrency or 1
+                )
+                if sizing_batch is not None and "config" in includes:
                     cfg.serving_config = _build_serving_config(
                         req.backend, cfg.tp or 1, req.isl, req.osl,
-                        cfg.bs or req.target_concurrency or cfg.concurrency or 1, cfg.gemm, req.prefix,
+                        sizing_batch, cfg.gemm, req.prefix,
                         max_seq_len=req.max_seq_len, backend_version=cfg.backend_version,
+                        max_num_seqs=cfg.bs if demand is not None else None,
                     )
-                if "memory" in includes:
+                if sizing_batch is not None and "memory" in includes:
                     cfg.memory_breakdown = _request_memory_breakdown(
                         req, effective_path,
                         req.system, req.backend, cfg.backend_version,
                         cfg.tp or 1, cfg.pp or 1, req.isl, req.osl,
-                        cfg.bs or req.target_concurrency or cfg.concurrency or 1, max_seq_len=req.max_seq_len,
+                        sizing_batch, max_seq_len=req.max_seq_len,
                         replay_label=replay_label,
                         replay_recorder=recorder,
                     )

@@ -1027,13 +1027,14 @@ describe('callRecommend', () => {
     expect(body).not.toHaveProperty('max_candidate_gpus')
   })
 
-  it('runs a demand request once without forwarding GPU bounds', async () => {
+  it.each([9.8, null])('runs a demand request without forwarding GPU bounds and preserves decode speed %s', async (decodeSpeed) => {
     const fetchMock = mockFetchOk({
       ...EXTERNAL_RESPONSE,
       demand: {
         target_rps: 10,
         achieved_rps: 12,
         met: true,
+        decode_tokens_per_second_per_request: decodeSpeed ?? undefined,
         best_observed_rps: 12,
         evaluated_configurations: 3,
         simulator: 'aisim',
@@ -1058,6 +1059,8 @@ describe('callRecommend', () => {
     })
 
     expect(result.status).toBe('completed')
+    expect((result as RecommendResult).demand?.replayWindowSeconds).toBeNull()
+    expect((result as RecommendResult).throughput.tokensPerSecondPerUser).toBe(decodeSpeed)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body.objective).toBe('throughput_demand')
@@ -1434,8 +1437,11 @@ describe('callRecommend', () => {
         target_rps: 10,
         achieved_rps: 12.5,
         met: true,
-        observed_concurrency: 25,
+        observed_concurrency: 20.8,
+        concurrency_basis: 'estimated_in_flight',
         window_seconds: 10,
+        replay_window_seconds: 12,
+        replay_completion_rps: 125 / 12,
         completed_requests: 125,
         evaluated_configurations: 4,
         best_observed_rps: 12.5,
@@ -1464,8 +1470,11 @@ describe('callRecommend', () => {
       targetRps: 10,
       achievedRps: 12.5,
       met: true,
-      observedConcurrency: 25,
+      observedConcurrency: 20.8,
+      concurrencyBasis: 'estimated_in_flight',
       windowSeconds: 10,
+      replayWindowSeconds: 12,
+      replayCompletionRps: 125 / 12,
       evaluatedConfigurations: 4,
       simulator: 'aisim',
     })
