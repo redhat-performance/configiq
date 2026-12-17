@@ -1,11 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { attachConfigiqAdapter } from './src/adapter';
 import { createDeploymentOperations } from './src/operations';
+import { bundlePublicPath, resolveSiteUrl } from './src/site-url';
 import {
   HOME, TOOLS, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
 } from './src/tools';
 
-declare const CONFIGIQ_URL: string;
+/** The site this bundle frames, as far as this page knows. */
+type FramedSite =
+  | { state: 'loading' }
+  | { state: 'ready'; url: string }
+  | { state: 'unreadable'; reason: string };
 
 /** The tool whose route mounted this page. */
 function mountedTool(): ConfigiqTool {
@@ -20,10 +25,16 @@ function mountedTool(): ConfigiqTool {
  * frame. The adapter is attached to the frame so the site can ask for
  * deployment operations, and so a cross-tool link inside the page moves the
  * console instead of leaving it behind.
+ *
+ * The same bundle is installed for every deployment, so the site's address is
+ * read from `site.json` beside the bundle before the frame is rendered. An
+ * unreadable file is shown rather than guessed at: framing the wrong site
+ * inside a console that can deploy is worse than an empty page.
  */
 export default function ConfigIQPage() {
   const frame = useRef<HTMLIFrameElement>(null);
   const [tool, setTool] = useState<ConfigiqTool>(mountedTool);
+  const [site, setSite] = useState<FramedSite>({ state: 'loading' });
 
   // The console keys each route element by its own entry, so mounting already
   // reads the right tool. The listener keeps the frame honest for anything that
@@ -35,8 +46,25 @@ export default function ConfigIQPage() {
   }, []);
 
   useEffect(() => {
+    let live = true;
+    resolveSiteUrl(bundlePublicPath()).then(
+      url => { if (live) setSite({ state: 'ready', url }); },
+      (error: unknown) => {
+        if (!live) return;
+        setSite({
+          state: 'unreadable',
+          reason: error instanceof Error ? error.message : 'The plugin could not read its site configuration.',
+        });
+      },
+    );
+    return () => { live = false; };
+  }, []);
+
+  const siteUrl = site.state === 'ready' ? site.url : null;
+
+  useEffect(() => {
     const node = frame.current;
-    if (!node) return;
+    if (!node || !siteUrl) return;
     /**
      * Move the console to another ConfigIQ page.
      *
@@ -50,7 +78,7 @@ export default function ConfigIQPage() {
       if (isCurrentEntry(path, window.location.pathname)) {
         // An in-frame visit to a page the console has no entry for, then a link
         // back to the tool: no route would remount, so return the frame itself.
-        node.src = `${CONFIGIQ_URL}${path}`;
+        node.src = `${siteUrl}${path}`;
         return;
       }
       const target = consolePath(path);
@@ -60,14 +88,14 @@ export default function ConfigIQPage() {
     const operations = createDeploymentOperations();
     const detach = attachConfigiqAdapter({
       frame: node,
-      configiqOrigin: new URL(CONFIGIQ_URL).origin,
+      configiqOrigin: siteUrl,
       getCapabilities: operations.capabilities,
       execute: operations.execute,
       entries: TOOLS.map(entry => entry.path),
       onNavigate: navigate,
     });
     return () => { detach(); operations.dispose(); };
-  }, []);
+  }, [siteUrl]);
 
   return (
     <div
@@ -82,23 +110,44 @@ export default function ConfigIQPage() {
         minHeight: 480,
       }}
     >
-      <iframe
-        ref={frame}
-        title={`ConfigIQ — ${tool.label}`}
-        src={`${CONFIGIQ_URL}${tool.path}`}
-        referrerPolicy="no-referrer"
-        allow="clipboard-write"
-        style={{
-          display: 'block',
-          width: '100%',
-          flex: '1 1 auto',
-          minHeight: 0,
-          border: 0,
-          // No fill of its own: the host surface shows until the framed site paints,
-          // which is the right colour in either host theme.
-          background: 'transparent',
-        }}
-      />
+      {siteUrl ? (
+        <iframe
+          ref={frame}
+          title={`ConfigIQ — ${tool.label}`}
+          src={`${siteUrl}${tool.path}`}
+          referrerPolicy="no-referrer"
+          allow="clipboard-write"
+          style={{
+            display: 'block',
+            width: '100%',
+            flex: '1 1 auto',
+            minHeight: 0,
+            border: 0,
+            // No fill of its own: the host surface shows until the framed site paints,
+            // which is the right colour in either host theme.
+            background: 'transparent',
+          }}
+        />
+      ) : site.state === 'unreadable' ? (
+        <div
+          role="alert"
+          style={{
+            margin: 'auto',
+            maxWidth: 560,
+            padding: 24,
+            textAlign: 'center',
+            fontFamily: 'var(--pf-t--global--font--family--body, "Red Hat Text", sans-serif)',
+            color: 'var(--pf-t--global--text--color--regular, #151515)',
+          }}
+        >
+          <p style={{ fontSize: 16, fontWeight: 600, margin: '0 0 8px' }}>
+            ConfigIQ could not load its site address.
+          </p>
+          <p style={{ fontSize: 14, margin: 0, color: 'var(--pf-t--global--text--color--subtle, #3c3f42)' }}>
+            {site.reason}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -103,6 +103,7 @@ permissions:
   it('reports a context the setting has that no longer names a job', () => {
     const current = [
       { context: 'Frontend — test, type-check, lint, and build', app_id: 15368 },
+      { context: 'Plugin bundle — arm64 image', app_id: 15368 },
       { context: 'aisimulators API — lint and test', app_id: 15368 },
       { context: 'aisimulators API — arm64 image', app_id: 15368 },
       { context: 'aicostings API — lint and test', app_id: 15368 },

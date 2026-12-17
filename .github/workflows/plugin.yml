@@ -3,10 +3,10 @@ name: Plugin release
 # The plugin ships on its own schedule: `plugin-v*.*.*` tags cut plugin releases
 # and never a site release, and site tags (`v*.*.*`) do not rebuild the plugin.
 #
-# The bundle bakes in one ConfigIQ URL at build time, so one image frames one
-# site: a release frames the public site, and a build from `main` frames the dev
-# site whose APIs it was written against. An install that serves its own site
-# builds its own image, either by naming it in a dispatch or by building locally.
+# One image serves every deployment: the site it frames is read at run time from
+# a `site.json` the chart mounts, so a build is identified by its commit and
+# nothing else. A `main` push moves `dev`; a `plugin-v*` tag promotes the tested
+# digest under the bundle version, which is the tag the chart selects by default.
 on:
   push:
     branches: [main]
@@ -17,15 +17,6 @@ on:
     tags:
       - 'plugin-v*.*.*'
   workflow_dispatch:
-    inputs:
-      site_url:
-        description: 'Site URL to compile into the bundle. Publishes an immutable sha- tag and does not move `dev`.'
-        required: false
-        type: string
-      promote_tag:
-        description: 'Also promote this one-off build to this image tag. Read only when site_url is set.'
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -36,6 +27,9 @@ jobs:
     name: Build, smoke and push the plugin bundle
     runs-on: ubuntu-latest
     if: github.repository == 'redhat-performance/configiq'
+    outputs:
+      candidate: ${{ steps.tags.outputs.candidate }}
+      promote: ${{ steps.tags.outputs.promote }}
 
     steps:
       - uses: actions/checkout@v4
@@ -50,64 +44,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # One URL per image, chosen by what the build is for. The value is
-      # compiled into the bundle's JavaScript, so it is checked to be an https
-      # origin rather than trusted: a quote or a newline here would do more than
-      # point the page somewhere.
-      - name: Site URL
-        id: site
-        env:
-          DISPATCH_SITE_URL: ${{ inputs.site_url }}
-          RELEASE_SITE_URL: ${{ vars.CONFIGIQ_URL }}
-          DEV_SITE_URL: ${{ vars.CONFIGIQ_URL_DEV }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
-            url="${DISPATCH_SITE_URL}"
-          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            url="${RELEASE_SITE_URL:-https://configiq.io}"
-          else
-            url="${DEV_SITE_URL:-https://configiq.dev}"
-          fi
-          if [[ ! "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
-            echo "::error::the site URL is not an https origin: $url"
-            exit 1
-          fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "this bundle frames $url"
-
       # Every build lands under an immutable candidate tag; the moving tag is
       # promoted only after the image answers for its bundle. A release is
       # promoted under the bundle version, which is what the chart selects when
       # `image.tag` is empty; the chart's own `version` is a separate sequence,
       # so promoting under it would publish an image no default install asks for.
-      #
-      # A dispatch that names its own site is a one-off build for one site, not
-      # the dev site: promoting it as `dev` would silently repoint every dev
-      # dashboard at that site, so it moves a tag only when the caller names one.
-      #
-      # The reference is defined by the URL baked into it, and one commit can be
-      # built for more than one site — a `main` push and a release tag on the
-      # same commit, or two dispatches naming different sites. So the candidate
-      # tag carries a fingerprint of the URL: two builds share a tag only when
-      # they are the same bundle, and a rebuild of that bundle is idempotent.
       - name: Tags
         id: tags
-        env:
-          DISPATCH_SITE_URL: ${{ inputs.site_url }}
-          DISPATCH_PROMOTE_TAG: ${{ inputs.promote_tag }}
-          SITE_URL: ${{ steps.site.outputs.url }}
         run: |
           set -euo pipefail
           image=ghcr.io/redhat-performance/configiq-plugin
-          fingerprint="$(printf '%s' "$SITE_URL" | sha256sum | cut -c1-8)"
           {
-            echo "candidate=$image:sha-${GITHUB_SHA::12}-u${fingerprint}"
-            if [[ -n "${DISPATCH_SITE_URL:-}" ]]; then
-              if [[ -n "${DISPATCH_PROMOTE_TAG:-}" ]]; then
-                echo "promote=$image:${DISPATCH_PROMOTE_TAG}"
-              fi
-            elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "candidate=$image:sha-${GITHUB_SHA::12}"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               bundle="$(node -p "require('./plugin/package.json').version")"
               echo "promote=$image:$bundle"
             elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -121,15 +70,72 @@ jobs:
           context: .
           file: ./plugin/Containerfile
           push: true
+          # Both platforms are published: a cluster may schedule this workload
+          # on an arm64 node, and a manifest that names only amd64 leaves the
+          # pod in ImagePullBackOff.
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.tags.outputs.candidate }}
-          build-args: CONFIGIQ_URL=${{ steps.site.outputs.url }}
           cache-from: type=gha,scope=configiq-plugin
           cache-to: type=gha,mode=max,scope=configiq-plugin
 
       # The same check pull-request CI runs, so an image that outgrows the
       # chart's default footprint fails on the branch rather than in a cluster.
+      # This runner is amd64, so it smokes the amd64 half of the manifest; the
+      # job below smokes the other half.
       - name: Smoke test the served bundle
         run: plugin/scripts/smoke-image.sh "${{ steps.tags.outputs.candidate }}"
+
+  # The manifest is only as good as the half nobody built on. An arm64 runner
+  # pulls the arm64 image the multi-platform build just pushed and runs the same
+  # smoke test, so a base image or a bundled tool that exists for one
+  # architecture only fails here instead of on a customer's node.
+  bundle-arm64:
+    name: Smoke the arm64 bundle
+    runs-on: ubuntu-24.04-arm
+    needs: bundle
+    if: github.repository == 'redhat-performance/configiq'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # State the platform the pull produced. Without this, a manifest that
+      # resolved to the wrong architecture would be smoked as if it were arm64.
+      - name: Pull and check the platform
+        run: |
+          set -euo pipefail
+          image="${{ needs.bundle.outputs.candidate }}"
+          docker pull "$image"
+          platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")"
+          echo "pulled ${platform} from ${image}"
+          test "${platform}" = "linux/arm64"
+
+      - name: Smoke test the served bundle
+        run: plugin/scripts/smoke-image.sh "${{ needs.bundle.outputs.candidate }}"
+
+  # Promotion happens after both halves have answered for their bundle, so a
+  # moving tag never names an image that has only been tested on one platform.
+  promote:
+    name: Promote the tested digest
+    runs-on: ubuntu-latest
+    needs: [bundle, bundle-arm64]
+    if: needs.bundle.outputs.promote != ''
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # A tag is a promise about a version. Three files state it, so check they
       # agree before the release image moves: promotion under a bundle version
@@ -153,27 +159,36 @@ jobs:
           }
 
       - name: Promote the tested digest
-        if: steps.tags.outputs.promote != ''
         run: |
           set -euo pipefail
           docker buildx imagetools create \
-            --tag "${{ steps.tags.outputs.promote }}" \
-            "${{ steps.tags.outputs.candidate }}"
+            --tag "${{ needs.bundle.outputs.promote }}" \
+            "${{ needs.bundle.outputs.candidate }}"
 
   chart:
     name: Lint, verify and push the chart
     runs-on: ubuntu-latest
     # The chart's default image is the bundle version, so publishing it before
     # that image exists would release a chart whose default install cannot pull.
-    needs: bundle
+    # The image is promoted first, and the chart follows the promotion.
+    needs: [bundle, bundle-arm64, promote]
     if: github.repository == 'redhat-performance/configiq'
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Lint
-        run: helm lint plugin/chart
+        run: helm lint plugin/chart --set siteUrl=https://configiq.example.com
 
+      # A chart that renders without naming a site would frame whatever the
+      # default was, so this is checked here rather than discovered as an empty
+      # page in a console that can deploy.
+      - name: Refuse to render without a site URL
+        run: |
+          if helm template check plugin/chart >/dev/null 2>&1; then
+            echo "::error::plugin/chart rendered without siteUrl"
+            exit 1
+          fi
 
       - name: Package
         run: helm package plugin/chart --destination dist

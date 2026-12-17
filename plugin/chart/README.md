@@ -4,10 +4,15 @@ Deploys the ConfigIQ plugin workload and registers it with a Dashboard that
 composes community Module Federation remotes.
 
 The plugin is a static bundle: an nginx container serving `remoteEntry.js` and
-its chunks, built from `plugin/Containerfile` with the ConfigIQ site URL baked
-in at build time. It holds no token, mounts no service account, and reaches no
-API. Cluster operations happen in the ConfigIQ page's own dashboard context,
-under the signed-in user.
+its chunks, built from `plugin/Containerfile`. It holds no token, mounts no
+service account, and reaches no API. Cluster operations happen in the ConfigIQ
+page's own dashboard context, under the signed-in user.
+
+One image serves every deployment. The site the page frames is read at run time
+from a `site.json` file this chart renders and mounts beside the bundle, so an
+install names its site with `siteUrl` instead of choosing an image. The file is
+served uncached: a console that is already open must not stay pinned to a site
+the install has moved off.
 
 ## What it installs
 
@@ -17,11 +22,14 @@ flowchart LR
   deploy["Deployment<br/>configiq-plugin"]
   svc["Service<br/>:8080"]
   cm["community-plugins-config<br/>configiq → Service"]
+  site["ConfigMap<br/>configiq-plugin-site<br/>site.json"]
   dash["rhods-dashboard"]
   browser["Browser"]
 
   helm --> deploy --> svc
   helm -. "registration.manage=true" .-> cm
+  helm --> site
+  site -. "mounted beside the bundle" .-> deploy
   cm --> dash
   dash -- "/_mf/configiq" --> svc
   browser --> dash
@@ -31,6 +39,7 @@ flowchart LR
 | --- | --- | --- |
 | Deployment | Always | One nginx pod serving the static bundle |
 | Service | Always | Port 8080; the port the ConfigMap entry names |
+| ConfigMap `<fullname>-site` | Always | The framed site, mounted as `site.json` beside the bundle |
 | ConfigMap key `configiq` | `registration.manage=true` | Tells the dashboard where the remote is served |
 
 The chart does not install the ConfigIQ site or its AISimulators service. That
@@ -53,10 +62,12 @@ for what a deployment from the page additionally needs.
 ## Install
 
 ```bash
+# --take-ownership needs Helm 3.17+; see below.
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 \
   --namespace configiq --create-namespace \
-  --take-ownership            # Helm 3.17+; see below
+  --take-ownership \
+  --set siteUrl=https://configiq.apps.example.com
 ```
 
 The Dashboard install creates the shared `community-plugins-config` before any
@@ -65,11 +76,18 @@ own. Either let it adopt that object with `--take-ownership`, or install with
 `--set registration.manage=false` and add the entry yourself; the reasons are
 under [Co-tenancy and uninstall](#co-tenancy-and-uninstall).
 
+`siteUrl` is required and has no default: it is the exact HTTPS origin of the
+ConfigIQ site this install frames — `https://`, a lowercase host, no default
+port, path, trailing slash or credentials. The chart refuses to render without
+one, and the page refuses to frame anything
+it cannot read as an exact origin. That is deliberate — the value decides which
+site a signed-in console is allowed to send deployment operations to, so an
+install states it rather than inheriting the public site.
+
 The image tag defaults to the chart's `appVersion` (the bundle version), so it
 is not set here; pass `--set image.tag=<version>` only to pin a different one.
-The bundle compiles the site URL it frames, so the tag also selects which site
-the page shows: a release image frames the public site, and `--set image.tag=dev`
-frames the dev site, whose APIs a build from `main` is written against.
+The tag selects a build, not a site: `--set image.tag=dev` gives the bundle built
+from `main`, which frames whatever `siteUrl` this install carries.
 
 Then make the site trust this Dashboard. The embedded deployment needs the
 Dashboard's origin in `CONFIGIQ_EMBED_ORIGINS`; without it the page sizes
@@ -138,7 +156,9 @@ creates only the release namespace. It is part of the Dashboard install.
 The chart version and the image tag are separate:
 
 ```bash
-# Move the chart and keep the values already in the release.
+# Move the chart, keeping the values already in the release. This does not
+# adopt a default a newer chart adds: pass anything you now rely on here, and
+# it is stored with the release from then on.
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 -n configiq --reuse-values
 
@@ -148,8 +168,30 @@ helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-pl
   --set image.tag=dev --set image.pullPolicy=Always
 ```
 
+A release installed before the chart mounted `site.json` has no stored
+`siteUrl`, and the chart has no default, so its first upgrade to a chart that
+frames a site states one:
+
+```bash
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.2.0 -n configiq --reuse-values \
+  --set siteUrl=https://configiq.apps.example.com
+```
+
 When `image.tag` is empty the chart uses `appVersion`. A release image is
 immutable; `dev` moves, so pair it with `image.pullPolicy=Always`.
+
+Changing `siteUrl` renders a new `<fullname>-site` ConfigMap and rolls the
+Deployment, because the pod template's checksum covers the value:
+
+```bash
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.1.5 -n configiq --reuse-values \
+  --set siteUrl=https://configiq.apps.new-example.com
+```
+
+Edit the ConfigMap by hand only as a stopgap: the next upgrade puts the released
+value back.
 
 The dashboard reads the ConfigMap and proxies `/_mf/configiq` at start-up. After
 changing the image or the registration, roll it:
@@ -167,6 +209,8 @@ not rely on `:dev` for a rollback, because it has moved.
 | Symptom | Likely cause | Check |
 | --- | --- | --- |
 | Blank frame | Dashboard cannot reach the plugin Service | `kubectl exec` from a dashboard pod to `http://<service>.<namespace>:8080/remoteEntry.js`; check the NetworkPolicy |
+| "Could not load its site address" | `site.json` is missing, 404s or is not an exact HTTPS origin | `kubectl exec` to `http://<service>.<namespace>:8080/site.json`; compare with `helm get values <release>` |
+| Frame shows the old site | The ConfigMap was edited by hand, or a page cached the file | Roll the Deployment; `site.json` is served `no-store` |
 | Entry never appears | ConfigMap key or namespace is wrong, or the dashboard was not rolled | Compare the key with `plugin/src/tools.ts`'s remote name (`configiq`); roll the dashboard |
 | Old bundle after an upgrade | The dashboard cached the proxy | Roll the dashboard; confirm the Deployment image and pull policy |
 | Page sizes but shows no Deploy | The site does not list the dashboard origin, or the capability probe failed | `GET /api/integration` on the site; repeat the project access review as the user |
@@ -176,6 +220,7 @@ not rely on `:dev` for a rollback, because it has moved.
 
 | Value | Default | Meaning |
 | --- | --- | --- |
+| `siteUrl` | — (required) | Exact HTTPS origin of the ConfigIQ site this install frames |
 | `image.repository` | `ghcr.io/redhat-performance/configiq-plugin` | Plugin bundle image |
 | `image.tag` | `.Chart.AppVersion` | Image tag; `image.digest` wins when set |
 | `replicaCount` | `1` | Static file server, safe to scale |
@@ -193,11 +238,13 @@ not rely on `:dev` for a rollback, because it has moved.
 ## Checks
 
 ```bash
-helm lint plugin/chart
-helm template configiq-plugin plugin/chart --namespace configiq
+helm lint plugin/chart --set siteUrl=https://configiq.example.com
+helm template configiq-plugin plugin/chart --namespace configiq \
+  --set siteUrl=https://configiq.example.com
 ```
 
 CI also asserts what the chart renders, because `helm lint` only checks its
 shape: the container port stays 8080 when `service.port` moves, the registration
-entry names the port the Service answers on, a digest pins the image, and
-`registration.manage=false` renders no ConfigMap.
+entry names the port the Service answers on, a digest pins the image,
+`registration.manage=false` renders no registration ConfigMap, and the site is
+mounted from a required `siteUrl` rather than a default.

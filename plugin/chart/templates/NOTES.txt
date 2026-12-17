@@ -1,5 +1,11 @@
 ConfigIQ plugin {{ .Chart.AppVersion }} installed as release {{ .Release.Name }}.
 
+The pages frame {{ include "configiq-plugin.siteUrl" . }}, read from the
+{{ include "configiq-plugin.fullname" . }}-site ConfigMap in namespace
+{{ .Release.Namespace }}. Changing siteUrl renders a new ConfigMap and rolls
+this Deployment; upgrade with the chart rather than editing the ConfigMap, or
+the next upgrade puts the old address back.
+
 {{- if .Values.registration.manage }}
 
 Registered remote "{{ .Values.registration.remoteName }}" in

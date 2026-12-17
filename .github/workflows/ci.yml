@@ -41,28 +41,64 @@ jobs:
         run: npm run lint
 
       - name: Lint the plugin chart
-        run: helm lint plugin/chart
+        run: helm lint plugin/chart --set siteUrl=https://configiq.example.com
 
       # `helm lint` checks the chart's shape, not its output. These are the
       # invariants a chart edit can quietly break and only a cluster would
       # report: the container listens on the port its nginx configuration names,
       # so `service.port` may move the Service but never the container; the
       # registration entry the Dashboard reads must carry the port the Service
-      # actually answers on; and the ConfigMap must stay opt-out for an install
-      # that already owns it.
+      # actually answers on; the framed site is stated by the install and never
+      # defaulted; and the ConfigMap must stay opt-out for an install that
+      # already owns it.
       - name: Assert the plugin chart's rendered invariants
         run: |
           set -euo pipefail
-          render() { helm template configiq plugin/chart "$@"; }
+          site=https://configiq.example.com
+          render() { helm template configiq plugin/chart --set "siteUrl=$site" "$@"; }
+          if helm template configiq plugin/chart >/dev/null 2>&1; then
+            echo "::error::plugin/chart rendered without siteUrl"
+            exit 1
+          fi
+          if helm template configiq plugin/chart --set siteUrl=http://configiq.example >/dev/null 2>&1; then
+            echo "::error::plugin/chart accepted a non-https siteUrl"
+            exit 1
+          fi
+          # The page compares the frame's origin byte for byte with this value,
+          # and a browser reports the canonical origin. Anything that is not
+          # already canonical would install cleanly and then fail inside the
+          # console, so it has to fail here instead.
+          for bad in \
+            'https://configiq.example.com:443' \
+            'https://ConfigIQ.example.com' \
+            'HTTPS://configiq.example.com' \
+            'https://configiq.example.com/' \
+            'https://configiq.example.com/path' \
+            'https://configiq.example.com?q=1' \
+            'https://configiq.example.com#top' \
+            'https://user@configiq.example.com' \
+            'https://аpple.example.com'
+          do
+            if helm template configiq plugin/chart --set "siteUrl=$bad" >/dev/null 2>&1; then
+              echo "::error::plugin/chart accepted siteUrl '$bad', which is not the origin a browser reports"
+              exit 1
+            fi
+          done
           render > /tmp/chart-default.yaml
           render --set service.port=9000 > /tmp/chart-moved.yaml
           render --set image.digest=sha256:0123 > /tmp/chart-digest.yaml
           render --set registration.manage=false > /tmp/chart-unmanaged.yaml
           render --set registration.remoteName=renamed > /tmp/chart-renamed.yaml
-          python3 - <<'PY'
+          # The heredoc is quoted, so the address is handed over in the
+          # environment rather than interpolated: read from the shell, which is
+          # what the chart was rendered with, instead of restated here.
+          SITE="$site" python3 - <<'PY'
           import json
+          import os
           import re
           from pathlib import Path
+
+          site = os.environ["SITE"]
 
 
           def read(name):
@@ -71,8 +107,12 @@ jobs:
 
           def registration(text):
               """The entry's value, which is the JSON text the Chart renders."""
+              entry = next(
+                  part for part in objects(text)
+                  if "helm.sh/resource-policy: keep" in part
+              )
               line = next(
-                  line for line in text.splitlines()
+                  line for line in entry.splitlines()
                   if re.match(r"^  \w[\w-]*: \"", line)
               )
               # YAML quotes the string, and the string is JSON: decode it twice.
@@ -116,17 +156,27 @@ jobs:
           # A digest pins the image; a tag rendered beside it would be ignored.
           assert "image: ghcr.io/redhat-performance/configiq-plugin@sha256:0123" in read("digest")
 
-          # An install that already owns the ConfigMap renders only the workload,
-          # or two releases fight over one object.
-          assert config_map(read("unmanaged")) == []
+          # An install that already owns the ConfigMap renders only the
+          # workload, or two releases fight over one object.
+          assert not [part for part in config_map(read("unmanaged"))
+                      if "helm.sh/resource-policy: keep" in part]
 
           # The chart owns exactly one key of that ConfigMap, kept on uninstall
           # so removing this release cannot delete another plugin's entry.
-          entry = config_map(read("default"))
+          entry = [part for part in config_map(default)
+                   if "helm.sh/resource-policy: keep" in part]
           assert len(entry) == 1, len(entry)
-          assert "helm.sh/resource-policy: keep" in entry[0]
           assert re.search(r"^  renamed: ", read("renamed"), re.M)
-          print("the plugin chart renders the ports, image and entry it documents")
+
+          # The site the pages frame is one file the install states, mounted
+          # beside the bundle where the app reads it on every load.
+          site_config = [part for part in config_map(default) if "site.json:" in part]
+          assert len(site_config) == 1, len(site_config)
+          address = next(line for line in site_config[0].splitlines()
+                         if re.match(r"^  site\.json: ", line))
+          assert json.loads(json.loads(address.split(": ", 1)[1]))["url"] == site
+          assert "/opt/app-root/src/site.json" in default
+          print("the plugin chart renders the ports, image, entry and site it documents")
           PY
 
       # The site chart has its own invariants: the two workload names stay
@@ -143,7 +193,7 @@ jobs:
       - name: Build the plugin bundle
         run: |
           npm ci --prefix plugin
-          CONFIGIQ_URL=https://configiq.example.com npm run build --prefix plugin
+          npm run build --prefix plugin
 
       # The image is what a cluster runs, so it is built and started here under
       # the chart's own memory limit. Without this a change to the image's
@@ -153,7 +203,6 @@ jobs:
           docker build \
             --file plugin/Containerfile \
             --tag configiq-plugin:ci \
-            --build-arg CONFIGIQ_URL=https://configiq.example.com \
             .
           plugin/scripts/smoke-image.sh configiq-plugin:ci
 
@@ -197,10 +246,50 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The release publishes a multi-platform image, and nothing else here builds
+  # the non-amd64 half: the frontend job runs on an amd64 host, where a base
+  # image or the s2i user setup exists for that architecture only and the arm64
+  # variant is never produced. Build it on an arm64 runner and start it, so a
+  # platform-specific break fails the pull request instead of a deployment.
+  plugin-arm64:
+    name: Plugin bundle — arm64 image
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # `platforms` is explicit: with the docker-container driver the default is
+      # not the runner's platform, and naming linux/arm64 is what makes the base
+      # image resolve to the architecture this job exists to check.
+      - name: Build the image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./plugin/Containerfile
+          platforms: linux/arm64
+          load: true
+          tags: configiq-plugin:arm64
+          cache-from: type=gha,scope=configiq-plugin-arm64
+          cache-to: type=gha,mode=max,scope=configiq-plugin-arm64
+
+      - name: Check the image platform
+        run: |
+          set -euo pipefail
+          platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' configiq-plugin:arm64)
+          echo "built ${platform}"
+          test "${platform}" = "linux/arm64"
+
+      # The same script the release runs, so the arm64 image is held to the same
+      # memory budget, process count, chunk naming and runtime site file.
+      - name: Smoke test the served bundle
+        run: plugin/scripts/smoke-image.sh configiq-plugin:arm64
+
   aisimulators:
     name: aisimulators API — lint and test
     runs-on: ubuntu-latest
-
     env:
       # The deployment render gate builds the pinned llm-d overlay, so the job
       # needs both the vendored tree and kustomize. The same pin the image uses.

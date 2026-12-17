@@ -165,8 +165,9 @@ a site it does not run, and a site can run standalone with no dashboard.
    service. See [Installing ConfigIQ on Kubernetes](kubernetes-install.md).
 2. Add the dashboard's origin to `site.embedOrigins` (`CONFIGIQ_EMBED_ORIGINS`).
    Without it the page sizes normally and offers no deployment control.
-3. Install the plugin chart with the image tag built for that site. The site URL
-   is compiled into the bundle, so a release image frames the public site.
+3. Install the plugin chart with `siteUrl` set to this site's exact HTTPS
+   origin. One image serves every deployment, so nothing about the tag selects
+   which site the page frames.
 4. Register the remote in `community-plugins-config`, either with the chart's
    `registration.manage=true` or by applying the entry yourself
    (`registration.manage=false`). The entry names the plugin Service, namespace
@@ -187,9 +188,9 @@ npm run dev                     # standalone site at http://localhost:3000
 npm run test:e2e:embedded       # the real seam: two origins and a browser
 ```
 
-A bundle is compiled for one exact HTTPS origin, so a local webpack build needs
-the deployment's URL, not `localhost`. The e2e harness needs neither: it bundles
-the adapter itself and serves both sides over TLS.
+The bundle names no site: it reads `site.json` beside itself at run time, so a
+local webpack build needs no URL. The e2e harness bundles the adapter itself and
+serves both sides over TLS.
 
 The bundle needs Node 24, `plugin/` and `shared/embed-protocol/`; it does not
 build the site. For the full tool list, adapter details and image tags, see
@@ -216,9 +217,9 @@ version and the chart under its own. See
 [plugin/README.md](../plugin/README.md#versions-and-release) and
 [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
-A release bundle frames the public site. An install that frames its own site
-builds its own image (a dispatch with `site_url` and `promote_tag`, or a local
-build) because the URL is compiled in.
+The image is not tied to a site: the chart mounts `siteUrl` as a `site.json`
+beside the bundle, so a release image serves the public site, a lab and an
+air-gapped install alike.
 
 ## Troubleshooting
 
