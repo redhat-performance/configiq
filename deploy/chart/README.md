@@ -92,7 +92,7 @@ referrer, a query string or `window.parent`.
 | `aicostings.image.*` | `ghcr.io/redhat-performance/aicostings` | Pricing image, tag and digest |
 | `aicostings.service.port` | `8080` | Pricing Service port |
 | `aicostings.valkeyUrl` | empty | External Valkey instead of the release's Service; setting it renders no bundled store |
-| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request and serves only what ships in the image; `none` refreshes nothing and serves the store as it stands, so point `aicostings.valkeyUrl` at a store another deployment fills — the bundled one is empty and nothing here writes to it |
+| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request, serves only what ships in the image and replaces a previous mode's catalogue; `none` refreshes nothing and serves the store as it stands, so the store must already hold data — an external one another deployment fills, or a bundled one an earlier `all`/`curated` release filled. A fresh bundled store is empty and nothing here writes to it |
 | `aicostings.existingSecret` | empty | Secret keys imported as environment variables (provider API keys). With `valkey.enabled=false` and no `valkeyUrl` it must carry `VALKEY_URL`, which is referenced by key |
 | `aicostings.extraEnv` | `[]` | Additional `{name, value}` entries |
 | `aicostings.resources` | limits `512Mi` memory | Collector plus FastAPI process |
