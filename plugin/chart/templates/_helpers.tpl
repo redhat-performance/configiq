@@ -39,3 +39,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The framed site: an exact HTTPS origin, and required.
+
+The browser compares this origin byte for byte against every message the frame
+sends, so a trailing slash, a path or a lookalike host is a broken install
+rather than a value to tidy up. The refusal names the value because the failure
+otherwise shows up as an empty page inside the console.
+*/}}
+{{- define "configiq-plugin.siteUrl" -}}
+{{- $value := .Values.siteUrl | default "" | toString -}}
+{{- if not $value -}}
+{{- fail "siteUrl is required: set it to the exact HTTPS origin of the ConfigIQ site this plugin frames, for example --set siteUrl=https://configiq.apps.example.com" -}}
+{{- end -}}
+{{- $url := urlParse $value -}}
+{{- if ne (get $url "scheme") "https" -}}
+{{- fail (printf "siteUrl must be an https origin, got %q" $value) -}}
+{{- end -}}
+{{- if not (get $url "host") -}}
+{{- fail (printf "siteUrl must name a host, got %q" $value) -}}
+{{- end -}}
+{{- if or (get $url "opaque") (get $url "userinfo") (get $url "path") (get $url "query") (get $url "fragment") -}}
+{{- fail (printf "siteUrl must be an exact origin, with no path, query, fragment or credentials, got %q" $value) -}}
+{{- end -}}
+{{- $value -}}
+{{- end -}}

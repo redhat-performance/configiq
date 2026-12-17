@@ -106,16 +106,21 @@ and that controller must outlast it too.
 
 ## Register the Dashboard plugin
 
-The plugin bundle has the site URL compiled in at build time, so the image must
-be one built for this site. Install the chart with registration turned off, then
-own the ConfigMap entry yourself:
+One plugin image serves every deployment: the site it frames is read at run time
+from a `site.json` the chart mounts beside the bundle, so the install states the
+site instead of choosing an image. Install the chart with registration turned
+off, then own the ConfigMap entry yourself:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 --namespace configiq \
-  --set image.tag=<the tag built for this site> \
+  --set siteUrl=https://configiq.apps.example.com \
   --set registration.manage=false
 ```
+
+`siteUrl` is required and must be the exact HTTPS origin of this site's Route —
+no path, no trailing slash. The chart will not render without it, and a page that
+cannot read the value says so rather than framing a different site.
 
 ```bash
 kubectl -n redhat-ods-community-plugins get configmap community-plugins-config -o jsonpath='{.data}'
@@ -174,9 +179,10 @@ in-cluster services or leave them unset:
   below, therefore uses `image.tag=dev` or its own build from the same commit
   until the next release. With an image built after v0.5.2, an unset value stays
   unavailable rather than falling back to a public host.
-- The **plugin** image is the one artifact that cannot be reused: its bundle
-  compiles the site URL, so an air-gapped install builds its own from
-  `plugin/Containerfile` (see [embedded deployment](embedded-deployment.md#air-gapped-installs)).
+- The **plugin** image needs no rebuild: it reads the site from the `site.json`
+  its chart mounts, so an air-gapped install mirrors the published image and sets
+  `siteUrl` to this deployment's own Route (see
+  [embedded deployment](embedded-deployment.md#air-gapped-installs)).
 
 A model still has to be reachable from the cluster. Deployment artifacts read a
 `pvc` source in place, so a cluster-side preflight is what proves a claim

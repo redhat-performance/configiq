@@ -65,6 +65,17 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # Beside the bundle, where the page looks for it. A subPath mount
+            # adds one file to the served directory instead of replacing it.
+            - name: site
+              mountPath: /opt/app-root/src/site.json
+              subPath: site.json
+              readOnly: true
+      volumes:
+        - name: site
+          configMap:
+            name: {{ include "configiq-plugin.fullname" . }}-site
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

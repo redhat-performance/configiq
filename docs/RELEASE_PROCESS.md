@@ -261,8 +261,9 @@ To cut a plugin release:
    `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
    tag and `version` disagree, or when `appVersion` and the bundle version
    disagree.
-3. The workflow builds and smoke-tests a `sha-<12 commit characters>-u<URL
-   fingerprint>` candidate, promotes it under the bundle version, and publishes
+3. The workflow builds a `sha-<12 commit characters>` candidate for
+   `linux/amd64` and `linux/arm64`, smoke-tests each half on a runner of that
+   architecture, then promotes the digest under the bundle version and publishes
    the chart only after the image exists.
 4. Upgrade with the chart (its default image is `appVersion`), roll the
    dashboard so it re-reads the registration, and hard-reload the browser: the
@@ -273,14 +274,11 @@ than reuse a node's cached copy (`image.pullPolicy=Always`), or pin a digest;
 otherwise restarting the pod after a `dev` rebuild keeps serving the old
 bundle.
 
-A release image is built with the public site URL compiled in. To update a lab
-or a customer deployment that frames its own site, dispatch
-`plugin.yml` with `site_url` and `promote_tag`; that publishes an immutable
-candidate tagged `sha-<12 commit characters>-u<first 8 hex characters of the
-URL's SHA-256>` and promotes it to the named tag without moving `dev`.
-
-After either the image or `community-plugins-config` changes, roll the
-dashboard: it samples the ConfigMap and proxies `/_mf/configiq` at start-up.
+A release image is not tied to a site: it reads the site from the `site.json`
+its chart mounts, so the public, dev, lab and air-gapped deployments install the
+same published image and differ only in `siteUrl`. After changing the image, the
+`siteUrl` or `community-plugins-config`, roll the dashboard: it samples the
+ConfigMap and proxies `/_mf/configiq` at start-up.
 Upgrade and rollback details are in
 [`plugin/chart/README.md`](../plugin/chart/README.md); the capability model and
 troubleshooting are in

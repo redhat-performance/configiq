@@ -294,10 +294,11 @@ dependencies and compiler options, so the bundle needs `plugin/` and
 
 ```bash
 npm ci --prefix plugin
-CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
+npm run build --prefix plugin
 ```
 
-The output is `plugin/dist/remoteEntry.js` plus chunks. The plugin consumes
+The output is `plugin/dist/remoteEntry.js` plus chunks. The bundle names no site;
+the chart supplies `site.json` beside it at run time. The plugin consumes
 React 18 and PatternFly 6 from the dashboard; the embedded Next.js app continues
 to use its own React 19. The container build context is the repository root,
 with `-f plugin/Containerfile`.
@@ -318,8 +319,13 @@ site and its AISimulators service. See
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 \
   --namespace configiq --create-namespace \
-  --take-ownership
+  --take-ownership \
+  --set siteUrl=https://configiq.apps.example.com
 ```
+
+`siteUrl` is this site's exact HTTPS origin. It is required and shared by every
+deployment: the published image is not tied to a site, so a lab, an air-gapped
+install and the public site all run the same bundle.
 
 The chart's registration key must match the bundled remote name (`configiq`),
 and the site must list the dashboard's origin in `CONFIGIQ_EMBED_ORIGINS` or the
@@ -355,10 +361,11 @@ silently:
   `/api/capabilities` tells the UI which of
   these the deployment configured, and an unreadable answer means *unknown*, not
   disabled.
-- **The plugin bundle.** The ConfigIQ URL is compiled in, so an air-gapped
-  install builds its own image from `plugin/Containerfile` with its own
-  `CONFIGIQ_URL` and installs that image with the chart. The published image
-  points at the public site and is not usable behind an air gap.
+- **The plugin bundle.** The published image is not tied to a site: it reads
+  the site from the `site.json` its chart mounts, so an air-gapped install
+  mirrors the same image as any other and sets `siteUrl` to this deployment's
+  own Route. Building the bundle locally from `plugin/Containerfile` is no
+  longer part of an air-gapped install.
 
 A model still has to be reachable from the cluster. A `pvc` source is mounted
 and read in place, and a cluster-side preflight can confirm the claim exists. An

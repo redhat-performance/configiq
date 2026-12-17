@@ -1,0 +1,12 @@
+{{- $site := include "configiq-plugin.siteUrl" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "configiq-plugin.fullname" . }}-site
+  labels:
+    {{- include "configiq-plugin.labels" . | nindent 4 }}
+data:
+  # Read by the bundle on every page load, through the path the Dashboard
+  # proxies to this Service, and served no-store so a moved install is not
+  # pinned to the site it used to frame.
+  site.json: {{ dict "url" $site | toJson | quote }}

@@ -33,7 +33,12 @@ const extensions = [
       { type: 'app.navigation/href', properties: {
         id: idFor(tool.path), title: tool.label, href: path, path, section: 'configiq-tools',
       } },
-      { type: 'app.route', properties: { path, component: () => import('./ConfigIQPage') } },
+      { type: 'app.route', properties: {
+        path,
+        // Named so the emitted chunk says what it is: this is the largest file
+        // the dashboard loads, and it is the page, not a vendor.
+        component: () => import(/* webpackChunkName: "page" */ './ConfigIQPage'),
+      } },
     ];
   }),
 ];

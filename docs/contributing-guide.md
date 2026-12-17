@@ -46,7 +46,7 @@ If port 3000 is in use, Next.js will move to 3001. Check the terminal output for
 | `npm run docs:build` | Render Markdown into the app and the help index |
 | `npm run docs:check` | Verify the generated docs match the Markdown sources |
 | `npm run test:e2e:embedded` | Build, then run the two-origin embed harness |
-| `CONFIGIQ_URL=… npm run build --prefix plugin` | Build the dashboard bundle for one site |
+| `npm run build --prefix plugin` | Build the dashboard bundle (names no site) |
 
 `docs:build` runs automatically before `dev`, `build`, and `test`, so you rarely
 call it by hand. `docs:check` never writes anything; use it to confirm a change
@@ -115,7 +115,7 @@ results. Do not add new sizing formulas to `lib/gpu-math/`.
 
 The `main` branch is protected. Nobody can push to it directly — all changes go through a pull request that requires:
 
-- Every required check to pass: `Frontend — test, type-check, lint, and build`, `aisimulators API — lint and test`, `aisimulators API — arm64 image`, `aicostings API — lint and test`, and `DCO`
+- Every required check to pass: `Frontend — test, type-check, lint, and build`, `Plugin bundle — arm64 image`, `aisimulators API — lint and test`, `aisimulators API — arm64 image`, `aicostings API — lint and test`, and `DCO`
 - At least one approving review from another engineer
 
 Those checks are a repository setting, not a file, so nothing in a pull request

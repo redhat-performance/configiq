@@ -52,9 +52,10 @@ The full map — site, plugin, charts, protocol and troubleshooting — is
 | `src/tools.ts` | The tool list: one label and site path per console entry |
 | `extensions.ts` | Registers the app area, the nested `Community plugins → ConfigIQ` section, one entry per tool and its route |
 | `ConfigIQPage.tsx` | Frames the site at the mounted entry's path and mounts the adapter |
+| `src/site-url.ts` | Reads the framed site from `site.json` beside the bundle and validates it |
 | `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch, navigation |
 | `src/operations.ts` | `/api/k8s` calls: discovery, projects, access reviews, review dry run, create, status |
-| `webpack.config.js` | Remote name, exposed module, site URL (`CONFIGIQ_URL`), dependency resolution |
+| `webpack.config.js` | Remote name, exposed module, dependency resolution |
 | `tsconfig.json` | The compiler options `ts-loader` uses; the bundle builds from this directory alone |
 | `Containerfile` | nginx image serving `remoteEntry.js` and its chunks |
 | `chart/` | Helm chart that deploys the bundle and registers it (see `chart/README.md`) |
@@ -98,37 +99,30 @@ From the repository root, with Node 24 and the root dependencies installed:
 
 ```bash
 npm ci --prefix plugin
-CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
+npm run build --prefix plugin
 ```
 
-`CONFIGIQ_URL` is compiled into the bundle, so one build serves exactly one
-ConfigIQ deployment. The output is a static `dist/`.
+The output is a static `dist/`, and one image serves every deployment: the site
+it frames is read at run time from the `site.json` the chart mounts beside the
+bundle (see `src/site-url.ts`). Every file is named for its contents
+(`page.<hash>.js`, `vendor.<hash>.js`) except `remoteEntry.js`, which the
+registration names: the dashboard caches `/_mf` assets, and a numbered filename
+could pair a new remote entry with a cached old chunk. The published images are
+therefore identified by their commit and nothing else:
 
-The published images follow that rule:
+| Tag | Published by |
+| --- | --- |
+| `:dev` | every push to `main` that touches the plugin |
+| `:<bundle version>` | a `plugin-v*` tag |
+| `:sha-<12 commit chars>` | every run |
 
-| Tag | Frames | Published by |
-| --- | --- | --- |
-| `:dev` | `https://configiq.dev`, or the `CONFIGIQ_URL_DEV` repository variable | every push to `main` that touches the plugin |
-| `:<bundle version>` | `https://configiq.io`, or the `CONFIGIQ_URL` repository variable | a `plugin-v*` tag |
-| `:sha-<12 commit chars>-u<8 hex of the URL's SHA-256>` | whatever the build was given | every run |
-
-A release frames the public site; a build from `main` frames the dev site, whose
-APIs it is written against. That matters for what a build can do: the deployment
-controls appear only where the framed site already serves them, so the dev image
-is the one to test against a site whose deployment carries a change before it is
-released publicly. Select the image with `image.tag=dev` (see
-[`chart/README.md`](chart/README.md)).
-
-A one-off build for one site uses `workflow_dispatch` with `site_url` (and
-optionally `promote_tag`). It does not move `dev`, because a build for someone
-else's site is not the dev site.
-
-The candidate tag fingerprints the URL rather than spelling it out —
-`sha-<12 commit characters>-u<first 8 hex characters of the URL's SHA-256>` —
-because the baked site is part of what the image is: one commit can be built for
-the dev site, the public site and someone's deployment, and those are three
-different bundles. Builds that share a URL share a tag, and rebuilding that
-bundle is idempotent.
+A candidate is smoke-tested and only then promoted, so a moving tag never names
+an image that failed to serve `remoteEntry.js`. Both architectures are published
+(`linux/amd64` and `linux/arm64`) and each half is smoked on its own runner
+before promotion, because a cluster may schedule this pod on either. Which site
+that image frames is an install-time value (`siteUrl`, see
+[`chart/README.md`](chart/README.md)), so the same image is used by the public
+site, the dev site and an air-gapped deployment.
 
 ## Local development
 
@@ -137,25 +131,20 @@ npm run dev        # standalone site at http://localhost:3000
 npm run test:e2e:embedded   # the real seam, two origins, no image build
 ```
 
-To build a bundle for a real deployment, name that deployment's exact HTTPS
-origin — the build refuses anything else, because the origin is compiled in:
-
-```bash
-CONFIGIQ_URL=https://configiq.apps.example.com npm run build --prefix plugin
-```
-
 `npm run dev` is enough to work on the site alone. The e2e harness is the
 practical way to exercise the bundle without a real dashboard: it bundles the
 adapter with esbuild, stands up a parent origin, serves the site on a second
-origin and runs the real adapter and operations module, so it needs no
-`CONFIGIQ_URL` and no local TLS setup. See
+origin and runs the real adapter and operations module, so it needs no local
+TLS setup. See
 [`e2e/embedded/README.md`](../e2e/embedded/README.md).
 
 The release workflow builds the image and runs
 `plugin/scripts/smoke-image.sh <image>` before promoting it. The script starts
 the image under the chart's default memory limit and checks that `remoteEntry.js`
-is served with a bounded nginx process count, so a bundle that would be killed
-in a cluster fails in CI instead.
+is served with a bounded nginx process count, that the image carries no site of
+its own, and that a mounted `site.json` is served uncached, so a bundle that
+would be killed in a cluster — or a frame that could reuse a stale site — fails
+in CI instead.
 
 ## Install
 
@@ -166,7 +155,12 @@ in the dashboard's plugin ConfigMap:
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 --namespace configiq --create-namespace \
   --take-ownership   # the Dashboard install created the shared ConfigMap first
+  --set siteUrl=https://configiq.apps.example.com
 ```
+
+`siteUrl` is the exact HTTPS origin of the ConfigIQ site this install frames. It
+has no default: the value decides which site a signed-in console can send
+deployment operations to, so the chart refuses to render until it is stated.
 
 The ConfigIQ deployment must then list the dashboard's origin in
 `CONFIGIQ_EMBED_ORIGINS`, otherwise the page sizes normally but offers no
@@ -183,6 +177,7 @@ and [`docs/kubernetes-prerequisites.md`](../docs/kubernetes-prerequisites.md).
 | Symptom | Check |
 | --- | --- |
 | Blank frame | The dashboard can reach `http://configiq-plugin.<namespace>:8080/remoteEntry.js`; the ConfigMap names the same Service and namespace |
+| "Could not load its site address" | `/_mf/configiq/site.json` returns 404 or names something other than an exact HTTPS origin; check `helm get values <release>` |
 | New image not served | Roll `deploy/rhods-dashboard`; it samples the ConfigMap and proxies `/_mf/configiq` at start-up |
 | No Deploy control | `/api/integration` on the site lists the dashboard's exact origin; the user can list projects and create the target |
 | A project is missing from the dialog | That user has no `create` and `get` access review for the target resource in it |
@@ -206,9 +201,9 @@ bundle version, because that is the tag the chart selects when `image.tag` is
 empty; the chart's own version is a separate sequence, so publishing the image
 under it would leave the chart's default install pointing at nothing.
 
-The image a release publishes frames the public site. To try a build from `main`
-against the dev site before a release, set `image.tag=dev`; the two images are
-different builds, because the site URL is compiled in.
+One image serves every deployment: the chart mounts `siteUrl` as a `site.json`
+beside the bundle, so `image.tag=dev` is a newer bundle framing the same site,
+not a different site.
 
 ## Tests
 
