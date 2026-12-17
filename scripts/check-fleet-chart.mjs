@@ -49,13 +49,21 @@ function envOf(manifest, name, label = 'render') {
   const lines = manifest.split('\n')
   const at = lines.findIndex((line) => line.trim() === `- name: ${name}`)
   assert.ok(at >= 0, `${label}: no ${name} environment variable`)
-  return /value: "([^"]*)"/.exec(lines[at + 1])?.[1]
+  const raw = /^value: "(.*)"$/.exec(lines[at + 1].trim())?.[1]
+  assert.ok(raw !== undefined, `${label}: ${name} is not a quoted value`)
+  // YAML escapes the quotes a JSON value carries; Kubernetes unescapes them
+  // before the container sees the variable.
+  return raw.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
 }
 
 // A cluster that follows nothing by accident: the values file is named, the
 // channel is one of three, and the channel that only runs on demand cannot be
 // given a schedule.
 assert.match(render([], { throws: true }), /valuesConfigMap is required/)
+assert.match(
+  render([...VALUES, '--set', 'dev.images='], { throws: true }),
+  /dev\.images must name at least one image/,
+)
 assert.match(
   render([...VALUES, '--set', 'channel=bogus'], { throws: true }),
   /channel "bogus" is not one of/,
@@ -116,6 +124,18 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.equal(env('RELEASE_NAME'), 'configiq')
   assert.equal(env('VALUES_FILE'), '/config/values.yaml')
   assert.equal(env('PLUGIN_ENABLED'), 'false')
+
+  // `dev` waits for, and pins, every image the site chart builds: the site
+  // alone would leave the services on the released tag.
+  const devImages = JSON.parse(env('DEV_IMAGES'))
+  assert.deepEqual(
+    devImages.map((image) => image.valuesKey),
+    ['image', 'aisimulators.image', 'aicostings.image'],
+    `${channel}: the dev channel does not follow every image the chart builds`,
+  )
+  for (const image of devImages) {
+    assert.match(image.repository, /^ghcr\.io\/redhat-performance\//, `${channel}: ${image.repository}`)
+  }
 
   // The plugin is opt-in, and its values are a second ConfigMap: one file
   // cannot be given to two charts that take different keys.

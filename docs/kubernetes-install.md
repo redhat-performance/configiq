@@ -206,8 +206,9 @@ helm install configiq-fleet deploy/fleet -n configiq \
 ```
 
 Three channels decide when a cluster moves. `release` follows the newest
-`vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` image,
-waiting for that image's revision label to match the commit it cloned; `manual`
+`vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` images
+it builds, waiting for each image's revision label to match the commit it
+cloned; `manual`
 is suspended and runs only when a Job is created from the CronJob, which is also
 how an air-gapped install applies a chart the operator mirrored.
 

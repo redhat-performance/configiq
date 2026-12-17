@@ -5,6 +5,9 @@
 {{- if and (eq .Values.channel "manual") .Values.schedule -}}
 {{- fail "the manual channel is suspended; it is started with `kubectl create job --from=cronjob/...`, so schedule cannot be set" -}}
 {{- end -}}
+{{- if not .Values.dev.images -}}
+{{- fail "dev.images must name at least one image: the dev channel waits for each image's revision label and pins its digest" -}}
+{{- end -}}
 {{- if and .Values.plugin.enabled (not .Values.plugin.valuesConfigMap) -}}
 {{- fail "plugin.valuesConfigMap is required when plugin.enabled is true: name the ConfigMap holding the plugin chart's values file, which is not the site's" -}}
 {{- end -}}
@@ -68,8 +71,8 @@ spec:
                   value: {{ .Values.git.repository | quote }}
                 - name: GIT_BRANCH
                   value: {{ .Values.git.branch | quote }}
-                - name: SITE_IMAGE_REPOSITORY
-                  value: {{ .Values.siteImageRepository | quote }}
+                - name: DEV_IMAGES
+                  value: {{ .Values.dev.images | toJson | quote }}
                 - name: TIMEOUT
                   value: {{ .Values.timeout | quote }}
                 - name: PLUGIN_ENABLED

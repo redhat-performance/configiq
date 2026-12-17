@@ -14,16 +14,18 @@ the site it updates.
 
 | Channel | Tracks | Runs | Use |
 | --- | --- | --- | --- |
-| `dev` | `main` in the repository, and the moving `dev` image tags | every 5 minutes | a lab or a staging cluster that should see every merge |
+| `dev` | `main` in the repository, and the moving `dev` images it builds | every 5 minutes | a lab or a staging cluster that should see every merge |
 | `release` | the newest `vX.Y.Z` tag, and the newest `plugin-v*` tag for the plugin | hourly | production, which only moves on a tagged release |
 | `manual` | the chart or charts an operator supplies | only when a Job is started | an air-gapped install, or a cluster that is promoted by hand |
 
-`dev` waits for the image before it upgrades: it reads the `dev` image's
-`org.opencontainers.image.revision` label and compares it with the commit it
-just cloned, so a poll that arrives while the build is still running is a
-no-op rather than an upgrade to the previous image with the new chart. It then
-pins that digest in the release, so the running pod is exactly the image that
-was inspected.
+`dev` waits for every image in `dev.images` before it upgrades: it reads each
+`dev` image's `org.opencontainers.image.revision` label and compares it with
+the commit it just cloned, so a poll that arrives while the builds are still
+running is a no-op rather than an upgrade to the previous images with the new
+chart. It then pins each digest in the release, so the running pods are exactly
+the images that were inspected. The list is the site and the two services
+`deploy/chart` builds from this repository; Valkey comes from
+`registry.redhat.io` and does not move with a commit.
 
 `release` compares the newest stable tag with the one it recorded last time. A
 pre-release tag (`v1.2.3-rc.1`) is ignored.
@@ -104,7 +106,8 @@ Two things stay outside what the updater may do:
 
 - The chart's `registration.manage=true` writes `community-plugins-config` in
   the Dashboard's namespace, which this release's Role does not cover. The run
-  fails before upgrading and asks for `registration.manage: false`; the
+  fails before upgrading the plugin (the site, which was checked first, may
+  already have moved) and asks for `registration.manage: false`; the
   Dashboard's owner applies the entry, as
   [the plugin chart describes](../../plugin/chart/README.md#registration).
 - The Dashboard samples that ConfigMap at start-up and caches its proxy, so a
@@ -144,7 +147,7 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | `timeout` | `10m` | how long `helm upgrade --wait` may take before it rolls back |
 | `activeDeadlineSeconds` | `3600` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` for each release a run upgrades (the upgrade, then the rollback) |
 | `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
-| `siteImageRepository` | `ghcr.io/redhat-performance/configiq` | the repository whose `dev` tag `dev` inspects |
+| `dev.images` | the site plus `aisimulators` and `aicostings` | the images whose `dev` tags `dev` inspects and pins, and the `valuesKey` each is set under; drop one that the install disables |
 | `plugin.enabled` | `false` | also upgrade the Dashboard plugin release |
 | `plugin.releaseName` | `configiq-plugin` | the plugin release in this namespace |
 | `plugin.valuesConfigMap`, `plugin.valuesKey` | *(required when enabled)*, `values.yaml` | the plugin chart's values, mounted at `/plugin-config` |

@@ -73,9 +73,22 @@ timeout: 10m
 # fetch. Killing Helm mid-rollback leaves a release pending.
 activeDeadlineSeconds: 3600
 
-# The repository the dev channel pins by digest. Its `dev` tag must report the
-# same revision label as the commit being installed, or the upgrade waits.
-siteImageRepository: ghcr.io/redhat-performance/configiq
+# What the dev channel follows. Each entry's `dev` tag must report the commit
+# being installed as its `org.opencontainers.image.revision` label, and the
+# upgrade pins every digest, so a poll during a build is a no-op and a merge
+# moves all of them together. `valuesKey` is where deploy/chart takes the
+# image. These are the images this repository builds for that chart; Valkey
+# comes from registry.redhat.io and does not move with a commit. Drop an entry
+# when the install disables that component, or its image would hold the channel
+# back.
+dev:
+  images:
+    - repository: ghcr.io/redhat-performance/configiq
+      valuesKey: image
+    - repository: ghcr.io/redhat-performance/aisimulators
+      valuesKey: aisimulators.image
+    - repository: ghcr.io/redhat-performance/aicostings
+      valuesKey: aicostings.image
 
 image:
   repository: ghcr.io/redhat-performance/configiq-fleet
