@@ -38,7 +38,13 @@ chartRef: ""
 chartVersion: ""
 
 # How long `helm upgrade --wait` may take before the release is rolled back.
+# `--atomic` uses the same budget again for the rollback.
 timeout: 10m
+
+# How long the Job may run before Kubernetes kills it. Must exceed twice
+# `timeout` (the upgrade, then the atomic rollback) plus the time the pod needs
+# to start and fetch. Killing Helm mid-rollback leaves a release pending.
+activeDeadlineSeconds: 1800
 
 # The repository the dev channel pins by digest. Its `dev` tag must report the
 # same revision label as the commit being installed, or the upgrade waits.
@@ -76,3 +82,9 @@ affinity: {}
 
 # Any further environment variable for the updater, as a list of {name, value}.
 extraEnv: []
+
+# Any further volumes and mounts, for a `manual` chart that is not readable from
+# the values ConfigMap — a mirrored chart on an image or a CSI volume, for
+# example. The updater reads `chartRef`, so mount it where that path points.
+extraVolumes: []
+extraVolumeMounts: []

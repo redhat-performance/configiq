@@ -3,10 +3,12 @@
 {{- end -}}
 
 {{- define "configiq-fleet.fullname" -}}
+{{- /* A CronJob name may be at most 52 characters (Kubernetes 1.27), shorter
+       than the 63 the other kinds allow, and this helper names the CronJob. */ -}}
 {{- if .Values.fullnameOverride -}}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- .Values.fullnameOverride | trunc 52 | trimSuffix "-" -}}
 {{- else -}}
-{{- printf "%s-%s" .Release.Name (include "configiq-fleet.name" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-%s" .Release.Name (include "configiq-fleet.name" .) | trunc 52 | trimSuffix "-" -}}
 {{- end -}}
 {{- end -}}
 

@@ -42,7 +42,19 @@ export HELM_DATA_HOME="${HELM_DATA_HOME:-/tmp/helm/data}"
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
-exists() { helm status "$release" --namespace "$namespace" >/dev/null 2>&1; }
+# 0 when the release exists, 1 when Helm confirms it does not. Any other error
+# stops the run: an API outage is not "no release", and treating it as one would
+# let --install create over a release whose ownership was never checked.
+exists() {
+  local err
+  if err="$(helm status "$release" --namespace "$namespace" 2>&1 >/dev/null)"; then
+    return 0
+  fi
+  case "$err" in
+    *"release: not found"*) return 1 ;;
+  esac
+  fail "cannot read release $release in $namespace: $err"
+}
 
 # A value the updater recorded in the release, or empty. `helm get values`
 # returns the user-supplied values only, which is exactly where the fleet.*
@@ -125,6 +137,7 @@ case "$channel" in
     upgrade "$workdir/src/deploy/chart" --set "fleet.release=$latest"
     ;;
   manual)
+    require_managed
     chart="${CHART_REF:-}"
     [ -n "$chart" ] \
       || fail "manual channel needs CHART_REF (a chart path or an oci:// reference)"

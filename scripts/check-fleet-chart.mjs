@@ -80,19 +80,35 @@ for (const [channel, want] of Object.entries(expected)) {
   }
 
   const cron = docs.get('CronJob')
-  assert.match(cron, new RegExp(`^  schedule: "${want.schedule.replace(/[*]/g, '\\*')}"$`, 'm'))
-  assert.match(cron, new RegExp(`^  suspend: ${want.suspend}$`, 'm'))
+  assert.ok(
+    cron.includes(`\n  schedule: "${want.schedule}"\n`),
+    `${channel}: schedule is not ${want.schedule}`,
+  )
+  assert.ok(
+    cron.includes(`\n  suspend: ${want.suspend}\n`),
+    `${channel}: suspend is not ${want.suspend}`,
+  )
   assert.match(cron, /^  concurrencyPolicy: Forbid$/m)
   assert.match(cron, /^ {10}restartPolicy: Never$/m)
   assert.match(cron, /runAsNonRoot: true/)
   assert.match(cron, /readOnlyRootFilesystem: true/)
+
+  const rules = docs.get('Role')
+  for (const resource of ['deployments', 'services', 'routes', 'replicasets', 'pods']) {
+    assert.ok(rules.includes(`resources: ["${resource}"]`), `${channel}: Role cannot read ${resource}`)
+  }
 
   assert.ok(
     cron.includes(`image: "ghcr.io/redhat-performance/configiq-fleet:${appVersion}"`),
     `${channel}: the updater image is not the chart's appVersion`,
   )
 
-  const env = (name) => new RegExp(`- name: ${name}\\n\\s+value: "([^"]*)"`).exec(cron)?.[1]
+  function env(name) {
+    const lines = cron.split('\n')
+    const at = lines.findIndex((line) => line.trim() === `- name: ${name}`)
+    assert.ok(at >= 0, `${channel}: no ${name} environment variable`)
+    return /value: "([^"]*)"/.exec(lines[at + 1])?.[1]
+  }
   assert.equal(env('CHANNEL'), channel)
   assert.equal(env('RELEASE_NAME'), 'configiq')
   assert.equal(env('VALUES_FILE'), '/config/values.yaml')
@@ -106,11 +122,37 @@ for (const [channel, want] of Object.entries(expected)) {
   // namespace, to the Role that only covers it.
   const account = /^  name: (\S+)$/m.exec(docs.get('ServiceAccount'))?.[1]
   const role = /^  name: (\S+)$/m.exec(docs.get('Role'))?.[1]
-  assert.match(cron, new RegExp(`^          serviceAccountName: ${account}$`, 'm'))
-  assert.match(docs.get('RoleBinding'), new RegExp(`^  name: ${role}$`, 'm'))
-  assert.match(docs.get('RoleBinding'), new RegExp(`^    name: ${account}$`, 'm'))
+  assert.ok(
+    cron.includes(`\n          serviceAccountName: ${account}\n`),
+    `${channel}: the Job does not run as ${account}`,
+  )
+  const binding = docs.get('RoleBinding')
+  assert.ok(binding.includes(`\n  name: ${role}\n`), `${channel}: the binding names another Role`)
+  assert.ok(binding.includes(`\n    name: ${account}\n`), `${channel}: the binding names another account`)
   assert.ok(!/^kind: ClusterRole/m.test(text), `${channel}: a ClusterRole was rendered`)
 }
+
+// `activeDeadlineSeconds` bounds the Job; `timeout` bounds the upgrade and
+// `--atomic` spends the same budget again on the rollback, so a deadline at or
+// below twice the timeout kills Helm mid-rollback.
+const values = readFileSync('deploy/fleet/values.yaml', 'utf8')
+const timeout = /^timeout: (\S+)$/m.exec(values)?.[1]
+assert.ok(timeout, 'values.yaml must state a timeout')
+const seconds = (spec) => {
+  const [, amount, unit] = /^(\d+)([smh])$/.exec(spec) ?? []
+  assert.ok(amount, `cannot read a duration from ${spec}`)
+  return Number(amount) * { s: 1, m: 60, h: 3600 }[unit]
+}
+const deadline = Number(/^activeDeadlineSeconds: (\d+)$/m.exec(values)?.[1])
+assert.ok(deadline > 2 * seconds(timeout), `deadline ${deadline}s is within twice timeout ${timeout}`)
+
+// `serviceAccount.create=false` must mean "use an existing account": rendering
+// one anyway makes Helm fail to import an account it does not own.
+const external = documents(
+  render([...VALUES, '--set', 'channel=release', '--set', 'serviceAccount.create=false']),
+)
+assert.ok(!external.has('ServiceAccount'), 'a ServiceAccount rendered with create=false')
+assert.match(external.get('CronJob'), /^          serviceAccountName: default$/m)
 
 // A scheduled upgrade must never take a hand-installed release over, and the
 // channel gates have to be the ones the README promises.
