@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from aisimulate_core.sdk.perf_database import load_system_spec
 
+from ..demand_metrics import ConcurrencyBasis, demand_replay_metrics
 from ..replay.capture import active_recorder, capture_blis_run
 from .catalog import (
     BlisCatalog,
@@ -255,6 +256,10 @@ class BlisDemandOutcome:
     completed_requests: int | None
     evaluated_configurations: int | None
     best_observed_rps: float | None
+    concurrency_basis: ConcurrencyBasis | None = None
+    replay_window_seconds: float | None = None
+    replay_completion_rps: float | None = None
+    decode_tokens_per_second_per_request: float | None = None
     simulator: str = "blis"
 
 
@@ -2580,16 +2585,19 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 continue
 
         tokens_per_second = metrics.get("tokens_per_sec")
+        request_tpot = metrics.get("request_tpot_ms")
+        decode_tpot = request_tpot if demand and request_tpot is not None else itl
         reported_tpot = (
-            (float(ttft) + float(itl) * (request.osl - 1)) / request.osl
+            (float(ttft) + float(decode_tpot) * (request.osl - 1)) / request.osl
             if request.inclusive_tpot and request.osl > 0
-            else float(itl)
+            else float(decode_tpot)
         )
         # Demand runs measure request throughput. BLIS reports it directly;
         # fall back to output tokens per second divided by the fixed OSL.
         achieved_rps: float | None = None
         window_seconds: float | None = None
-        observed_concurrency: float | None = None
+        replay = None
+        per_user = None
         demand_met = False
         if demand:
             responded = metrics.get("responses_per_sec")
@@ -2608,7 +2616,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
             if duration_s is not None:
                 # BLIS times a run to its last completion, so the measured
                 # window appends one response latency to the offered traffic.
-                # Removing one mean latency recovers the arrival window; without
+                # Removing one mean latency estimates the arrival window; without
                 # that, every candidate with a non-zero latency looks short of
                 # the target it actually sustained.
                 arrival_s = duration_s - float(e2e) / 1000.0
@@ -2623,9 +2631,15 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 achieved_rps = measured_rps
             else:
                 achieved_rps = measured_rps
-            observed_concurrency = (
-                achieved_rps * float(e2e) / 1000.0 if achieved_rps is not None else None
+            replay = demand_replay_metrics(
+                duration_s=duration_s,
+                completed=float(completed),
+                mean_latency_ms=float(e2e),
+                engine_in_flight=metrics.get("engine_in_flight"),
             )
+            per_user = metrics.get("mean_decode_tok_s_per_request")
+            if per_user is None and request_tpot is not None and request_tpot > 0:
+                per_user = 1000.0 / request_tpot
             target_rps = float(request.request_rate or 0.0)
             # A compliant run must sustain the offered rate over the arrival
             # window and actually serve every request it generated; a dropped
@@ -2636,16 +2650,16 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 and dropped == 0
                 and completed >= demand_requests
             )
-        batch_size = (
-            max(1, round(observed_concurrency))
-            if demand and observed_concurrency
-            else concurrency
-        )
+        observed_concurrency = concurrency
+        if replay is not None:
+            observed_concurrency = round(replay.concurrency) if replay.concurrency is not None else None
+        elif isinstance(tokens_per_second, (int, float)) and concurrency > 0:
+            per_user = float(tokens_per_second) / concurrency
         common_config: dict[str, Any] = {
             "total_gpus_needed": candidate.total_gpus,
             "replicas_needed": 1,
             "num_total_gpus": candidate.total_gpus,
-            "bs": batch_size,
+            "bs": concurrency,
             "ttft": float(ttft),
             "tpot": reported_tpot,
             "request_latency": float(e2e),
@@ -2655,12 +2669,8 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 if isinstance(tokens_per_second, (int, float)) and candidate.total_gpus > 0
                 else None
             ),
-            "tokens_per_second_per_user": (
-                float(tokens_per_second) / batch_size
-                if isinstance(tokens_per_second, (int, float)) and batch_size > 0
-                else None
-            ),
-            "concurrency": batch_size,
+            "tokens_per_second_per_user": per_user,
+            "concurrency": observed_concurrency,
             "request_rate": achieved_rps if demand else None,
             "model": request.model_path,
             "system": request.system,
@@ -2706,7 +2716,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                     # The pool's scheduler limit is the admission cap the run
                     # evaluated (`max_num_seqs`), not the concurrency the replay
                     # happened to observe. Measured concurrency stays in the
-                    # demand outcome and the top-level `bs`/`concurrency`.
+                    # demand outcome and the top-level `concurrency`.
                     "batch_size": concurrency,
                     "backend_version": engine_version,
                 },
@@ -2735,12 +2745,13 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 ),
             )
         if demand:
+            assert replay is not None
             demand_measured.append({
                 "candidate": candidate,
                 "config": common_config,
                 "achieved_rps": achieved_rps,
                 "met": demand_met,
-                "observed_concurrency": observed_concurrency,
+                "replay": replay,
                 "window_seconds": window_seconds,
                 "completed_requests": int(completed),
                 "e2e_ms": float(e2e),
@@ -2811,6 +2822,7 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
                 ),
             )
             met = False
+        replay = winner["replay"]
         outcome = BlisDemandOutcome(
             target_rps=target_rps,
             achieved_rps=(
@@ -2820,16 +2832,20 @@ def recommend(request: RecommendInput) -> BlisRecommendation:
             ),
             met=met,
             observed_concurrency=(
-                round(winner["observed_concurrency"], 1)
-                if winner["observed_concurrency"] is not None
+                round(replay.concurrency, 1)
+                if replay.concurrency is not None
                 else None
             ),
+            concurrency_basis=replay.concurrency_basis,
             window_seconds=(
                 round(winner["window_seconds"], 3)
                 if winner["window_seconds"] is not None
                 else None
             ),
             completed_requests=winner["completed_requests"],
+            replay_window_seconds=replay.window_seconds,
+            replay_completion_rps=replay.completion_rps,
+            decode_tokens_per_second_per_request=winner["config"]["tokens_per_second_per_user"],
             evaluated_configurations=len(demand_measured),
             best_observed_rps=round(best_observed, 3) if best_observed is not None else None,
         )

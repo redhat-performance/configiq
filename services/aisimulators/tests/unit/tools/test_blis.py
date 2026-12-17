@@ -2394,7 +2394,7 @@ def _demand_replay(completed: int, arrival_rps: float, *, e2e_ms: float = 2640.0
         completed=completed,
         e2e=e2e_ms,
         duration=duration_s,
-        tok_s=arrival_rps * 128,
+        tok_s=completed * 128 / duration_s,
         throughput=completed / duration_s,
     )
 
@@ -2449,6 +2449,36 @@ def test_recommend_demand_selects_fewest_gpus_that_sustains_rate(monkeypatch, ca
     assert result.demand.evaluated_configurations == 3
     assert result.configs[0]["total_gpus_needed"] == 2
     assert result.search_summary["modes_searched"] == ["agg"]
+
+
+@pytest.mark.parametrize("engine_in_flight", [None, 34.5])
+def test_recommend_demand_labels_replay_metrics_by_source(monkeypatch, catalog, engine_in_flight):
+    monkeypatch.setattr(blis_service, "load_catalog", lambda *_args, **_kwargs: catalog)
+    monkeypatch.setattr(blis_service, "resolve_runtime", lambda: BlisRuntime("/opt/blis"))
+    monkeypatch.setattr(blis_service, "load_system_spec", lambda _system: {"node": {"num_gpus_per_node": 4}})
+
+    def mock_run(_runtime, run_request, *, timeout_seconds):
+        result = _demand_replay(run_request.num_requests, 18.208, e2e_ms=14562.0)
+        result["metrics"]["tpot_mean_ms"] = _metric(100.0)
+        result["metrics"]["interactivity_mean"] = _metric(10.1)
+        if engine_in_flight is not None:
+            result["reports"]["engine"]["cluster"]["in_flight_requests_mean"] = engine_in_flight
+        return result
+
+    monkeypatch.setattr(blis_service, "run_blis", mock_run)
+    outcome = blis_service.recommend(_demand_recommend_input())
+
+    assert outcome.demand is not None
+    assert outcome.demand.achieved_rps == 18.208
+    assert outcome.demand.replay_window_seconds == pytest.approx(17.308, abs=0.001)
+    assert outcome.demand.replay_completion_rps == pytest.approx(2.889, abs=0.001)
+    assert outcome.demand.observed_concurrency == (42.1 if engine_in_flight is None else engine_in_flight)
+    assert outcome.demand.concurrency_basis == ("estimated_in_flight" if engine_in_flight is None else "engine_in_flight")
+    assert outcome.demand.decode_tokens_per_second_per_request == 10.1
+    assert outcome.configs[0]["concurrency"] == (42 if engine_in_flight is None else 34)
+    assert outcome.configs[0]["bs"] == 50
+    assert outcome.configs[0]["tpot"] == 100.0
+    assert outcome.configs[0]["tokens_per_second_per_user"] == 10.1
 
 
 def test_recommend_demand_reports_best_observed_when_rate_is_unmet(monkeypatch, catalog):

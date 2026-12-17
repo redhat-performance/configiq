@@ -4,6 +4,7 @@ import type { RecommendResult } from '../api/recommend'
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 import { buildRecommendEntry, sizingGoalFrom } from './recommend-entry'
+import { sizingGoalLabel, workloadLabel } from './metrics'
 
 /** An evaluated engine section, as `include=engine` reports one. */
 function processedEngine(): EngineSection {
@@ -161,6 +162,37 @@ describe('buildRecommendEntry', () => {
     expect(entry.figures.kvCacheUsedGb).toBeNull()
     expect(entry.figures.kvCachePerRequestMb).toBeNull()
     expect(entry.figures.cloudMonthlyUsd).toBeNull()
+  })
+
+  it('saves demand as a rate and reports replay concurrency without deriving per-request KV cache', () => {
+    const entry = buildRecommendEntry({
+      ...base,
+      goal: { ...base.goal, kind: 'throughput', targetRequestRate: 10 },
+      result: result({
+        demand: {
+          targetRps: 10,
+          achievedRps: 18.2,
+          met: true,
+          observedConcurrency: 42.1,
+          concurrencyBasis: 'estimated_in_flight',
+          windowSeconds: 2.75,
+          replayWindowSeconds: 17.31,
+          replayCompletionRps: 2.89,
+          completedRequests: 50,
+          evaluatedConfigurations: 1,
+          bestObservedRps: 18.2,
+          simulator: 'aisimulate',
+        },
+        throughput: { tokensPerSecond: 369.76, tokensPerSecondPerGpu: 92.44, tokensPerSecondPerUser: null },
+      }),
+    })
+
+    expect(sizingGoalLabel(entry)).toBe('10.0 req/s')
+    expect(workloadLabel(entry)).toBe('ISL 2048 · OSL 128 · 42.1 mean in flight (estimated)')
+    expect(entry.workload.concurrency).toBeNull()
+    expect(entry.figures.kvCacheUsedGb).toBe(16)
+    expect(entry.figures.kvCachePerRequestMb).toBeNull()
+    expect(entry.figures.tokensPerSecondPerUser).toBeNull()
   })
 
   it('leaves latency and throughput unavailable when a capacity run skipped the simulation', () => {

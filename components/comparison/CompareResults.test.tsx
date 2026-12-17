@@ -340,7 +340,12 @@ describe('CompareResults', () => {
 
     const input = host.querySelector<HTMLInputElement>('input[type="file"]');
     if (!input) throw new Error('expected a file input');
-    const file = new File(['{"schemaVersion":3,"entries":[]}'], 'set.json', { type: 'application/json' });
+    const unsupportedVersion = COMPARISON_SCHEMA_VERSION + 1;
+    const file = new File(
+      [JSON.stringify({ schemaVersion: unsupportedVersion, entries: [] })],
+      'set.json',
+      { type: 'application/json' },
+    );
     Object.defineProperty(input, 'files', { configurable: true, value: [file] });
     await act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -348,7 +353,7 @@ describe('CompareResults', () => {
       await Promise.resolve();
     });
 
-    expect(host.textContent).toContain('Unsupported comparison version 3');
+    expect(host.textContent).toContain(`Unsupported comparison version ${unsupportedVersion}`);
     expect(host.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(1);
   });
 

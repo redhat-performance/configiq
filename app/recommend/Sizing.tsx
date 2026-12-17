@@ -461,9 +461,17 @@ export default function Sizing() {
   const resultDemandRate = params?.target_request_rate ?? demandRate;
   const resultRequestLatency = params?.request_latency ?? null;
   const resultTtft = params?.ttft ?? ttft;
-  const resultDemandOutputTokPerSecond = resultIsDemand
-    ? resultDemandRate * (params?.osl ?? osl)
-    : 0;
+  const demand = result?.demand;
+  const perRequestThroughput = result?.throughput.tokensPerSecondPerUser;
+  const demandConcurrency = demand?.concurrencyBasis ? demand.observedConcurrency : null;
+  const demandConcurrencyLabel = demandConcurrency == null
+    ? 'Replay concurrency'
+    : demand?.concurrencyBasis === 'engine_in_flight'
+      ? 'Mean in flight at the engine'
+      : 'Estimated mean requests in flight';
+  const demandConcurrencySummary = demandConcurrency == null
+    ? 'replay concurrency unavailable'
+    : `${demandConcurrency.toFixed(1)} ${demand?.concurrencyBasis === 'engine_in_flight' ? 'in flight at the engine on average' : 'estimated in flight on average'}`;
   const [debugOpen, setDebugOpen] = React.useState(false);
   const [inputsDirty, setInputsDirty] = React.useState(false);
 
@@ -1081,6 +1089,9 @@ export default function Sizing() {
   const measuredConcurrency = result
     ? (result.concurrencyTarget ? result.concurrencyTarget.achieved : result.performance.concurrency)
     : null;
+  const concurrencySummary = resultIsDemand
+    ? demandConcurrencySummary
+    : measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured';
 
   const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
   const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
@@ -1933,13 +1944,13 @@ export default function Sizing() {
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
-                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured'}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
+                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${concurrencySummary}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                       : `${parallelLabel(result.recommendation)} · ${
                           resultIsDemand
-                            ? `${result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'} observed concurrent`
+                            ? demandConcurrencySummary
                             : resultIsCapacity
                               ? `${result.capacity?.capacitySequences ?? result.performance.concurrency} sequences fit · ${result.capacity?.targetConcurrency ?? result.performance.concurrency} requested`
-                              : `${measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured'}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
+                              : `${concurrencySummary}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                         }`}
                   </span>
                 </>
@@ -2055,7 +2066,7 @@ export default function Sizing() {
               <FlipTile
                 front={
                   <>
-                    <span className={styles.tileLabel}><TachometerAltIcon /> Demand</span>
+                    <span className={styles.tileLabel}><TachometerAltIcon /> Demand sizing estimate</span>
                     <span className={styles.tileValue}>
                       {result.demand?.achievedRps != null
                         ? result.demand.achievedRps.toFixed(1)
@@ -2065,16 +2076,14 @@ export default function Sizing() {
                       {result.demand?.met === false ? (
                         <>
                           <Label color="orange" isCompact icon={<ExclamationTriangleIcon />}>
-                            below target
+                            estimate below target
                           </Label>
-                          <span> · target {result.demand?.targetRps ?? resultDemandRate} req/s</span>
                           {result.sweep?.budgetExhausted && <span> · search incomplete</span>}
                         </>
                       ) : result.demand?.met ? (
-                        <Label color="green" isCompact icon={<CheckCircleIcon />}>meets target</Label>
-                      ) : (
-                        <span>target {resultDemandRate} req/s</span>
-                      )}
+                        <Label color="green" isCompact icon={<CheckCircleIcon />}>estimate meets target</Label>
+                      ) : null}
+                      <span>{demand && ' · '}target {demand?.targetRps ?? resultDemandRate} req/s</span>
                     </span>
                   </>
                 }
@@ -2083,22 +2092,22 @@ export default function Sizing() {
                     <div className={styles.backTitle}>Throughput demand</div>
                     <div className={styles.formula}>
                       target: <span className={styles.em}>{result.demand?.targetRps ?? resultDemandRate} req/s</span><br />
-                      sustained: <span className={styles.em}>
+                      sizing estimate: <span className={styles.em}>
                         {result.demand?.achievedRps != null ? `${result.demand.achievedRps.toFixed(2)} req/s` : 'not measured'}
                       </span><br />
-                      best observed: <span className={styles.em}>
+                      best sizing estimate: <span className={styles.em}>
                         {result.demand?.bestObservedRps != null ? `${result.demand.bestObservedRps.toFixed(2)} req/s` : '—'}
                       </span><br />
-                      observed concurrency: <span className={styles.em}>
-                        {result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'}
+                      completed requests: <span className={styles.em}>
+                        {demand?.completedRequests ?? 'unavailable'}
                       </span><br />
-                      arrival window: <span className={styles.em}>
+                      sizing window: <span className={styles.em}>
                         {result.demand?.windowSeconds != null ? `${result.demand.windowSeconds.toFixed(2)} s` : '—'}
                       </span>
                     </div>
                     <p className={styles.formulaNote}>
-                      Sustained rate excludes the final response drain, so it is directly comparable to
-                      the offered rate.
+                      The sizing estimate can use a shorter window that subtracts mean request latency.
+                      Full replay throughput includes completions after arrivals stop.
                     </p>
                     {result.demand?.met === false && result.sweep?.budgetExhausted && (
                       <p className={styles.formulaNote}>
@@ -2174,14 +2183,14 @@ export default function Sizing() {
             <FlipTile
               front={
                 <>
-                  <span className={styles.tileLabel}><TachometerAltIcon /> Throughput</span>
+                  <span className={styles.tileLabel}><TachometerAltIcon /> {resultIsDemand ? 'Replay output throughput' : 'Throughput'}</span>
                   <span className={styles.tileValue} data-testid="recommend-throughput">
                     {tpsVal}<span className={styles.tileUnit}>tok/s</span>
                   </span>
                   <span className={styles.tileSub}>
                     {resultIsDemand
-                      ? `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ≈ ${Math.round(resultDemandOutputTokPerSecond).toLocaleString()} demanded tok/s`
-                      : `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ${result.throughput.tokensPerSecondPerUser.toFixed(2)}/user`}
+                      ? `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ${demand?.replayCompletionRps != null ? `${demand.replayCompletionRps.toFixed(2)} completed req/s` : 'replay completion rate unavailable'}`
+                      : `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU${perRequestThroughput == null ? '' : ` · ${perRequestThroughput.toFixed(2)}/user`}`}
                   </span>
                 </>
               }
@@ -2191,8 +2200,25 @@ export default function Sizing() {
                   <div className={styles.formula}>
                     total: <span className={styles.em}>{result.throughput.tokensPerSecond.toFixed(1)} tok/s</span><br />
                     per GPU: <span className={styles.em}>{result.throughput.tokensPerSecondPerGpu.toFixed(1)} tok/s</span><br />
-                    per user: <span className={styles.em}>{result.throughput.tokensPerSecondPerUser.toFixed(2)} tok/s</span><br />
-                    concurrency: <span className={styles.em}>{result.performance.concurrency}</span>
+                    {resultIsDemand ? (
+                      <>
+                        replay window through final completion: <span className={styles.em}>
+                          {demand?.replayWindowSeconds != null ? `${demand.replayWindowSeconds.toFixed(2)} s` : 'unavailable'}
+                        </span><br />
+                        decode speed per request: <span className={styles.em}>
+                          {perRequestThroughput != null
+                            ? `${perRequestThroughput.toFixed(2)} tok/s`
+                            : 'unavailable'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        per user: <span className={styles.em}>{perRequestThroughput == null
+                          ? 'unavailable'
+                          : `${perRequestThroughput.toFixed(2)} tok/s`}</span><br />
+                        concurrency: <span className={styles.em}>{result.performance.concurrency}</span>
+                      </>
+                    )}
                   </div>
                 </>
               }
@@ -2341,13 +2367,15 @@ export default function Sizing() {
                           </div>
                         </div>
                         <div>
-                          <div className={styles.fieldLabel}>Concurrency</div>
+                          <div className={styles.fieldLabel}>{resultIsDemand ? demandConcurrencyLabel : 'Concurrency'}</div>
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
-                            {result.performance.concurrency}
+                            {resultIsDemand ? demandConcurrency?.toFixed(1) ?? 'Unavailable' : result.performance.concurrency}
                           </div>
-                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
-                            Concurrent users supported
-                          </div>
+                          {!resultIsDemand && (
+                            <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
+                              Concurrent users supported
+                            </div>
+                          )}
                         </div>
                         <div>
                           <div className={styles.fieldLabel}>TPOT</div>
