@@ -199,6 +199,16 @@ jobs:
           node scripts/check-fleet-chart.mjs
           shellcheck deploy/fleet/files/update.sh
 
+      # The updater ships as an image, and nothing else builds it before the
+      # release does. Build it here and run the entry point's `--version`: the
+      # same smoke test the release build uses, without a cluster.
+      - name: Build and smoke the fleet image
+        run: |
+          docker build --file deploy/fleet/Containerfile \
+            --tag configiq-fleet:ci deploy/fleet
+          docker run --rm --read-only --tmpfs /tmp --user 1001:1001 \
+            configiq-fleet:ci --version
+
       # The bundle imports the shared protocol the site validates with, so this
       # also proves both sides of the embed still build together.
       - name: Build the plugin bundle
