@@ -309,7 +309,7 @@ async def lifespan(app: FastAPI):
     else:
         # `none`: serve the store as it stands. A replica of another deployment's
         # cache must not overwrite it or reach the network at all.
-        logger.info("AICOSTINGS_SCRAPERS=none: serving the existing store without refreshing it")
+        logger.info("SCRAPING_MODE=none: serving the existing store without refreshing it")
 
     scheduler.start()
     logger.info("Scheduler started in %s scrape mode", mode)
@@ -613,7 +613,7 @@ def get_offers():
 def get_health():
     """Service health and per-source data freshness.
 
-    scrapers: the configured AICOSTINGS_SCRAPERS mode, so a source absent from
+    scrapers: the configured SCRAPING_MODE mode, so a source absent from
     `sources` reads as one this deployment does not collect rather than one that
     has never run.
     stale: true when last successful scrape exceeds the expected interval.

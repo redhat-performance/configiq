@@ -92,9 +92,9 @@ assert.equal(envValue(defaults, 'VALKEY_URL'), '"valkey://configiq-valkey:6379/0
 // The scrape mode is forwarded verbatim, and only its three known values render:
 // the pod refuses anything else at start-up, and a refused render says so while
 // the values are still at hand.
-assert.equal(envValue(defaults, 'AICOSTINGS_SCRAPERS'), '"all"')
+assert.equal(envValue(defaults, 'SCRAPING_MODE'), '"all"')
 assert.equal(
-  envValue(render(['--set', 'aicostings.scrapers=curated']), 'AICOSTINGS_SCRAPERS'),
+  envValue(render(['--set', 'aicostings.scrapers=curated']), 'SCRAPING_MODE'),
   '"curated"',
 )
 assert.throws(

@@ -2,7 +2,7 @@
 
 """Which pricing sources this deployment may reach.
 
-`AICOSTINGS_SCRAPERS` says how much of the public internet the process may use:
+`SCRAPING_MODE` says how much of the public internet the process may use:
 
   all      scrape every configured provider (the default), which is what an
            install with egress does;
@@ -22,18 +22,18 @@ from __future__ import annotations
 
 import os
 
-SCRAPERS_ENV = "AICOSTINGS_SCRAPERS"
+MODE_ENV = "SCRAPING_MODE"
 SCRAPER_MODES = ("all", "curated", "none")
 DEFAULT_MODE = "all"
 
 
 def scrape_mode() -> str:
     """The configured mode, or raise if it is not one this service knows."""
-    raw = os.environ.get(SCRAPERS_ENV, "").strip().lower()
+    raw = os.environ.get(MODE_ENV, "").strip().lower()
     if not raw:
         return DEFAULT_MODE
     if raw not in SCRAPER_MODES:
         raise ValueError(
-            f"{SCRAPERS_ENV}={raw!r} is not one of {', '.join(SCRAPER_MODES)}"
+            f"{MODE_ENV}={raw!r} is not one of {', '.join(SCRAPER_MODES)}"
         )
     return raw

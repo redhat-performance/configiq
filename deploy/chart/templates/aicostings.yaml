@@ -101,7 +101,7 @@ spec:
                   name: {{ .Values.aicostings.existingSecret }}
                   key: VALKEY_URL
               {{- end }}
-            - name: AICOSTINGS_SCRAPERS
+            - name: SCRAPING_MODE
               value: {{ .Values.aicostings.scrapers | quote }}
             - name: HOME
               value: /tmp
