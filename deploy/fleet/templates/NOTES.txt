@@ -2,9 +2,7 @@ ConfigIQ fleet updater installed in namespace {{ .Release.Namespace }}.
 
 {{- $job := include "configiq-fleet.fullname" . }}
 Release:  {{ .Values.releaseName }}
-{{- if .Values.plugin.enabled }}
-Plugin:   {{ .Values.plugin.releaseName }} (ConfigMap {{ .Values.plugin.valuesConfigMap }})
-{{- end }}
+Plugin:   {{ .Values.plugin.releaseName }}, when that release exists
 Channel:  {{ .Values.channel }}
 CronJob:  {{ $job }}
 {{- if eq .Values.channel "manual" }}
@@ -19,14 +17,12 @@ Schedule: {{ include "configiq-fleet.schedule" . | trim }}
 Every run upgrades {{ .Values.releaseName }} with the values in
 ConfigMap {{ .Values.valuesConfigMap }}/{{ .Values.valuesKey }}, and never with
 the values stored in the release.
-{{- if .Values.plugin.enabled }}
-It upgrades {{ .Values.plugin.releaseName }} the same way, from
-ConfigMap {{ .Values.plugin.valuesConfigMap }}/{{ .Values.plugin.valuesKey }}.
+It upgrades {{ .Values.plugin.releaseName }} the same way whenever that release
+exists, using the values the release already stores{{ if .Values.plugin.valuesConfigMap }} (or ConfigMap {{ .Values.plugin.valuesConfigMap }}/{{ .Values.plugin.valuesKey }}, which is set){{ end }}.
 A new plugin bundle is served only after the Dashboard restarts, which this
 release cannot do across namespaces; the run prints the command:
 
   oc -n {{ .Values.plugin.dashboardNamespace }} rollout restart deploy/rhods-dashboard
-{{- end }}
 Watch a run with:
 
   kubectl -n {{ .Release.Namespace }} logs job/<name>
@@ -37,10 +33,4 @@ it:
 
   helm upgrade {{ .Values.releaseName }} deploy/chart -n {{ .Release.Namespace }} \
     --reuse-values --set fleet.managed=true
-{{- if .Values.plugin.enabled }}
 
-The plugin release is checked the same way:
-
-  helm upgrade {{ .Values.plugin.releaseName }} plugin/chart -n {{ .Release.Namespace }} \
-    --reuse-values --set fleet.managed=true
-{{- end }}

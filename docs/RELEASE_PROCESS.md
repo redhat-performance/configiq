@@ -253,18 +253,17 @@ plugin. Its `appVersion` names the `configiq-fleet` image and must equal the sit
 chart's `appVersion`, because `build.yml` publishes every image under one tag;
 its `version` moves when the chart itself changes. It is installed from a
 checkout of the tag, so it needs no publishing step — and `release`-channel
-upgrades clone the same tag for the site chart they apply. With
-`plugin.enabled`, a `release`-channel install also follows the newest
-`plugin-v*` tag for the plugin release; that tag, not a merge, is what carries a
-plugin fix to it.
+upgrades clone the same tag for the site chart they apply. A cluster where the
+plugin release is installed also follows the newest `plugin-v*` tag for it;
+that tag, not a merge, is what carries a plugin fix to it.
 
 A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
 builds a candidate and moves the moving `dev` tag; it publishes no chart and no
 version tag. That is why a merged plugin fix does not appear in a chart-based
 install until a release is cut: the site can redeploy on every commit, but the
 frame's own code only reaches the dashboard through the plugin image the chart
-selects (or, on a `dev`-channel fleet install with the plugin enabled, through
-the `dev` bundle the updater pins). Either way the Dashboard samples its
+selects (or, on a `dev`-channel fleet install, through the `dev` bundle the
+updater pins). Either way the Dashboard samples its
 registration at start-up, so restart it once the bundle has moved:
 
 ```bash

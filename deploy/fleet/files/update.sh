@@ -4,11 +4,13 @@
 # Upgrade this namespace's ConfigIQ releases from the channel the cluster
 # follows. Run by the CronJob in this chart; see deploy/fleet/README.md.
 #
-# Two releases can move: the site (`releaseName`), and the Dashboard plugin
-# when `plugin.enabled` says this cluster serves it. Every channel installs with
-# the values file the chart mounts and never with `--reuse-values`: a release
-# stores the values it was installed with, and a key the chart has added since
-# then would silently stay unset.
+# Two releases can move: the site (`releaseName`), and the Dashboard plugin.
+# The plugin needs no switch: if its release exists in this namespace it is
+# managed, and its values are read back from that release, so nothing has to be
+# enabled and nothing has to be marked. Every channel installs with a values
+# file and never with `--reuse-values`: a release stores the values it was
+# installed with, and a key the chart has added since then would silently stay
+# unset.
 set -euo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -34,9 +36,10 @@ site_release="${RELEASE_NAME:-configiq}"
 site_values="${VALUES_FILE:-/config/values.yaml}"
 dev_images="${DEV_IMAGES:-[]}"
 
-plugin_enabled="${PLUGIN_ENABLED:-false}"
 plugin_release="${PLUGIN_RELEASE_NAME:-configiq-plugin}"
-plugin_values="${PLUGIN_VALUES_FILE:-/plugin-config/values.yaml}"
+# Optional. Empty means the plugin's values come from its own release, which is
+# the only place they are known to be the ones it runs with.
+plugin_values="${PLUGIN_VALUES_FILE:-}"
 plugin_image="${PLUGIN_IMAGE_REPOSITORY:-ghcr.io/redhat-performance/configiq-plugin}:dev"
 plugin_chart_ref="${PLUGIN_CHART_REF:-}"
 plugin_chart_version="${PLUGIN_CHART_VERSION:-}"
@@ -44,20 +47,8 @@ dashboard_namespace="${PLUGIN_DASHBOARD_NAMESPACE:-redhat-ods-applications}"
 
 [ -n "$namespace" ] || fail "POD_NAMESPACE is unset"
 [ -r "$site_values" ] || fail "no values file at $site_values; create the ConfigMap the chart names"
-case "$plugin_enabled" in
-  true)
-    [ -r "$plugin_values" ] \
-      || fail "plugin.enabled is true but there is no values file at $plugin_values; create the ConfigMap the chart names"
-    ;;
-  false) ;;
-  *) fail "PLUGIN_ENABLED must be true or false, not '$plugin_enabled'" ;;
-esac
-# Refuse an unrunnable manual configuration before the site moves, not after:
-# the two releases are separate, but a run that upgrades one and then stops has
-# still changed the cluster.
-if [ "$plugin_enabled" = true ] && [ "$channel" = manual ] && [ -z "$plugin_chart_ref" ]; then
-  fail "plugin.enabled is true but plugin.chartRef is empty; the manual channel upgrades only the chart the operator supplies"
-fi
+[ -z "$plugin_values" ] || [ -r "$plugin_values" ] \
+  || fail "plugin.valuesConfigMap names $plugin_values, which is not readable"
 command -v helm >/dev/null || fail "helm is not in this image"
 
 export HOME="${HOME:-/tmp}"
@@ -76,12 +67,6 @@ site_values_original="$site_values"
 site_values="$workdir/site-values.yaml"
 cp "$site_values_original" "$site_values" || fail "cannot read the values file at $site_values_original"
 site_values_digest="$(sha256_of "$site_values")"
-if [ "$plugin_enabled" = true ]; then
-  plugin_values_original="$plugin_values"
-  plugin_values="$workdir/plugin-values.yaml"
-  cp "$plugin_values_original" "$plugin_values" || fail "cannot read the plugin values file at $plugin_values_original"
-  plugin_values_digest="$(sha256_of "$plugin_values")"
-fi
 
 # The `fleet.*` markers a release recorded on its last upgrade, as a JSON
 # object. `helm get values` returns user-supplied values only, which is exactly
@@ -120,25 +105,63 @@ require_managed() {
   fi
 }
 
+# The plugin is managed whenever its release exists: an installed plugin is
+# already a decision this cluster made, and asking for it again (a flag, a
+# marker) would leave it silently behind on every install that forgot to.
+# Its values are the release's own, minus the keys this updater sets, so the
+# first run cannot replace what somebody installed. A ConfigMap overrides that
+# when the values should be version controlled instead.
+read_plugin_values() {
+  if [ -n "$plugin_values" ]; then
+    cp "$plugin_values" "$workdir/plugin-values.yaml" \
+      || fail "cannot read the plugin values file at $plugin_values"
+  else
+    plugin_values="$workdir/plugin-values.yaml"
+    helm get values "$plugin_release" --namespace "$namespace" --output json 2>/dev/null \
+      | jq 'del(.fleet) | if has("image") then .image |= del(.digest, .tag, .pullPolicy) else . end' \
+      > "$plugin_values" \
+      || fail "cannot read the values of $plugin_release"
+  fi
+  plugin_values_digest="$(sha256_of "$plugin_values")"
+}
+
 # The values file is part of the state: applying an edit is a reason to upgrade
 # even when the code it runs has not moved.
 same_values() {  # $1 state, $2 values digest
   [ "$(marker "$1" '.valuesDigest // empty')" = "$2" ]
 }
 
+helm_upgrade() {  # $1 create|existing, $2 release, $3 values file, $4 its digest, $5 chart; rest to helm
+  local mode="$1" release="$2" values="$3" values_digest="$4" chart="$5"
+  shift 5
+  local -a args=(upgrade "$release" "$chart")
+  [ "$mode" = create ] && args+=(--install)
+  args+=(
+    --namespace "$namespace"
+    --values "$values"
+    --set fleet.managed=true
+    --set "fleet.valuesDigest=$values_digest"
+    --history-max 10
+    --atomic --timeout "$timeout"
+  )
+  log "upgrading $release in $namespace from $chart"
+  helm "${args[@]}" "$@"
+  log "release $release upgraded"
+}
+
+# The site is ours to install. A plugin release is not: it is managed because
+# it is already there, so a run never creates one, and a cluster that removed
+# it stays without it.
 upgrade() {  # $1 release, $2 values file, $3 its digest, $4 chart; rest to helm
   local release="$1" values="$2" values_digest="$3" chart="$4"
   shift 4
-  log "upgrading $release in $namespace from $chart"
-  helm upgrade --install "$release" "$chart" \
-    --namespace "$namespace" \
-    --values "$values" \
-    --set fleet.managed=true \
-    --set "fleet.valuesDigest=$values_digest" \
-    --history-max 10 \
-    --atomic --timeout "$timeout" \
-    "$@"
-  log "release $release upgraded"
+  helm_upgrade create "$release" "$values" "$values_digest" "$chart" "$@"
+}
+
+upgrade_installed() {  # the same, for a release this run must not create
+  local release="$1" values="$2" values_digest="$3" chart="$4"
+  shift 4
+  helm_upgrade existing "$release" "$values" "$values_digest" "$chart" "$@"
 }
 
 clone_at() {  # $1 branch or tag, $2 destination; prints the checked-out commit
@@ -238,7 +261,6 @@ upgrade_site_release() {
 
 upgrade_plugin_dev() {  # $1 chart, $2 commit
   local chart="$1" commit="$2" inspect digest rendered manifest state
-  require_managed "$plugin_release"
   inspect="$(inspect_image "$plugin_image")" || fail "cannot inspect $plugin_image"
   digest="${inspect%% *}"
   # The plugin's dev tag moves only when the bundle changes, so its revision
@@ -258,7 +280,7 @@ upgrade_plugin_dev() {  # $1 chart, $2 commit
     log "plugin already at $commit ($digest)"
     return 0
   fi
-  upgrade "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
+  upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
     --set "fleet.commit=$commit" \
     --set "fleet.digest=$digest" \
     --set "fleet.manifestDigest=$manifest" \
@@ -277,7 +299,6 @@ upgrade_plugin_release() {
     log "plugin already at $latest"
     return 0
   fi
-  require_managed "$plugin_release"
   clone_at "$latest" "$workdir/plugin" >/dev/null
   chart="$workdir/plugin/plugin/chart"
   # The chart selects its bundle through `appVersion`, which the release
@@ -286,39 +307,53 @@ upgrade_plugin_release() {
     --namespace "$namespace" --values "$plugin_values")" \
     || fail "cannot render $chart with $plugin_values"
   check_plugin_scope "$rendered"
-  upgrade "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
+  upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
     --set "fleet.release=$latest"
   notice_dashboard_restart
 }
 
 upgrade_plugin_manual() {
   local chart="$plugin_chart_ref"
-  [ -n "$chart" ] \
-    || fail "plugin.enabled is true but plugin.chartRef is empty; the manual channel upgrades only the chart the operator supplies"
-  require_managed "$plugin_release"
+  # An air-gapped cluster mirrors the charts it applies. If the plugin's is not
+  # among them, say so and leave that release alone: refusing here would block
+  # the site behind a chart the operator did not bring.
+  if [ -z "$chart" ]; then
+    log "plugin release $plugin_release is installed but plugin.chartRef is empty; leaving it where it is"
+    return 0
+  fi
   if [[ "$chart" == oci://* ]]; then
     [ -n "$plugin_chart_version" ] || fail "an OCI plugin chartRef needs plugin.chartVersion"
-    upgrade "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
+    upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
       --version "$plugin_chart_version" --set "fleet.release=$plugin_chart_version"
   else
     [ -e "$chart" ] || fail "plugin chart path $chart does not exist"
-    upgrade "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
+    upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
       --set "fleet.release=${plugin_chart_version:-manual}"
   fi
   notice_dashboard_restart
 }
 
+# Read once, before a channel starts moving anything: whether this cluster has
+# the plugin decides every branch below.
+manage_plugin=false
+if exists "$plugin_release"; then
+  manage_plugin=true
+  read_plugin_values
+else
+  log "no $plugin_release release in $namespace; only $site_release is managed"
+fi
+
 case "$channel" in
   dev)
     commit="$(clone_at "$branch" "$workdir/main")"
     upgrade_site_dev "$commit" "$workdir/main/deploy/chart"
-    if [ "$plugin_enabled" = true ]; then
+    if [ "$manage_plugin" = true ]; then
       upgrade_plugin_dev "$workdir/main/plugin/chart" "$commit"
     fi
     ;;
   release)
     upgrade_site_release
-    if [ "$plugin_enabled" = true ]; then
+    if [ "$manage_plugin" = true ]; then
       upgrade_plugin_release
     fi
     ;;
@@ -336,7 +371,7 @@ case "$channel" in
       upgrade "$site_release" "$site_values" "$site_values_digest" "$chart" \
         --set "fleet.release=${CHART_VERSION:-manual}"
     fi
-    if [ "$plugin_enabled" = true ]; then
+    if [ "$manage_plugin" = true ]; then
       upgrade_plugin_manual
     fi
     ;;

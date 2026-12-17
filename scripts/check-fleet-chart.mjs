@@ -123,7 +123,6 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.equal(env('CHANNEL'), channel)
   assert.equal(env('RELEASE_NAME'), 'configiq')
   assert.equal(env('VALUES_FILE'), '/config/values.yaml')
-  assert.equal(env('PLUGIN_ENABLED'), 'false')
 
   // `dev` waits for, and pins, every image the site chart builds: the site
   // alone would leave the services on the released tag.
@@ -137,10 +136,14 @@ for (const [channel, want] of Object.entries(expected)) {
     assert.match(image.repository, /^ghcr\.io\/redhat-performance\//, `${channel}: ${image.repository}`)
   }
 
-  // The plugin is opt-in, and its values are a second ConfigMap: one file
-  // cannot be given to two charts that take different keys.
-  assert.ok(!cron.includes('/plugin-config'), `${channel}: a plugin mount without the plugin`)
-  assert.ok(!rules.includes('"configmaps"'), `${channel}: ConfigMap access without the plugin`)
+  // Nothing is mounted for the plugin unless a ConfigMap names its values:
+  // without one, the updater reads them back from the release it found.
+  assert.ok(!cron.includes('/plugin-config'), `${channel}: a plugin mount without a ConfigMap`)
+  assert.ok(!cron.includes('PLUGIN_VALUES_FILE'), `${channel}: a plugin values file was named`)
+  assert.equal(env('PLUGIN_RELEASE_NAME'), 'configiq-plugin')
+  // The plugin is managed when its release exists, which no chart can know at
+  // render time, so the Role can write ConfigMaps unconditionally.
+  assert.ok(rules.includes('resources: ["configmaps"]'), `${channel}: Role cannot write ConfigMaps`)
 
   // The values come from the ConfigMap the install names, mounted read-only,
   // because the updater never falls back to the release's stored values.
@@ -161,30 +164,18 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.ok(!/^kind: ClusterRole/m.test(text), `${channel}: a ClusterRole was rendered`)
 }
 
-// The plugin is a second release with its own values, and the manual channel
-// needs a chart for it rather than silently upgrading only the site.
-assert.match(
-  render([...VALUES, '--set', 'plugin.enabled=true'], { throws: true }),
-  /plugin\.valuesConfigMap is required/,
+// The plugin needs no switch: managing it is what an installed release means.
+// The only choice is where its values come from — the release (the default) or
+// a second ConfigMap, since one file cannot be given to two charts that take
+// different keys.
+const withPlugin = documents(
+  render([
+    ...VALUES,
+    '--set', 'channel=dev',
+    '--set', 'plugin.valuesConfigMap=configiq-plugin-values',
+  ]),
 )
-assert.match(
-  render(
-    [...VALUES, '--set', 'channel=manual', '--set', 'plugin.enabled=true',
-     '--set', 'plugin.valuesConfigMap=configiq-plugin-values'],
-    { throws: true },
-  ),
-  /plugin\.chartRef is required/,
-)
-
-const pluginValues = [
-  ...VALUES,
-  '--set', 'channel=dev',
-  '--set', 'plugin.enabled=true',
-  '--set', 'plugin.valuesConfigMap=configiq-plugin-values',
-]
-const withPlugin = documents(render(pluginValues))
 const pluginCron = withPlugin.get('CronJob')
-assert.equal(envOf(pluginCron, 'PLUGIN_ENABLED'), 'true')
 assert.equal(envOf(pluginCron, 'PLUGIN_RELEASE_NAME'), 'configiq-plugin')
 assert.equal(envOf(pluginCron, 'PLUGIN_VALUES_FILE'), '/plugin-config/values.yaml')
 assert.ok(
@@ -204,7 +195,7 @@ assert.ok(
 assert.deepEqual(
   [...withPlugin.keys()].sort(),
   ['CronJob', 'Role', 'RoleBinding', 'ServiceAccount'],
-  'enabling the plugin rendered another kind',
+  'the plugin values ConfigMap rendered another kind',
 )
 
 // `activeDeadlineSeconds` bounds the Job; `timeout` bounds each upgrade and
@@ -247,14 +238,22 @@ assert.match(code, /--atomic/)
 // poll during a build is a no-op instead of an upgrade to the previous image.
 assert.match(code, /org\.opencontainers\.image\.revision/)
 assert.match(code, /git ls-remote --tags/)
-// The suspended channel needs a chart the operator supplied, for the site and
-// for the plugin.
+// The suspended channel needs a chart the operator supplied. The plugin chart
+// is optional there: an air-gapped cluster that did not mirror it still gets
+// its site upgraded, and the run says the plugin stayed put.
 assert.match(code, /manual channel needs CHART_REF/)
-assert.match(code, /plugin\.chartRef is empty/)
+assert.match(code, /plugin\.chartRef is empty; leaving it where it is/)
 // The two tag sequences are read separately; `plugin-v*` is not a site tag.
 assert.match(code, /newest_tag ['"]plugin-['"]/)
 // A plugin chart that writes another namespace is refused, not attempted.
 assert.match(code, /registration\.manage=false/)
-assert.match(code, /PLUGIN_ENABLED must be true or false/)
+// An installed plugin is managed without any opt-in, and its values are the
+// release's own when no ConfigMap names them.
+assert.match(code, /if exists "\$plugin_release"; then/)
+assert.match(code, /helm get values "\$plugin_release"/)
+assert.match(code, /if has\("image"\) then/)
+// Managing what is installed must not install it: the plugin upgrade path may
+// not create a release.
+assert.ok(!/upgrade "\$plugin_release"/.test(code), 'a plugin upgrade can create the release')
 
 console.log('the fleet chart renders one namespace and the channels it documents')

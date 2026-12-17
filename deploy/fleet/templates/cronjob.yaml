@@ -8,12 +8,6 @@
 {{- if not .Values.dev.images -}}
 {{- fail "dev.images must name at least one image: the dev channel waits for each image's revision label and pins its digest" -}}
 {{- end -}}
-{{- if and .Values.plugin.enabled (not .Values.plugin.valuesConfigMap) -}}
-{{- fail "plugin.valuesConfigMap is required when plugin.enabled is true: name the ConfigMap holding the plugin chart's values file, which is not the site's" -}}
-{{- end -}}
-{{- if and .Values.plugin.enabled (eq .Values.channel "manual") (not .Values.plugin.chartRef) -}}
-{{- fail "plugin.chartRef is required to upgrade the plugin on the manual channel: it upgrades only the chart the operator supplies" -}}
-{{- end -}}
 {{- $suspend := eq .Values.channel "manual" -}}
 {{- if .Values.suspend -}}
 {{- $suspend = true -}}
@@ -75,13 +69,12 @@ spec:
                   value: {{ .Values.dev.images | toJson | quote }}
                 - name: TIMEOUT
                   value: {{ .Values.timeout | quote }}
-                - name: PLUGIN_ENABLED
-                  value: {{ .Values.plugin.enabled | toString | quote }}
-                {{- if .Values.plugin.enabled }}
                 - name: PLUGIN_RELEASE_NAME
                   value: {{ .Values.plugin.releaseName | quote }}
+                {{- if .Values.plugin.valuesConfigMap }}
                 - name: PLUGIN_VALUES_FILE
                   value: {{ printf "/plugin-config/%s" .Values.plugin.valuesKey | quote }}
+                {{- end }}
                 - name: PLUGIN_IMAGE_REPOSITORY
                   value: {{ .Values.plugin.imageRepository | quote }}
                 - name: PLUGIN_DASHBOARD_NAMESPACE
@@ -93,7 +86,6 @@ spec:
                 {{- if .Values.plugin.chartVersion }}
                 - name: PLUGIN_CHART_VERSION
                   value: {{ .Values.plugin.chartVersion | quote }}
-                {{- end }}
                 {{- end }}
                 {{- if .Values.chartRef }}
                 - name: CHART_REF
@@ -112,7 +104,7 @@ spec:
                 - name: values
                   mountPath: /config
                   readOnly: true
-                {{- if .Values.plugin.enabled }}
+                {{- if .Values.plugin.valuesConfigMap }}
                 - name: plugin-values
                   mountPath: /plugin-config
                   readOnly: true
@@ -127,7 +119,7 @@ spec:
             - name: values
               configMap:
                 name: {{ .Values.valuesConfigMap }}
-            {{- if .Values.plugin.enabled }}
+            {{- if .Values.plugin.valuesConfigMap }}
             - name: plugin-values
               configMap:
                 name: {{ .Values.plugin.valuesConfigMap }}

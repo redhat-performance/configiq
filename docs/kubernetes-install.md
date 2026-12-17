@@ -208,9 +208,9 @@ helm install configiq-fleet deploy/fleet -n configiq \
 Three channels decide when a cluster moves. `release` follows the newest
 `vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` images
 it builds, waiting for each image's revision label to match the commit it
-cloned; `manual`
-is suspended and runs only when a Job is created from the CronJob, which is also
-how an air-gapped install applies a chart the operator mirrored.
+cloned; `manual` is suspended and runs only when a Job is created from the
+CronJob, which is also how an air-gapped install applies a chart the operator
+mirrored.
 
 The updater takes a release over only when it carries `fleet.managed=true`. A
 release installed by hand is left alone until you mark it:
@@ -220,18 +220,18 @@ helm upgrade configiq deploy/chart -n configiq --reuse-values \
   --set fleet.managed=true
 ```
 
-A cluster that also serves the Dashboard plugin can have the updater move that
-release too. Its values are a second ConfigMap, and enabling this adopts the
-plugin release the same way:
+A cluster that also serves the Dashboard plugin needs nothing extra: if
+`configiq-plugin` exists in the namespace, the updater keeps that release
+current too, and it has none to keep when it does not. The values it upgrades
+with are the ones the plugin release already stores, so there is no second
+ConfigMap and no marker; point `plugin.valuesConfigMap` at a ConfigMap only to
+keep those values in version control.
 
 ```bash
 kubectl -n configiq create configmap configiq-plugin-values \
   --from-file=values.yaml=./my-plugin-values.yaml
 helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
-  --set plugin.enabled=true \
   --set plugin.valuesConfigMap=configiq-plugin-values
-helm upgrade configiq-plugin plugin/chart -n configiq --reuse-values \
-  --set fleet.managed=true
 ```
 
 `release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the

@@ -75,24 +75,26 @@ which is exactly the surprise the marker exists to prevent.
 
 The site and the Dashboard plugin are two Helm releases with two tag
 sequences: `vX.Y.Z` builds the site images and `deploy/chart`, and
-`plugin-vX.Y.Z` builds the plugin bundle and `plugin/chart`. A cluster that
-serves the framed plugin can have the updater move both:
+`plugin-vX.Y.Z` builds the plugin bundle and `plugin/chart`.
+
+There is no switch for the second one. If `configiq-plugin` exists in this
+namespace the updater keeps it current, because an installed plugin is already
+a decision the cluster made; a cluster without it gets nothing, and no run
+installs one behind its back. It is not adopted with a marker either: its
+values are read back from the release itself on every run — minus the keys the
+updater sets (`fleet.*`, and the `image.tag`/`image.digest`/`pullPolicy` pins
+the `dev` channel adds) — so the first run cannot replace what somebody
+installed, and a later `helm upgrade --reuse-values --set ...` by the operator
+is what the next run starts from.
+
+Point `plugin.valuesConfigMap` at a ConfigMap when those values should live in
+version control instead. It is mounted at `/plugin-config`, and it is separate
+from the site's because the plugin chart takes `siteUrl` and `registration`:
 
 ```yaml
 # values for configiq-fleet
 plugin:
-  enabled: true
   valuesConfigMap: configiq-plugin-values
-```
-
-The plugin's values are a second ConfigMap, mounted at `/plugin-config`,
-because the plugin chart takes `siteUrl` and `registration` and cannot honestly
-be given the site's file. Enabling this also adopts the plugin release, so mark
-a hand-installed one once, exactly as for the site:
-
-```bash
-helm upgrade configiq-plugin plugin/chart -n configiq \
-  --reuse-values --set fleet.managed=true
 ```
 
 `dev` inspects `configiq-plugin:dev`, pins its digest and hashes the rendered
@@ -100,7 +102,9 @@ chart, so a site-only merge is a no-op while a new bundle or a chart edit is an
 upgrade. `release` clones the newest `plugin-v*` tag and installs
 `plugin/chart` from it; the chart's `appVersion` selects the bundle that tag
 published, so leave `image.tag` and `image.digest` out of the plugin values or
-they pin the cluster to an older one.
+they pin the cluster to an older one. `manual` upgrades it only from the chart
+`plugin.chartRef` names, and logs that it left the release alone when that is
+unset.
 
 Two things stay outside what the updater may do:
 
@@ -148,9 +152,8 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | `activeDeadlineSeconds` | `3600` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` for each release a run upgrades (the upgrade, then the rollback) |
 | `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
 | `dev.images` | the site plus `aisimulators` and `aicostings` | the images whose `dev` tags `dev` inspects and pins, and the `valuesKey` each is set under; drop one that the install disables |
-| `plugin.enabled` | `false` | also upgrade the Dashboard plugin release |
-| `plugin.releaseName` | `configiq-plugin` | the plugin release in this namespace |
-| `plugin.valuesConfigMap`, `plugin.valuesKey` | *(required when enabled)*, `values.yaml` | the plugin chart's values, mounted at `/plugin-config` |
+| `plugin.releaseName` | `configiq-plugin` | the plugin release to manage whenever it exists in this namespace |
+| `plugin.valuesConfigMap`, `plugin.valuesKey` | empty, `values.yaml` | the plugin chart's values, mounted at `/plugin-config`; empty reads them from the release |
 | `plugin.imageRepository` | `ghcr.io/redhat-performance/configiq-plugin` | the bundle whose `dev` tag `dev` inspects |
 | `plugin.chartRef`, `plugin.chartVersion` | empty | `manual` only: the plugin chart, as a path or an `oci://` reference |
 | `plugin.dashboardNamespace` | `redhat-ods-applications` | where the printed Dashboard restart command points |
@@ -160,10 +163,11 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 
 ## Permissions
 
-The Role covers this namespace only: Helm's release Secrets, the kinds the
-site chart renders today — Deployments, Services and Routes — read access to
-the pods and replica sets Helm's readiness check lists while `--wait` runs, and
-ConfigMap access when `plugin.enabled` renders the plugin's site ConfigMap. A
+The Role covers this namespace only: Helm's release Secrets, the kinds the two
+charts render — Deployments, Services, Routes and ConfigMaps — read access to
+the pods and replica sets Helm's readiness check lists while `--wait` runs.
+Whether the plugin release exists is only known at run time, so its ConfigMap
+rule is rendered unconditionally. A
 resource kind added to either chart needs a rule here too, or the upgrade fails
 part way through and is rolled back. Nothing outside this namespace is in
 scope: that is why a plugin chart which writes the registration ConfigMap is
@@ -207,10 +211,12 @@ The chart is small enough for a ConfigMap (1 MiB total). It is a tarball, so
 it under `binaryData` and the volume mounts it as a file; an image or CSI
 volume works the same way and takes larger archives.
 
-With `plugin.enabled`, the plugin chart is supplied the same way, through
+When the plugin is installed, its chart is supplied the same way, through
 `plugin.chartRef` and `plugin.chartVersion`; mount it beside the site chart and
 point both there. The site and the plugin may be mirrored at different
-versions, which is why they are separate values rather than one chart path.
+versions, which is why they are separate values rather than one chart path. A
+cluster that did not mirror it still gets its site upgraded: the run says the
+plugin stayed where it was rather than failing the upgrade it could do.
 
 Start a run when you mean to upgrade:
 
