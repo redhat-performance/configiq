@@ -10,7 +10,7 @@ Keep the [capability handshake](../embedded-deployment.md#capability-handshake) 
 
 The dashboard backend must authenticate to the cluster API and convey a verifiable caller credential. Validate scope and audience for each target release. Use a per-request Kubernetes client as that caller. Never accept a browser-supplied username or substitute a service account after denial. Confirm transport and header handling with dashboard maintainers before enabling writes through this path.
 
-Keep the renderer in AISimulators. Bind a review to a trusted evaluated result and validated deployment inputs. Resolve the candidate through a trusted service call or a verifiable artifact; reject arbitrary manifests, URLs and privileged overrides. Decide which inputs may leave the cluster before selecting the transport.
+Bind review to a pinned Playbooks artifact or a trusted AISimulators result, the approved class and site-binding revision, and the exact adapted object. Reject arbitrary manifests, URLs and privileged overrides. The [adapter](hardware.md#shared-hardware-adapter) cannot authorize deployment. Recheck the revision before submission; material changes invalidate review.
 
 ## Proposed operations
 
@@ -19,7 +19,7 @@ Paths are relative to `/v1`; `P` stands for `/projects/{project}`. All operation
 | Operation | Result |
 |---|---|
 | `GET /projects` | Eligible projects and action-specific hints. |
-| `GET P/hardware-profiles` | Authorized profiles, hardware facts, sources, units, freshness and unknowns. |
+| `GET P/hardware-profiles` | Approved class names and selectors. Keep raw device data and site bindings private. |
 | `POST P/deployment-reviews` | Validate intent, dry-run the candidate as caller and return the exact object, digest, warnings, expiry and review ID. |
 | `POST P/deployments` | Accept the acknowledged review ID only. Claim once and return the name, UID and receipt after creation. |
 | `GET P/deployments` | List using the [origin selector and receipt checks](deployment.md#deployed-with-configiq). Distinguish denial, unverified results and an empty list. |
@@ -37,13 +37,13 @@ Choose storage, retention and cleanup before implementation. Short review expiry
 
 ## Inventory authorization
 
-Check project access first. A profile grant does not imply project or Node access. Check each permission independently before serving cached data, conditional responses or reconnects.
+Initially, signed-in dashboard users can browse all approved, sanitized classes without Node list access. The project endpoint checks project access. Catalog visibility grants neither deployment rights nor access to raw reports. Later, project permissions and RHOAI HardwareProfiles may narrow the visible set. Recheck permissions before cached responses and on project changes.
 
 | Caller evidence | Visible result |
 |---|---|
 | No project access | Deny the request before projecting data. |
-| Successful, complete and fresh Node list | Allow baseline Node facts. Only complete success establishes zero matching devices. |
-| Node list denied or revoked | Omit Node-derived facts and counts, including cached values. Retain independently authorized profiles and manual sizing. |
-| Missing, stale, partial or failed list | Explain the state and mark live constraints unknown. Do not reuse stale rows as proof of fit. |
+| Approved catalog available, Node list denied | Show approved class choices only. Do not disclose raw Node facts or counts. |
+| Project access revoked | Clear cached project results and deny further operations. |
+| Missing, stale, partial or failed publication | Explain the affected classes without disclosing private details. Do not claim an empty catalog or reuse obsolete bindings. |
 
 Test project access while independently granting and revoking profile and Node reads. Match audit records to the actual caller. Verify revocation with a warm cache and a pending review, and test expired sessions separately.

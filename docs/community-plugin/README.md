@@ -8,18 +8,21 @@
 
 The [embedded deployment guide](../embedded-deployment.md) describes the current implementation. AISimulators renders the `LLMInferenceService`. The dashboard applies the reviewed object through `/api/k8s` as the signed-in user. The iframe never receives cluster credentials.
 
-The following diagram shows a **proposed extension** for durable reviews, verified attribution and inventory. The cluster API would enforce authorization and policy, not duplicate GPU calculations or rendering. Its transport and storage are open design questions.
+The proposed [shared hardware adapter](hardware.md#shared-hardware-adapter) would bind two kinds of artifacts to the same cluster: a pinned Inference Playbooks recipe or an independently evaluated ConfigIQ result. The dashboard owns the deployment transaction. The cluster API below represents a proposed dashboard backend for durable reviews and attribution; its transport and storage remain open questions.
 
 ```mermaid
 flowchart TD
   UI["Embedded ConfigIQ"] <-->|"Size and render via web API"| Sim["AISimulators"]
   UI <-->|"Validated embed protocol"| Plugin["Dashboard plugin"]
   Plugin --> Proxy["Dashboard backend"]
-  Proxy -->|"Authenticated caller"| API["Proposed cluster API"]
+  Proxy -->|"Authenticated caller"| API["Proposed dashboard cluster API"]
+  Playbooks["Inference Playbooks"] -->|"Pinned recipe"| Adapter["Shared hardware adapter"]
+  Playbooks -->|"Model and intent for sizing"| UI
+  Sim -->|"Evaluated artifact"| Adapter
+  Profile["Approved class and site bindings"] --> Adapter
+  Adapter -->|"Manifest, diff or reasons"| API
   API -->|"Review, create, list and status as caller"| K["Kubernetes / KServe"]
   API --> Store["Reviews and receipts"]
-  Controller["Inventory controller"] -->|"Private snapshot"| API
-  Controller -->|"Watch under separate identity"| K
   Plugin -->|"Open verified deployment"| Native["Native RHOAI management"]
 ```
 
@@ -55,13 +58,13 @@ Assessment against [the December 15 baseline](https://github.com/redhat-performa
 |---|---|---|
 | [A1 · Caller identity](cluster-api.md#caller-boundary) | Partial | Verify transport, audit attribution, denied requests and revocation. |
 | [A3 · Review integrity and recovery](cluster-api.md#durable-submission) | Partial | Recover after restart or response loss without duplicating a serving. |
-| [C1 · Inventory permissions](cluster-api.md#inventory-authorization) | Outstanding | Enforce independent project, Node and HardwareProfile permissions. |
+| [C1 · Inventory permissions](cluster-api.md#inventory-authorization) | Outstanding | Separate approved catalog visibility from raw inventory and caller deployment permissions. |
 
 ### Advanced deployment capabilities
 
 | Workstream | Status | Remaining work |
 |---|---|---|
-| [C2 · Live inventory](hardware.md#live-inventory) | Outstanding | Maintain authorized, fresh observations across watch interruptions. |
+| [C2 · Inventory publication](hardware.md#inventory-publication) | Outstanding | Publish approved snapshots and suppress stale or partially updated classes. |
 | [C3 · Hardware compatibility](hardware.md#hardware-fit) | Outstanding | Match recipes and profiles in both directions and explain placement constraints. |
 | [N1 · Wide expert parallelism](hardware.md#wide-expert-parallelism) | Outstanding | Map explicit resources and qualify InfiniBand and RoCE transport. |
 | [N2 · Separate prefill and decode](hardware.md#prefill-and-decode) | Partial | Verify joint resource allocation and KV transfer for supported layouts. |
