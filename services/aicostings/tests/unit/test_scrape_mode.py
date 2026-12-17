@@ -117,6 +117,32 @@ class TestCuratedModelsJob:
         assert ids == ["merged"]
 
 
+    @pytest.mark.asyncio
+    async def test_a_broken_bundle_leaves_no_catalogue(self, monkeypatch):
+        # A malformed model-overrides.yaml can raise while it is read. The
+        # catalogue was already cleared, so the exception leaves /models empty
+        # with a reason instead of the live data this mode cannot refresh.
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        api.store.set_models([dict(FEED)], source="merged")
+        api.store.set_models([dict(FEED)], source="openrouter")
+
+        def broken():
+            raise ValueError("models: is not a list")
+
+        monkeypatch.setattr(api, "curated_catalog", broken)
+
+        with pytest.raises(ValueError):
+            await api.job_load_curated_models()
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            models = (await client.get("/models")).json()
+            health = (await client.get("/health")).json()
+
+        assert models["models"] == []
+        message = health["sources"]["models.curated"]["last_error"]["message"]
+        assert "ValueError" in message
+
+
 class TestCuratedServesImageDataOnly:
     @pytest.mark.asyncio
     async def test_offers_ignore_a_snapshot_from_an_earlier_mode(self, monkeypatch):
@@ -143,6 +169,36 @@ class TestCuratedServesImageDataOnly:
             systems = (await client.get("/systems?include=cloud")).json()["systems"]
 
         assert "test-gpu" not in {system["id"] for system in systems}
+
+
+    @pytest.mark.asyncio
+    async def test_systems_ignore_hardware_the_seed_no_longer_covers(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        seed = {"gpu-a": {
+            "new_usd": 1.0, "used_usd": None, "tdp_watts": 1, "gpus_per_node": 1,
+        }}
+        monkeypatch.setattr(api, "load_hardware_costs", lambda: seed)
+        await api.job_load_hardware_costs()
+        api.store.set_hardware_cost("retired-gpu", {"new_usd": 2.0})
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            systems = (await client.get("/systems?include=hardware")).json()["systems"]
+
+        ids = {system["id"] for system in systems}
+        assert "gpu-a" in ids
+        assert "retired-gpu" not in ids
+
+    @pytest.mark.asyncio
+    async def test_offers_keep_a_curated_reload_failure(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        api.store.set_scrape_error(
+            "offers.curated", "Catalogue validation failed (ValueError).",
+        )
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            offers = (await client.get("/offers")).json()
+
+        assert "reload failed" in offers["sources"]["curated"]["message"]
 
 
 class TestSourcesFollowTheMode:

@@ -61,6 +61,12 @@ store = ValkeyStore()
 # services never drift. Falls back to the system id when a name is unavailable.
 _DEVICE_DISPLAY_NAMES: dict[str, str] = {}
 
+# The system ids the image's hardware seed currently covers, refreshed on each
+# load. Curated mode serves that seed alone, so an entry for a system a newer
+# image no longer seeds is left over from an earlier mode and cannot be
+# refreshed here.
+_SEEDED_HARDWARE_IDS: set[str] = set()
+
 
 # ── Domain metrics (scrape health) ────────────────────────────────────────────
 #
@@ -143,14 +149,23 @@ async def job_load_curated_models() -> None:
     """
     logger.info("Loading curated model pricing (no live feeds)...")
     start = time.monotonic()
-    for source in ("openrouter", "litellm"):
+    # Drop whatever an earlier mode left before doing any work, so a bundled
+    # catalogue that cannot be read leaves /models empty with a reason rather
+    # than the live data this mode cannot refresh.
+    for source in ("openrouter", "litellm", "merged"):
         store.delete_models(source)
-    models = curated_catalog()
+    try:
+        models = curated_catalog()
+    except Exception as error:
+        store.set_scrape_error(
+            "models.curated",
+            f"Bundled catalogue failed to load ({type(error).__name__}).",
+        )
+        raise
     if models:
         store.set_models(models, source="merged")
         store.mark_scrape("models.curated")
     else:
-        store.delete_models("merged")
         store.set_scrape_error(
             "models.curated",
             "No curated model prices are bundled: supply model-overrides.yaml or "
@@ -214,6 +229,8 @@ async def job_load_hardware_costs() -> None:
     logger.info("Loading hardware costs from seed data...")
     start = time.monotonic()
     costs = load_hardware_costs()
+    global _SEEDED_HARDWARE_IDS
+    _SEEDED_HARDWARE_IDS = set(costs)
     try:
         curated = load_curated_offers()
         store.set_curated_offers(curated.model_dump(mode="json"))
@@ -515,6 +532,13 @@ def get_systems(
     # would present old provider prices as this deployment's own data.
     cloud_data = store.get_all_cloud_rates() if want_cloud and scrape_mode() != "curated" else {}
     hardware_data = store.get_all_hardware_costs() if want_hardware else {}
+    if want_hardware and scrape_mode() == "curated":
+        # The seed is this mode's whole hardware catalogue; a system it no
+        # longer covers is an entry from an earlier mode with no refresh path.
+        hardware_data = {
+            sid: cost for sid, cost in hardware_data.items()
+            if sid in _SEEDED_HARDWARE_IDS
+        }
 
     all_ids = supported_systems() | set(cloud_data.keys()) | set(hardware_data.keys())
 
@@ -558,9 +582,15 @@ def get_offers():
     """
     # Curated mode serves the bundled catalogue alone: a provider snapshot from
     # an earlier mode is not collected here and is absent from /health, so it
-    # would otherwise reappear as a silent, unrefreshed price.
+    # would otherwise reappear as a silent, unrefreshed price. A failed reload
+    # of the bundled catalogue is still this mode's failure, so it is kept.
     if scrape_mode() == "curated":
-        return assemble_offers(store.get_curated_offers(), {}, {})
+        errors = {
+            source: message
+            for source, message in store.get_scrape_errors().items()
+            if source == "offers.curated"
+        }
+        return assemble_offers(store.get_curated_offers(), {}, errors)
     snapshots = store.get_offer_snapshots()
     errors = store.get_scrape_errors()
     # Last-success markers outlive the bounded last-good cache. Expiration
