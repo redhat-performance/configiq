@@ -23,8 +23,10 @@ export const TOOLS: readonly ConfigiqTool[] = [
   { label: 'KV cache calculator', path: '/kv-cache' },
   { label: 'Saved results', path: '/compare' },
   { label: 'Simulator scorecard', path: '/validation/scorecard' },
+  { label: 'Hybrid savings', path: '/hybrid-savings' },
   { label: 'GPU explorer', path: '/gpu-explorer' },
   { label: 'Settings', path: '/settings' },
+  { label: 'Cost sources', path: '/sources' },
   { label: 'Documentation', path: '/docs' },
 ];
 
