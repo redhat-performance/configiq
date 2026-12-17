@@ -8,6 +8,7 @@ must fail rather than fall back to the network, because the install that sets it
 is the one that cannot reach it.
 """
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -26,6 +27,12 @@ FEED = {
     "context_window": 8192,
     "source": "override",
 }
+
+
+def mark(source: str, age_hours: float = 0) -> None:
+    """Record a scrape marker at a chosen age, as a previous mode would leave."""
+    at = datetime.now(UTC) - timedelta(hours=age_hours)
+    api.store.client.set(f"scrape:last:{source}", at.isoformat())
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +67,7 @@ class TestScrapeMode:
 class TestCuratedModelsJob:
     @pytest.mark.asyncio
     async def test_serves_the_bundled_catalogue_without_a_feed(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
         monkeypatch.setattr(api, "curated_catalog", lambda: [dict(FEED)])
         await api.job_load_curated_models()
 
@@ -74,10 +82,11 @@ class TestCuratedModelsJob:
         assert health["sources"]["models.curated"]["last_error"] is None
 
     @pytest.mark.asyncio
-    async def test_an_empty_catalogue_is_a_reason_not_a_success(self):
+    async def test_an_empty_catalogue_is_a_reason_not_a_success(self, monkeypatch):
         # The image ships no model-overrides.yaml, so a deployment in curated
         # mode has no model prices; /health must say why rather than show a
         # fresh source with nothing behind it.
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
         await api.job_load_curated_models()
 
         async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
@@ -120,6 +129,57 @@ class TestSourcesFollowTheMode:
             health = (await client.get("/health")).json()
         assert health["scrapers"] == "none"
         assert health["sources"] == {}
+
+
+class TestAModeChangeLeavesMarkersBehind:
+    """A store outliving a mode change must not report another mode's sources.
+
+    A bundled Valkey survives an upgrade, and a `none` replica shares a cache
+    another deployment fills, so a marker for a source this process never
+    collects can still be there. Reporting it would flag this deployment stale
+    for a feed it cannot refresh.
+    """
+
+    @pytest.mark.asyncio
+    async def test_all_mode_ignores_a_curated_marker(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "all")
+        api.store.set_models([dict(FEED)], source="merged")
+        mark("models.openrouter")
+        mark("models.litellm")
+        mark("models.curated", age_hours=8 * 24)
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            health = (await client.get("/health")).json()
+            models = (await client.get("/models")).json()
+
+        assert "models.curated" not in health["sources"]
+        assert models["stale"] is False
+
+    @pytest.mark.asyncio
+    async def test_curated_mode_ignores_the_feeds_it_no_longer_collects(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        for source in ("models.openrouter", "models.litellm", "cloud.aws", "offers.aws"):
+            mark(source, age_hours=8 * 24)
+        mark("models.curated")
+        mark("offers.curated")
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            health = (await client.get("/health")).json()
+
+        assert set(health["sources"]) == {"models.curated", "offers.curated"}
+        assert not any(status["stale"] for status in health["sources"].values())
+
+    @pytest.mark.asyncio
+    async def test_none_mode_reports_the_store_it_serves(self, monkeypatch):
+        # `none` has no sources of its own, but the whole point is serving the
+        # shared store, so its age is exactly what health should say.
+        monkeypatch.setenv(SCRAPERS_ENV, "none")
+        mark("models.openrouter", age_hours=8 * 24)
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            health = (await client.get("/health")).json()
+
+        assert health["sources"]["models.openrouter"]["stale"] is True
 
 
 class TestLifespanModes:

@@ -340,9 +340,16 @@ _REFRESH_INTERVALS = {
     "hardware_costs": 7 * 24 * 3600,
     "models.curated": 7 * 24 * 3600,
 }
-# Every key that can hold a hosted-model catalogue. Which of them exist depends
-# on the scrape mode: the two live feeds, or the bundled overrides alone.
-_MODEL_FEEDS = ("models.openrouter", "models.litellm", "models.curated")
+
+# Hosted-model catalogue keys. A deployment writes the ones its mode collects
+# and leaves the others alone, so a marker for a key outside the mode may still
+# be in a store that outlived a mode change.
+_LIVE_MODEL_FEEDS = ("models.openrouter", "models.litellm")
+_ALL_MODEL_FEEDS = (*_LIVE_MODEL_FEEDS, "models.curated")
+_MODE_MODEL_FEEDS = {
+    "all": _LIVE_MODEL_FEEDS,
+    "curated": ("models.curated",),
+}
 
 
 def _max_age(source: str) -> int:
@@ -351,6 +358,34 @@ def _max_age(source: str) -> int:
 
 def _stale_flag(source: str) -> bool:
     return store.is_stale(source, _max_age(source))
+
+
+def _model_feeds() -> tuple[str, ...]:
+    """The catalogue keys this mode records.
+
+    `none` records none of them and serves whatever the shared store holds, so
+    for merged freshness it follows every key that still has a timestamp.
+    """
+    return _MODE_MODEL_FEEDS.get(scrape_mode(), _ALL_MODEL_FEEDS)
+
+
+def _health_reports(source: str, mode: str) -> bool:
+    """Whether `source` is one this deployment maintains.
+
+    A store can outlive a mode change — a bundled Valkey across an upgrade, or a
+    replica sharing a cache — so a marker another mode wrote can still be there.
+    Reporting it would flag this deployment stale for a feed it never collects
+    and can never refresh; the mode names the sources that are its own.
+    """
+    if mode == "all":
+        return source != "models.curated"
+    if mode == "curated":
+        return not (
+            source in _LIVE_MODEL_FEEDS
+            or source.startswith("cloud.")
+            or (source.startswith("offers.") and source != "offers.curated")
+        )
+    return True
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -440,7 +475,7 @@ def get_models(
     scrape_times = store.get_scrape_times()
     if source == "merged":
         # merged is fresh if any recorded feed is (partial data is still useful)
-        recorded = [feed for feed in _MODEL_FEEDS if scrape_times.get(feed)]
+        recorded = [feed for feed in _model_feeds() if scrape_times.get(feed)]
         stale = all(_stale_flag(feed) for feed in recorded) if recorded else True
         updated_at = max(scrape_times[feed] for feed in recorded) if recorded else None
     else:
@@ -531,12 +566,15 @@ def get_health():
     stale: true when last successful scrape exceeds the expected interval.
     last_error: populated when the most recent scrape attempt failed.
     """
+    mode = scrape_mode()
     scrape_times = store.get_scrape_times()
     scrape_errors = store.get_scrape_errors()
     sources = {}
     # Union of both key spaces so a source that has only ever errored (no
     # successful scrape yet) still shows up as unhealthy rather than vanishing.
     for source in sorted(set(scrape_times) | set(scrape_errors)):
+        if not _health_reports(source, mode):
+            continue
         sources[source] = {
             "last_success": scrape_times.get(source),
             "last_error": scrape_errors.get(source),
@@ -546,7 +584,7 @@ def get_health():
     return {
         "status": "ok",
         "version": "0.1.0",
-        "scrapers": scrape_mode(),
+        "scrapers": mode,
         "sources": sources,
     }
 

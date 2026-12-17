@@ -11,7 +11,8 @@
            and make no outbound request at all, for a deployment with no
            egress; or
   none     refresh nothing and serve whatever the store already holds, for a
-           replica that shares a cache another deployment fills.
+           replica that shares a cache another deployment fills. A fresh store
+           stays empty: nothing in this mode writes to it.
 
 An unrecognised value stops the process at start-up instead of falling back to
 the default: a typo in an air-gapped install must not quietly start scraping.
