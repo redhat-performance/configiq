@@ -1,0 +1,258 @@
+# configiq-fleet
+
+A CronJob that keeps one namespace's ConfigIQ releases on the channel that
+cluster follows. It runs in the cluster, with a ServiceAccount scoped to that
+namespace, and upgrades the release with the chart from the channel and the
+values file an operator keeps in a ConfigMap.
+
+This is deliberate: a cluster that runs ConfigIQ should not need a laptop, a
+CI runner or an Argo CD installation to pick up a fix. The updater is a Helm
+release of its own, so it is installed, upgraded and removed the same way as
+the site it updates.
+
+## Channels
+
+| Channel | Tracks | Runs | Use |
+| --- | --- | --- | --- |
+| `dev` | `main` in the repository, and the moving `dev` images it builds | every 5 minutes | a lab or a staging cluster that should see every merge |
+| `release` | the newest `vX.Y.Z` tag, and the newest `plugin-v*` tag for the plugin | hourly | production, which only moves on a tagged release |
+| `manual` | the chart or charts an operator supplies | only when a Job is started | an air-gapped install, or a cluster that is promoted by hand |
+
+`dev` waits for every image in `dev.images` before it upgrades: it reads each
+`dev` image's `org.opencontainers.image.revision` label and compares it with
+the commit it just cloned, so a poll that arrives while the builds are still
+running is a no-op rather than an upgrade to the previous images with the new
+chart. It then pins each digest in the release, so the running pods are exactly
+the images that were inspected. The list is the site and the two services
+`deploy/chart` builds from this repository; Valkey comes from
+`registry.redhat.io` and does not move with a commit.
+
+`release` compares the newest stable tag with the one it recorded last time. A
+pre-release tag (`v1.2.3-rc.1`) is ignored.
+
+Both channels also treat an edit to the values file as a reason to upgrade: a
+change to the ConfigMap is the operator asking for it, and the alternative is a
+value that never reaches the cluster until the code happens to move.
+
+## Install
+
+Create the values ConfigMap first. It is the file `helm upgrade` is given, and
+it is required — not optional — because the updater never reads the values
+stored in the release:
+
+```bash
+kubectl create namespace configiq
+kubectl -n configiq create configmap configiq-values \
+  --from-file=values.yaml=./my-cluster-values.yaml
+```
+
+Then install the updater in the same namespace as the site:
+
+```bash
+helm install configiq-fleet deploy/fleet \
+  --namespace configiq \
+  --set fullnameOverride=configiq-fleet \
+  --set valuesConfigMap=configiq-values \
+  --set channel=release
+```
+
+`fullnameOverride` pins the objects to `configiq-fleet` — the CronJob, the Role
+and the ServiceAccount — instead of the release-name-plus-chart default, so the
+commands below name it directly. The first run installs the site release
+(`helm upgrade --install`), so a fresh namespace needs nothing else. To bring an existing, hand-installed release
+under the updater, mark it once:
+
+```bash
+helm upgrade configiq deploy/chart \
+  --namespace configiq --reuse-values --set fleet.managed=true
+```
+
+The updater refuses a release that does not carry `fleet.managed=true`. Without
+that check the first run would replace an operator's values with the ConfigMap,
+which is exactly the surprise the marker exists to prevent.
+
+## The plugin release
+
+The site and the Dashboard plugin are two Helm releases with two tag
+sequences: `vX.Y.Z` builds the site images and `deploy/chart`, and
+`plugin-vX.Y.Z` builds the plugin bundle and `plugin/chart`.
+
+There is no switch for the second one. If `configiq-plugin` exists in this
+namespace the updater keeps it current, because an installed plugin is already
+a decision the cluster made; a cluster without it gets nothing, and no run
+installs one behind its back. It is not adopted with a marker either: its
+values are read back from the release itself on every run — minus the keys the
+updater sets (`fleet.*`, and the `image.tag`/`image.digest`/`pullPolicy` pins
+the `dev` channel adds) — so the first run cannot replace what somebody
+installed, and a later `helm upgrade --reuse-values --set ...` by the operator
+is what the next run starts from.
+
+Point `plugin.valuesConfigMap` at a ConfigMap when those values should live in
+version control instead. It is mounted at `/plugin-config`, and it is separate
+from the site's because the plugin chart takes `siteUrl` and `registration`:
+
+```yaml
+# values for configiq-fleet
+plugin:
+  valuesConfigMap: configiq-plugin-values
+```
+
+`dev` inspects `configiq-plugin:dev`, pins its digest and hashes the rendered
+chart, so a site-only merge is a no-op while a new bundle or a chart edit is an
+upgrade. `release` clones the newest `plugin-v*` tag and installs
+`plugin/chart` from it; the chart's `appVersion` selects the bundle that tag
+published, so leave `image.tag` and `image.digest` out of the plugin values or
+they pin the cluster to an older one. `manual` upgrades it only from the chart
+`plugin.chartRef` names, and logs that it left the release alone when that is
+unset.
+
+Two things stay outside what the updater may do:
+
+- The chart's `registration.manage=true` writes `community-plugins-config` in
+  the Dashboard's namespace, which this release's Role does not cover. The run
+  fails before upgrading the plugin (the site, which was checked first, may
+  already have moved) and asks for `registration.manage: false`; the
+  Dashboard's owner applies the entry, as
+  [the plugin chart describes](../../plugin/chart/README.md#registration).
+- The Dashboard samples that ConfigMap at start-up and caches its proxy, so a
+  new bundle is served after it restarts. The run logs the command it cannot
+  perform:
+
+  ```bash
+  oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+  ```
+
+  Set `plugin.dashboardNamespace` if the Dashboard runs elsewhere.
+
+## Why not `--reuse-values`
+
+`helm upgrade --reuse-values` keeps the values stored in the release and drops
+the new chart's defaults. A key the chart added since the release was installed
+then stays unset, and the next version fails in a way that names a missing value
+instead of the flag that caused it. This chart hit that already: `aicostings`
+and `valkey` had to be added with `--reset-then-reuse-values`.
+
+The updater therefore always passes the operator's file with `--values`. Keep
+that ConfigMap in step with the chart: a value you never set is the chart's
+default, and a value you did set is yours. `deploy/chart/README.md` lists them.
+
+## Values
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `channel` | `manual` | `dev`, `release` or `manual`; see the table above |
+| `releaseName` | `configiq` | the Helm release in this namespace to upgrade |
+| `valuesConfigMap` | *(required)* | the ConfigMap holding the site's values file |
+| `valuesKey` | `values.yaml` | the key inside that ConfigMap |
+| `schedule` | *(channel's)* | overrides the channel's schedule; must stay empty on `manual` |
+| `suspend` | `false` | stop the schedule without uninstalling |
+| `git.repository`, `git.branch` | the ConfigIQ repository, `main` | what `dev` clones and both `dev` and `release` read tags from |
+| `chartRef`, `chartVersion` | empty | `manual` only: a chart directory, a `.tgz`, or an `oci://` reference |
+| `timeout` | `10m` | how long `helm upgrade --wait` may take before it rolls back |
+| `activeDeadlineSeconds` | `3600` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` for each release a run upgrades (the upgrade, then the rollback) |
+| `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
+| `dev.images` | the site plus `aisimulators` and `aicostings` | the images whose `dev` tags `dev` inspects and pins, and the `valuesKey` each is set under; drop one that the install disables |
+| `plugin.releaseName` | `configiq-plugin` | the plugin release to manage whenever it exists in this namespace |
+| `plugin.valuesConfigMap`, `plugin.valuesKey` | empty, `values.yaml` | the plugin chart's values, mounted at `/plugin-config`; empty reads them from the release |
+| `plugin.imageRepository` | `ghcr.io/redhat-performance/configiq-plugin` | the bundle whose `dev` tag `dev` inspects |
+| `plugin.chartRef`, `plugin.chartVersion` | empty | `manual` only: the plugin chart, as a path or an `oci://` reference |
+| `plugin.dashboardNamespace` | `redhat-ods-applications` | where the printed Dashboard restart command points |
+| `image.repository`, `image.tag`, `image.digest` | `ghcr.io/redhat-performance/configiq-fleet` | the updater's own image |
+| `rbac.create` | `true` | render the Role and RoleBinding |
+| `serviceAccount.create`, `serviceAccount.name` | `true`, the release's full name | the identity the Job runs as |
+
+## Permissions
+
+The Role covers this namespace only: Helm's release Secrets, the kinds the two
+charts render — Deployments, Services, Routes and ConfigMaps — read access to
+the pods and replica sets Helm's readiness check lists while `--wait` runs.
+Whether the plugin release exists is only known at run time, so its ConfigMap
+rule is rendered unconditionally. A
+resource kind added to either chart needs a rule here too, or the upgrade fails
+part way through and is rolled back. Nothing outside this namespace is in
+scope: that is why a plugin chart which writes the registration ConfigMap is
+refused rather than attempted. The updater never gets cluster-wide access and
+never holds a cluster credential beyond the pod's own ServiceAccount token.
+
+## Air-gapped clusters
+
+Set `channel=manual` and let the release read the chart from a registry the
+cluster can reach:
+
+```yaml
+# values for configiq-fleet
+channel: manual
+chartRef: oci://registry.example.com/configiq/configiq
+chartVersion: 0.4.0
+valuesConfigMap: configiq-values
+```
+
+That needs no mount. If the cluster has no reachable registry, put the chart
+where the pod can read it and mount it — the values ConfigMap carries only the
+values file, so a separate volume is required:
+
+```yaml
+channel: manual
+chartRef: /chart/configiq-0.4.0.tgz
+chartVersion: 0.4.0
+valuesConfigMap: configiq-values
+extraVolumes:
+  - name: chart
+    configMap:
+      name: configiq-chart
+extraVolumeMounts:
+  - name: chart
+    mountPath: /chart
+    readOnly: true
+```
+
+The chart is small enough for a ConfigMap (1 MiB total). It is a tarball, so
+`kubectl create configmap configiq-chart --from-file=configiq-0.4.0.tgz` stores
+it under `binaryData` and the volume mounts it as a file; an image or CSI
+volume works the same way and takes larger archives.
+
+When the plugin is installed, its chart is supplied the same way, through
+`plugin.chartRef` and `plugin.chartVersion`; mount it beside the site chart and
+point both there. The site and the plugin may be mirrored at different
+versions, which is why they are separate values rather than one chart path. A
+cluster that did not mirror it still gets its site upgraded: the run says the
+plugin stayed where it was rather than failing the upgrade it could do.
+
+Start a run when you mean to upgrade:
+
+```bash
+kubectl -n configiq create job --from=cronjob/configiq-fleet manual-upgrade-$(date +%s)
+```
+
+The Job is suspended while it is not running, so nothing moves without that
+command.
+
+## Watching it
+
+```bash
+kubectl -n configiq get cronjob,job -l app.kubernetes.io/name=configiq-fleet
+kubectl -n configiq logs job/<name>
+```
+
+A run that changes nothing logs `already at …` and exits 0. A failed upgrade
+is rolled back by `--atomic`, the Job is kept, and the next run tries again.
+`activeDeadlineSeconds` has to outlast both the wait and the rollback: if
+Kubernetes kills the pod mid-rollback, the release is left pending and the next
+run stops with a clear error rather than guessing.
+Successful Jobs are cleaned up after a day, and the release keeps the last ten
+revisions.
+
+## Uninstall
+
+```bash
+helm uninstall configiq-fleet --namespace configiq
+```
+
+The site release is untouched: removing the updater stops it moving, it does
+not remove what it installed. Delete the release's `fleet.managed` marker too
+if you hand the release back:
+
+```bash
+helm upgrade configiq deploy/chart \
+  --namespace configiq --reuse-values --set fleet.managed=false
+```

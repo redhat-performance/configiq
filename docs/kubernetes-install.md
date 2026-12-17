@@ -187,6 +187,64 @@ and its `configiq` key in `community-plugins-config` stay, so the Dashboard
 keeps offering the page and the frame then loads a site that is no longer
 there. Remove the key when decommissioning, or reinstall the site.
 
+## Keeping a cluster current
+
+`deploy/fleet` is a second release that upgrades the site release for you, from
+inside the cluster, with a ServiceAccount that covers its own namespace only. It
+is optional: a cluster upgraded by hand needs nothing from it.
+
+Put this cluster's values in a ConfigMap first. The updater always passes that
+file to `helm upgrade` and never `--reuse-values`, so it must contain the values
+the install set — at least `route.host` and `site.embedOrigins`:
+
+```bash
+kubectl -n configiq create configmap configiq-values \
+  --from-file=values.yaml=./my-cluster-values.yaml
+helm install configiq-fleet deploy/fleet -n configiq \
+  --set valuesConfigMap=configiq-values \
+  --set channel=release
+```
+
+Three channels decide when a cluster moves. `release` follows the newest
+`vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` images
+it builds, waiting for each image's revision label to match the commit it
+cloned; `manual` is suspended and runs only when a Job is created from the
+CronJob, which is also how an air-gapped install applies a chart the operator
+mirrored.
+
+The updater takes a release over only when it carries `fleet.managed=true`. A
+release installed by hand is left alone until you mark it:
+
+```bash
+helm upgrade configiq deploy/chart -n configiq --reuse-values \
+  --set fleet.managed=true
+```
+
+A cluster that also serves the Dashboard plugin needs nothing extra: if
+`configiq-plugin` exists in the namespace, the updater keeps that release
+current too, and it has none to keep when it does not. The values it upgrades
+with are the ones the plugin release already stores, so there is no second
+ConfigMap and no marker; point `plugin.valuesConfigMap` at a ConfigMap only to
+keep those values in version control.
+
+```bash
+kubectl -n configiq create configmap configiq-plugin-values \
+  --from-file=values.yaml=./my-plugin-values.yaml
+helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
+  --set plugin.valuesConfigMap=configiq-plugin-values
+```
+
+`release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
+plugin chart must leave `registration.manage=false`: the registration ConfigMap
+lives in the Dashboard's namespace, which the updater's Role does not cover, so
+it refuses a chart that renders one. A new bundle is served after the Dashboard
+restarts; the run prints the command, because that is outside its namespace
+too.
+
+[deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
+permissions and the air-gapped workflow. Upgrading the site chart by hand is
+still supported; the updater is a convenience, not a second contract.
+
 ## Air-gapped installs
 
 Mirror the images and pin them by digest, then point the optional features at
