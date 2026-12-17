@@ -7,7 +7,13 @@
  * apart: adding a tool adds all three.
  */
 export interface ConfigiqTool {
-  /** The console's navigation label, matching the site's own page title. */
+  /**
+   * The console's navigation label.
+   *
+   * Usually the site page's own title, but the landing page is "Overview" here:
+   * the console already has a Home, and two entries called Home in one sidebar
+   * would point at different places.
+   */
   label: string;
   /** The path of that page inside the ConfigIQ site. */
   path: string;
@@ -17,7 +23,7 @@ export interface ConfigiqTool {
 export const CONSOLE_BASE = '/configiq';
 
 export const TOOLS: readonly ConfigiqTool[] = [
-  { label: 'Home', path: '/' },
+  { label: 'Overview', path: '/' },
   { label: 'Recommend sizing', path: '/recommend' },
   { label: 'Predict performance', path: '/predict' },
   { label: 'KV cache calculator', path: '/kv-cache' },

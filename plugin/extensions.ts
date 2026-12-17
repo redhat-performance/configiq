@@ -23,9 +23,14 @@ const extensions = [
     id: 'community-plugins', title: 'Community plugins', group: '9_plugins',
   } },
   // A section can be a child of another section, so ConfigIQ expands in place
-  // rather than adding a second top-level group.
+  // rather than adding a second top-level group. The section carries the
+  // project mark; its monochrome `currentColor` follows the console's icon
+  // colour rather than shipping a light and a dark asset.
   { type: 'app.navigation/section', properties: {
-    id: 'configiq-tools', title: 'ConfigIQ', section: 'community-plugins',
+    id: 'configiq-tools',
+    title: 'ConfigIQ',
+    section: 'community-plugins',
+    iconRef: () => import('./ConfigIqNavIcon'),
   } },
   ...TOOLS.flatMap(tool => {
     const path = consolePath(tool.path);

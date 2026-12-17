@@ -19,6 +19,13 @@ describe('console tool list', () => {
     expect(HOME).toBe(TOOLS[0]);
   });
 
+  it('calls the landing page Overview, not Home', () => {
+    // The console already has a Home of its own; a second Home in the same
+    // sidebar would mean two different destinations.
+    expect(HOME.label).toBe('Overview');
+    expect(HOME.path).toBe('/');
+  });
+
   it('round-trips every tool through its console route', () => {
     for (const tool of TOOLS) {
       const route = consolePath(tool.path);

@@ -8,6 +8,7 @@ interface Nav {
   title: string;
   section?: string;
   group?: string;
+  iconRef?: () => Promise<{ default: unknown }>;
 }
 
 interface Href extends Nav {
@@ -37,6 +38,15 @@ describe('console navigation', () => {
     expect(configiq?.section).toBe('community-plugins');
     expect(hrefs().filter(href => href.title === 'ConfigIQ')).toHaveLength(0);
     expect(sections().find(section => section.id === 'community-plugins')?.group).toBe('9_plugins');
+  });
+
+  it('loads a monochrome mark beside the ConfigIQ section title', async () => {
+    const configiq = sections().find(section => section.title === 'ConfigIQ');
+    expect(configiq?.iconRef).toBeTypeOf('function');
+    const icon = await configiq!.iconRef!();
+    // A missing or renamed file otherwise fails only in a deployed dashboard,
+    // where the section renders without an icon instead of failing a build.
+    expect(icon.default).toBeTypeOf('function');
   });
 
   it('gives every tool one entry under the ConfigIQ section, in list order', () => {

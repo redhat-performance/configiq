@@ -77,6 +77,13 @@ row, so a link, its route and the path the site may request cannot drift apart.
 The section nests under `Community plugins`, so *ConfigIQ* expands in place
 rather than adding a second top-level group.
 
+The section's first entry is *Overview*, not *Home*: the console already has a
+Home, and two entries with the same name in one sidebar would lead to different
+places. The section title carries the project mark through `iconRef`
+(`ConfigIqNavIcon.tsx`). That icon is drawn in `currentColor`, so it follows the
+console's own icon colour in either scheme; the coloured logo stays the site's
+favicon only.
+
 The plugin draws no header and no menu of its own: the console supplies the
 title and the navigation, and the page is the frame. A framed site hides its own
 masthead and sidebar before the first paint, and gets them back when the console
