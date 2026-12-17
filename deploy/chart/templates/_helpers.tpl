@@ -26,6 +26,35 @@
 {{- printf "%s-aisimulators" (include "configiq.fullname" . | trunc 50 | trimSuffix "-") -}}
 {{- end -}}
 
+{{- define "configiq.aicostingsName" -}}
+{{- /* Reserve "-aicostings" (11) for the same reason. */ -}}
+{{- printf "%s-aicostings" (include "configiq.fullname" . | trunc 52 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "configiq.valkeyName" -}}
+{{- /* Reserve "-valkey" (7) for the same reason. */ -}}
+{{- printf "%s-valkey" (include "configiq.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "configiq.valuesShape" -}}
+{{- /* A release created before the pricing workloads existed has neither block
+       in its stored values, and `helm upgrade --reuse-values` discards the new
+       chart's defaults instead of adopting them. Fail with the command that
+       works rather than a nil-pointer from a template that reads the block. */ -}}
+{{- if or (not (hasKey .Values "aicostings")) (not (hasKey .Values "valkey")) -}}
+{{- fail "this chart added aicostings and valkey values, and --reuse-values does not adopt new chart defaults: upgrade with --reset-then-reuse-values (Helm 3.14 or later), or pass both blocks with --set" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "configiq.costingsStore" -}}
+{{- /* aicostings connects to its store at start-up and cannot serve without
+       one, so refuse the values instead of crash-looping a pod that can never
+       become ready. */ -}}
+{{- if and .Values.aicostings.enabled (not .Values.valkey.enabled) (not .Values.aicostings.valkeyUrl) -}}
+{{- fail "aicostings needs a store: set valkey.enabled=true, or aicostings.valkeyUrl to the Valkey this release does not run" -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "configiq.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

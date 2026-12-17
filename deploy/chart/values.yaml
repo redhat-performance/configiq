@@ -30,8 +30,10 @@ site:
   # An empty list keeps the site standalone: it sizes normally and shows no
   # deployment controls. Nothing is guessed from a referrer or window.parent.
   embedOrigins: []
-  # Optional services. Leave empty to have the feature report itself as
-  # unconfigured, with that reason, rather than reach for a public host.
+  # Where this site reaches the pricing service. Empty means the Service this
+  # release renders for `aicostings`. Leave `aicostings.enabled=false` as well
+  # to have pricing report itself as unconfigured, with that reason, rather
+  # than reach for a public host.
   costingsUrl: ""
   # HF_BASE_URL. Only an image built after v0.5.2 reads it; released images
   # through v0.5.2 hardcode the public hub (see docs/kubernetes-install.md).
@@ -72,6 +74,61 @@ aisimulators:
       # released aisimulators:0.5.2 image at 2Gi a 20-trial sweep evaluated
       # nothing; at 8Gi it evaluated all 20 and stayed near 1.1GiB resident.
       memory: 8Gi
+
+# The pricing service. It scrapes public provider catalogues into Valkey on a
+# schedule, so it needs egress to those catalogues. An install without egress
+# still serves the hardware estimates bundled in the image and reports the
+# scraped sources as stale in /health.
+aicostings:
+  enabled: true
+  image:
+    repository: ghcr.io/redhat-performance/aicostings
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080
+  # Where this service reaches Valkey. Empty means the Service this release
+  # renders for `valkey`. A URL that carries credentials belongs in
+  # `existingSecret`, not here.
+  valkeyUrl: ""
+  # An existing Secret whose keys become environment variables: the optional
+  # provider API keys, and VALKEY_URL when it is not a plain in-cluster URL.
+  existingSecret: ""
+  # Any further environment variable, as a list of {name, value}.
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# The store behind aicostings. It is a cache: a restart re-scrapes prices, so it
+# keeps nothing on disk and needs no volume. Rendered only while aicostings is
+# enabled; an install that points at a shared pricing service runs neither.
+valkey:
+  enabled: true
+  image:
+    # The Red Hat build: OpenShift clusters already carry registry.redhat.io
+    # credentials, and it runs as a non-root user. Air-gapped installs mirror it
+    # like the other images; a different build is a value change.
+    repository: registry.redhat.io/rhel9/valkey-8
+    tag: "8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 6379
+  # The cache's own ceiling. Keep it below resources.limits.memory so eviction
+  # happens instead of the kernel killing the container.
+  maxmemory: 128mb
+  maxmemoryPolicy: volatile-lru
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
 
 route:
   enabled: true

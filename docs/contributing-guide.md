@@ -92,7 +92,7 @@ scripts/
 
 docs/                   Architecture docs, guides, and decision records
 public/                 Static assets
-deploy/chart/           Helm chart: the site and its AISimulators service
+deploy/chart/           Helm chart: the site, AISimulators and pricing services
 plugin/                 Module Federation remote, adapter, operations, chart
 shared/embed-protocol/  Channel schemas and origin rule, shared by both sides
 services/               Python services: configiq-py, aisimulators, aicostings

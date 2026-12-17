@@ -1,3 +1,4 @@
+{{- include "configiq.valuesShape" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -85,10 +86,17 @@ spec:
               {{- end }}
             - name: CONFIGIQ_EMBED_ORIGINS
               value: {{ join "," .Values.site.embedOrigins | quote }}
-            {{- if .Values.site.costingsUrl }}
             - name: AICOSTINGS_GATEWAY_URL
+              {{- if .Values.site.costingsUrl }}
               value: {{ .Values.site.costingsUrl | quote }}
-            {{- end }}
+              {{- else if .Values.aicostings.enabled }}
+              value: {{ printf "http://%s:%v" (include "configiq.aicostingsName" .) .Values.aicostings.service.port | quote }}
+              {{- else }}
+              # No pricing service is rendered and no shared one is configured,
+              # so leave this unset rather than point at a Service that does not
+              # exist. Routes report COSTINGS_UNCONFIGURED.
+              value: ""
+              {{- end }}
             {{- if .Values.site.hfBaseUrl }}
             - name: HF_BASE_URL
               value: {{ .Values.site.hfBaseUrl | quote }}

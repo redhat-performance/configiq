@@ -42,6 +42,8 @@ flowchart LR
     plugin["configiq-plugin<br/>static bundle :8080"]
     site["configiq-site<br/>Next.js :3000"]
     aisi["configiq-aisimulators<br/>:7860"]
+    aic["configiq-aicostings<br/>:8080"]
+    vk["configiq-valkey<br/>:6379"]
   end
 
   k8s["Kubernetes API"]
@@ -52,6 +54,8 @@ flowchart LR
   console -- "renders" --> frame
   frame -- "HTTPS Route" --> site
   site -- "same-origin /api/*" --> aisi
+  site -- "same-origin /api/costings/*" --> aic
+  aic -- "VALKEY_URL" --> vk
   frame -. "postMessage<br/>capabilities, navigation, deploy" .-> console
   console -- "/api/k8s<br/>signed-in user" --> k8s
 ```

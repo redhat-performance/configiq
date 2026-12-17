@@ -1,3 +1,4 @@
+{{- include "configiq.valuesShape" . -}}
 ConfigIQ {{ .Chart.AppVersion }} installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
 
 {{- if .Values.route.enabled }}
@@ -28,6 +29,38 @@ site.aisimulatorsUrl ({{ .Values.site.aisimulatorsUrl }}).
 
 This release rendered no sizing service and site.aisimulatorsUrl is empty, so
 AISIMULATORS_GATEWAY_URL is unset. Sizing requests report AISIM_NOT_CONFIGURED
+until one of them is set.
+{{- end }}
+
+{{- if .Values.aicostings.enabled }}
+
+Pricing service: {{ include "configiq.aicostingsName" . }} on port
+{{ .Values.aicostings.service.port }}.
+{{- if .Values.site.costingsUrl }}
+The site calls site.costingsUrl ({{ .Values.site.costingsUrl }}) instead of this
+Service, so the rendered Service is unused.
+{{- else }}
+The site calls it as AICOSTINGS_GATEWAY_URL.
+{{- end }}
+{{- if .Values.valkey.enabled }}
+Its store is {{ include "configiq.valkeyName" . }} on port
+{{ .Values.valkey.service.port }}: an in-memory cache with no volume, rebuilt
+from the providers after a restart.
+{{- else }}
+Its store is aicostings.valkeyUrl ({{ .Values.aicostings.valkeyUrl }}).
+{{- end }}
+
+It scrapes public provider catalogues on a schedule, so it needs egress to them.
+An install without egress still serves the hardware estimates bundled in the
+image and reports the other sources as stale in its own /health.
+{{- else if .Values.site.costingsUrl }}
+
+This release rendered no pricing service, so the site calls site.costingsUrl
+({{ .Values.site.costingsUrl }}).
+{{- else }}
+
+This release rendered no pricing service and site.costingsUrl is empty, so
+AICOSTINGS_GATEWAY_URL is unset. Pricing requests report COSTINGS_UNCONFIGURED
 until one of them is set.
 {{- end }}
 
