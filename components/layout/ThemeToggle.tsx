@@ -35,8 +35,14 @@ export function ThemeToggle() {
       isCompact
       className="gc-theme-toggle"
     >
+      {/* Below the masthead, not beside it: a right-hand tooltip covers the
+          neighbouring icons. */}
       {OPTIONS.map(({ value, label, Icon }) => (
-        <Tooltip key={value} content={label.replace(" color scheme", "")}>
+        <Tooltip
+          key={value}
+          content={label.replace(" color scheme", "")}
+          position="bottom"
+        >
           <ToggleGroupItem
             icon={<Icon />}
             aria-label={label}
