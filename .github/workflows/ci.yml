@@ -64,6 +64,26 @@ jobs:
             echo "::error::plugin/chart accepted a non-https siteUrl"
             exit 1
           fi
+          # The page compares the frame's origin byte for byte with this value,
+          # and a browser reports the canonical origin. Anything that is not
+          # already canonical would install cleanly and then fail inside the
+          # console, so it has to fail here instead.
+          for bad in \
+            'https://configiq.example.com:443' \
+            'https://ConfigIQ.example.com' \
+            'HTTPS://configiq.example.com' \
+            'https://configiq.example.com/' \
+            'https://configiq.example.com/path' \
+            'https://configiq.example.com?q=1' \
+            'https://configiq.example.com#top' \
+            'https://user@configiq.example.com' \
+            'https://аpple.example.com'
+          do
+            if helm template configiq plugin/chart --set "siteUrl=$bad" >/dev/null 2>&1; then
+              echo "::error::plugin/chart accepted siteUrl '$bad', which is not the origin a browser reports"
+              exit 1
+            fi
+          done
           render > /tmp/chart-default.yaml
           render --set service.port=9000 > /tmp/chart-moved.yaml
           render --set image.digest=sha256:0123 > /tmp/chart-digest.yaml

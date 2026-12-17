@@ -62,10 +62,11 @@ for what a deployment from the page additionally needs.
 ## Install
 
 ```bash
+# --take-ownership needs Helm 3.17+; see below.
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 \
   --namespace configiq --create-namespace \
-  --take-ownership            # Helm 3.17+; see below
+  --take-ownership \
   --set siteUrl=https://configiq.apps.example.com
 ```
 
@@ -76,8 +77,9 @@ own. Either let it adopt that object with `--take-ownership`, or install with
 under [Co-tenancy and uninstall](#co-tenancy-and-uninstall).
 
 `siteUrl` is required and has no default: it is the exact HTTPS origin of the
-ConfigIQ site this install frames, with no path, trailing slash or credentials.
-The chart refuses to render without one, and the page refuses to frame anything
+ConfigIQ site this install frames — `https://`, a lowercase host, no default
+port, path, trailing slash or credentials. The chart refuses to render without
+one, and the page refuses to frame anything
 it cannot read as an exact origin. That is deliberate — the value decides which
 site a signed-in console is allowed to send deployment operations to, so an
 install states it rather than inheriting the public site.
@@ -154,7 +156,9 @@ creates only the release namespace. It is part of the Dashboard install.
 The chart version and the image tag are separate:
 
 ```bash
-# Move the chart and keep the values already in the release.
+# Move the chart, keeping the values already in the release. This does not
+# adopt a default a newer chart adds: pass anything you now rely on here, and
+# it is stored with the release from then on.
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 -n configiq --reuse-values
 
@@ -162,6 +166,16 @@ helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-pl
 helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
   --version 0.1.5 -n configiq --reuse-values \
   --set image.tag=dev --set image.pullPolicy=Always
+```
+
+A release installed before the chart mounted `site.json` has no stored
+`siteUrl`, and the chart has no default, so its first upgrade to a chart that
+frames a site states one:
+
+```bash
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version 0.2.0 -n configiq --reuse-values \
+  --set siteUrl=https://configiq.apps.example.com
 ```
 
 When `image.tag` is empty the chart uses `appVersion`. A release image is

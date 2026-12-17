@@ -8,7 +8,10 @@
 #
 # There is no default. This value decides which site a signed-in console can
 # send deployment operations to, so the install states it rather than
-# inheriting one; rendering fails while it is empty or malformed.
+# inheriting one; rendering fails while it is empty or malformed. It must also
+# already be the form the browser reports: `https://` in lowercase, a lowercase
+# host, and no default port or path, because that origin is compared with the
+# one the frame sends.
 siteUrl: ""
 
 image:
