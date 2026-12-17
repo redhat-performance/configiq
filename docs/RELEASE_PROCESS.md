@@ -6,12 +6,14 @@ ConfigIQ uses semantic versioning with git tags to version the UI and its
 container images. The image build workflows are stored in this repository under
 `.github/workflows/`.
 
-The deployment contract consists of five container images:
+The deployment contract consists of seven container images:
 
 - `ghcr.io/redhat-performance/configiq` (Next.js webapp)
 - `ghcr.io/redhat-performance/aisimulators` (GPU sizing / estimation API)
 - `ghcr.io/redhat-performance/aicostings` (GPU / LLM pricing API)
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
+- `ghcr.io/redhat-performance/configiq-fleet` (in-cluster upgrade Job for the
+  site release; see [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current))
 - `ghcr.io/redhat-performance/tritonserver` (FIL classifiers; carries the
   assistant's vLLM runtime)
 - `ghcr.io/redhat-performance/configiq-plugin` (dashboard community plugin
@@ -21,9 +23,11 @@ Keep the image versions compatible when releasing the frontend and services.
 The dashboard plugin has its own chart and version sequence; see
 [Plugin and chart releases](#plugin-and-chart-releases).
 
-`build.yml` builds four of them; `tritonserver.yml` builds the fifth. The
-`configiq-mcp` image is built by the matrix leg named `mcp-gateway`, so read a
-leg's `image:` value rather than its `name:` when auditing this list.
+`build.yml` builds five of them; `tritonserver.yml` builds the Triton image and
+`plugin.yml` the bundle. The `configiq-mcp` image is built by the matrix leg
+named `mcp-gateway` and the fleet image by `configiq-fleet`, so read a leg's
+`image:` value rather than its `name:` when auditing this list. `configiq-fleet`
+has no port, so its smoke test runs the entry point's `--version`.
 
 ## Creating a Release
 
@@ -42,9 +46,9 @@ leg's `image:` value rather than its `name:` when auditing this list.
 
 3. Build, publish, and deploy the images using the workflows in
    `.github/workflows/build.yml` and `.github/workflows/tritonserver.yml`.
-   A release tag builds matching tags for all five images:
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,tritonserver}:X.Y.Z`
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,tritonserver}:latest`
+   A release tag builds matching tags for the five `build.yml` images:
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
 
 ## Version Display in UI
 
@@ -63,7 +67,7 @@ from the catalog API, so adding a simulator needs no footer change.
 
 ## Container Tags
 
-When the five images are released together, they carry the same tag set:
+When the `build.yml` images are released together, they carry the same tag set:
 
 - **`latest`** - Most recent tagged release (release-tracking; the `configiq.io` host follows this)
 - **`dev`** - Latest commit from `main` (commit-tracking; the `.dev` host follows this)
@@ -243,6 +247,13 @@ equal `Chart.yaml` `version`, and `appVersion` must equal
 separate sequences and need not match. It publishes the bundle image under the
 bundle version, then publishes the chart. Publishing the chart first would
 release an install whose default image does not exist.
+
+The fleet chart (`deploy/fleet`) ships with the site release, not with the
+plugin. Its `appVersion` names the `configiq-fleet` image and must equal the site
+chart's `appVersion`, because `build.yml` publishes every image under one tag;
+its `version` moves when the chart itself changes. It is installed from a
+checkout of the tag, so it needs no publishing step — and `release`-channel
+upgrades clone the same tag for the site chart they apply.
 
 A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
 builds a candidate and moves the moving `dev` tag; it publishes no chart and no

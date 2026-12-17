@@ -187,6 +187,42 @@ and its `configiq` key in `community-plugins-config` stay, so the Dashboard
 keeps offering the page and the frame then loads a site that is no longer
 there. Remove the key when decommissioning, or reinstall the site.
 
+## Keeping a cluster current
+
+`deploy/fleet` is a second release that upgrades the site release for you, from
+inside the cluster, with a ServiceAccount that covers its own namespace only. It
+is optional: a cluster upgraded by hand needs nothing from it.
+
+Put this cluster's values in a ConfigMap first. The updater always passes that
+file to `helm upgrade` and never `--reuse-values`, so it must contain the values
+the install set — at least `route.host` and `site.embedOrigins`:
+
+```bash
+kubectl -n configiq create configmap configiq-values \
+  --from-file=values.yaml=./my-cluster-values.yaml
+helm install configiq-fleet deploy/fleet -n configiq \
+  --set valuesConfigMap=configiq-values \
+  --set channel=release
+```
+
+Three channels decide when a cluster moves. `release` follows the newest
+`vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` image,
+waiting for that image's revision label to match the commit it cloned; `manual`
+is suspended and runs only when a Job is created from the CronJob, which is also
+how an air-gapped install applies a chart the operator mirrored.
+
+The updater takes a release over only when it carries `fleet.managed=true`. A
+release installed by hand is left alone until you mark it:
+
+```bash
+helm upgrade configiq deploy/chart -n configiq --reuse-values \
+  --set fleet.managed=true
+```
+
+[deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
+permissions and the air-gapped workflow. Upgrading the site chart by hand is
+still supported; the updater is a convenience, not a second contract.
+
 ## Air-gapped installs
 
 Mirror the images and pin them by digest, then point the optional features at
