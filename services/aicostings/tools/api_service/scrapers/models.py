@@ -356,6 +356,24 @@ async def scrape_all_models(session: aiohttp.ClientSession) -> ModelScrapeResult
         merged_by_id[m["id"]] = m
     for m in or_models:
         merged_by_id[m["id"]] = m
+    merged = apply_curated_overrides(merged_by_id, overrides)
+
+    logger.info(
+        "Models merged: %d total (OpenRouter: %d, LiteLLM: %d, overrides: %d)",
+        len(merged), len(or_models), len(lt_models), len(overrides),
+    )
+    return {"openrouter": or_models, "litellm": lt_models, "merged": merged}, errors
+
+
+def apply_curated_overrides(
+    merged_by_id: dict[str, dict[str, Any]], overrides: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Patch each curated override onto its feed record, or add it whole.
+
+    The same rule decides the merged catalogue with live feeds and the one built
+    from overrides alone, so the two cannot disagree about how an override is
+    shaped or tagged.
+    """
     for o in overrides:
         oid = o.get("id")
         if not oid:
@@ -364,11 +382,9 @@ async def scrape_all_models(session: aiohttp.ClientSession) -> ModelScrapeResult
         patched = {**base, **o} if base else dict(o)
         patched["source"] = "override"
         merged_by_id[oid] = patched
+    return sorted(merged_by_id.values(), key=lambda m: m["id"])
 
-    merged = sorted(merged_by_id.values(), key=lambda m: m["id"])
 
-    logger.info(
-        "Models merged: %d total (OpenRouter: %d, LiteLLM: %d, overrides: %d)",
-        len(merged), len(or_models), len(lt_models), len(overrides),
-    )
-    return {"openrouter": or_models, "litellm": lt_models, "merged": merged}, errors
+def curated_catalog() -> list[dict[str, Any]]:
+    """The catalogue servable without any feed: the bundled overrides alone."""
+    return apply_curated_overrides({}, load_curated_overrides())
