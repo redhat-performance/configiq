@@ -134,17 +134,23 @@ async def job_load_curated_models() -> None:
     """Serve the bundled overrides as the merged catalogue, with no feed fetch.
 
     Only a deployment in curated mode runs this: its live feeds are out of
-    reach by design, so the overrides are the whole catalogue. An empty set is
-    recorded as a reason rather than a fresh success — the reason /models has no
-    rows is then the missing file, not a scrape that never ran.
+    reach by design, so the overrides are the whole catalogue. Whatever a
+    previous mode left in the store is replaced rather than patched — a live
+    merged catalogue or a single feed is not this mode's data, and serving it
+    would outlive the mode that collected it. An empty override set is recorded
+    as a reason rather than a fresh success — the reason /models has no rows is
+    then the missing file, not a scrape that never ran.
     """
     logger.info("Loading curated model pricing (no live feeds)...")
     start = time.monotonic()
+    for source in ("openrouter", "litellm"):
+        store.delete_models(source)
     models = curated_catalog()
     if models:
         store.set_models(models, source="merged")
         store.mark_scrape("models.curated")
     else:
+        store.delete_models("merged")
         store.set_scrape_error(
             "models.curated",
             "No curated model prices are bundled: supply model-overrides.yaml or "
@@ -271,8 +277,10 @@ async def lifespan(app: FastAPI):
         scheduler.add_job(job_load_hardware_costs, IntervalTrigger(days=7), id="load_hardware_costs")
     elif mode == "curated":
         # Everything this mode serves ships in the image, so it is loaded once
-        # and only reloaded to notice a replaced seed; nothing here resolves a
-        # hostname.
+        # and reloaded to notice a replaced seed; nothing here resolves a
+        # hostname. The model catalogue is reloaded well inside the store's
+        # 25-hour model TTL, or a weekly reload would leave /models empty for
+        # most of the week while /health still called the catalogue fresh.
         for job in (job_load_hardware_costs, job_load_curated_models):
             try:
                 await job()
@@ -280,7 +288,7 @@ async def lifespan(app: FastAPI):
                 logger.error("Startup %s failed: %s", job.__name__, e)
 
         scheduler.add_job(job_load_hardware_costs, IntervalTrigger(days=7), id="load_hardware_costs")
-        scheduler.add_job(job_load_curated_models, IntervalTrigger(days=7), id="load_curated_models")
+        scheduler.add_job(job_load_curated_models, IntervalTrigger(hours=12), id="load_curated_models")
     else:
         # `none`: serve the store as it stands. A replica of another deployment's
         # cache must not overwrite it or reach the network at all.
@@ -502,7 +510,10 @@ def get_systems(
     want_cloud = "cloud" in includes
     want_hardware = "hardware" in includes
 
-    cloud_data = store.get_all_cloud_rates() if want_cloud else {}
+    # Curated mode collects no provider rates; a snapshot another mode left in
+    # the store is neither refreshed here nor reported by /health, so serving it
+    # would present old provider prices as this deployment's own data.
+    cloud_data = store.get_all_cloud_rates() if want_cloud and scrape_mode() != "curated" else {}
     hardware_data = store.get_all_hardware_costs() if want_hardware else {}
 
     all_ids = supported_systems() | set(cloud_data.keys()) | set(hardware_data.keys())
@@ -545,6 +556,11 @@ def get_offers():
     Legacy /systems prices retain their per-GPU meanings. This endpoint does
     not call providers at request time and does not expose private quotes.
     """
+    # Curated mode serves the bundled catalogue alone: a provider snapshot from
+    # an earlier mode is not collected here and is absent from /health, so it
+    # would otherwise reappear as a silent, unrefreshed price.
+    if scrape_mode() == "curated":
+        return assemble_offers(store.get_curated_offers(), {}, {})
     snapshots = store.get_offer_snapshots()
     errors = store.get_scrape_errors()
     # Last-success markers outlive the bounded last-good cache. Expiration

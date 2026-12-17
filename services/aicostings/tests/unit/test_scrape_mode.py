@@ -97,6 +97,54 @@ class TestCuratedModelsJob:
         assert "model-overrides.yaml" in source["last_error"]["message"]
 
 
+    @pytest.mark.asyncio
+    async def test_replaces_a_catalogue_a_previous_mode_left(self, monkeypatch):
+        # Switching all -> curated on a persistent store: the live merged
+        # catalogue and the feeds behind it are not this mode's data, and an
+        # empty override set must leave /models empty, not serving them.
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        api.store.set_models([dict(FEED)], source="merged")
+        api.store.set_models([dict(FEED)], source="openrouter")
+        monkeypatch.setattr(api, "curated_catalog", list)
+
+        await api.job_load_curated_models()
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            models = (await client.get("/models")).json()
+            ids = [s["id"] for s in (await client.get("/sources")).json()["sources"]]
+
+        assert models["models"] == []
+        assert ids == ["merged"]
+
+
+class TestCuratedServesImageDataOnly:
+    @pytest.mark.asyncio
+    async def test_offers_ignore_a_snapshot_from_an_earlier_mode(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        api.store.set_scrape_error("offers.aws", "Collection failed (ValueError).")
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            offers = (await client.get("/offers")).json()
+
+        aws = offers["sources"]["aws"]
+        assert aws["state"] == "unavailable"
+        assert "Collection failed" not in aws["message"]
+
+    @pytest.mark.asyncio
+    async def test_systems_ignore_cloud_rates_from_an_earlier_mode(self, monkeypatch):
+        monkeypatch.setenv(SCRAPERS_ENV, "curated")
+        api.store.set_cloud_rates("test-gpu", {
+            "cloud_rates": {"aws": {"on_demand": 1.0}},
+            "rates_updated_at": "2026-01-01T00:00:00+00:00",
+            "rates_stale": False,
+        })
+
+        async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
+            systems = (await client.get("/systems?include=cloud")).json()["systems"]
+
+        assert "test-gpu" not in {system["id"] for system in systems}
+
+
 class TestSourcesFollowTheMode:
     @pytest.mark.asyncio
     async def test_all_mode_offers_every_feed(self, monkeypatch):
@@ -208,6 +256,14 @@ class TestLifespanModes:
         scrape_rates.assert_not_awaited()
         scheduled = {call.args[0] for call in scheduler.add_job.call_args_list}
         assert scheduled == {load_seeds, load_models}
+        # The store expires a model catalogue after 25 hours, so a reload
+        # interval longer than that would empty /models while /health still
+        # called the catalogue fresh.
+        intervals = {
+            call.args[0]: call.args[1].interval
+            for call in scheduler.add_job.call_args_list
+        }
+        assert intervals[load_models] < timedelta(hours=25)
 
     @pytest.mark.asyncio
     async def test_none_refreshes_nothing(self, monkeypatch):

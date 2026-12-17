@@ -88,6 +88,10 @@ class ValkeyStore:
     def set_models(self, models: list[dict[str, Any]], source: str = "merged") -> None:
         self.client.setex(_key_models(source), TTL_MODELS, json.dumps(models))
 
+    def delete_models(self, source: str = "merged") -> None:
+        """Drop a catalogue, so an empty or replaced one cannot serve stale rows."""
+        self.client.delete(_key_models(source))
+
     def get_models(self, source: str = "merged") -> list[dict[str, Any]] | None:
         raw = self.client.get(_key_models(source))
         return json.loads(raw) if raw else None

@@ -8,8 +8,8 @@
            install with egress does;
   curated  serve only the catalogues that ship in the image — curated model
            overrides, the curated offer catalogue and the hardware cost seed —
-           and make no outbound request at all, for a deployment with no
-           egress; or
+           make no outbound request at all, and replace what a previous mode
+           left in the store rather than serving it alongside; or
   none     refresh nothing and serve whatever the store already holds, for a
            replica that shares a cache another deployment fills. A fresh store
            stays empty: nothing in this mode writes to it.
