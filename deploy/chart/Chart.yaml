@@ -2,7 +2,7 @@ apiVersion: v2
 name: configiq
 description: ConfigIQ site, the AISimulators service it sizes against, and the pricing service it costs against
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "0.5.2"
 home: https://configiq.io
 sources:

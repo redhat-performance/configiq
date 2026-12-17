@@ -1,5 +1,6 @@
 {{- include "configiq.valuesShape" . -}}
 {{- include "configiq.costingsStore" . -}}
+{{- include "configiq.scrapeMode" . -}}
 {{- if .Values.aicostings.enabled }}
 apiVersion: apps/v1
 kind: Deployment
@@ -100,6 +101,8 @@ spec:
                   name: {{ .Values.aicostings.existingSecret }}
                   key: VALKEY_URL
               {{- end }}
+            - name: AICOSTINGS_SCRAPERS
+              value: {{ .Values.aicostings.scrapers | quote }}
             - name: HOME
               value: /tmp
             - name: TMPDIR

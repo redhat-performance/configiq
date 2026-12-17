@@ -50,11 +50,22 @@ Its store is {{ include "configiq.valkeyName" . }} on port
 from the providers after a restart.
 {{- else }}
 Its store is the VALKEY_URL key of Secret {{ .Values.aicostings.existingSecret }}.
-{{- end }}
+{{- end }}{{- if eq .Values.aicostings.scrapers "all" }}
 
 It scrapes public provider catalogues on a schedule, so it needs egress to them.
-An install without egress still serves the hardware estimates bundled in the
-image and reports the other sources as stale in its own /health.
+An install without egress sets `--set aicostings.scrapers=curated`, which serves
+only the catalogues bundled in the image and makes no outbound request.
+{{- else if eq .Values.aicostings.scrapers "curated" }}
+
+aicostings.scrapers=curated: it makes no outbound request. It serves the
+hardware cost seed, the curated offer catalogue and any bundled model overrides;
+live provider rates and feeds are absent rather than stale, and model prices are
+empty unless model-overrides.yaml ships in the image.
+{{- else }}
+
+aicostings.scrapers=none: it refreshes nothing and serves whatever the store
+already holds, so this replica relies on another deployment filling that store.
+{{- end }}
 {{- else if .Values.site.costingsUrl }}
 
 This release rendered no pricing service, so the site calls site.costingsUrl

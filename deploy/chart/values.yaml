@@ -94,6 +94,15 @@ aicostings:
   # that carries credentials is used through `existingSecret` instead, with
   # `valkey.enabled=false`.
   valkeyUrl: ""
+  # How much of the public pricing feeds this deployment may reach:
+  #   all      scrape every configured provider (default); needs egress,
+  #   curated  serve only the catalogues bundled in the image — curated model
+  #            overrides, the curated offer catalogue and the hardware cost seed
+  #            — and make no outbound request, for a cluster with no egress, or
+  #   none     refresh nothing and serve what the store already holds, for a
+  #            replica sharing a cache another deployment fills.
+  # Anything else stops the pod at start-up rather than scraping silently.
+  scrapers: all
   # An existing Secret whose keys become environment variables: the optional
   # provider API keys, and VALKEY_URL when the store is external. The bundled
   # store's URL is set explicitly and wins over the import, so a credential-

@@ -216,6 +216,7 @@ Routing Economics are unchanged.
 | Variable | Default | Description |
 |---|---|---|
 | `VALKEY_URL` | `valkey://localhost:6379/0` | Valkey connection URL |
+| `AICOSTINGS_SCRAPERS` | `all` | How much of the public feeds this deployment may reach: `all` scrapes every configured provider on schedule; `curated` makes no outbound request and serves only what ships in the image (curated model overrides, the curated offer catalogue, the hardware cost seed); `none` refreshes nothing and serves the store as it stands. Any other value stops the process at start-up. |
 | `AWS_PRICING_REGIONS` | `us-east-1,us-west-2` | Comma-separated AWS regions to scrape GPU on-demand prices for |
 | `RUNPOD_API_KEY` | _(unset)_ | Activates the RunPod scraper (parsing TODO) |
 | `LAMBDA_API_KEY` | _(unset)_ | Activates the Lambda Labs scraper (parsing TODO) |

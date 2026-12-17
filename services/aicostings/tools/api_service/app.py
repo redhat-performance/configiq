@@ -24,9 +24,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .offers import OffersResponse, assemble_offers, load_curated_offers
+from .scrape_mode import scrape_mode
 from .scrapers.cloud_rates import scrape_all_cloud_rates
 from .scrapers.hardware_costs import load_hardware_costs
-from .scrapers.models import LITELLM_URL, OPENROUTER_URL, scrape_all_models
+from .scrapers.models import (
+    LITELLM_URL,
+    OPENROUTER_URL,
+    curated_catalog,
+    scrape_all_models,
+)
 from .scrapers.offer_collectors import scrape_coreweave_offers, snapshot_from_rates
 from .valkey import ValkeyStore
 
@@ -124,6 +130,31 @@ async def job_scrape_models() -> None:
                   time.monotonic() - start, records=len(merged))
 
 
+async def job_load_curated_models() -> None:
+    """Serve the bundled overrides as the merged catalogue, with no feed fetch.
+
+    Only a deployment in curated mode runs this: its live feeds are out of
+    reach by design, so the overrides are the whole catalogue. An empty set is
+    recorded as a reason rather than a fresh success — the reason /models has no
+    rows is then the missing file, not a scrape that never ran.
+    """
+    logger.info("Loading curated model pricing (no live feeds)...")
+    start = time.monotonic()
+    models = curated_catalog()
+    if models:
+        store.set_models(models, source="merged")
+        store.mark_scrape("models.curated")
+    else:
+        store.set_scrape_error(
+            "models.curated",
+            "No curated model prices are bundled: supply model-overrides.yaml or "
+            "enable the live pricing feeds.",
+        )
+    logger.info("Loaded %d curated models", len(models))
+    record_scrape("models.curated", "success" if models else "error",
+                  time.monotonic() - start, records=len(models))
+
+
 async def job_scrape_cloud_rates() -> None:
     logger.info("Scraping cloud GPU rates...")
     start = time.monotonic()
@@ -205,42 +236,66 @@ async def job_load_hardware_costs() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Resolve the mode before anything else: an unrecognised value must stop the
+    # process rather than fall back to scraping feeds this install cannot reach
+    # (or must not contact).
+    mode = scrape_mode()
     store.connect()
 
     # Load GPU display names from the aisimulate SDK once at startup.
     global _DEVICE_DISPLAY_NAMES
     _DEVICE_DISPLAY_NAMES = load_device_names_from_perf_data()
 
-    # Local validation is fast; provider I/O is not. Serve the existing cache
-    # and explicitly curated estimates while public catalogues refresh, rather
-    # than blocking every endpoint behind an AWS bulk download (up to 600s).
-    try:
-        await job_load_hardware_costs()
-    except Exception as e:
-        logger.error("Startup load_hardware_costs failed: %s", e)
-
-    async def refresh_providers():
-        results = await asyncio.gather(job_scrape_models(), job_scrape_cloud_rates(), return_exceptions=True)
-        for name, result in zip(("models", "cloud_rates"), results):
-            if isinstance(result, Exception):
-                logger.error("Startup %s refresh failed (%s)", name, type(result).__name__)
-
-    initial_refresh = asyncio.create_task(refresh_providers())
-
-    # Start scheduler for periodic refreshes
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(job_scrape_models, IntervalTrigger(hours=24), id="scrape_models")
-    scheduler.add_job(job_scrape_cloud_rates, IntervalTrigger(hours=24), id="scrape_cloud_rates")
-    scheduler.add_job(job_load_hardware_costs, IntervalTrigger(days=7), id="load_hardware_costs")
+    initial_refresh: asyncio.Task | None = None
+
+    if mode == "all":
+        # Local validation is fast; provider I/O is not. Serve the existing cache
+        # and explicitly curated estimates while public catalogues refresh, rather
+        # than blocking every endpoint behind an AWS bulk download (up to 600s).
+        try:
+            await job_load_hardware_costs()
+        except Exception as e:
+            logger.error("Startup load_hardware_costs failed: %s", e)
+
+        async def refresh_providers():
+            results = await asyncio.gather(job_scrape_models(), job_scrape_cloud_rates(), return_exceptions=True)
+            for name, result in zip(("models", "cloud_rates"), results):
+                if isinstance(result, Exception):
+                    logger.error("Startup %s refresh failed (%s)", name, type(result).__name__)
+
+        initial_refresh = asyncio.create_task(refresh_providers())
+
+        scheduler.add_job(job_scrape_models, IntervalTrigger(hours=24), id="scrape_models")
+        scheduler.add_job(job_scrape_cloud_rates, IntervalTrigger(hours=24), id="scrape_cloud_rates")
+        scheduler.add_job(job_load_hardware_costs, IntervalTrigger(days=7), id="load_hardware_costs")
+    elif mode == "curated":
+        # Everything this mode serves ships in the image, so it is loaded once
+        # and only reloaded to notice a replaced seed; nothing here resolves a
+        # hostname.
+        for job in (job_load_hardware_costs, job_load_curated_models):
+            try:
+                await job()
+            except Exception as e:
+                logger.error("Startup %s failed: %s", job.__name__, e)
+
+        scheduler.add_job(job_load_hardware_costs, IntervalTrigger(days=7), id="load_hardware_costs")
+        scheduler.add_job(job_load_curated_models, IntervalTrigger(days=7), id="load_curated_models")
+    else:
+        # `none`: serve the store as it stands. A replica of another deployment's
+        # cache must not overwrite it or reach the network at all.
+        logger.info("AICOSTINGS_SCRAPERS=none: serving the existing store without refreshing it")
+
     scheduler.start()
-    logger.info("Scheduler started")
+    logger.info("Scheduler started in %s scrape mode", mode)
 
     try:
         yield
     finally:
         scheduler.shutdown()
-        initial_refresh.cancel()
-        await asyncio.gather(initial_refresh, return_exceptions=True)
+        if initial_refresh is not None:
+            initial_refresh.cancel()
+            await asyncio.gather(initial_refresh, return_exceptions=True)
         store.close()
 
 
@@ -278,8 +333,24 @@ def _parse_include(include: str | None) -> set[str]:
     return {s.strip().lower() for s in include.split(",")}
 
 
-def _stale_flag(source: str, max_age_seconds: int = 25 * 3600) -> bool:
-    return store.is_stale(source, max_age_seconds)
+# How long a source may go unrefreshed before /health calls it stale. Live
+# feeds are collected daily; the seed data ships in the image and is reloaded
+# weekly, so it is stale only if that reload has stopped.
+_REFRESH_INTERVALS = {
+    "hardware_costs": 7 * 24 * 3600,
+    "models.curated": 7 * 24 * 3600,
+}
+# Every key that can hold a hosted-model catalogue. Which of them exist depends
+# on the scrape mode: the two live feeds, or the bundled overrides alone.
+_MODEL_FEEDS = ("models.openrouter", "models.litellm", "models.curated")
+
+
+def _max_age(source: str) -> int:
+    return _REFRESH_INTERVALS.get(source, 25 * 3600)
+
+
+def _stale_flag(source: str) -> bool:
+    return store.is_stale(source, _max_age(source))
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -319,13 +390,20 @@ _MODEL_SOURCE_IDS = tuple(s["id"] for s in MODEL_SOURCES)
 
 @app.get("/sources")
 def get_sources():
-    """List the available hosted-model pricing feeds with display metadata.
+    """List the hosted-model pricing feeds this deployment can actually serve.
 
     Clients use this to build the pricing-source selector instead of hardcoding
     feed ids and labels; the list follows feeds added or retired in
-    MODEL_SOURCES with no client change.
+    MODEL_SOURCES with no client change. A feed is offered only when it is being
+    collected or the store already holds one: a deployment in curated mode has
+    no live feeds, and a cached selector entry for one would only ever answer an
+    empty catalogue.
     """
-    return {"sources": [dict(s) for s in MODEL_SOURCES]}
+    mode = scrape_mode()
+    return {"sources": [
+        dict(source) for source in MODEL_SOURCES
+        if source["id"] == "merged" or mode == "all" or store.get_models(source["id"]) is not None
+    ]}
 
 
 @app.get("/models")
@@ -361,9 +439,10 @@ def get_models(
 
     scrape_times = store.get_scrape_times()
     if source == "merged":
-        # merged is fresh if either feed is fresh (partial data is still useful)
-        stale = _stale_flag("models.openrouter") and _stale_flag("models.litellm")
-        updated_at = scrape_times.get("models.openrouter") or scrape_times.get("models.litellm")
+        # merged is fresh if any recorded feed is (partial data is still useful)
+        recorded = [feed for feed in _MODEL_FEEDS if scrape_times.get(feed)]
+        stale = all(_stale_flag(feed) for feed in recorded) if recorded else True
+        updated_at = max(scrape_times[feed] for feed in recorded) if recorded else None
     else:
         stale = _stale_flag(f"models.{source}")
         updated_at = scrape_times.get(f"models.{source}")
@@ -446,6 +525,9 @@ def get_offers():
 def get_health():
     """Service health and per-source data freshness.
 
+    scrapers: the configured AICOSTINGS_SCRAPERS mode, so a source absent from
+    `sources` reads as one this deployment does not collect rather than one that
+    has never run.
     stale: true when last successful scrape exceeds the expected interval.
     last_error: populated when the most recent scrape attempt failed.
     """
@@ -455,16 +537,16 @@ def get_health():
     # Union of both key spaces so a source that has only ever errored (no
     # successful scrape yet) still shows up as unhealthy rather than vanishing.
     for source in sorted(set(scrape_times) | set(scrape_errors)):
-        max_age = 7 * 24 * 3600 if source == "hardware_costs" else 25 * 3600
         sources[source] = {
             "last_success": scrape_times.get(source),
             "last_error": scrape_errors.get(source),
-            "stale": store.is_stale(source, max_age),
+            "stale": _stale_flag(source),
         }
 
     return {
         "status": "ok",
         "version": "0.1.0",
+        "scrapers": scrape_mode(),
         "sources": sources,
     }
 

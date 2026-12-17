@@ -89,6 +89,19 @@ assert.equal(envValue(defaults, 'AICOSTINGS_GATEWAY_URL'), '"http://configiq-aic
 // the Service this release renders.
 assert.equal(envValue(defaults, 'VALKEY_URL'), '"valkey://configiq-valkey:6379/0"')
 
+// The scrape mode is forwarded verbatim, and only its three known values render:
+// the pod refuses anything else at start-up, and a refused render says so while
+// the values are still at hand.
+assert.equal(envValue(defaults, 'AICOSTINGS_SCRAPERS'), '"all"')
+assert.equal(
+  envValue(render(['--set', 'aicostings.scrapers=curated']), 'AICOSTINGS_SCRAPERS'),
+  '"curated"',
+)
+assert.throws(
+  () => render(['--set', 'aicostings.scrapers=offline']),
+  /aicostings\.scrapers="offline" is not all, curated or none/,
+)
+
 // A maximum-length fullname still carries each suffix, so every workload and
 // its Service stay distinct names.
 const long = render(['--set', `fullnameOverride=${'a'.repeat(63)}`])
