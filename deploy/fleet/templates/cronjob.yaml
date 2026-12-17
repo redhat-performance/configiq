@@ -5,6 +5,12 @@
 {{- if and (eq .Values.channel "manual") .Values.schedule -}}
 {{- fail "the manual channel is suspended; it is started with `kubectl create job --from=cronjob/...`, so schedule cannot be set" -}}
 {{- end -}}
+{{- if and .Values.plugin.enabled (not .Values.plugin.valuesConfigMap) -}}
+{{- fail "plugin.valuesConfigMap is required when plugin.enabled is true: name the ConfigMap holding the plugin chart's values file, which is not the site's" -}}
+{{- end -}}
+{{- if and .Values.plugin.enabled (eq .Values.channel "manual") (not .Values.plugin.chartRef) -}}
+{{- fail "plugin.chartRef is required to upgrade the plugin on the manual channel: it upgrades only the chart the operator supplies" -}}
+{{- end -}}
 {{- $suspend := eq .Values.channel "manual" -}}
 {{- if .Values.suspend -}}
 {{- $suspend = true -}}
@@ -66,6 +72,26 @@ spec:
                   value: {{ .Values.siteImageRepository | quote }}
                 - name: TIMEOUT
                   value: {{ .Values.timeout | quote }}
+                - name: PLUGIN_ENABLED
+                  value: {{ .Values.plugin.enabled | toString | quote }}
+                {{- if .Values.plugin.enabled }}
+                - name: PLUGIN_RELEASE_NAME
+                  value: {{ .Values.plugin.releaseName | quote }}
+                - name: PLUGIN_VALUES_FILE
+                  value: {{ printf "/plugin-config/%s" .Values.plugin.valuesKey | quote }}
+                - name: PLUGIN_IMAGE_REPOSITORY
+                  value: {{ .Values.plugin.imageRepository | quote }}
+                - name: PLUGIN_DASHBOARD_NAMESPACE
+                  value: {{ .Values.plugin.dashboardNamespace | quote }}
+                {{- if .Values.plugin.chartRef }}
+                - name: PLUGIN_CHART_REF
+                  value: {{ .Values.plugin.chartRef | quote }}
+                {{- end }}
+                {{- if .Values.plugin.chartVersion }}
+                - name: PLUGIN_CHART_VERSION
+                  value: {{ .Values.plugin.chartVersion | quote }}
+                {{- end }}
+                {{- end }}
                 {{- if .Values.chartRef }}
                 - name: CHART_REF
                   value: {{ .Values.chartRef | quote }}
@@ -83,6 +109,11 @@ spec:
                 - name: values
                   mountPath: /config
                   readOnly: true
+                {{- if .Values.plugin.enabled }}
+                - name: plugin-values
+                  mountPath: /plugin-config
+                  readOnly: true
+                {{- end }}
                 # Helm, git and skopeo all write under HOME, which is /tmp.
                 - name: tmp
                   mountPath: /tmp
@@ -93,6 +124,11 @@ spec:
             - name: values
               configMap:
                 name: {{ .Values.valuesConfigMap }}
+            {{- if .Values.plugin.enabled }}
+            - name: plugin-values
+              configMap:
+                name: {{ .Values.plugin.valuesConfigMap }}
+            {{- end }}
             - name: tmp
               emptyDir: {}
             {{- with .Values.extraVolumes }}

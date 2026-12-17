@@ -18,6 +18,31 @@ releaseName: configiq
 valuesConfigMap: ""
 valuesKey: values.yaml
 
+# The Dashboard community plugin, when this cluster serves the framed plugin
+# too. Off by default: a site install does not imply a plugin install, and
+# enabling this is also what adopts the plugin release — the updater refuses a
+# release that does not carry `fleet.managed=true`, so a hand-installed plugin
+# is left alone until it is marked once.
+plugin:
+  enabled: false
+  # The Helm release to upgrade, in the namespace this chart is installed in.
+  releaseName: configiq-plugin
+  # The ConfigMap, in this namespace, holding the plugin chart's values file.
+  # It is separate from the site's on purpose: the plugin chart takes `siteUrl`
+  # and `registration`, and one file cannot honestly be given to both.
+  valuesConfigMap: ""
+  valuesKey: values.yaml
+  # The bundle repository whose `dev` tag the dev channel follows.
+  imageRepository: ghcr.io/redhat-performance/configiq-plugin
+  # manual channel only: the plugin chart the operator supplies, as a path or
+  # an `oci://` reference. An OCI reference also needs `chartVersion`.
+  chartRef: ""
+  chartVersion: ""
+  # Where the Dashboard runs. A new bundle is served after the Dashboard
+  # restarts, which the updater cannot do from its namespace, so it prints the
+  # command with this namespace.
+  dashboardNamespace: redhat-ods-applications
+
 # Override the channel's schedule. dev polls every five minutes, release
 # hourly, and manual is suspended whatever this says.
 schedule: ""
@@ -41,10 +66,12 @@ chartVersion: ""
 # `--atomic` uses the same budget again for the rollback.
 timeout: 10m
 
-# How long the Job may run before Kubernetes kills it. Must exceed twice
-# `timeout` (the upgrade, then the atomic rollback) plus the time the pod needs
-# to start and fetch. Killing Helm mid-rollback leaves a release pending.
-activeDeadlineSeconds: 1800
+# How long the Job may run before Kubernetes kills it. Each release a run
+# upgrades may spend `timeout` waiting and the same again on its atomic
+# rollback, so the deadline must cover twice `timeout` per release — the site,
+# and the plugin when it is enabled — plus the time the pod needs to start and
+# fetch. Killing Helm mid-rollback leaves a release pending.
+activeDeadlineSeconds: 3600
 
 # The repository the dev channel pins by digest. Its `dev` tag must report the
 # same revision label as the commit being installed, or the upgrade waits.

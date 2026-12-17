@@ -14,9 +14,9 @@ the site it updates.
 
 | Channel | Tracks | Runs | Use |
 | --- | --- | --- | --- |
-| `dev` | `main` in the repository, and the moving `dev` image tag | every 5 minutes | a lab or a staging cluster that should see every merge |
-| `release` | the newest `vX.Y.Z` tag, from that tag's chart | hourly | production, which only moves on a tagged release |
-| `manual` | the chart an operator supplies | only when a Job is started | an air-gapped install, or a cluster that is promoted by hand |
+| `dev` | `main` in the repository, and the moving `dev` image tags | every 5 minutes | a lab or a staging cluster that should see every merge |
+| `release` | the newest `vX.Y.Z` tag, and the newest `plugin-v*` tag for the plugin | hourly | production, which only moves on a tagged release |
+| `manual` | the chart or charts an operator supplies | only when a Job is started | an air-gapped install, or a cluster that is promoted by hand |
 
 `dev` waits for the image before it upgrades: it reads the `dev` image's
 `org.opencontainers.image.revision` label and compares it with the commit it
@@ -27,6 +27,10 @@ was inspected.
 
 `release` compares the newest stable tag with the one it recorded last time. A
 pre-release tag (`v1.2.3-rc.1`) is ignored.
+
+Both channels also treat an edit to the values file as a reason to upgrade: a
+change to the ConfigMap is the operator asking for it, and the alternative is a
+value that never reaches the cluster until the code happens to move.
 
 ## Install
 
@@ -65,6 +69,54 @@ The updater refuses a release that does not carry `fleet.managed=true`. Without
 that check the first run would replace an operator's values with the ConfigMap,
 which is exactly the surprise the marker exists to prevent.
 
+## The plugin release
+
+The site and the Dashboard plugin are two Helm releases with two tag
+sequences: `vX.Y.Z` builds the site images and `deploy/chart`, and
+`plugin-vX.Y.Z` builds the plugin bundle and `plugin/chart`. A cluster that
+serves the framed plugin can have the updater move both:
+
+```yaml
+# values for configiq-fleet
+plugin:
+  enabled: true
+  valuesConfigMap: configiq-plugin-values
+```
+
+The plugin's values are a second ConfigMap, mounted at `/plugin-config`,
+because the plugin chart takes `siteUrl` and `registration` and cannot honestly
+be given the site's file. Enabling this also adopts the plugin release, so mark
+a hand-installed one once, exactly as for the site:
+
+```bash
+helm upgrade configiq-plugin plugin/chart -n configiq \
+  --reuse-values --set fleet.managed=true
+```
+
+`dev` inspects `configiq-plugin:dev`, pins its digest and hashes the rendered
+chart, so a site-only merge is a no-op while a new bundle or a chart edit is an
+upgrade. `release` clones the newest `plugin-v*` tag and installs
+`plugin/chart` from it; the chart's `appVersion` selects the bundle that tag
+published, so leave `image.tag` and `image.digest` out of the plugin values or
+they pin the cluster to an older one.
+
+Two things stay outside what the updater may do:
+
+- The chart's `registration.manage=true` writes `community-plugins-config` in
+  the Dashboard's namespace, which this release's Role does not cover. The run
+  fails before upgrading and asks for `registration.manage: false`; the
+  Dashboard's owner applies the entry, as
+  [the plugin chart describes](../plugin/chart/README.md#registration).
+- The Dashboard samples that ConfigMap at start-up and caches its proxy, so a
+  new bundle is served after it restarts. The run logs the command it cannot
+  perform:
+
+  ```bash
+  oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+  ```
+
+  Set `plugin.dashboardNamespace` if the Dashboard runs elsewhere.
+
 ## Why not `--reuse-values`
 
 `helm upgrade --reuse-values` keeps the values stored in the release and drops
@@ -83,27 +135,36 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | --- | --- | --- |
 | `channel` | `manual` | `dev`, `release` or `manual`; see the table above |
 | `releaseName` | `configiq` | the Helm release in this namespace to upgrade |
-| `valuesConfigMap` | *(required)* | the ConfigMap holding the values file |
+| `valuesConfigMap` | *(required)* | the ConfigMap holding the site's values file |
 | `valuesKey` | `values.yaml` | the key inside that ConfigMap |
 | `schedule` | *(channel's)* | overrides the channel's schedule; must stay empty on `manual` |
 | `suspend` | `false` | stop the schedule without uninstalling |
 | `git.repository`, `git.branch` | the ConfigIQ repository, `main` | what `dev` clones and both `dev` and `release` read tags from |
 | `chartRef`, `chartVersion` | empty | `manual` only: a chart directory, a `.tgz`, or an `oci://` reference |
 | `timeout` | `10m` | how long `helm upgrade --wait` may take before it rolls back |
-| `activeDeadlineSeconds` | `1800` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` (the upgrade, then the rollback) |
+| `activeDeadlineSeconds` | `3600` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` for each release a run upgrades (the upgrade, then the rollback) |
 | `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
 | `siteImageRepository` | `ghcr.io/redhat-performance/configiq` | the repository whose `dev` tag `dev` inspects |
+| `plugin.enabled` | `false` | also upgrade the Dashboard plugin release |
+| `plugin.releaseName` | `configiq-plugin` | the plugin release in this namespace |
+| `plugin.valuesConfigMap`, `plugin.valuesKey` | *(required when enabled)*, `values.yaml` | the plugin chart's values, mounted at `/plugin-config` |
+| `plugin.imageRepository` | `ghcr.io/redhat-performance/configiq-plugin` | the bundle whose `dev` tag `dev` inspects |
+| `plugin.chartRef`, `plugin.chartVersion` | empty | `manual` only: the plugin chart, as a path or an `oci://` reference |
+| `plugin.dashboardNamespace` | `redhat-ods-applications` | where the printed Dashboard restart command points |
 | `image.repository`, `image.tag`, `image.digest` | `ghcr.io/redhat-performance/configiq-fleet` | the updater's own image |
 | `rbac.create` | `true` | render the Role and RoleBinding |
 | `serviceAccount.create`, `serviceAccount.name` | `true`, the release's full name | the identity the Job runs as |
 
 ## Permissions
 
-The Role covers this namespace only: Helm's release Secrets, the kinds
-`deploy/chart` renders today — Deployments, Services and Routes — and read
-access to the pods and replica sets Helm's readiness check lists while
-`--wait` runs. A resource kind added to the site chart needs a rule here too,
-or the upgrade fails part way through and is rolled back. The updater never gets cluster-wide access and
+The Role covers this namespace only: Helm's release Secrets, the kinds the
+site chart renders today — Deployments, Services and Routes — read access to
+the pods and replica sets Helm's readiness check lists while `--wait` runs, and
+ConfigMap access when `plugin.enabled` renders the plugin's site ConfigMap. A
+resource kind added to either chart needs a rule here too, or the upgrade fails
+part way through and is rolled back. Nothing outside this namespace is in
+scope: that is why a plugin chart which writes the registration ConfigMap is
+refused rather than attempted. The updater never gets cluster-wide access and
 never holds a cluster credential beyond the pod's own ServiceAccount token.
 
 ## Air-gapped clusters
@@ -142,6 +203,11 @@ The chart is small enough for a ConfigMap (1 MiB total). It is a tarball, so
 `kubectl create configmap configiq-chart --from-file=configiq-0.4.0.tgz` stores
 it under `binaryData` and the volume mounts it as a file; an image or CSI
 volume works the same way and takes larger archives.
+
+With `plugin.enabled`, the plugin chart is supplied the same way, through
+`plugin.chartRef` and `plugin.chartVersion`; mount it beside the site chart and
+point both there. The site and the plugin may be mirrored at different
+versions, which is why they are separate values rather than one chart path.
 
 Start a run when you mean to upgrade:
 

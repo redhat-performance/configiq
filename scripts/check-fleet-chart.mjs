@@ -44,6 +44,14 @@ function documents(text) {
   return byKind
 }
 
+/** The value of an environment variable in a rendered CronJob. */
+function envOf(manifest, name, label = 'render') {
+  const lines = manifest.split('\n')
+  const at = lines.findIndex((line) => line.trim() === `- name: ${name}`)
+  assert.ok(at >= 0, `${label}: no ${name} environment variable`)
+  return /value: "([^"]*)"/.exec(lines[at + 1])?.[1]
+}
+
 // A cluster that follows nothing by accident: the values file is named, the
 // channel is one of three, and the channel that only runs on demand cannot be
 // given a schedule.
@@ -103,15 +111,16 @@ for (const [channel, want] of Object.entries(expected)) {
     `${channel}: the updater image is not the chart's appVersion`,
   )
 
-  function env(name) {
-    const lines = cron.split('\n')
-    const at = lines.findIndex((line) => line.trim() === `- name: ${name}`)
-    assert.ok(at >= 0, `${channel}: no ${name} environment variable`)
-    return /value: "([^"]*)"/.exec(lines[at + 1])?.[1]
-  }
+  const env = (name) => envOf(cron, name, channel)
   assert.equal(env('CHANNEL'), channel)
   assert.equal(env('RELEASE_NAME'), 'configiq')
   assert.equal(env('VALUES_FILE'), '/config/values.yaml')
+  assert.equal(env('PLUGIN_ENABLED'), 'false')
+
+  // The plugin is opt-in, and its values are a second ConfigMap: one file
+  // cannot be given to two charts that take different keys.
+  assert.ok(!cron.includes('/plugin-config'), `${channel}: a plugin mount without the plugin`)
+  assert.ok(!rules.includes('"configmaps"'), `${channel}: ConfigMap access without the plugin`)
 
   // The values come from the ConfigMap the install names, mounted read-only,
   // because the updater never falls back to the release's stored values.
@@ -132,9 +141,55 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.ok(!/^kind: ClusterRole/m.test(text), `${channel}: a ClusterRole was rendered`)
 }
 
-// `activeDeadlineSeconds` bounds the Job; `timeout` bounds the upgrade and
-// `--atomic` spends the same budget again on the rollback, so a deadline at or
-// below twice the timeout kills Helm mid-rollback.
+// The plugin is a second release with its own values, and the manual channel
+// needs a chart for it rather than silently upgrading only the site.
+assert.match(
+  render([...VALUES, '--set', 'plugin.enabled=true'], { throws: true }),
+  /plugin\.valuesConfigMap is required/,
+)
+assert.match(
+  render(
+    [...VALUES, '--set', 'channel=manual', '--set', 'plugin.enabled=true',
+     '--set', 'plugin.valuesConfigMap=configiq-plugin-values'],
+    { throws: true },
+  ),
+  /plugin\.chartRef is required/,
+)
+
+const pluginValues = [
+  ...VALUES,
+  '--set', 'channel=dev',
+  '--set', 'plugin.enabled=true',
+  '--set', 'plugin.valuesConfigMap=configiq-plugin-values',
+]
+const withPlugin = documents(render(pluginValues))
+const pluginCron = withPlugin.get('CronJob')
+assert.equal(envOf(pluginCron, 'PLUGIN_ENABLED'), 'true')
+assert.equal(envOf(pluginCron, 'PLUGIN_RELEASE_NAME'), 'configiq-plugin')
+assert.equal(envOf(pluginCron, 'PLUGIN_VALUES_FILE'), '/plugin-config/values.yaml')
+assert.ok(
+  pluginCron.includes(
+    'configMap:\n                name: configiq-plugin-values',
+  ),
+  'the plugin values are not mounted from their ConfigMap',
+)
+assert.ok(
+  pluginCron.includes('mountPath: /plugin-config'),
+  'the plugin values are not mounted where the updater reads them',
+)
+assert.ok(
+  withPlugin.get('Role').includes('resources: ["configmaps"]'),
+  'the Role cannot write the plugin chart\'s site ConfigMap',
+)
+assert.deepEqual(
+  [...withPlugin.keys()].sort(),
+  ['CronJob', 'Role', 'RoleBinding', 'ServiceAccount'],
+  'enabling the plugin rendered another kind',
+)
+
+// `activeDeadlineSeconds` bounds the Job; `timeout` bounds each upgrade and
+// `--atomic` spends the same budget again on each rollback, so a run that moves
+// both releases must cover four times the timeout.
 const values = readFileSync('deploy/fleet/values.yaml', 'utf8')
 const timeout = /^timeout: (\S+)$/m.exec(values)?.[1]
 assert.ok(timeout, 'values.yaml must state a timeout')
@@ -144,7 +199,10 @@ const seconds = (spec) => {
   return Number(amount) * { s: 1, m: 60, h: 3600 }[unit]
 }
 const deadline = Number(/^activeDeadlineSeconds: (\d+)$/m.exec(values)?.[1])
-assert.ok(deadline > 2 * seconds(timeout), `deadline ${deadline}s is within twice timeout ${timeout}`)
+assert.ok(
+  deadline > 4 * seconds(timeout),
+  `deadline ${deadline}s does not cover two releases at twice timeout ${timeout}`,
+)
 
 // `serviceAccount.create=false` must mean "use an existing account": rendering
 // one anyway makes Helm fail to import an account it does not own.
@@ -169,7 +227,14 @@ assert.match(code, /--atomic/)
 // poll during a build is a no-op instead of an upgrade to the previous image.
 assert.match(code, /org\.opencontainers\.image\.revision/)
 assert.match(code, /git ls-remote --tags/)
-// The suspended channel needs a chart the operator supplied.
+// The suspended channel needs a chart the operator supplied, for the site and
+// for the plugin.
 assert.match(code, /manual channel needs CHART_REF/)
+assert.match(code, /plugin\.chartRef is empty/)
+// The two tag sequences are read separately; `plugin-v*` is not a site tag.
+assert.match(code, /newest_tag ['"]plugin-['"]/)
+// A plugin chart that writes another namespace is refused, not attempted.
+assert.match(code, /registration\.manage=false/)
+assert.match(code, /PLUGIN_ENABLED must be true or false/)
 
 console.log('the fleet chart renders one namespace and the channels it documents')
