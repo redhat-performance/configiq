@@ -97,10 +97,10 @@ for it.
 | `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
 | `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
 | `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
-| `aicostings.valkeyUrl` | the release's own Service | External Valkey. Required when `valkey.enabled=false`; a URL with credentials belongs in `aicostings.existingSecret`. |
-| `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true`. The cache keeps nothing on disk. |
+| `aicostings.valkeyUrl` | the release's own Service | External Valkey; setting it renders no bundled store. A URL with credentials goes in `aicostings.existingSecret` (with `valkey.enabled=false`), which references `VALKEY_URL` by key. |
+| `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true` and `aicostings.valkeyUrl` is empty. The cache keeps nothing on disk. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
-| `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). |
+| `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). It may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false`; `site.costingsUrl` wins when set. |
 | `route.host` | router-assigned | Set it: the Dashboard and the plugin bundle both need the final URL. |
 | `route.enabled` | `true` | `false` on a cluster without the OpenShift Route API. |
 | `route.timeout` | `120s` | `haproxy.router.openshift.io/timeout`. Must outlast `AISIMULATORS_TIMEOUT_SECONDS` (90s default), or a Pareto sweep dies at the router as a bare 504. Empty inherits the platform default. Only rendered when this chart creates the Route. |

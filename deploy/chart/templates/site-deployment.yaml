@@ -86,17 +86,18 @@ spec:
               {{- end }}
             - name: CONFIGIQ_EMBED_ORIGINS
               value: {{ join "," .Values.site.embedOrigins | quote }}
+            {{- if .Values.site.costingsUrl }}
             - name: AICOSTINGS_GATEWAY_URL
-              {{- if .Values.site.costingsUrl }}
               value: {{ .Values.site.costingsUrl | quote }}
-              {{- else if .Values.aicostings.enabled }}
+            {{- else if .Values.aicostings.enabled }}
+            - name: AICOSTINGS_GATEWAY_URL
               value: {{ printf "http://%s:%v" (include "configiq.aicostingsName" .) .Values.aicostings.service.port | quote }}
-              {{- else }}
-              # No pricing service is rendered and no shared one is configured,
-              # so leave this unset rather than point at a Service that does not
-              # exist. Routes report COSTINGS_UNCONFIGURED.
-              value: ""
-              {{- end }}
+            {{- else }}
+            # No pricing service is rendered and no shared one is configured, so
+            # the variable is omitted rather than set empty: site.existingSecret
+            # may still supply AICOSTINGS_GATEWAY_URL, and with neither the
+            # routes report COSTINGS_UNCONFIGURED.
+            {{- end }}
             {{- if .Values.site.hfBaseUrl }}
             - name: HF_BASE_URL
               value: {{ .Values.site.hfBaseUrl | quote }}

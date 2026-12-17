@@ -49,9 +49,10 @@
 {{- define "configiq.costingsStore" -}}
 {{- /* aicostings connects to its store at start-up and cannot serve without
        one, so refuse the values instead of crash-looping a pod that can never
-       become ready. */ -}}
-{{- if and .Values.aicostings.enabled (not .Values.valkey.enabled) (not .Values.aicostings.valkeyUrl) -}}
-{{- fail "aicostings needs a store: set valkey.enabled=true, or aicostings.valkeyUrl to the Valkey this release does not run" -}}
+       become ready. A Secret can carry the URL: its key is referenced
+       explicitly, because an envFrom key would be shadowed by the bundled one. */ -}}
+{{- if and .Values.aicostings.enabled (not .Values.valkey.enabled) (not .Values.aicostings.valkeyUrl) (not .Values.aicostings.existingSecret) -}}
+{{- fail "aicostings needs a store: set valkey.enabled=true, aicostings.valkeyUrl, or aicostings.existingSecret carrying a VALKEY_URL key" -}}
 {{- end -}}
 {{- end -}}
 
