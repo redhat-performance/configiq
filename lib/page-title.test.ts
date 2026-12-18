@@ -72,7 +72,7 @@ describe('page titles', () => {
     // silently replaces every title on that page. Hybrid savings did exactly
     // that with Plus Jakarta Sans, so the token stays in theme.css.
     const offenders = cssFiles('app')
-      .filter((file) => file !== 'app/theme.css')
+      .filter((file) => file !== join('app', 'theme.css'))
       .filter((file) => /--gc-font-display\s*:/.test(readFileSync(join(ROOT, file), 'utf8')));
 
     expect(offenders).toEqual([]);
