@@ -24,6 +24,14 @@ function tsxFiles(dir: string): string[] {
   });
 }
 
+function cssFiles(dir: string): string[] {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return cssFiles(path);
+    return entry.name.endsWith('.css') ? [path] : [];
+  });
+}
+
 function themeCss(): string {
   return readFileSync(join(ROOT, 'app/theme.css'), 'utf8');
 }
@@ -57,5 +65,16 @@ describe('page titles', () => {
 
     expect(rule).toContain('font-size: var(--gc-fs-page-title)');
     expect(rule).toContain('font-weight: 700');
+  });
+
+  it('lets only the theme choose the display face behind the ramp', () => {
+    // A page that re-points `--gc-font-display` at a family it never loads
+    // silently replaces every title on that page. Hybrid savings did exactly
+    // that with Plus Jakarta Sans, so the token stays in theme.css.
+    const offenders = cssFiles('app')
+      .filter((file) => file !== join('app', 'theme.css'))
+      .filter((file) => /--gc-font-display\s*:/.test(readFileSync(join(ROOT, file), 'utf8')));
+
+    expect(offenders).toEqual([]);
   });
 });

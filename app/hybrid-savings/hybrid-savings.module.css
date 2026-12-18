@@ -9,14 +9,16 @@
   --hosted-line: #258466;
   --rented-line: #ee0000;
   --purchased-line: #db8b1d;
-  /* Match Recommend sizing and KV cache, including shared PatternFly controls. */
+  /* Match Recommend sizing and KV cache for this page's own body text. Keep
+     headings on the site's shared display token: this page never loads Plus
+     Jakarta Sans, so pointing `--gc-font-display` (or the PatternFly heading
+     token) at it made the title and card headings fall back to system-ui while
+     every other page used Red Hat Display. */
   --display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
-  --gc-font-display: var(--display);
   --gc-font-sans: var(--sans);
   --gc-font-mono: var(--mono);
-  --pf-t--global--font--family--heading: var(--display);
   --pf-t--global--font--family--body: var(--sans);
   --pf-t--global--font--family--code: var(--mono);
   color: var(--t);

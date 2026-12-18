@@ -109,6 +109,19 @@ export default function HomePage() {
     <>
       <PageSection>
         <div className={styles.header}>
+          {/* The dashboard sets a product mark beside the page title. The
+              standalone site already carries the logo in its masthead, so this
+              copy appears only while the document is framed. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            className={styles.logo}
+            data-testid="overview-logo"
+            src="/config-iq-logo.svg"
+            alt=""
+            aria-hidden="true"
+            width={40}
+            height={40}
+          />
           <div className={styles.copy}>
             <h1 className="gc-page-title">ConfigIQ</h1>
             <Content>
@@ -123,19 +136,6 @@ export default function HomePage() {
               </Content>
             </Content>
           </div>
-          {/* The dashboard shows a product mark at the top right of a page. The
-              standalone site already carries the logo in its masthead, so this
-              copy appears only while the document is framed. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            className={styles.logo}
-            data-testid="overview-logo"
-            src="/config-iq-logo.svg"
-            alt=""
-            aria-hidden="true"
-            width={48}
-            height={48}
-          />
         </div>
       </PageSection>
 
