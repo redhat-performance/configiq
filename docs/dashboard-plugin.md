@@ -102,6 +102,19 @@ Subpages and anchors do not move the console, so the console route is not a
 link to the page you are reading; share a page by its address on the site
 instead.
 
+## Versions
+
+A framed page names what is running in a compact strip along the bottom edge:
+the ConfigIQ site version and short commit, the dashboard plugin's bundle version
+when the plugin reports one, and each simulator's release. Standalone, the same
+site and simulator lines sit at the bottom of the navigation sidebar, which the
+dashboard hides.
+
+The plugin line comes from the bundle the browser is running, not from the chart
+that installed the workload, so it can differ from an install's chart version. A
+plugin that predates version reporting leaves the line out rather than showing
+the site's version twice.
+
 ## Where to read more
 
 - [Settings and simulators](settings.md): simulator, backend and target

@@ -19,14 +19,43 @@ const capabilities = vi.hoisted(() => ({
 
 const settings = vi.hoisted(() => ({ costingsEnabled: false }));
 
+/**
+ * What the embed context would report. Standalone that is no paths and no
+ * plugin identity; a dashboard offers a path and announces its bundle.
+ */
+const embed = vi.hoisted(() => ({
+  paths: [] as string[],
+  pluginVersion: null as string | null,
+}));
+
+const catalog = vi.hoisted(() => ({
+  simulators: [] as Array<{
+    id: string;
+    label: string;
+    version: string | null;
+    revision: string | null;
+  }>,
+}));
+
 vi.mock('next/navigation', () => ({ usePathname: () => '/' }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({ costingsEnabled: settings.costingsEnabled }),
 }));
 
+vi.mock('@/contexts/EmbedContext', () => ({
+  useEmbed: () => ({
+    paths: embed.paths,
+    pluginVersion: embed.pluginVersion,
+    answered: true,
+    canDeploy: false,
+    request: async () => { throw new Error('unavailable in this test'); },
+    navigate: () => {},
+  }),
+}));
+
 vi.mock('@/lib/hooks/useCatalog', () => ({
-  useCatalog: () => ({ simulators: [] }),
+  useCatalog: () => ({ simulators: catalog.simulators }),
 }));
 
 vi.mock('@/lib/hooks/useCapabilities', () => ({
@@ -66,6 +95,9 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   capabilities.costings = { available: true, reason: null };
   settings.costingsEnabled = false;
+  embed.paths = [];
+  embed.pluginVersion = null;
+  catalog.simulators = [];
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -105,5 +137,46 @@ describe('sidebar tools', () => {
     // that could evaluate the workload instead. Settings carries the reason.
     expect(navLabels()).not.toContain('Hybrid savings');
     expect(navLabels()).toContain('GPU explorer');
+  });
+});
+
+describe('version footer', () => {
+  it('keeps the site version in the sidebar, with no plugin line standalone', async () => {
+    await render();
+
+    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
+    expect(host.querySelector('[data-testid="version-footer"]')?.textContent)
+      .toContain('ConfigIQ test · deadbee');
+    expect(host.textContent).not.toContain('Plugin');
+  });
+
+  it('adds the plugin version to the sidebar footer when one was announced', async () => {
+    // A framed page whose console offers no path gets its own chrome back,
+    // footer included; the bundle it runs is still worth naming.
+    embed.pluginVersion = '0.3.0';
+    await render();
+
+    expect(host.querySelector('[data-testid="version-footer"]')?.textContent)
+      .toContain('Plugin 0.3.0');
+  });
+
+  it('draws the compact strip only once the console routes the page', async () => {
+    embed.pluginVersion = '0.3.0';
+    await render();
+
+    // No offered path: the dashboard is not owning navigation, so the sidebar
+    // (and its footer) is the one that shows, and a second strip would repeat it.
+    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
+
+    embed.paths = ['/'];
+    catalog.simulators = [{
+      id: 'aisim', label: 'AISim', version: '1.2.3', revision: 'abcdef1234',
+    }];
+    await render();
+
+    const strip = host.querySelector('[data-testid="version-strip"]');
+    expect(strip?.textContent).toContain('ConfigIQ test · deadbee');
+    expect(strip?.textContent).toContain('Plugin 0.3.0');
+    expect(strip?.textContent).toContain('AISim 1.2.3 · abcdef1');
   });
 });

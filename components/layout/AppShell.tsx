@@ -35,7 +35,8 @@ import {
   ListIcon,
   ClipboardCheckIcon,
 } from "@patternfly/react-icons";
-import { getVersionString, getShortCommit } from "@/lib/version";
+import { VersionFooter } from "@/components/layout/VersionFooter";
+import { useEmbed } from "@/contexts/EmbedContext";
 import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import { useSettings } from "@/contexts/SettingsContext";
 import { useCatalog } from "@/lib/hooks/useCatalog";
@@ -51,6 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { simulators } = useCatalog();
   const capabilities = useCapabilities();
   const { canControlTheme } = useTheme();
+  const { paths, pluginVersion } = useEmbed();
 
   const masthead = (
     <Masthead display={{ default: 'inline' }} style={{ backgroundColor: "#1a1a1a", borderBottom: "1px solid #2d2d2d" }}>
@@ -291,29 +293,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </NavList>
         </Nav>
 
-        {/* Version Footer
-            Intentional typography exception: this is chrome, not console
-            content, and stays at 11px/10px rather than the 11.5px floor. */}
-        <div style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          padding: '12px 16px',
-          borderTop: '1px solid #2d2d2d',
-          fontSize: '11px',
-          fontFamily: 'var(--font-mono)',
-          color: 'rgba(255,255,255,0.4)',
-          lineHeight: '1.4'
-        }}>
-          <div>ConfigIQ {getVersionString()} · {getShortCommit()}</div>
-          {simulators.map(simulator => (
-            <div key={simulator.id} style={{ fontSize: '10px', marginTop: '2px' }}>
-              {simulator.label} {simulator.version ?? 'version unavailable'}
-              {simulator.revision ? ` · ${simulator.revision.slice(0, 7)}` : ''}
-            </div>
-          ))}
-        </div>
+        <VersionFooter
+          variant="sidebar"
+          simulators={simulators}
+          pluginVersion={pluginVersion}
+        />
       </PageSidebarBody>
     </PageSidebar>
   );
@@ -329,6 +313,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className={canControlTheme ? undefined : "gc-embedded"}
       >
         {children}
+        {/* The sidebar carries this standalone, but a dashboard hides it. The
+            strip appears only with an offered path, which is the same condition
+            that keeps the site's own chrome hidden: no offer means the footer
+            comes back and a second version line would duplicate it. */}
+        {paths.length > 0 && (
+          <VersionFooter
+            variant="framed"
+            simulators={simulators}
+            pluginVersion={pluginVersion}
+          />
+        )}
       </Page>
     </PageTourProvider>
   );

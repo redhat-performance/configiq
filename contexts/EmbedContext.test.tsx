@@ -31,6 +31,12 @@ function NavigationControl({ path }: { path: string }) {
   return <button onClick={() => navigate(path)}>Go</button>;
 }
 
+/** What the console announced about the bundle framing this page. */
+function PluginIdentity() {
+  const { pluginVersion } = useEmbed();
+  return <span data-plugin={pluginVersion ?? 'none'} />;
+}
+
 const dashboard = 'https://dashboard.example.com';
 const embedded = { mode: 'embedded', dashboardOrigins: [dashboard] };
 
@@ -148,4 +154,22 @@ it('hands a link to the dashboard only when it advertised that page', async () =
   }));
   await act(async () => { button?.click(); await vi.dynamicImportSettled(); });
   expect(bridge.requestNavigation).toHaveBeenCalledExactlyOnceWith(dashboard, '/predict');
+});
+
+it('reports the plugin version the console announced, for that session only', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(embedded)));
+  await act(async () => root.render(<EmbedProvider><PluginIdentity /></EmbedProvider>));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const reported = () => host.querySelector('[data-plugin]')?.getAttribute('data-plugin');
+  expect(reported()).toBe('none');
+
+  await act(async () => update({
+    origin: dashboard, capabilities: { deploy: false, pluginVersion: '0.3.0' },
+  }));
+  expect(reported()).toBe('0.3.0');
+
+  // The version described that session; a console that goes quiet takes it away
+  // rather than leaving the page claiming a bundle may still be there.
+  await act(async () => update(null));
+  expect(reported()).toBe('none');
 });
