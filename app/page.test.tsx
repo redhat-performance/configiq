@@ -105,6 +105,26 @@ describe('home page tools', () => {
     expect(cardTitles()).not.toContain('Hybrid savings');
   });
 
+  it('heads the page with the shared page-title ramp', async () => {
+    await render();
+
+    const headings = host.querySelectorAll('h1');
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent).toBe('ConfigIQ');
+    // The class lives in theme.css, so every page's h1 resolves to one size.
+    expect(headings[0].className).toBe('gc-page-title');
+  });
+
+  it('carries the project mark as a decorative image', async () => {
+    await render();
+
+    const logo = host.querySelector<HTMLImageElement>('[data-testid="overview-logo"]');
+    expect(logo?.getAttribute('src')).toBe('/config-iq-logo.svg');
+    // The title beside it already names the project, so the mark is decorative.
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(logo?.getAttribute('aria-hidden')).toBe('true');
+  });
+
   it('uses the same Hybrid savings icon as the sidebar', async () => {
     await render();
 

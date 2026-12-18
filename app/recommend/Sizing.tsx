@@ -1244,7 +1244,7 @@ export default function Sizing() {
       <div className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>Recommend sizing</h1>
+            <h1 className="gc-page-title">Recommend sizing</h1>
             <p className={styles.subtitle}>
               Start with just a model name — we fill the rest, then let you tune every assumption.
             </p>
