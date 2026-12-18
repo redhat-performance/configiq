@@ -101,6 +101,23 @@ export const navigationOfferSchema = z.object({
 }).strict();
 
 /**
+ * The version of the plugin bundle framing the page.
+ *
+ * Like the navigation offer, this travels in its own message after the reply, so
+ * the capability reply keeps the shape every deployed site validates. A page
+ * that predates this message ignores it, and a console that does not know its
+ * own version never sends one; the framed page then shows no plugin version
+ * rather than a guess.
+ */
+export const pluginIdentitySchema = z.object({
+  channel: z.literal(CHANNEL),
+  type: z.literal('plugin:identity'),
+  version: z.string().min(1).max(64).regex(/^\S+$/, {
+    message: 'A plugin version is a single token.',
+  }),
+}).strict();
+
+/**
  * A navigation the framed site asks the dashboard to perform.
  *
  * Only a path the dashboard advertised, and only from the pinned origin: the
@@ -120,6 +137,12 @@ export type EmbedCapabilities = z.infer<typeof capabilityResponseSchema>['capabi
    * navigation rather than hiding it behind a console that cannot route.
    */
   paths?: readonly string[];
+  /**
+   * The plugin bundle's own version, from a separate identity message. Absent
+   * means the console did not report one, and the page shows no plugin line
+   * instead of assuming the site's version is the bundle's.
+   */
+  pluginVersion?: string;
 };
 
 export const operationRequestSchema = z.object({

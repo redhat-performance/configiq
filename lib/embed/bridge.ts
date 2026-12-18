@@ -1,7 +1,7 @@
 import { httpsOrigin } from '../../shared/embed-protocol/origin';
 import {
   capabilityResponseSchema, operationResponseSchema, navigationOfferSchema,
-  navigateRequestSchema, CHANNEL, type EmbedCapabilities,
+  navigateRequestSchema, pluginIdentitySchema, CHANNEL, type EmbedCapabilities,
 } from '../../shared/embed-protocol/protocol';
 import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
 
@@ -93,6 +93,8 @@ export function connectDashboard(
   // The offered paths live beside the session: the offer is a message of its
   // own, so an older page ignores it and an older console never sends it.
   let offered: { origin: string; paths: readonly string[] } | null = null;
+  // The bundle's version arrives the same way, and belongs to the same session.
+  let identity: { origin: string; version: string } | null = null;
   let timeout: ReturnType<typeof setTimeout>;
 
   const deliver = () => {
@@ -102,6 +104,7 @@ export function connectDashboard(
       capabilities: {
         ...session.capabilities,
         ...(offered?.origin === session.origin ? { paths: offered.paths } : {}),
+        ...(identity?.origin === session.origin ? { pluginVersion: identity.version } : {}),
       },
     });
   };
@@ -126,6 +129,15 @@ export function connectDashboard(
       if (pinned === null || pinned !== event.origin) return;
       offered = { origin: event.origin, paths: offer.data.paths };
       deliver();
+      return;
+    }
+    const plugin = pluginIdentitySchema.safeParse(event.data);
+    if (plugin.success) {
+      // Same rule as the offer: a version is metadata about the session, not a
+      // way to open one.
+      if (pinned === null || pinned !== event.origin) return;
+      identity = { origin: event.origin, version: plugin.data.version };
+      deliver();
     }
   };
   const probe = () => {
@@ -140,6 +152,7 @@ export function connectDashboard(
       // no navigation until the console offers its paths again, rather than
       // keeping a list a now-silent console was responsible for.
       offered = null;
+      identity = null;
       onSession(null);
     }, CAPABILITY_TIMEOUT_MS);
     // An origin that is not the parent's is not delivered to anyone, so this

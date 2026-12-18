@@ -17,12 +17,14 @@ import type { EmbedCapabilities, DeploymentOperation } from '@/shared/embed-prot
 const EmbedContext = createContext<{
   canDeploy: boolean;
   paths: readonly string[];
+  pluginVersion: string | null;
   answered: boolean;
   request: (operation: DeploymentOperation) => Promise<unknown>;
   navigate: (path: string) => void;
 }>({
   canDeploy: false,
   paths: [],
+  pluginVersion: null,
   answered: false,
   request: async () => { throw new Error('Dashboard adapter is unavailable.'); },
   navigate: () => {},
@@ -81,6 +83,9 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({
     canDeploy: session?.capabilities.deploy === true,
     paths,
+    // Reported by the bundle after the handshake. Null is "no bundle identity
+    // was announced", which is not the same as the site's version.
+    pluginVersion: session?.capabilities.pluginVersion ?? null,
     answered: state.answered,
     request: async (operation: DeploymentOperation) => {
       if (!session || !session.capabilities.deploy) {
