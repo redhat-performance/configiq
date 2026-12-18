@@ -72,6 +72,20 @@ test('moves the console when the page links to a tool it has an entry for', asyn
   await expect.poll(() => framePaths(page)).toContain('/predict')
 })
 
+test('shows the project mark inside the dashboard, not on a direct visit', async ({ page }) => {
+  await stubSite(page, harness.siteOrigin)
+  await page.goto(harness.parentOrigin)
+  await openOverview(page)
+
+  // The console paints a product mark at the top right of its pages, so the
+  // framed Overview does the same. A standalone visit already has the logo in
+  // its masthead and must not show a second copy.
+  await expect(siteFrame(page).getByTestId('overview-logo')).toBeVisible()
+
+  await page.goto(`${harness.siteOrigin}/`)
+  await expect(page.getByTestId('overview-logo')).toBeHidden()
+})
+
 test('keeps a link the console did not advertise inside the frame', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
   // The console has an entry for Overview only, so `/predict` is a link it cannot

@@ -1,7 +1,6 @@
 "use client";
 import {
   PageSection,
-  Title,
   Content,
   Grid,
   GridItem,
@@ -109,21 +108,34 @@ export default function HomePage() {
   return (
     <>
       <PageSection>
-        <div>
-          <Title headingLevel="h1" size="2xl">
-            ConfigIQ
-          </Title>
-          <Content>
-            <Content component="p">
-              LLM inference sizing, GPU comparison, and cost modeling for
-              engineers and infrastructure teams.
+        <div className={styles.header}>
+          <div className={styles.copy}>
+            <h1 className="gc-page-title">ConfigIQ</h1>
+            <Content>
+              <Content component="p">
+                LLM inference sizing, GPU comparison, and cost modeling for
+                engineers and infrastructure teams.
+              </Content>
+              <Content component="small" style={{ fontStyle: "italic" }}>
+                A free community service, provided as-is without warranty. All
+                results are best-effort estimates for planning, not guarantees of
+                real-world performance.
+              </Content>
             </Content>
-            <Content component="small" style={{ fontStyle: "italic" }}>
-              A free community service, provided as-is without warranty. All
-              results are best-effort estimates for planning, not guarantees of
-              real-world performance.
-            </Content>
-          </Content>
+          </div>
+          {/* The dashboard shows a product mark at the top right of a page. The
+              standalone site already carries the logo in its masthead, so this
+              copy appears only while the document is framed. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            className={styles.logo}
+            data-testid="overview-logo"
+            src="/config-iq-logo.svg"
+            alt=""
+            aria-hidden="true"
+            width={48}
+            height={48}
+          />
         </div>
       </PageSection>
 

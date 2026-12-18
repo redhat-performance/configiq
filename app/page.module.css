@@ -1,3 +1,37 @@
+/* Title, description and the dashboard-only mark share one row. */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.copy {
+  min-width: 0;
+}
+
+/* The console paints a product mark at the top right of its own pages. The
+   standalone site already carries the logo in its masthead, so this copy is
+   shown only inside a frame. `data-framed` is set before the first paint, so
+   the mark neither flashes nor needs a client-side branch. */
+.logo {
+  display: none;
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+
+:global(html[data-framed]) .logo {
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .logo {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 /* The PatternFly definition list defaults its question column to 12ch, which
    wraps every question onto two or three lines. Size the column to the longest
    question so all three read on one line without hardcoding a width that goes
