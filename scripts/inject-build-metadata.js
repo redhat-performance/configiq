@@ -18,8 +18,13 @@ function execGit(command) {
 // Get git commit hash
 const gitCommit = execGit('git rev-parse HEAD') || 'unknown';
 
-// Get version from git tag (most recent tag) - null if no tag exists
-const gitVersion = execGit('git describe --tags --abbrev=0');
+// Get version from the nearest site tag - null if no tag exists.
+//
+// `plugin-v*` tags release the dashboard bundle, not this site, and both live in
+// one history. Without the match, a commit between a plugin release and the next
+// site release is described by that plugin tag, and the footer reports a version
+// of code this build does not contain.
+const gitVersion = execGit("git describe --tags --abbrev=0 --match 'v[0-9]*'");
 
 // Write to .env.local for Next.js to pick up
 const envPath = path.join(__dirname, '..', '.env.local');
