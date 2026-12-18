@@ -187,7 +187,10 @@ a site it does not run, and a site can run standalone with no dashboard.
 A cluster that runs the `deploy/fleet` updater keeps this release current
 without a second step: on the `release` channel it moves the plugin when a
 new `plugin-v*` tag appears, using the values the release stores — unless
-`plugin.valuesConfigMap` names a ConfigMap to read instead. Leave
+`plugin.valuesConfigMap` names a ConfigMap to read instead. When it reads the
+release it drops a stored `image.tag`, `image.digest` and `image.pullPolicy`
+first, because those pin the image the upgrade exists to move; put an image
+that must survive in the ConfigMap. Leave
 `registration.manage=false` for an updater-managed release: the updater then
 never writes the registration entry, and its `configiq` key stays yours to
 maintain. See
