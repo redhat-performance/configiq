@@ -27,7 +27,7 @@ import { FrontierPanel } from '@/components/frontier/FrontierPanel';
 import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel';
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
-import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
 import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
@@ -278,7 +278,7 @@ export default function Sizing() {
     inferenceBackend === 'vllm' ? 'vLLM' : inferenceBackend,
     backendVersion || engineBackend?.defaultVersion,
   ].filter(Boolean).join(' ');
-  const { pairs: testedPairs, validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
+  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
   const MODEL_OPTIONS = catalogModels;
   const [networkFabric, setNetworkFabric] = React.useState<string | null>(null);
   const availableNetworks = support?.networks ?? networkOptions;
@@ -292,6 +292,7 @@ export default function Sizing() {
 
   // Input state
   const [model, setModel] = React.useState('');
+  const [testedOnly, setTestedOnly] = React.useState(false);
   // Persist the model only after a pick in this tool. Filter-driven
   // replacements must not overwrite the cross-tool default.
   const modelTouched = React.useRef(false);
@@ -320,9 +321,15 @@ export default function Sizing() {
     () => new Set(testedPairs.filter(pair => pair.modelId === model).map(pair => pair.systemId)),
     [testedPairs, model],
   );
+  const validatedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    [testedPairs, model],
+  );
   const selectableGpus = React.useMemo(
-    () => testedSystemsFirst(catalogGpus, testedSystemsForModel),
-    [catalogGpus, testedSystemsForModel],
+    () => testedOnly
+      ? catalogGpus.filter(gpu => validatedSystemsForModel.has(gpu.systemId))
+      : testedSystemsFirst(catalogGpus, testedSystemsForModel),
+    [catalogGpus, testedSystemsForModel, testedOnly, validatedSystemsForModel],
   );
 
   // Start from the system remembered across tools. A saved system the current
@@ -661,7 +668,11 @@ export default function Sizing() {
 
   // Fetch live pricing
 
+  const selectedGpuIsSelectable = selectableGpus.some(gpu => gpu.systemId === gpuSystem);
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
+  const resultSystemId = params?.system ?? gpuSystem;
+  const resultGpuLabel = allCatalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
+    ?? (resultSystemId || currentGpuOption?.label || 'GPU system');
 
   // The failure explains the request that was submitted, not whatever the form
   // holds after the user edits it. Spell the submitted values for display, and
@@ -674,11 +685,15 @@ export default function Sizing() {
   }), [params, allCatalogGpus]);
 
   React.useEffect(() => {
-    if (!gpuReady || selectableGpus.length === 0) return;
-    if (!selectableGpus.some(gpu => gpu.systemId === gpuSystem)) {
-      setGpuSystem(selectableGpus[0].systemId);
+    if (!gpuReady || (!testedOnly && selectableGpus.length === 0)) return;
+    const nextSystem = selectableGpus.some(gpu => gpu.systemId === gpuSystem)
+      ? gpuSystem
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextSystem !== gpuSystem) {
+      setGpuSystem(nextSystem);
+      if (primaryResult || isLoading || frontier.status !== 'idle') setInputsDirty(true);
     }
-  }, [gpuReady, gpuSystem, selectableGpus]);
+  }, [gpuReady, gpuSystem, selectableGpus, testedOnly, primaryResult, isLoading, frontier.status]);
 
   // Accepting a shared simulator narrows the catalog, and the effect above
   // replaces a system that simulator does not offer. Put the linked system back
@@ -1093,9 +1108,9 @@ export default function Sizing() {
     ? demandConcurrencySummary
     : measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured';
 
-  const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
+  const hwCost = costings.gpuHardwareCosts.get(resultSystemId)?.new_usd ?? null;
   const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(gpuSystem), preferredCloudProvider);
+  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(resultSystemId), preferredCloudProvider);
   const pricePerHour = resolvedCloudRate?.rate ?? amortizedHwPerHour ?? null;
   const rateBasis = resolvedCloudRate
     ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
@@ -1307,11 +1322,12 @@ export default function Sizing() {
               placeholder="e.g. meta-llama/Llama-3.1-70B-Instruct"
               allowCustom
                 supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+                onTestedOnlyChange={setTestedOnly}
               hfToken={hfToken}
             />
           </div>
 
-          <GpuSystemInput id="adv-gpu" value={gpuSystem} onChange={(value) => { setGpuSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} />
+          <GpuSystemInput id="adv-gpu" value={gpuSystem} onChange={(value) => { pendingLinkedSystem.current = null; setGpuSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} emptyLabel={testedOnly ? 'No tested GPU systems for this model.' : undefined} />
         </div>
 
         {simulatorUnavailable && (
@@ -1435,6 +1451,7 @@ export default function Sizing() {
             isDisabled={
               isLoading ||
               simulatorUnavailable ||
+              !selectedGpuIsSelectable ||
               !paretoSupported ||
               isCapacity ||
               modelUnsupported ||
@@ -1453,7 +1470,7 @@ export default function Sizing() {
           <Button
             variant="primary"
             onClick={handleCalculate}
-            isDisabled={isLoading || simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
+            isDisabled={isLoading || simulatorUnavailable || !selectedGpuIsSelectable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
           >
             {isLoading && runMode === 'sizing' ? 'Calculating...' : 'Calculate'}
           </Button>
@@ -1463,7 +1480,7 @@ export default function Sizing() {
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
-        {paretoDisabledReason && (
+        {modelFromSettingsApplied && !catalogLoading && paretoDisabledReason && (
           <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>
@@ -1940,7 +1957,7 @@ export default function Sizing() {
                     </Label>
                   </span>
                   <span className={styles.tileValue} data-testid="recommend-gpus">
-                    {gpuCount}<span className={styles.tileUnit}>× {currentGpuOption.label}</span>
+                    {gpuCount}<span className={styles.tileUnit}>× {resultGpuLabel}</span>
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
@@ -2415,7 +2432,7 @@ export default function Sizing() {
         <CapacityOptionsPanel
           options={capacityOptions}
           selectedOptionId={selectedCapacityOption?.optionId ?? null}
-          gpuLabel={currentGpuOption?.label ?? gpuSystem}
+          gpuLabel={resultGpuLabel}
           onSelect={setSelectedCapacityOptionId}
         />
       )}
