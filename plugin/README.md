@@ -198,9 +198,9 @@ Three files state a version and the release workflow checks they agree:
 
 | File | Field | Now |
 | --- | --- | --- |
-| `plugin/package.json` | `version` | 0.3.0 |
-| `chart/Chart.yaml` | `version` (chart) | 0.2.0 |
-| `chart/Chart.yaml` | `appVersion` (bundle) | 0.3.0 |
+| `plugin/package.json` | `version` | 0.4.0 |
+| `chart/Chart.yaml` | `version` (chart) | 0.2.1 |
+| `chart/Chart.yaml` | `appVersion` (bundle) | 0.4.0 |
 
 A `plugin-v<version>` tag publishes the chart package to the OCI repository and
 the bundle image. The tag must equal the chart version, and the chart's
