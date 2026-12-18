@@ -17,6 +17,8 @@ Built with Next.js + PatternFly, powered by the [AISimulators REST API](https://
 - [In-app help](docs/help.md): search, ask, and guided tours
 - [User scenarios](docs/user-scenarios.md): which tool to use for which ask
 - [REST API reference](docs/api.md): endpoints, defaults, and provenance
+- [Using ConfigIQ in a dashboard](docs/dashboard-plugin.md): console
+  navigation, the Deploy control, and saved preferences when the page is framed
 - [Community plugin](docs/community-plugin.md): the OpenShift AI dashboard
   integration, its charts, and how the pieces fit
 - [Installing on Kubernetes](docs/kubernetes-install.md): the site chart, routes,

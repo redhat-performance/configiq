@@ -124,6 +124,11 @@ is the registration. The Dashboard samples the ConfigMap during an otherwise
 triggered reconciliation, so expect the entry to appear on the next Dashboard
 rollout rather than immediately.
 
+On a Dashboard that generates its federation configuration, this ConfigMap is
+the source and `federation-config` (key `community-federation-config.json`) is
+the generated object the Dashboard reads. The operator owns the generated
+object and rebuilds it from this source; edit the source, not the copy.
+
 ### Co-tenancy and uninstall
 
 The ConfigMap is shared with every other community plugin, so the chart merges
@@ -203,6 +208,13 @@ kubectl -n redhat-ods-applications rollout restart deploy/rhods-dashboard
 `helm rollback` restores the workload and, when the chart owns it, the ConfigMap
 entry. Roll the dashboard afterwards. The previous image tag still exists; do
 not rely on `:dev` for a rollback, because it has moved.
+
+A release managed by the site's in-cluster updater (`deploy/fleet`) is upgraded
+by that release, not by hand: the updater reads the values the plugin release
+already stores and follows `plugin-v*` tags on the `release` channel. Keep
+`registration.manage=false` there so the updater never takes over the
+Dashboard's ConfigMap. See
+[Keeping a cluster current](../../docs/kubernetes-install.md#keeping-a-cluster-current).
 
 ## Troubleshooting
 
