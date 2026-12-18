@@ -77,10 +77,21 @@ test('shows the project mark inside the dashboard, not on a direct visit', async
   await page.goto(harness.parentOrigin)
   await openOverview(page)
 
-  // The console paints a product mark at the top right of its pages, so the
-  // framed Overview does the same. A standalone visit already has the logo in
-  // its masthead and must not show a second copy.
-  await expect(siteFrame(page).getByTestId('overview-logo')).toBeVisible()
+  // The console sets a product mark beside the page title, so the framed
+  // Overview does the same. A standalone visit already has the logo in its
+  // masthead and must not show a second copy.
+  const logo = siteFrame(page).getByTestId('overview-logo')
+  await expect(logo).toBeVisible()
+
+  const logoBox = await logo.boundingBox()
+  const titleBox = await siteFrame(page).getByRole('heading', { level: 1, name: 'ConfigIQ' }).boundingBox()
+  expect(logoBox).not.toBeNull()
+  expect(titleBox).not.toBeNull()
+  // It sits left of the title and overlaps it vertically, like the console's
+  // own page header, rather than floating at the right edge of the row.
+  expect(logoBox!.x + logoBox!.width).toBeLessThanOrEqual(titleBox!.x)
+  expect(logoBox!.y).toBeLessThan(titleBox!.y + titleBox!.height)
+  expect(logoBox!.y + logoBox!.height).toBeGreaterThan(titleBox!.y)
 
   await page.goto(`${harness.siteOrigin}/`)
   await expect(page.getByTestId('overview-logo')).toBeHidden()
