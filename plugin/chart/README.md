@@ -125,9 +125,12 @@ triggered reconciliation, so expect the entry to appear on the next Dashboard
 rollout rather than immediately.
 
 On a Dashboard that generates its federation configuration, this ConfigMap is
-the source and `federation-config` (key `community-federation-config.json`) is
-the generated object the Dashboard reads. The operator owns the generated
-object and rebuilds it from this source; edit the source, not the copy.
+the source and `federation-config` is generated from it:
+`community-federation-config.json` holds the accepted community entries, and
+`module-federation-config.json` is the combined configuration the Dashboard
+runs. The operator owns the generated object and rebuilds it from this source;
+edit the source, and inspect the combined key to see what the Dashboard
+actually uses.
 
 ### Co-tenancy and uninstall
 
@@ -211,9 +214,9 @@ not rely on `:dev` for a rollback, because it has moved.
 
 A release managed by the site's in-cluster updater (`deploy/fleet`) is upgraded
 by that release, not by hand: the updater reads the values the plugin release
-already stores and follows `plugin-v*` tags on the `release` channel. Keep
-`registration.manage=false` there so the updater never takes over the
-Dashboard's ConfigMap. See
+stores — or the ConfigMap named by `plugin.valuesConfigMap` — and follows
+`plugin-v*` tags on the `release` channel. Keep `registration.manage=false`
+there so the updater never writes the registration entry. See
 [Keeping a cluster current](../../docs/kubernetes-install.md#keeping-a-cluster-current).
 
 ## Troubleshooting

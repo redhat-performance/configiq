@@ -176,17 +176,21 @@ a site it does not run, and a site can run standalone with no dashboard.
    `registration.manage=true` or by applying the entry yourself
    (`registration.manage=false`). The entry names the plugin Service, namespace
    and port. A dashboard that generates its federation configuration samples
-   this ConfigMap and writes the `federation-config` object it reads; the
-   generated object is not the place to edit.
+   this ConfigMap and writes `federation-config`: accepted entries land in
+   `community-federation-config.json`, and the combined configuration the
+   Dashboard runs is `module-federation-config.json`. Edit the source, not the
+   generated copy.
 5. Allow the dashboard to reach the plugin on TCP 8080, and roll the dashboard
    after changing the ConfigMap or the image. It samples both at start-up rather
    than watching them.
 
 A cluster that runs the `deploy/fleet` updater keeps this release current
 without a second step: on the `release` channel it moves the plugin when a
-new `plugin-v*` tag appears, using the values the release already stores. Leave
-`registration.manage=false` for an updater-managed release, so the registration
-ConfigMap stays the dashboard's to own. See
+new `plugin-v*` tag appears, using the values the release stores — unless
+`plugin.valuesConfigMap` names a ConfigMap to read instead. Leave
+`registration.manage=false` for an updater-managed release: the updater then
+never writes the registration entry, and its `configiq` key stays yours to
+maintain. See
 [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current).
 
 The plugin chart's [README](../plugin/chart/README.md) covers ownership,
