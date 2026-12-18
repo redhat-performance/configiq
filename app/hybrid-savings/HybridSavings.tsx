@@ -780,7 +780,7 @@ export default function HybridSavings() {
       <header className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>Hybrid savings</h1>
+            <h1 className="gc-page-title">Hybrid savings</h1>
             <p className={styles.subtitle}>
               Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
             </p>

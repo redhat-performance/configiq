@@ -96,7 +96,7 @@ export function TestedModelsIndex({ initialModel = '', initialSystem = '' }: Tes
       <div className={styles.header}>
         <div>
           <p className={styles.eyebrow}>Measured operating envelopes</p>
-          <h1 className={styles.pageTitle}>Tested performance envelopes</h1>
+          <h1 className="gc-page-title">Tested performance envelopes</h1>
           <p className={styles.subtitle}>
             Measurements and classifier evidence for approved models. A validated envelope can answer
             classification questions; a measured pair without a validated envelope still exposes its graph.

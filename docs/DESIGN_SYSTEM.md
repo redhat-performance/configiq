@@ -15,7 +15,7 @@ This document defines the repeatable design patterns, component guidelines, and 
 
 ```css
 /* Page structure */
---page-title: 26px / 500 / Red Hat Display
+--page-title: 30px / 700 / Red Hat Display   /* every page h1; .gc-page-title */
 --card-title: 16px / 600 / Red Hat Display
 --section-title: 16px / 600 / Red Hat Display
 

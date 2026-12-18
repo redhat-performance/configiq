@@ -17,12 +17,6 @@
 
 .heading { margin-bottom: 24px; }
 
-.pageTitle {
-  color: var(--gc-text);
-  font: 700 30px var(--gc-font-display);
-  letter-spacing: -0.01em;
-  margin: 8px 0 4px;
-}
 
 .intro,
 .cardHead p,

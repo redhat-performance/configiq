@@ -1693,7 +1693,7 @@ export default function Performance() {
       <div className={styles.header}>
         <div className={styles.headRow}>
           <div>
-            <h1 className={styles.pageTitle}>Predict performance</h1>
+            <h1 className="gc-page-title">Predict performance</h1>
             <p className={styles.subtitle}>See time to first token, throughput, and memory estimates in seconds — refine as needed.</p>
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>

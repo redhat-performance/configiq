@@ -168,7 +168,7 @@ export function Settings() {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <h1 className={styles.pageTitle}>Settings</h1>
+        <h1 className="gc-page-title">Settings</h1>
         <p className={styles.subtitle}>
           Configure once — defaults apply across all tools automatically. Your model and GPU choices follow you between tools.
         </p>
