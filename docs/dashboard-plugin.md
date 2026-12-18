@@ -84,6 +84,24 @@ in this browser, falling back to the operating system preference. The dashboard
 supplies the surrounding chrome. Set the scheme from the masthead on a
 standalone visit if you want a change that persists into the framed page.
 
+## Documentation
+
+The console's **Documentation** entry opens the same pages as `/docs` on the
+public site, because it is the same rendered documentation — nothing is
+dashboard-specific. Two things change while you are framed:
+
+- The console holds one entry, **Documentation**. Moving between pages — an
+  index card, a link in the text, the previous/next links at the bottom —
+  stays inside the frame, so the dashboard's URL stays on `Documentation`. A
+  console reload opens the index again.
+- Guides that are kept in the repository rather than the in-app index — the
+  site and plugin charts, the deployment contract — are linked by their full
+  GitHub address and open in a new tab.
+
+Subpages and anchors do not move the console, so the console route is not a
+link to the page you are reading; share a page by its address on the site
+instead.
+
 ## Where to read more
 
 - [Settings and simulators](settings.md): simulator, backend and target
