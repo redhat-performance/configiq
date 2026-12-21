@@ -4,6 +4,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InferenceConfigResult } from '@/lib/gpu-math/inference-config';
+import { validatedModelIds, type RegistryPair } from '@/lib/tested-models/registry-types';
+import { registryPair } from '@/lib/tested-models/__fixtures__/pair';
 
 // Deliberately not a SemVer release: the UI renders whatever version the
 // catalog reports, and a plausible pin here would look like a real one.
@@ -19,6 +21,14 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: vi.fn(),
+}));
+
+const registry = vi.hoisted(() => ({ pairs: [] as RegistryPair[], isAvailable: false, isLoading: false }));
+vi.mock('@/lib/hooks/useTestedModels', () => ({
+  useTestedModels: () => ({
+    ...registry,
+    validatedModelIds: validatedModelIds(registry),
+  }),
 }));
 
 const embed = vi.hoisted(() => ({ canDeploy: false }));
@@ -52,8 +62,8 @@ vi.mock('@/lib/hooks/useCatalog', () => {
   // effects that depend on the catalog's identity.
   const catalog = {
     gpuOptions: [
-      { systemId: 'h200_sxm', displayName: 'NVIDIA H200', vramGb: 141 },
-      { systemId: 'h100_sxm', displayName: 'NVIDIA H100', vramGb: 80 },
+      { systemId: 'h200_sxm', label: 'NVIDIA H200', vramGb: 141 },
+      { systemId: 'h100_sxm', label: 'NVIDIA H100', vramGb: 80 },
     ],
     modelOptions: ['Qwen/Qwen2.5-7B-Instruct', 'settings/default-model'],
     modelSpecs: new Map(),
@@ -71,7 +81,7 @@ vi.mock('@/lib/hooks/useCatalog', () => {
         recommendSearch: 'single',
         modelsExhaustive: true,
         modelSpecs: new Map(),
-        networks: ['ib-400g'],
+        networks: ['ib-400g', 'roce-200g'],
         defaultNetwork: 'ib-400g',
         models: ['Qwen/Qwen2.5-7B-Instruct', 'settings/default-model'],
         // This catalog deliberately lacks h100_sxm: it exercises a shared link
@@ -157,8 +167,18 @@ vi.mock('@/components/ui/ModelInput', () => ({
 }));
 
 vi.mock('@/components/ModelComboBox/ModelComboBox', () => ({
-  ComboBox: ({ id, value, onChange }: { id: string; value: string; onChange: (value: string, source: 'user' | 'auto') => void }) => (
-    <label>Model<input id={id} aria-label="Model" value={value} onChange={(event) => onChange(event.target.value, 'user')} /></label>
+  ComboBox: ({ id, value, onChange, supportedModels, testedOnly, onTestedOnlyChange }: {
+    id: string;
+    value: string;
+    onChange: (value: string, source: 'user' | 'auto') => void;
+    supportedModels?: string[];
+    testedOnly: boolean;
+    onTestedOnlyChange: (enabled: boolean) => void;
+  }) => (
+    <>
+      <label>Model<input id={id} aria-label="Model" value={value} onChange={event => onChange(event.target.value, 'user')} /></label>
+      {supportedModels && <input id={`${id}-validated-only`} aria-label="Tested only" type="checkbox" checked={testedOnly} onChange={event => onTestedOnlyChange(event.target.checked)} />}
+    </>
   ),
 }));
 
@@ -167,17 +187,17 @@ vi.mock('@/components/ui/GpuSystemInput', () => ({
     id: string;
     value: string;
     onChange: (value: string) => void;
-    gpuOptions: Array<{ systemId: string; displayName: string }>;
+    gpuOptions: Array<{ systemId: string; label: string }>;
   }) => (
     <label>GPU<select id={id} aria-label="GPU system" value={value} onChange={(event) => onChange(event.target.value)}>
-      {gpuOptions.map((gpu) => <option key={gpu.systemId} value={gpu.systemId}>{gpu.displayName}</option>)}
+      {gpuOptions.map(gpu => <option key={gpu.systemId} value={gpu.systemId}>{gpu.label}</option>)}
     </select></label>
   ),
 }));
 
 vi.mock('./performanceHelpers', () => ({
   Term: ({ k }: { k: string }) => <span data-term={k}>?</span>,
-  FlipTile: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  FlipTile: ({ children, front }: React.PropsWithChildren<{ front?: React.ReactNode }>) => <>{front ?? children}</>,
   Sparkline: () => null,
   useCountUp: (value: number) => value,
 }));
@@ -319,6 +339,9 @@ beforeEach(() => {
     json: async () => ({ data: [] }),
   })));
   vi.mocked(fetchEstimateAsInferenceResult).mockClear();
+  registry.pairs = [];
+  registry.isAvailable = false;
+  registry.isLoading = false;
   vi.mocked(fetchEstimateAsInferenceResult).mockResolvedValue(estimateResult);
   vi.mocked(isMoeConfig).mockReturnValue(false);
   vi.mocked(fetchModelConfig).mockReset();
@@ -517,7 +540,95 @@ describe('performance page widget handoff', () => {
 });
 
 
+describe('performance page tested GPU selection', () => {
+  const model = 'Qwen/Qwen2.5-7B-Instruct';
+
+  it.each([
+    { submitted: 'h100_sxm', validated: 'h200_sxm', label: 'NVIDIA H100', priced: true },
+    { submitted: 'h200_sxm', validated: 'h100_sxm', label: 'NVIDIA H200', priced: false },
+  ])('keeps a result for $label attributable after filtering changes the GPU', async ({ submitted, validated, label, priced }) => {
+    registry.pairs = [registryPair(model, validated), registryPair(model, submitted, 'measured_no_envelope')];
+    registry.isAvailable = true;
+    vi.mocked(useSettings).mockReturnValue(makeSettings(true));
+    const { gpu } = await mountAt(`?model=${encodeURIComponent(model)}&system=${submitted}`);
+    const calculate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+    await act(async () => {
+      calculate.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0].system).toBe(submitted);
+    expect(!!container.querySelector('[data-testid="cloud-cost-tile"]')).toBe(priced);
+    expect(container.textContent?.includes('Cloud rate unavailable for this GPU')).toBe(!priced);
+
+    const toggle = container.querySelector<HTMLInputElement>('#predict-performance-model-validated-only')!;
+    await act(async () => toggle.click());
+    expect([...gpu!.options].map(option => option.value)).toEqual([validated]);
+    expect(gpu!.value).toBe(validated);
+    expect(container.textContent).toContain(`× ${label}`);
+    expect(container.textContent).toContain('Inputs have changed');
+    expect(container.querySelector('[data-testid="cloud-cost-tile"]')).toBeNull();
+    expect(container.textContent).not.toContain('Cloud rate unavailable for this GPU');
+    await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Copy link')!.click());
+    expect(writeText.mock.lastCall?.[0]).toContain(`system=${validated}&testedOnly=on`);
+
+    await act(async () => toggle.click());
+    expect(gpu!.value).toBe(submitted);
+  });
+
+  it('keeps an empty filtered link blocked until the filter is turned off', async () => {
+    registry.pairs = [registryPair(model, 'h100_sxm')];
+    registry.isAvailable = true;
+    registry.isLoading = true;
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'blis'));
+    const search = `?v=1&model=${encodeURIComponent(model)}&testedOnly=on`;
+    const { gpu } = await mountAt(search);
+    const calculate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+    expect(calculate.disabled).toBe(true);
+    expect(container.textContent).not.toContain('No tested GPU systems are available');
+
+    registry.isLoading = false;
+    await mountAt(search);
+    expect(gpu!.options).toHaveLength(0);
+    expect(calculate.disabled).toBe(true);
+    expect(container.textContent).toContain('No tested GPU systems are available');
+
+    // A link from before the filter existed opens with the full catalog.
+    await mountAt(`?v=1&model=${encodeURIComponent(model)}`);
+    expect(gpu!.value).toBe('h200_sxm');
+    expect(calculate.disabled).toBe(false);
+  });
+});
+
 describe('performance page disagg link fields', () => {
+  it('discards an in-flight prediction when the inter-node fabric changes', async () => {
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(true, 'blis'), deploymentEnabled: true });
+    let finish!: (result: InferenceConfigResult) => void;
+    vi.mocked(fetchEstimateAsInferenceResult).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&servingMode=disagg&fabric=ib-400g');
+    const calculate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+    await act(async () => {
+      calculate.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0].fabric).toBe('ib-400g');
+    const fabric = container.querySelector<HTMLSelectElement>('#predict-network-fabric')!;
+    await act(async () => {
+      fabric.value = 'roce-200g';
+      fabric.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(calculate.disabled).toBe(false);
+    await act(async () => finish(estimateResult));
+    expect(container.textContent).not.toContain('× NVIDIA H200');
+    expect(container.querySelector('[data-testid="cloud-cost-tile"]')).toBeNull();
+
+    await act(async () => {
+      calculate.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[1][0].fabric).toBe('roce-200g');
+  });
+
   it('restores both pool configurations from a shared link', async () => {
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&servingMode=disagg' +

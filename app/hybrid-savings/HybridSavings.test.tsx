@@ -13,6 +13,8 @@ import { fetchModelConfig, type FetchResult } from '@/lib/huggingface/fetch-conf
 import type { RecommendResponse } from '@/lib/api/recommend'
 import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog'
 import { DEFAULT_WORKLOAD } from '@/lib/workload-presets'
+import { registryPair } from '@/lib/tested-models/__fixtures__/pair'
+import { validatedModelIds } from '@/lib/tested-models/registry-types'
 import appConfig from '@/public/config.json'
 import { CostAssumptionsProvider, COST_ASSUMPTIONS_STORAGE_KEY } from '@/contexts/CostAssumptionsContext'
 import CostAssumptionsEditor from '@/app/sources/CostAssumptionsEditor'
@@ -34,16 +36,17 @@ vi.mock('@/lib/huggingface/fetch-config', () => ({ fetchModelConfig: vi.fn() }))
 vi.mock('@/lib/app-config', () => ({ getAppConfig: () => appConfig }))
 vi.mock('next/dynamic', () => ({ default: () => (props: { points?: unknown; samples?: unknown; path?: unknown; currentCapacityUsedPct?: unknown; hostedModelLabel?: string; infrastructureModelLabel?: string }) => <div data-testid="chart">Comparison chart {props.hostedModelLabel} {props.infrastructureModelLabel} {JSON.stringify(props.points)}{JSON.stringify(props.samples)}path={String(props.path)}current={String(props.currentCapacityUsedPct)}</div> }))
 vi.mock('@/lib/hooks/useCatalog', () => ({ useCatalog: vi.fn() }))
+const registryPairs = [
+  registryPair('Qwen/Qwen3-8B', 'l40s'),
+  registryPair('Qwen/Qwen3-8B', 'h100_sxm', 'measured_no_envelope'),
+  registryPair('tested/model', 'l40s'),
+  registryPair('tested/other', 'l40s'),
+]
+const validatedModels = validatedModelIds({ pairs: registryPairs })
 vi.mock('@/lib/hooks/useTestedModels', () => ({
   useTestedModels: () => ({
-    pairs: [],
-    modelIds: ['tested/model', 'tested/other'],
-    validatedModelIds: ['tested/model', 'tested/other'],
-    measuredModelIds: ['tested/model', 'tested/other'],
-    approvedModels: ['tested/model', 'tested/other'],
-    modelStatus: () => 'validated',
-    gate: null,
-    schemaVersion: 2,
+    pairs: registryPairs,
+    validatedModelIds: validatedModels,
     isLoading: false,
     isAvailable: true,
   }),
@@ -208,6 +211,30 @@ describe('Hybrid model configuration readiness', () => {
 })
 
 describe('Hybrid page composition', () => {
+  it('sizes only validated systems, invalidates the old forecast, and blocks an empty filtered view', async () => {
+    const catalog = vi.mocked(useCatalog)()
+    const measuredGpu = { systemId: 'h100_sxm', label: 'NVIDIA H100', tdpWatts: 700 } as GpuOption
+    vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [...catalog.gpuOptions, measuredGpu] })
+    const submittedSystems = () => vi.mocked(fetch).mock.calls
+      .filter(([url]) => url === '/api/recommend')
+      .map(([, request]) => JSON.parse(String(request?.body)).system)
+    await render()
+    await click('Calculate')
+    expect(submittedSystems().sort()).toEqual(['h100_sxm', 'l40s'])
+
+    const toggle = host.querySelector<HTMLInputElement>('#hybrid-model-validated-only')!
+    await act(async () => toggle.click())
+    expect(host.textContent).toContain('Refresh the forecast')
+    vi.mocked(fetch).mockClear()
+    await click('Calculate')
+    expect(submittedSystems()).toEqual(['l40s'])
+
+    vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [measuredGpu] })
+    await render()
+    expect(host.textContent).toContain('No tested GPU systems are available')
+    expect([...host.querySelectorAll('button')].find(button => button.textContent === 'Calculate')?.disabled).toBe(true)
+  })
+
   it('uses the resolved long-context tariff and request fees in the existing results', async () => {
     vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [{ ...models[0],
       billing: { currency: 'USD', request_price: 0.01, overrides: [

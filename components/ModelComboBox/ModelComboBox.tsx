@@ -48,6 +48,7 @@ interface ComboBoxProps {
   id?: string
   allowCustom?: boolean
   supportedModels?: string[]
+  testedOnly?: boolean
   onTestedOnlyChange?: (enabled: boolean) => void
   hfToken?: string
   helperText?: React.ReactNode
@@ -122,14 +123,14 @@ function RowMeta({ item }: { item: ComboBoxItem }) {
   )
 }
 
-export function ComboBox({ value, onChange, items, placeholder, id, allowCustom = false, supportedModels, onTestedOnlyChange, hfToken, helperText, label = 'Model — Hugging Face ID', labelHelp, portalMenu = false, preserveOrder = false, allLabel, isDisabled = false }: ComboBoxProps) {
+export function ComboBox({ value, onChange, items, placeholder, id, allowCustom = false, supportedModels, testedOnly, onTestedOnlyChange, hfToken, helperText, label = 'Model — Hugging Face ID', labelHelp, portalMenu = false, preserveOrder = false, allLabel, isDisabled = false }: ComboBoxProps) {
   const [open, setOpen] = React.useState(false)
   const [filter, setFilter] = React.useState('')
   // Show the field's text only once the user starts typing. Until then the
   // current selection stays visible (and copyable) instead of the placeholder.
   const [editing, setEditing] = React.useState(false)
-  const [supportedOnly, setSupportedOnly] = React.useState(false)
-  const prevModel = React.useRef(value)
+  const [localTestedOnly, setLocalTestedOnly] = React.useState(false)
+  const supportedOnly = testedOnly ?? localTestedOnly
   const [focusIndex, setFocusIndex] = React.useState(-1)
   const textInputRef = React.useRef<HTMLInputElement>(null)
 
@@ -138,25 +139,24 @@ export function ComboBox({ value, onChange, items, placeholder, id, allowCustom 
     [items, supportedModels])
 
   const activeItems = supportedOnly ? validatedItems : items
-  const wasAutoReplacedRef = React.useRef(false)
+  const autoReplacement = React.useRef<{ previous: string; replacement: string } | null>(null)
 
   const handleToggle = (_: React.FormEvent, checked: boolean) => {
-    setSupportedOnly(checked)
+    if (testedOnly === undefined) setLocalTestedOnly(checked)
     onTestedOnlyChange?.(checked)
     if (checked) {
-      prevModel.current = value
-      if (!validatedItems.some(i => i.value === value) && validatedItems.length > 0) {
-        onChange(validatedItems[0].value, 'auto')
-        wasAutoReplacedRef.current = true
-      } else {
-        wasAutoReplacedRef.current = false
+      const replacement = validatedItems[0]?.value
+      autoReplacement.current = null
+      if (replacement && !validatedItems.some(item => item.value === value)) {
+        autoReplacement.current = { previous: value, replacement }
+        onChange(replacement, 'auto')
       }
     } else {
-      // Only restore prevModel if enabling the filter caused an auto-replacement
-      if (wasAutoReplacedRef.current) {
-        onChange(prevModel.current, 'auto')
+      const selection = autoReplacement.current
+      autoReplacement.current = null
+      if (selection?.replacement === value) {
+        onChange(selection.previous, 'auto')
       }
-      wasAutoReplacedRef.current = false
     }
   }
 
@@ -199,9 +199,7 @@ export function ComboBox({ value, onChange, items, placeholder, id, allowCustom 
   const showCustom = allowCustom && open && filter.trim() && !exactMatch
 
   function selectItem(val: string) {
-    if (supportedOnly) {
-      prevModel.current = val
-    }
+    autoReplacement.current = null
     onChange(val, 'user')
     setOpen(false)
     setEditing(false)

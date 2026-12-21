@@ -195,6 +195,8 @@ function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFr
 async function render(
   state: FrontierState,
   props: {
+    onRetry?: () => void;
+    retryDisabledReason?: string | null;
     deployEnabled?: boolean;
     onDeploy?: (candidate: Candidate) => void;
     buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
@@ -256,6 +258,27 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+});
+
+describe('FrontierPanel retry', () => {
+  it.each([
+    { status: 'error', message: 'Sweep failed' } satisfies FrontierState,
+    ready([candidate({ status: 'infeasible' })]),
+  ])('shows the reason and blocks retry in the $status state', async state => {
+    const onRetry = vi.fn();
+    const retry = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry Pareto sweep')!;
+    const retryDisabledReason = 'Choose an available GPU system to run a Pareto sweep.';
+    await render(state, { onRetry, retryDisabledReason });
+    expect(retry().disabled).toBe(true);
+    expect(host.textContent).toContain(retryDisabledReason);
+    await act(async () => retry().click());
+    expect(onRetry).not.toHaveBeenCalled();
+
+    await render(state, { onRetry });
+    expect(retry().disabled).toBe(false);
+    await act(async () => retry().click());
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
 });
 
 describe('FrontierPanel chart hover labels', () => {

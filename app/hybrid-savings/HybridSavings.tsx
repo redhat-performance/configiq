@@ -43,6 +43,7 @@ import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults'
 import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog'
 import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
+import { TestedGpuEmptyState } from '@/components/ui/TestedGpuEmptyState'
 import { validatedSystemIdsForModel } from '@/lib/tested-models/registry-types'
 import { getAppConfig } from '@/lib/app-config'
 import { backendDisplayLabel } from '@/lib/backend-labels'
@@ -349,7 +350,7 @@ export default function HybridSavings() {
     pricingSource,
     hfToken,
   } = useSettings()
-  const { pairs: testedPairs = [], validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels()
+  const { pairs: testedPairs, validatedModelIds, isLoading: testedModelsLoading, isAvailable: testedModelsAvailable } = useTestedModels()
   const {
     gpuOptions: allGpuOptions,
     modelOptions: allModelOptions,
@@ -363,7 +364,7 @@ export default function HybridSavings() {
   const [model, setModel] = React.useState('')
   const [testedOnly, setTestedOnly] = React.useState(false)
   const testedSystemsForModel = React.useMemo(
-    () => new Set(validatedSystemIdsForModel(testedPairs, model)),
+    () => new Set(validatedSystemIdsForModel({ pairs: testedPairs }, model)),
     [testedPairs, model],
   )
   const support = simulatorSupport[simulator]
@@ -379,6 +380,8 @@ export default function HybridSavings() {
       ? supportedSystems.filter(gpu => testedSystemsForModel.has(gpu.systemId))
       : supportedSystems
   }, [allGpuOptions, support, selectedBackend, backendVersion, testedOnly, testedSystemsForModel])
+  const gpuOptionsLoading = catalogLoading || (testedOnly && testedModelsLoading)
+  const testedGpuEmpty = testedOnly && !gpuOptionsLoading && gpuOptions.length === 0
   const backendUnavailable = !!support && !selectedBackend
   const costings = useCostings(hydrated, pricingSource, 'models')
   const infrastructure = useInfrastructureOffers(hydrated)
@@ -726,7 +729,7 @@ export default function HybridSavings() {
   }
 
   const canCalculate = assumptionsHydrated && !backendUnavailable && !modelUnsupported && !invalidWorkload && !!hostedPrice && !!model && gpuOptions.length > 0 &&
-    !catalogLoading && !costings.isLoading && !isSizing && !configLoading &&
+    !gpuOptionsLoading && !costings.isLoading && !isSizing && !configLoading &&
     (!needsHfConfig(model, modelOptions) || modelConfig?.model === model)
 
   // One row per link field: what this view exports and what an incoming link
@@ -735,6 +738,7 @@ export default function HybridSavings() {
   const shared = useSharedView(hybridSavingsLink, {
     fields: defineAccessors(hybridSavingsLink, {
       model: { read: () => model || undefined, write: setModel },
+      testedOnly: { read: () => testedOnly ? 'on' : undefined, write: value => setTestedOnly(value === 'on') },
       // An unchanged API model means "the same model as the hosted one".
       apiModel: { read: () => (apiModel !== SAME_API_MODEL ? apiModel : undefined), write: setApiModel },
       monthlyInputTokens: {
@@ -768,7 +772,7 @@ export default function HybridSavings() {
     ready: hydrated && assumptionsHydrated && !catalogLoading,
     defaults: HYBRID_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0 },
+    absent: { prefix: 0, testedOnly: 'off' },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
@@ -839,19 +843,15 @@ export default function HybridSavings() {
             <div className={styles.inputGrid}>
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
-                  allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
+                  allowCustom supportedModels={testedModelsAvailable || testedOnly ? validatedModelIds : undefined} hfToken={hfToken}
+                  testedOnly={testedOnly}
                   onTestedOnlyChange={setTestedOnly}
                   labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
             </div>
-            {testedOnly && model && !catalogLoading && gpuOptions.length === 0 && (
-              <Alert title="No tested GPU systems are available" variant="warning" isInline>
-                No tested GPU systems are available for this model with the selected simulator and backend. Change the model,
-                choose another simulator in Settings, or turn off Tested only.
-              </Alert>
-            )}
+            {model && testedGpuEmpty && <TestedGpuEmptyState registryAvailable={testedModelsAvailable} />}
             <div className={styles.inputActions}>
               <div className={styles.workloadPresets} role="group" aria-label="Workload type" id="hybrid-profile" data-tour="workload-presets">
                 <span className={styles.workloadLabel}>Workload:</span>

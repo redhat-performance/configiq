@@ -98,6 +98,7 @@ describe('golden links', () => {
     expect(buildPredictLink({
       model: 'Qwen/Qwen3-32B',
       system: 'h200_sxm',
+      testedOnly: 'on',
       isl: 4096,
       osl: 512,
       concurrency: 32,
@@ -126,13 +127,14 @@ describe('golden links', () => {
       simulator: 'blis',
       backend: 'vllm',
       backendVersion: '0.31.0',
-    })).toMatchInlineSnapshot(`"/predict?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&isl=4096&osl=512&concurrency=32&backend=vllm&backendVersion=0.31.0&simulator=blis&servingMode=disagg&fabric=ib-400g&tp=8&pp=1&weightPrecision=FP8&kvPrecision=FP8&prefix=512&requestsPerLoadUnit=4&maxNumSeqs=256&chunkedPrefill=on&gpuMemUtil=0.9&moeTp=1&moeEp=8&moePrecision=w4a16_mxfp4&prefillTp=4&prefillPp=1&prefillWorkers=2&prefillBatch=16&decodeTp=8&decodePp=1&decodeWorkers=4&decodeBatch=256"`);
+    })).toMatchInlineSnapshot(`"/predict?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&testedOnly=on&isl=4096&osl=512&concurrency=32&backend=vllm&backendVersion=0.31.0&simulator=blis&servingMode=disagg&fabric=ib-400g&tp=8&pp=1&weightPrecision=FP8&kvPrecision=FP8&prefix=512&requestsPerLoadUnit=4&maxNumSeqs=256&chunkedPrefill=on&gpuMemUtil=0.9&moeTp=1&moeEp=8&moePrecision=w4a16_mxfp4&prefillTp=4&prefillPp=1&prefillWorkers=2&prefillBatch=16&decodeTp=8&decodePp=1&decodeWorkers=4&decodeBatch=256"`);
   });
 
   it('/recommend', () => {
     expect(recommendLink.build({
       model: 'Qwen/Qwen3-32B',
       system: 'h200_sxm',
+      testedOnly: 'on',
       goal: 'latency',
       isl: 4096,
       osl: 512,
@@ -151,7 +153,7 @@ describe('golden links', () => {
       simulator: 'blis',
       backend: 'vllm',
       backendVersion: '0.31.0',
-    })).toMatchInlineSnapshot(`"/recommend?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&goal=latency&isl=4096&osl=512&concurrency=32&ttft=2000&tpot=50&prefix=512&maxSeqLen=32768&servingMode=disagg&prefillMaxSeqLen=8192&decodeMaxSeqLen=24576&fabric=ib-400g&backend=vllm&backendVersion=0.31.0&simulator=blis"`);
+    })).toMatchInlineSnapshot(`"/recommend?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&testedOnly=on&goal=latency&isl=4096&osl=512&concurrency=32&ttft=2000&tpot=50&prefix=512&maxSeqLen=32768&servingMode=disagg&prefillMaxSeqLen=8192&decodeMaxSeqLen=24576&fabric=ib-400g&backend=vllm&backendVersion=0.31.0&simulator=blis"`);
   });
 
   it('/recommend aggregate view', () => {
@@ -174,6 +176,7 @@ describe('golden links', () => {
     expect(kvCacheLink.build({
       model: 'Qwen/Qwen3-32B',
       system: 'h200_sxm',
+      testedOnly: 'on',
       backend: 'vllm',
       backendVersion: '0.31.0',
       maxNumTokens: 32768,
@@ -193,7 +196,7 @@ describe('golden links', () => {
       decodeMoeEp: 8,
       memFractionKind: 'of_free',
       memFractionValue: 0.9,
-    })).toMatchInlineSnapshot(`"/kv-cache?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&backend=vllm&backendVersion=0.31.0&maxNumTokens=32768&maxBatchSize=256&tp=1&pp=1&moeTp=1&moeEp=8&servingMode=disagg&prefillTp=4&prefillPp=1&prefillMoeTp=1&prefillMoeEp=8&decodeTp=8&decodePp=1&decodeMoeTp=1&decodeMoeEp=8&memFractionKind=of_free&memFractionValue=0.9"`);
+    })).toMatchInlineSnapshot(`"/kv-cache?v=1&model=Qwen%2FQwen3-32B&system=h200_sxm&testedOnly=on&backend=vllm&backendVersion=0.31.0&maxNumTokens=32768&maxBatchSize=256&tp=1&pp=1&moeTp=1&moeEp=8&servingMode=disagg&prefillTp=4&prefillPp=1&prefillMoeTp=1&prefillMoeEp=8&decodeTp=8&decodePp=1&decodeMoeTp=1&decodeMoeEp=8&memFractionKind=of_free&memFractionValue=0.9"`);
   });
 
   it('/gpu-explorer', () => {
@@ -208,6 +211,7 @@ describe('golden links', () => {
   it('/hybrid-savings', () => {
     expect(hybridSavingsLink.build({
       model: 'Qwen/Qwen3-32B',
+      testedOnly: 'on',
       apiModel: 'Qwen/Qwen3-32B',
       monthlyInputTokens: 900_000_000,
       monthlyOutputTokens: 90_000_000,
@@ -224,7 +228,7 @@ describe('golden links', () => {
       simulator: 'aisim',
       backend: 'vllm',
       backendVersion: '0.31.0',
-    })).toMatchInlineSnapshot(`"/hybrid-savings?v=1&model=Qwen%2FQwen3-32B&apiModel=Qwen%2FQwen3-32B&monthlyInputTokens=900000000&monthlyOutputTokens=90000000&averageInputTokens=4096&averageOutputTokens=512&ttft=2000&tpot=50&concurrency=32&prefix=512&hours=120&peak=2.5&billingMode=always-on&costLens=marginal&backend=vllm&backendVersion=0.31.0&simulator=aisim"`);
+    })).toMatchInlineSnapshot(`"/hybrid-savings?v=1&model=Qwen%2FQwen3-32B&testedOnly=on&apiModel=Qwen%2FQwen3-32B&monthlyInputTokens=900000000&monthlyOutputTokens=90000000&averageInputTokens=4096&averageOutputTokens=512&ttft=2000&tpot=50&concurrency=32&prefix=512&hours=120&peak=2.5&billingMode=always-on&costLens=marginal&backend=vllm&backendVersion=0.31.0&simulator=aisim"`);
   });
 
   it('/validation/compare', () => {

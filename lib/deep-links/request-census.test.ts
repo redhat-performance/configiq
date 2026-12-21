@@ -115,7 +115,7 @@ const predictCensus: RequestCensus = {
   page: '/predict',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
     isl: { from: ['isl'] },
@@ -160,7 +160,7 @@ const recommendCensus: RequestCensus = {
   page: '/recommend',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
     isl: { from: ['isl'] },
@@ -197,7 +197,7 @@ const kvCacheCensus: RequestCensus = {
   page: '/kv-cache',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     simulator: { from: ['simulator'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },

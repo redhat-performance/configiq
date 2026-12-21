@@ -7,6 +7,8 @@ import type { RecommendParams } from '@/contexts/RecommendContext';
 import type { RecommendResult } from '@/lib/api/recommend';
 import type { EngineSection } from '@/lib/api/engine';
 import type { Candidate, FrontierState } from '@/lib/types/pareto';
+import { registryPair } from '@/lib/tested-models/__fixtures__/pair';
+import { validatedModelIds, type RegistryPair } from '@/lib/tested-models/registry-types';
 
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current window search rather than the app router.
@@ -173,8 +175,13 @@ vi.mock('@/lib/hooks/useCatalog', () => {
   };
 });
 
+const registry = vi.hoisted(() => ({ pairs: [] as RegistryPair[], isAvailable: false }));
 vi.mock('@/lib/hooks/useTestedModels', () => ({
-  useTestedModels: () => ({ pairs: [], validatedModelIds: [], isAvailable: false }),
+  useTestedModels: () => ({
+    ...registry,
+    isLoading: false,
+    validatedModelIds: validatedModelIds(registry),
+  }),
 }));
 
 vi.mock('@/lib/hooks/useTestedClassifier', () => ({
@@ -292,14 +299,23 @@ vi.mock('@/components/deploy/ClusterDeployButton', () => ({
 
 // The panel owns candidate selection; this suite checks that the page wires
 // that selection into its header actions.
+const frontierProps = vi.hoisted(() => ({
+  gpuLabel: '',
+  retryDisabledReason: null as string | null,
+  onRetry: null as (() => void) | null,
+}));
 vi.mock('@/components/frontier/FrontierPanel', async () => {
   const React = await import('react');
   return {
-    FrontierPanel: ({ state, onSelectionChange, onDeploy }: {
+    FrontierPanel: ({ state, onSelectionChange, onDeploy, gpuLabel, retryDisabledReason, onRetry }: {
       state: { status: string; candidates?: Array<{ candidate_id: string; engine?: EngineSection | null }> };
       onSelectionChange?: (candidateId: string | null) => void;
       onDeploy?: (candidate: unknown) => void;
+      gpuLabel: string;
+      retryDisabledReason: string | null;
+      onRetry: () => void;
     }) => {
+      Object.assign(frontierProps, { gpuLabel, retryDisabledReason, onRetry });
       const row = state.status === 'ready' ? state.candidates?.[0] ?? null : null;
       React.useEffect(() => {
         onSelectionChange?.(row?.candidate_id ?? null);
@@ -328,6 +344,8 @@ beforeEach(() => {
   recommendState.params = null;
   recommendState.result = null;
   recommendState.frontier = { status: 'idle' };
+  registry.pairs = [];
+  registry.isAvailable = false;
   saveControl.disabledReason = null;
   saveControl.accessibleName = undefined;
   saveControl.buildEntry = null;
@@ -590,6 +608,50 @@ async function acceptSharedSimulator() {
     await Promise.resolve();
   });
 }
+
+describe('recommend sizing tested GPU selection', () => {
+  const model = 'Qwen/Qwen2.5-7B-Instruct';
+  const testedOnly = () => container.querySelector<HTMLInputElement>('#adv-model-validated-only')!;
+  const button = (label: string) => [...container.querySelectorAll('button')].find(candidate => candidate.textContent === label)!;
+  const gpuOptions = () => [...document.querySelectorAll<HTMLElement>('#adv-gpu [role="option"]')];
+
+  it('uses the validated GPU and preserves the submitted label in the retained result and frontier', async () => {
+    registry.pairs = [registryPair(model, 'h100_sxm'), registryPair(model, 'h200_sxm', 'measured_no_envelope')];
+    registry.isAvailable = true;
+    settings.simulator = 'blis';
+    const sent = await finishPareto();
+    expect(sent.system).toBe('h200_sxm');
+    const picker = container.querySelector('label[for="adv-gpu"]')!.parentElement!.querySelector('button')!;
+    await act(async () => picker.click());
+    expect(gpuOptions().find(option => option.textContent?.includes('NVIDIA H100'))?.textContent).toContain('Tested');
+    expect(gpuOptions().find(option => option.textContent?.includes('NVIDIA H200'))?.textContent).not.toContain('Tested');
+    await act(async () => picker.click());
+
+    await act(async () => testedOnly().click());
+    expect(container.textContent).toContain('Inputs have changed');
+    expect(container.querySelector('[data-testid="recommend-gpus"]')?.textContent).toContain('NVIDIA H200');
+    expect(frontierProps.gpuLabel).toBe('NVIDIA H200');
+    await act(async () => picker.click());
+    expect(gpuOptions().map(option => option.textContent)).toEqual([expect.stringContaining('NVIDIA H100')]);
+    await act(async () => picker.click());
+    expect((await calculate()).system).toBe('h100_sxm');
+  });
+
+  it('blocks the Pareto retry handler when the filter clears the GPU', async () => {
+    registry.pairs = [registryPair(model, 'h100_sxm')];
+    registry.isAvailable = true;
+    await finishPareto({ frontier: { status: 'error', message: 'Sweep failed' } });
+    expect(frontierProps.retryDisabledReason).toBeNull();
+    await act(async () => testedOnly().click());
+    expect(button('Calculate').disabled).toBe(true);
+    expect(button('Pareto frontier').disabled).toBe(true);
+    expect(frontierProps.retryDisabledReason).toContain('Choose an available GPU system');
+    expect(container.textContent).toContain('No tested GPU systems are available');
+    expect(frontierProps.onRetry).not.toBeNull();
+    await act(async () => frontierProps.onRetry!());
+    expect(startPareto).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('recommend sizing shared views', () => {
   it('asks for a result before offering to save one', async () => {

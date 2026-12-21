@@ -44,6 +44,7 @@ const MAX_CONFIGURATION_KEY_LENGTH = 4096;
 export const recommendLink = withProvenance(defineLink('/recommend', {
   model: modelPath,
   system: systemId,
+  testedOnly: z.enum(['on', 'off']),
   goal: z.enum(['latency', 'demand', 'capacity']),
   isl: positiveInt(MAX_SEQUENCE_LENGTH),
   osl: positiveInt(MAX_SEQUENCE_LENGTH),
@@ -84,6 +85,7 @@ export type MemoryFractionKind = (typeof MEMORY_FRACTION_KINDS)[number];
 export const kvCacheLink = withProvenance(defineLink('/kv-cache', {
   model: modelPath,
   system: systemId,
+  testedOnly: z.enum(['on', 'off']),
   // Provenance, applied for the session rather than edited here. The backend,
   // version, and simulator are the same closed sets the other tools accept, so
   // a link always names values this build can hand to settings.
@@ -117,6 +119,7 @@ export const gpuExplorerLink = defineLink('/gpu-explorer', {
 
 export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   model: modelPath,
+  testedOnly: z.enum(['on', 'off']),
   apiModel: text(200),
   monthlyInputTokens: nonNegativeInt(1e15),
   monthlyOutputTokens: nonNegativeInt(1e15),
