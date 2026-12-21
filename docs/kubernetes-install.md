@@ -126,7 +126,7 @@ off, then own the ConfigMap entry yourself:
 
 ```bash
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.2.0 --namespace configiq \
+  --version 0.2.1 --namespace configiq \
   --set siteUrl=https://configiq.apps.example.com \
   --set registration.manage=false
 ```

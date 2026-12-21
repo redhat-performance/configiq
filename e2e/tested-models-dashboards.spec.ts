@@ -89,7 +89,8 @@ test('every declared pair page draws the envelope its API payload describes', as
   // exists to catch. Soft assertions keep one bad page from hiding the rest.
   for (const pair of declared) {
     const servable = (await request.get(dashboardUrl(pair))).status() === 200
-    await page.goto(`/tested-models/${pair.id}`)
+    const visit = await page.goto(`/tested-models/${pair.id}`)
+    expect.soft(visit?.status(), `${pair.id}: page status (a 503 from the host in front of the app is rate limiting)`).toBeLessThan(500)
     const notice = page.getByText(NOTICE_PATTERN)
 
     if (!servable) {
