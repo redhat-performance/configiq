@@ -576,6 +576,59 @@ describe('performance page tested GPU selection', () => {
     expect(gpu!.value).toBe(submitted);
   });
 
+  it.each([
+    { registryLoading: false, label: 'with a loaded registry' },
+    { registryLoading: true, label: 'while the registry loads' },
+  ])('keeps link overrides when Tested only replaces the linked GPU $label', async ({ registryLoading }) => {
+    const pairs = [registryPair(model, 'h200_sxm'), registryPair(model, 'h100_sxm', 'measured_no_envelope')];
+    registry.pairs = pairs;
+    registry.isAvailable = true;
+    const view = `?v=1&model=${encodeURIComponent(model)}`;
+    await mountAt(`${view}&system=h200_sxm`);
+
+    if (registryLoading) {
+      registry.pairs = [];
+      registry.isLoading = true;
+      registry.isAvailable = false;
+    }
+    const linkedView = `${view}&system=h100_sxm&testedOnly=on&maxNumSeqs=64&chunkedPrefill=off&gpuMemUtil=0.7`;
+    const { gpu } = await mountAt(linkedView);
+    const calculate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+    if (registryLoading) {
+      expect(calculate.disabled).toBe(true);
+      registry.pairs = pairs;
+      registry.isLoading = false;
+      registry.isAvailable = true;
+      await mountAt(linkedView);
+    }
+
+    const runCalculation = async () => {
+      expect(calculate.disabled).toBe(false);
+      await act(async () => calculate.click());
+      await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+      return vi.mocked(fetchEstimateAsInferenceResult).mock.lastCall?.[0];
+    };
+    expect(gpu!.value).toBe('h200_sxm');
+    expect(await runCalculation()).toMatchObject({
+      system: 'h200_sxm',
+      max_num_seqs: 64,
+      enable_chunked_prefill: false,
+      gpu_memory_utilization: 0.7,
+    });
+
+    const toggle = container.querySelector<HTMLInputElement>('#predict-performance-model-validated-only')!;
+    await act(async () => toggle.click());
+    await act(async () => {
+      gpu!.value = 'h100_sxm';
+      gpu!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const manualRequest = await runCalculation();
+    expect(manualRequest?.system).toBe('h100_sxm');
+    expect(manualRequest).not.toHaveProperty('max_num_seqs');
+    expect(manualRequest).not.toHaveProperty('enable_chunked_prefill');
+    expect(manualRequest).not.toHaveProperty('gpu_memory_utilization');
+  });
+
   it('keeps an empty filtered link blocked until the filter is turned off', async () => {
     registry.pairs = [registryPair(model, 'h100_sxm')];
     registry.isAvailable = true;

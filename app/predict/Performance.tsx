@@ -234,6 +234,13 @@ interface AccordionSection {
   onOverrideToggle?: () => void;
 }
 
+interface PredictionOverrides {
+  maxNumSeqs?: number;
+  chunkedPrefill?: boolean;
+  gpuMemUtil?: number;
+  contextLimit?: number;
+}
+
 export default function Performance() {
   const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
@@ -300,20 +307,11 @@ export default function Performance() {
   const search = searchParams.toString();
   const deepLink = React.useRef<ParsedPredictLink | null>(null);
   const [linkWarnings, setLinkWarnings] = React.useState<string[]>([]);
-  // Values the manual vLLM override panel owns: a pinned max_num_seqs and a
-  // chunked-prefill choice. Both need the panel switched on as well, and the
-  // panel is cleared by the model/GPU reset below, so they are parked here and
-  // applied after that reset rather than in the link pass.
-  const parkedOverrides = React.useRef<{
-    maxNumSeqs?: number;
-    chunkedPrefill?: boolean;
-    gpuMemUtil?: number;
-    contextLimit?: number;
-  } | null>(null);
-  const [parkedOverridesVersion, setParkedOverridesVersion] = React.useState(0);
-  const parkOverride = (patch: NonNullable<typeof parkedOverrides.current>) => {
-    parkedOverrides.current = { ...parkedOverrides.current, ...patch };
-    setParkedOverridesVersion(version => version + 1);
+  // Commit linked overrides alongside the form changes that queued them.
+  // A ready GPU from a previous render must not consume them early.
+  const [parkedOverrides, setParkedOverrides] = React.useState<PredictionOverrides | null>(null);
+  const parkOverride = (patch: PredictionOverrides) => {
+    setParkedOverrides(current => ({ ...current, ...patch }));
   };
 
   // The linked system the shared simulator did not offer yet. It is re-applied
@@ -322,12 +320,7 @@ export default function Performance() {
   // The overrides in force when the reader accepted a shared simulator.
   // Restoring the linked system re-runs the model/GPU reset, which clears them;
   // they are re-parked afterwards so the reader's view survives the switch.
-  const pendingLinkedOverrides = React.useRef<{
-    maxNumSeqs?: number;
-    chunkedPrefill?: boolean;
-    gpuMemUtil?: number;
-    contextLimit?: number;
-  } | null>(null);
+  const pendingLinkedOverrides = React.useRef<PredictionOverrides | null>(null);
 
   React.useEffect(() => {
     const parsed = parsePredictLink(search ? `?${search}` : '');
@@ -344,7 +337,7 @@ export default function Performance() {
     setLinkWarnings(parsed.warnings);
     setPrefillChecked(true);
     // A previous link's deferred values must not leak into this one.
-    parkedOverrides.current = null;
+    setParkedOverrides(null);
     pendingLinkedSystem.current = null;
     pendingLinkedOverrides.current = null;
 
@@ -554,7 +547,7 @@ export default function Performance() {
     setTestedOnly,
     restoreSystem: value => { setGpu(value); markInputsDirty(); },
   });
-  const selectedGpuIsSelectable = selectableGpus.some(option => option.systemId === gpu);
+  const gpuSelectionReady = gpuReady && !gpuOptionsLoading && selectableGpus.some(option => option.systemId === gpu);
 
   React.useEffect(() => {
     if (!gpuReady || gpuOptionsLoading || (!testedOnly && selectableGpus.length === 0)) return;
@@ -800,7 +793,7 @@ export default function Performance() {
       // parked for that reset to carry out rather than written in place.
       maxNumSeqs: {
         read: () => vllmManualMaxNumSeqs ?? undefined,
-        write: (value) => { setVllmManualMaxNumSeqs(value); setVllmOverride(true) },
+        write: (value) => parkOverride({ maxNumSeqs: value }),
       },
       chunkedPrefill: {
         read: () => (
@@ -1145,14 +1138,12 @@ export default function Performance() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, gpu]);
 
-  // Apply a linked override once the reset above has run. The reset clears
-  // these whenever the model or GPU changes, which is exactly what a link
-  // often does; the version also covers a link that changes neither, where
-  // that reset never fires at all.
+  // A linked GPU can be replaced after the catalog or tested registry settles.
+  // Apply the overrides after that eligible selection and its reset have run.
   React.useEffect(() => {
-    const parked = parkedOverrides.current;
-    if (!gpuReady || !parked) return;
-    parkedOverrides.current = null;
+    const parked = parkedOverrides;
+    if (!gpuSelectionReady || !parked) return;
+    setParkedOverrides(current => current === parked ? null : current);
     if (parked.maxNumSeqs !== undefined) setVllmManualMaxNumSeqs(parked.maxNumSeqs);
     if (parked.chunkedPrefill !== undefined) setVllmManualChunkedPrefill(parked.chunkedPrefill);
     // The body only carries these while the override panel is on.
@@ -1173,7 +1164,7 @@ export default function Performance() {
       setServingManualContextLimit(parked.contextLimit);
       setServingPolicyOverride(true);
     }
-  }, [gpuReady, model, gpu, parkedOverridesVersion]);
+  }, [gpuSelectionReady, parkedOverrides]);
 
   const toggleAcc = (id: string) => {
     setExpanded((e) => (e.includes(id) ? e.filter((x) => x !== id) : [...e, id]));
@@ -1774,7 +1765,15 @@ export default function Performance() {
             <ComboBox
               id="predict-performance-model"
               value={model}
-              onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value); markInputsDirty(); }}
+              onChange={(value, source) => {
+                modelTouched.current = source === 'user';
+                if (source === 'user' && value !== model) {
+                  setParkedOverrides(null);
+                  pendingLinkedOverrides.current = null;
+                }
+                setModel(value);
+                markInputsDirty();
+              }}
               items={modelItems}
               placeholder="Type model name or select from dropdown..."
               allowCustom
@@ -1792,6 +1791,7 @@ export default function Performance() {
             onChange={value => {
               pendingLinkedSystem.current = null;
               pendingLinkedOverrides.current = null;
+              setParkedOverrides(null);
               forgetPreviousSystem();
               setGpu(value);
               markInputsDirty();
@@ -1823,7 +1823,7 @@ export default function Performance() {
           <Button
             variant="primary"
             onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setTestErrorSubject(null); setCalcTrigger(t => t + 1); }}
-            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !selectedGpuIsSelectable || !model || modelUnsupported || gpuOptionsLoading || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
+            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpuSelectionReady || parkedOverrides != null || !model || modelUnsupported || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
           >
             {isCalculating ? 'Calculating...' : 'Calculate'}
           </Button>
