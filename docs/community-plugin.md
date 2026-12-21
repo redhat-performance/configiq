@@ -60,6 +60,11 @@ flowchart LR
   console -- "/api/k8s<br/>signed-in user" --> k8s
 ```
 
+The native [Recipes page](../plugin/chart/README.md#recipes) is separate
+from the iframe. Its optional Python service matches a published hardware
+snapshot offline and can revalidate a fixed project's applied mapping
+with read-only access. Only the dashboard can submit the reviewed object.
+
 Three boundaries matter:
 
 1. **The plugin holds no authority.** It is a static nginx container with no
@@ -79,7 +84,7 @@ Three boundaries matter:
 
 | Capability | Standalone | Embedded | Where it is decided |
 | --- | --- | --- | --- |
-| Console navigation | The site's own masthead and sidebar | Eleven entries under **Community plugins → ConfigIQ**; the console supplies title and routes | `plugin/src/tools.ts`, `plugin/extensions.ts` |
+| Console navigation | The site's own masthead and sidebar | Native Recipes plus framed tools under **Community plugins → ConfigIQ** | `plugin/src/tools.ts`, `plugin/extensions.ts` |
 | Page chrome | Full site chrome | Hidden before first paint; restored if the console offers no entries | `components/embed/FramedNavigation.tsx`, root layout |
 | Deployment | A **Deploy artifact** bundle download when the setting is on | A **Deploy** control that reviews and creates the serving resource | `app/recommend/Sizing.tsx`, `components/deploy/` |
 | Download instead of create | The bundle itself | **Download files** inside the review dialog | `components/deploy/ClusterDeployButton.tsx` |

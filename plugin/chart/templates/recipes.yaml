@@ -1,0 +1,123 @@
+{{- if .Values.recipes.enabled }}
+{{- $r := .Values.recipes }}
+{{- $name := include "configiq-plugin.recipes" . }}
+{{- if or (ne (not $r.inventoryNamespace) (not $r.reviewerServiceAccount)) (ne (not $r.inventoryNamespace) (not $r.targetProject)) }}
+{{- fail "Set recipes.inventoryNamespace, recipes.targetProject and recipes.reviewerServiceAccount together" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  recipes.py: |
+{{ .Files.Get "files/recipes.py" | indent 4 }}
+  {{- if $r.inventoryNamespace }}
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: local
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: reviewer
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: local
+        context:
+          cluster: local
+          user: reviewer
+    current-context: local
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - port: 8081
+      targetPort: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+      annotations:
+        checksum/recipes: {{ .Files.Get "files/recipes.py" | sha256sum }}
+    spec:
+      automountServiceAccountToken: {{ not (empty $r.inventoryNamespace) }}
+      {{- if $r.inventoryNamespace }}
+      serviceAccountName: {{ $r.reviewerServiceAccount | quote }}
+      {{- end }}
+      containers:
+        - name: recipes
+          image: {{ $r.image | quote }}
+          command: ["/opt/adapter/.venv/bin/python", "/app/recipes.py"]
+          ports:
+            - containerPort: 8081
+          env:
+            - name: BIND
+              value: "0.0.0.0"
+            - name: CATALOG
+              value: /inputs/catalog.json.gz
+            - name: CAPABILITIES
+              value: /inputs/capabilities.yaml
+            {{- if $r.inventoryNamespace }}
+            - name: INVENTORY_NAMESPACE
+              value: {{ $r.inventoryNamespace | quote }}
+            - name: TARGET_PROJECT
+              value: {{ $r.targetProject | quote }}
+            - name: KUBECONFIG
+              value: /app/kubeconfig
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /options
+              port: 8081
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: inputs
+              mountPath: /inputs
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: app
+          configMap:
+            name: {{ $name }}
+        - name: inputs
+          configMap:
+            name: {{ required "Set recipes.inputs to the snapshot and catalog ConfigMap" $r.inputs | quote }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

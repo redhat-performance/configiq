@@ -1,0 +1,55 @@
+"""Check a trusted Playbooks catalog and export offline with the Alpha 5 wheel."""
+
+import json
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+from inference_hardware_adapter import load_yaml, match_snapshot
+from inference_hardware_adapter.inventory import InventoryError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chart" / "files"))
+from recipes import Recipes  # noqa: E402
+
+
+def check(catalog, snapshot, project):
+    expected = match_snapshot(catalog, snapshot, project=project)
+    inventory = Mock()
+    inventory.render.return_value = {"compatibility": {"reasons": [{"message": "Live binding changed"}]}}
+    offline = Recipes(catalog, snapshot)
+    live = Recipes(catalog, snapshot, inventory, project)
+    assert expected["classes"], "Export has no approved classes"
+    count = 0
+    for group in expected["classes"]:
+        for model in offline.options()["models"]:
+            data = dict(model=model, project=project, placement="", nodeType=group["nodeType"])
+            rows = offline.query("/match", dict(data, revision=offline.revision))
+            assert not any(row["deployable"] for row in rows)
+            assert {r["entryId"]: r["decision"] for r in rows} == {
+                m["entryId"]: m["decision"] for m in group["entries"] if m["identity"][0] == model
+            }
+            data["revision"] = live.revision
+            results = live.query("/match", data)
+            for row in results:
+                count += 1
+                request = dict(data, entryId=row["entryId"])
+                inventory.reset_mock()
+                if row["deployable"]:
+                    assert row["suggested"] and row["platform"] == "rhoai 3.6"
+                    assert live.query("/review", request) == {"blocked": ["Live binding changed"]}
+                    assert inventory.render.call_args.kwargs["expected_revision"] == group["decisionId"]
+                else:
+                    try:
+                        live.query("/review", request)
+                    except InventoryError as exc:
+                        assert str(exc) == "not_deployable"
+                    else:
+                        raise AssertionError("Unexpected render")
+                    inventory.render.assert_not_called()
+    assert count == len(expected["classes"]) * len(catalog["entries"])
+    print(f"Verified {count} class/recipe results and review gates without cluster access.")
+
+
+if __name__ == "__main__":
+    catalog_file, snapshot_file, project = sys.argv[1:]
+    check(json.loads(Path(catalog_file).read_bytes()), load_yaml(Path(snapshot_file).read_bytes()), project)

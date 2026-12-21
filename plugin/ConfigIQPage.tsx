@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { attachConfigiqAdapter } from './src/adapter';
 import { createDeploymentOperations } from './src/operations';
 import { bundlePublicPath, resolveSiteUrl } from './src/site-url';
+import { sizingSearch } from './src/sizing-intent';
 import {
-  HOME, TOOLS, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
+  HOME, FRAME_ENTRIES, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
 } from './src/tools';
 
 /** The site this bundle frames, as far as this page knows. */
@@ -15,7 +16,10 @@ type FramedSite =
 /** The tool whose route mounted this page. */
 function mountedTool(): ConfigiqTool {
   if (typeof window === 'undefined') return HOME;
-  return toolFor(sitePath(window.location.pathname));
+  const tool = toolFor(sitePath(window.location.pathname));
+  return tool.path === '/recommend'
+    ? { ...tool, path: tool.path + sizingSearch(window.location.search) }
+    : tool;
 }
 
 /**
@@ -91,7 +95,7 @@ export default function ConfigIQPage() {
       configiqOrigin: siteUrl,
       getCapabilities: operations.capabilities,
       execute: operations.execute,
-      entries: TOOLS.map(entry => entry.path),
+      entries: FRAME_ENTRIES,
       onNavigate: navigate,
     });
     return () => { detach(); operations.dispose(); };
@@ -110,7 +114,7 @@ export default function ConfigIQPage() {
         minHeight: 480,
       }}
     >
-      {siteUrl ? (
+      {siteUrl && !tool.native ? (
         <iframe
           ref={frame}
           title={`ConfigIQ — ${tool.label}`}
