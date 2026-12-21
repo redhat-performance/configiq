@@ -1,0 +1,13 @@
+apiVersion: v2
+name: configiq-fleet
+description: A CronJob that upgrades this namespace's ConfigIQ releases from a channel
+type: application
+# The site chart and this chart are versioned separately from the images: the
+# release tag is the image version, and appVersion is the image this chart
+# installs by default. Bump both charts' appVersion together when releasing.
+version: 0.1.1
+appVersion: "0.5.3"
+home: https://configiq.io
+sources:
+  - https://github.com/redhat-performance/configiq
+kubeVersion: ">=1.27.0-0"

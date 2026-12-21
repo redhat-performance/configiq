@@ -545,3 +545,26 @@ html[data-framed]:not([data-standalone-chrome]) .pf-v6-c-page__main-container {
   --pf-v6-c-page__main-container--BorderBlockStartWidth: 0;
   --pf-v6-c-page__main-container--BorderBlockEndWidth: 0;
 }
+
+/* A framed page hides the sidebar that carries the version footer, so the same
+   information appears as one compact strip at the bottom of the page. Sticky
+   rather than fixed: it settles at the end of a short page and never covers the
+   last rows of a long one. */
+html[data-framed]:not([data-standalone-chrome]) .gc-version-strip {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 18px;
+  margin-top: auto;
+  padding: 5px 16px;
+  border-top: 1px solid var(--gc-border);
+  background: var(--gc-bg);
+  color: var(--gc-text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}

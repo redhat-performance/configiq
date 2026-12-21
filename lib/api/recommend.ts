@@ -60,7 +60,10 @@ export interface RecommendDemandOutcome {
   achievedRps: number | null
   met: boolean
   observedConcurrency: number | null
+  concurrencyBasis: 'engine_in_flight' | 'estimated_in_flight' | null
   windowSeconds: number | null
+  replayWindowSeconds: number | null
+  replayCompletionRps: number | null
   completedRequests: number | null
   evaluatedConfigurations: number | null
   bestObservedRps: number | null
@@ -226,7 +229,7 @@ export interface RecommendResult {
   throughput: {
     tokensPerSecond: number
     tokensPerSecondPerGpu: number
-    tokensPerSecondPerUser: number
+    tokensPerSecondPerUser: number | null
   }
   memory: {
     /** Worst-case peak memory usage per GPU (GB). Checked against one GPU's HBM. */
@@ -585,13 +588,20 @@ function parseRecommendPayload(
   const demandRaw = rawData.demand && typeof rawData.demand === 'object'
     ? rawData.demand as Record<string, unknown>
     : null
+  const perRequestThroughput = request.objective === 'throughput_demand'
+    ? demandRaw?.decode_tokens_per_second_per_request
+    : best.tokens_per_second_per_user
   const demand: RecommendDemandOutcome | undefined = demandRaw
     ? {
         targetRps: typeof demandRaw.target_rps === 'number' ? demandRaw.target_rps : 0,
         achievedRps: typeof demandRaw.achieved_rps === 'number' ? demandRaw.achieved_rps : null,
         met: demandRaw.met === true,
         observedConcurrency: typeof demandRaw.observed_concurrency === 'number' ? demandRaw.observed_concurrency : null,
+        concurrencyBasis: demandRaw.concurrency_basis === 'engine_in_flight' ||
+          demandRaw.concurrency_basis === 'estimated_in_flight' ? demandRaw.concurrency_basis : null,
         windowSeconds: typeof demandRaw.window_seconds === 'number' ? demandRaw.window_seconds : null,
+        replayWindowSeconds: typeof demandRaw.replay_window_seconds === 'number' ? demandRaw.replay_window_seconds : null,
+        replayCompletionRps: typeof demandRaw.replay_completion_rps === 'number' ? demandRaw.replay_completion_rps : null,
         completedRequests: typeof demandRaw.completed_requests === 'number' ? demandRaw.completed_requests : null,
         evaluatedConfigurations: typeof demandRaw.evaluated_configurations === 'number'
           ? demandRaw.evaluated_configurations
@@ -864,7 +874,8 @@ function parseRecommendPayload(
     throughput: {
       tokensPerSecond: clusterTokensPerSecond,
       tokensPerSecondPerGpu: (best.tokens_per_second_per_gpu as number) ?? 0,
-      tokensPerSecondPerUser: (best.tokens_per_second_per_user as number) ?? 0,
+      tokensPerSecondPerUser: typeof perRequestThroughput === 'number' &&
+        Number.isFinite(perRequestThroughput) ? perRequestThroughput : null,
     },
     memory: {
       value: memoryGb,

@@ -46,6 +46,27 @@ function walk(node, visit) {
   }
 }
 
+/**
+ * Open external links outside the page.
+ *
+ * These pages are also served inside a dashboard iframe. A destination that
+ * refuses framing — GitHub does — turns an in-frame navigation into a blank
+ * page, so the repository guides get a named target and the docs page stays
+ * where it is. Site paths are unaffected: they are rewritten to `/docs/...`
+ * and stay in the frame on purpose.
+ */
+export function externalLinksNewTab() {
+  return (tree) => {
+    walk(tree, (node) => {
+      if (node.type !== 'element' || node.tagName !== 'a') return;
+      const href = node.properties?.href;
+      if (typeof href !== 'string' || !/^https?:\/\//i.test(href)) return;
+      node.properties.target = '_blank';
+      node.properties.rel = ['noopener', 'noreferrer'];
+    });
+  };
+}
+
 function rewriteLinks(tree, section, fileToSlug, errors) {
   const dir = path.posix.dirname(normalisePath(section.file));
 
@@ -230,6 +251,7 @@ async function main() {
       .use(remarkGfm)
       .use(() => (tree) => rewriteLinks(tree, section, fileToSlug, errors))
       .use(remarkRehype)
+      .use(externalLinksNewTab)
       .use(rehypeSlug)
       .use(rehypeStringify);
 

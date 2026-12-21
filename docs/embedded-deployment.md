@@ -85,6 +85,7 @@ sequenceDiagram
   K-->>D: permissions for this user
   D-->>S: capabilities:response {deploy}
   D-->>S: navigation:offer(paths)
+  D-->>S: plugin:identity(version)
   Note over S: first valid capability reply pins the origin
   S->>D: navigate:request(path)
   S->>D: deployment:request(review | submit | status)
@@ -111,6 +112,12 @@ strictly, so a console never breaks an older page's handshake to gain
 navigation. A page that predates the message ignores it, and the site keeps
 every link inside the frame until an offer arrives. See
 [Navigation and chrome](#navigation-and-chrome).
+
+The console also announces the version of the bundle it is running, in a
+`plugin:identity` message sent after the reply for the same reason. The framed
+page folds it into the session and names it below the site's own version. A
+console that does not send one — or a page that predates it — simply shows no
+plugin line; the site never substitutes its own version for the bundle's.
 
 `attachConfigiqAdapter` is the parent-side entry point.
 `createDeploymentOperations` discovers v1alpha2 support and projects where the

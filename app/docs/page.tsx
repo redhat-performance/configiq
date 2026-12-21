@@ -13,8 +13,7 @@ export default function DocsIndexPage() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <p className={styles.eyebrow}>Documentation</p>
-        <h1 className={styles.title}>ConfigIQ documentation</h1>
+        <h1 className="gc-page-title">Documentation</h1>
         <p className={styles.lede}>
           Guides for using the tools and for running the services behind them.
           Every page has a stable address you can share.

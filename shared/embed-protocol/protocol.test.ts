@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  capabilityResponseSchema, navigateRequestSchema, navigationOfferSchema, sitePathSchema,
-  CHANNEL,
+  capabilityResponseSchema, navigateRequestSchema, navigationOfferSchema, pluginIdentitySchema,
+  sitePathSchema, CHANNEL,
 } from './protocol';
 
 describe('site paths', () => {
@@ -69,5 +69,24 @@ describe('navigation offer', () => {
       expect(navigationOfferSchema.safeParse({ ...offer, paths: [path] }).success).toBe(false);
     }
     expect(navigationOfferSchema.safeParse({ ...offer, extra: true }).success).toBe(false);
+  });
+});
+
+describe('plugin identity', () => {
+  const identity = {
+    channel: CHANNEL,
+    type: 'plugin:identity',
+    version: '0.3.0',
+  };
+
+  it('names the bundle that is running', () => {
+    expect(pluginIdentitySchema.parse(identity)).toEqual(identity);
+  });
+
+  it('refuses anything that is not a single version token', () => {
+    for (const version of ['', '0.3.0 extra', '0.3.0\n', 'x'.repeat(65)]) {
+      expect(pluginIdentitySchema.safeParse({ ...identity, version }).success).toBe(false);
+    }
+    expect(pluginIdentitySchema.safeParse({ ...identity, extra: true }).success).toBe(false);
   });
 });

@@ -11,17 +11,21 @@ are in the [REST API reference](api.md).
 ## What the goal returns
 
 The service searches candidate deployments, replays open-loop traffic at the
-target rate, and reports the smallest one that sustains it. The result carries a
+target rate, and reports the smallest one whose sizing estimate passes the target
+and completion checks. The result carries a
 `demand` block beside the chosen configuration:
 
 | Field | Meaning |
 |---|---|
 | `demand.target_rps` | The rate you asked for |
-| `demand.achieved_rps` | The rate the chosen deployment sustained, measured over its arrival window |
-| `demand.met` | Whether that deployment sustained the target (see below) |
-| `demand.best_observed_rps` | Highest sustained rate among the candidates that were measured |
-| `demand.window_seconds` | The arrival window the rate was measured over |
-| `demand.observed_concurrency` | Average requests in flight, from the measured rate and mean end-to-end latency |
+| `demand.achieved_rps` | Request rate estimated for demand sizing |
+| `demand.met` | Whether the sizing estimate passes the target and completion checks (see below) |
+| `demand.best_observed_rps` | Highest sizing rate estimate among the candidates that were measured |
+| `demand.window_seconds` | The window used for the sizing estimate |
+| `demand.replay_window_seconds` | Measurement window through the final response |
+| `demand.replay_completion_rps` | Completed requests per second over the replay measurement window |
+| `demand.decode_tokens_per_second_per_request` | Per-request decode speed when reported, independent of replay duration |
+| `demand.observed_concurrency` | Average requests in flight, with its source in `demand.concurrency_basis` |
 | `demand.completed_requests` | Requests the winning replay served |
 | `demand.evaluated_configurations` | Candidates whose replay produced a measurement |
 
@@ -57,10 +61,12 @@ overloaded one. BLIS genuinely drops work, so a drop vetoes compliance there.
 
 A replay is timed from its first arrival to its last completion, so
 `completed / duration` includes the final response drain and understates the
-rate. Both simulators instead subtract one mean end-to-end latency from the
-duration, which recovers the arrival window. `demand.window_seconds` reports
-that window and `demand.achieved_rps` is `completed / window_seconds`, rounded
-to three decimals.
+rate for a healthy, finite slice. To estimate the arrival window for sizing,
+the service subtracts one mean end-to-end latency from the duration.
+`demand.window_seconds` reports that window and `demand.achieved_rps` is
+`completed / window_seconds`, rounded to three decimals. The throughput tile
+labels the replay output rate separately and shows the replay completion rate
+on the full window.
 
 When `duration − mean_e2e` is not positive — a very short run, or a burst where
 one request completes while the rest are dropped — there is no arrival window to

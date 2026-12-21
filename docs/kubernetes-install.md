@@ -41,7 +41,7 @@ model deployment from the page, check
 | Route `configiq` | Optional. Edge TLS by default. |
 | Deployment `configiq-aisimulators` | The sizing service. CPU only: it runs the simulator and never needs a GPU. |
 | Service `configiq-aisimulators` | Port 7860, used as `AISIMULATORS_GATEWAY_URL` by the site. |
-| Deployment `configiq-aicostings` | The pricing service. CPU only; it scrapes provider catalogues on a schedule and serves them from its store. |
+| Deployment `configiq-aicostings` | The pricing service. CPU only; it scrapes provider catalogues on a schedule (`aicostings.scrapers`), caches them in its store and serves them from there. |
 | Service `configiq-aicostings` | Port 8080, used as `AICOSTINGS_GATEWAY_URL` by the site. |
 | Deployment `configiq-valkey` | The store behind the pricing service. An in-memory cache with no volume. |
 | Service `configiq-valkey` | Port 6379, ClusterIP only, reached through `VALKEY_URL`. |
@@ -98,6 +98,7 @@ for it.
 | `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
 | `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
 | `aicostings.valkeyUrl` | the release's own Service | External Valkey; setting it renders no bundled store. A URL with credentials goes in `aicostings.existingSecret` (with `valkey.enabled=false`), which references `VALKEY_URL` by key. |
+| `aicostings.scrapers` | `all` | `all` scrapes the public feeds; `curated` makes no outbound request, serves only what ships in the image and replaces whatever a previous mode left in the store; `none` refreshes nothing and serves the store as it stands, so it needs one that already has data — an external store another deployment fills (`aicostings.valkeyUrl` or `VALKEY_URL` from `aicostings.existingSecret`), or a bundled store an earlier `all`/`curated` release filled. A fresh bundled store is empty and nothing here writes to it. Entries expire on their own TTLs (25 hours for a model catalogue, seven days for cloud rates and hardware) and reads do not renew them. Any other value refuses to start. |
 | `valkey.enabled` | `true` | Rendered only while `aicostings.enabled=true` and `aicostings.valkeyUrl` is empty. The cache keeps nothing on disk. |
 | `site.hfBaseUrl` | unset | `HF_BASE_URL`, for model-config lookups through a mirror. Only an image built after v0.5.2 reads it; see [air-gapped installs](#air-gapped-installs). |
 | `site.existingSecret` | unset | Import a Secret's keys as environment variables (for example `INFERENCEX_HF_TOKEN`). It may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false`; `site.costingsUrl` wins when set. |
@@ -186,6 +187,64 @@ and its `configiq` key in `community-plugins-config` stay, so the Dashboard
 keeps offering the page and the frame then loads a site that is no longer
 there. Remove the key when decommissioning, or reinstall the site.
 
+## Keeping a cluster current
+
+`deploy/fleet` is a second release that upgrades the site release for you, from
+inside the cluster, with a ServiceAccount that covers its own namespace only. It
+is optional: a cluster upgraded by hand needs nothing from it.
+
+Put this cluster's values in a ConfigMap first. The updater always passes that
+file to `helm upgrade` and never `--reuse-values`, so it must contain the values
+the install set — at least `route.host` and `site.embedOrigins`:
+
+```bash
+kubectl -n configiq create configmap configiq-values \
+  --from-file=values.yaml=./my-cluster-values.yaml
+helm install configiq-fleet deploy/fleet -n configiq \
+  --set valuesConfigMap=configiq-values \
+  --set channel=release
+```
+
+Three channels decide when a cluster moves. `release` follows the newest
+`vX.Y.Z` tag and ignores pre-releases; `dev` follows `main` and the `dev` images
+it builds, waiting for each image's revision label to match the commit it
+cloned; `manual` is suspended and runs only when a Job is created from the
+CronJob, which is also how an air-gapped install applies a chart the operator
+mirrored.
+
+The updater takes a release over only when it carries `fleet.managed=true`. A
+release installed by hand is left alone until you mark it:
+
+```bash
+helm upgrade configiq deploy/chart -n configiq --reuse-values \
+  --set fleet.managed=true
+```
+
+A cluster that also serves the Dashboard plugin needs nothing extra: if
+`configiq-plugin` exists in the namespace, the updater keeps that release
+current too, and it has none to keep when it does not. The values it upgrades
+with are the ones the plugin release already stores, so there is no second
+ConfigMap and no marker; point `plugin.valuesConfigMap` at a ConfigMap only to
+keep those values in version control.
+
+```bash
+kubectl -n configiq create configmap configiq-plugin-values \
+  --from-file=values.yaml=./my-plugin-values.yaml
+helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
+  --set plugin.valuesConfigMap=configiq-plugin-values
+```
+
+`release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
+plugin chart must leave `registration.manage=false`: the registration ConfigMap
+lives in the Dashboard's namespace, which the updater's Role does not cover, so
+it refuses a chart that renders one. A new bundle is served after the Dashboard
+restarts; the run prints the command, because that is outside its namespace
+too.
+
+[deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
+permissions and the air-gapped workflow. Upgrading the site chart by hand is
+still supported; the updater is a convenience, not a second contract.
+
 ## Air-gapped installs
 
 Mirror the images and pin them by digest, then point the optional features at
@@ -198,12 +257,26 @@ in-cluster services or leave them unset:
 - `AICOSTINGS_GATEWAY_URL` may be a mirrored service, or the release's own one.
   The pricing service and its Valkey store are CPU-only and need no public
   endpoint to start: the hardware estimates ship in the image, and the store is
-  an in-memory cache. Scraping the provider catalogues does need egress, so an
-  install without it reports those sources as stale in the pricing service's
-  `/health` and keeps serving the bundled estimates. An install that should not
-  try at all sets `aicostings.enabled=false`, which also stops rendering the
-  store; point `site.costingsUrl` at a mirrored service if pricing lives
-  elsewhere, or accept an unconfigured feature.
+  an in-memory cache. Price feeds do need egress, so an install without it sets
+  `aicostings.scrapers=curated`: the service then makes no outbound request and
+  serves only what ships in the image — the hardware cost seed, the curated offer
+  catalogue and any bundled model overrides. It replaces the catalogue, cloud
+  rates and provider offers a previous mode left in the store rather than
+  serving them alongside, because it cannot refresh them. Model prices are empty
+  in that mode unless the image carries a `model-overrides.yaml`, and the pricing
+  page says so rather than waiting on a feed. `aicostings.scrapers=none` goes
+  further: nothing is refreshed and the service serves whatever its store already
+  holds. That is useful only when the store already has data — an external one
+  named by `aicostings.valkeyUrl` or by `VALKEY_URL` in
+  `aicostings.existingSecret` and filled by another deployment, or the bundled
+  store of a release that ran in `all` or `curated` before. Reads do not renew
+  the store's entries, so that cache empties on their TTLs: 25 hours for a model
+  catalogue, seven days for cloud rates, hardware entries and offer snapshots.
+  A fresh install with the bundled store renders an empty
+  cache and no job in this release writes to it. An install that should
+  not run pricing at all sets `aicostings.enabled=false`, which also stops
+  rendering the store; point `site.costingsUrl` at a mirrored service if pricing
+  lives elsewhere, or accept an unconfigured feature.
 - `HF_BASE_URL` points model-config lookups at a mirror, but only an image built
   after v0.5.2 reads it; released images through v0.5.2 hardcode the public hub.
   An air-gapped install that needs a mirror, or the no-public-fallback behavior

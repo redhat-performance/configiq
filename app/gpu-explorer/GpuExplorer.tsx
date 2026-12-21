@@ -225,7 +225,7 @@ export default function GpuExplorerPage() {
           }}
         >
           <div>
-            <h1 className={styles.pageTitle}>GPU explorer</h1>
+            <h1 className="gc-page-title">GPU explorer</h1>
             <p className={styles.subtitle}>LLM inference planning — compare GPU generations by memory, bandwidth, and cost efficiency</p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>

@@ -840,7 +840,7 @@ export default function ClusterCostPage() {
   return (
     <>
     <div style={{ padding: '16px 24px 0' }}>
-      <h1 style={{ fontFamily: 'var(--display, sans-serif)', fontSize: 30, fontWeight: 700, letterSpacing: '-0.01em', margin: '8px 0 4px' }}>Cluster cost</h1>
+      <h1 className="gc-page-title">Cluster cost</h1>
     </div>
     {costingsEnabled && !capabilities.costings.available && (
       <div style={{ margin: '12px 24px 0', padding: '10px 14px', borderLeft: '3px solid var(--gc-danger)', background: 'var(--gc-danger-bg)', fontSize: 13, lineHeight: 1.5, color: 'var(--gc-text-2)' }}>

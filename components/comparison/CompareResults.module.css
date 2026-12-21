@@ -18,12 +18,6 @@
   margin-bottom: 18px;
 }
 
-.pageTitle {
-  margin: 8px 0 4px;
-  font: 700 30px/1.2 var(--display);
-  letter-spacing: -0.01em;
-  color: var(--t);
-}
 
 .subtitle {
   margin: 0;

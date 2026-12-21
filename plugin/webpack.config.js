@@ -49,6 +49,11 @@ module.exports = {
     } },
   }] },
   plugins: [
+    // The version the framed page reports. `plugin/package.json` is bumped with
+    // the chart's `appVersion` at release; this reads the bundle side.
+    new webpack.DefinePlugin({
+      __PLUGIN_VERSION__: JSON.stringify(require('./package.json').version),
+    }),
     new webpack.container.ModuleFederationPlugin({
       name: 'configiq', filename: 'remoteEntry.js',
       exposes: { './extensions': './extensions.ts' },

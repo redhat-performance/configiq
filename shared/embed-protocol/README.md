@@ -28,6 +28,7 @@ by the request's UUID; a mismatch is ignored.
 | `capabilities:request` | site → console | At load and every 15 s | `requestId` |
 | `capabilities:response` | console → site | After the console resolves the user's permissions | `requestId`, `capabilities: { deploy: boolean }` |
 | `navigation:offer` | console → site | Immediately after the reply, never inside it | `paths` (at most 32 site paths) |
+| `plugin:identity` | console → site | Immediately after the reply, never inside it | `version` (the bundle's own version) |
 | `navigate:request` | site → console | When a same-origin link targets an offered path | `path` |
 | `deployment:request` | site → console | Review, submit or status | `requestId`, `operation` |
 | `deployment:response` | console → site | After the dashboard's proxy answers | `requestId`, `result` or `error` |
@@ -44,8 +45,9 @@ by the request's UUID; a mismatch is ignored.
 
 - **The capability reply is frozen.** It contains exactly
   `capabilities: { deploy: boolean }`. New console features travel in a separate
-  message (as navigation did) so a deployed page that validates the reply
-  strictly does not lose its handshake when a console is upgraded first.
+  message (as navigation and plugin identity did) so a deployed page that
+  validates the reply strictly does not lose its handshake when a console is
+  upgraded first.
 - **No credentials, ever.** Messages carry an object to review or a result, not
   a token, kubeconfig, service account or cluster URL. The dashboard executes
   with the signed-in user's credentials.

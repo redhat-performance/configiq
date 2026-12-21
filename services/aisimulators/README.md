@@ -768,12 +768,12 @@ traffic: each candidate runs `blis run --rate <target_request_rate>` with
 `num_requests = max(4, round(rate x 5 s))`, so the request count scales with the
 offered rate rather than a fixed concurrency slot. `BLIS_DEMAND_WINDOW_SECONDS`
 (default 5) and `BLIS_DEMAND_MAX_REQUESTS` (default 5000) bound that slice. The
-achieved rate is measured over the arrival window:
+achieved rate for sizing uses an estimate of the arrival window:
 `completed_requests / (vllm_estimated_duration_s - e2e_mean_ms / 1000)`, falling
 back to `responses_per_sec` (then `tokens_per_sec / osl`) when duration is
-missing. BLIS times a run to its last completion, so that subtraction removes
-the final response drain and keeps the measured rate comparable to the offered
-rate. A candidate is compliant only when it sustains the target,
+missing. BLIS times a run to its last completion, so the subtraction
+approximates the final drain. A candidate is compliant only when its sizing
+estimate passes the target,
 `dropped_unservable == 0`, and `completed_requests >= num_requests`; when none
 comply, the response is 200 with `demand.met=false` and the best observed rate.
 That 200 applies only when at least one candidate produced a usable measurement:
@@ -920,17 +920,27 @@ candidate's replay report, not from the requested target:
 
 - `met` — the selected candidate sustained `target_rps` within a 0.1% tolerance
   and completed every request the replay generated.
-- `achieved_rps` — request rate sustained over the arrival window. A replay is
-  timed to its final completion, so `completed / duration` appends one response
-  latency; `achieved_rps` uses `completed / (duration - mean_e2e)` instead.
-- `best_observed_rps` — highest sustained rate seen across evaluated candidates;
+- `achieved_rps` — demand sizing estimate, normally
+  `completed / (duration - mean_e2e)`. The correction can be biased by queueing.
+- `best_observed_rps` — highest sizing estimate across evaluated candidates;
   the selected value when the target is unmet.
-- `observed_concurrency` — Little's-law estimate
-  (`achieved_rps x mean_e2e_latency_ms / 1000`), omitted when the run completed
-  no work.
-- `window_seconds` — arrival window (`(duration - mean_e2e) / 1000`), excluding
-  the final response drain.
+- `window_seconds` — window used by the sizing estimate.
+- `replay_window_seconds` and `replay_completion_rps` — full measurement
+  window through the final completion and completed requests per second in
+  that window. Either field can be unavailable.
+- `observed_concurrency` — mean in-flight count with `concurrency_basis`.
+  BLIS supplies an engine measurement when available. Otherwise the estimate
+  uses `replay_completion_rps × mean E2E latency` and is capped at the number
+  of completed requests. If neither is available, the value is null.
+- `decode_tokens_per_second_per_request` — decode speed based on the simulator's
+  per-request measurements, independent of the replay window. It is null if
+  unavailable and also exposed as the configuration's per-user throughput.
 - `evaluated_configurations` — candidates with a usable rate measurement.
+
+For an aggregate demand result, `configs[].bs` is the evaluated scheduler
+sequence limit. The AISim serving config and memory estimate use that limit
+when available. If the winning record does not report the limit, AISim omits
+those details.
 
 Selection is: among compliant candidates, fewest GPUs, then highest sustained
 rate, then lowest E2E latency. When none comply, the highest sustained rate wins

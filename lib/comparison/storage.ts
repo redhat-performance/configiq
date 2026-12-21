@@ -145,11 +145,15 @@ const resultEntrySchema = z.object({
   kind: z.literal('result'),
   ...sharedEntryFields,
   goal: goalSchema.nullable().optional(),
+  demandReplay: z.object({
+    meanInFlight: z.number().nonnegative(),
+    basis: z.enum(['engine_in_flight', 'estimated_in_flight']),
+  }).nullable().optional(),
   mode: z.enum(['agg', 'disagg']),
   workload: z.object({
     isl: positiveInt,
     osl: positiveInt,
-    concurrency: positiveInt,
+    concurrency: positiveInt.nullable(),
     weightPrecision: z.string().min(1),
     kvPrecision: z.string().min(1),
   }),
@@ -246,21 +250,33 @@ export function parseComparisonDocument(value: unknown): ParseResult {
   }
 
   const version = (value as { schemaVersion?: unknown }).schemaVersion
-  if (typeof version !== 'number' || !COMPARISON_READABLE_VERSIONS.includes(version as 1 | 2)) {
+  if (!COMPARISON_READABLE_VERSIONS.some(readable => readable === version)) {
     return {
       ok: false,
       problem: typeof version === 'number'
-        ? `Unsupported comparison version ${version}; this build reads versions ${COMPARISON_READABLE_VERSIONS.join(' and ')}.`
+        ? `Unsupported comparison version ${version}; this build reads versions ${COMPARISON_READABLE_VERSIONS.join(', ')}.`
         : `The comparison set does not declare a comparison schema version.`,
     }
   }
 
+  const record = value as Record<string, unknown>
   const upgraded = version === 1
-    ? upgradeVersionOne(value as Record<string, unknown>)
-    : value
+    ? upgradeVersionOne(record)
+    : { ...record, schemaVersion: COMPARISON_SCHEMA_VERSION }
   const parsed = documentSchema.safeParse(upgraded)
   if (!parsed.success) {
     return { ok: false, problem: `The comparison set is not valid: ${issueMessage(parsed.error)}` }
+  }
+
+  for (const entry of parsed.data.entries) {
+    if (entry.kind !== 'result' || entry.goal?.kind !== 'throughput') continue
+    entry.workload.concurrency = null
+    entry.figures.kvCachePerRequestMb = null
+    // Old demand snapshots stored the aggregate throughput divided by users.
+    if (entry.demandReplay === undefined) {
+      entry.figures.tokensPerSecondPerUser = null
+      entry.demandReplay = null
+    }
   }
 
   if (parsed.data.entries.length > MAX_COMPARISON_ENTRIES) {
@@ -373,10 +389,9 @@ export function snapshotKey(entry: ComparisonEntry): string {
   delete measured.selfHostedFiveYearUsd
   // A sweep can measure several configurations through one link and one
   // simulator, so the candidate identifier is part of a candidate's identity.
-  // Result entries keep the identity they had before the second kind existed.
   return entry.kind === 'candidate'
     ? JSON.stringify(['candidate', entry.link, entry.simulator, entry.candidateId, measured])
-    : JSON.stringify(['result', entry.link, entry.simulator, entry.engineVersion, measured])
+    : JSON.stringify(['result', entry.link, entry.simulator, entry.engineVersion, measured, entry.demandReplay ?? null])
 }
 
 /** Add a snapshot, or refresh the existing one with the same identity. */

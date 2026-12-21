@@ -19,7 +19,8 @@ export interface PredictEntryInput {
   backend: string | null
   backendVersion: string | null
   /** Workload the result was calculated with. */
-  workload: Omit<ComparisonWorkload, 'weightPrecision' | 'kvPrecision'> & {
+  workload: Omit<ComparisonWorkload, 'concurrency' | 'weightPrecision' | 'kvPrecision'> & {
+    concurrency: number
     weightPrecision: string
     kvPrecision: string
   }
