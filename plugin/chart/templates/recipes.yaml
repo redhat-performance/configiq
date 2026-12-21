@@ -81,6 +81,8 @@ spec:
               value: {{ $r.inventoryNamespace | quote }}
             - name: TARGET_PROJECT
               value: {{ $r.targetProject | quote }}
+            - name: ADDITIONAL_PROJECTS
+              value: {{ $r.additionalProjects | default list | toJson | quote }}
             - name: KUBECONFIG
               value: /app/kubeconfig
             {{- end }}

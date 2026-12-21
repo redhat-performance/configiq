@@ -80,18 +80,66 @@ def benchmark(evidence):
     )
 
 
+class DeploymentError(ValueError):
+    pass
+
+
+def deployment_fields(manifest):
+    meta = manifest["metadata"]
+    annotations = meta.get("annotations") or {}
+    return dict(
+        name=meta["name"],
+        uri=manifest["spec"]["model"]["uri"],
+        displayName=annotations.get("openshift.io/display-name", ""),
+        description=annotations.get("openshift.io/description", ""),
+    )
+
+
+def customize(manifest, edits):
+    """Only identity and location may change after adapter verification."""
+    original = deployment_fields(manifest)
+    if (
+        not isinstance(edits, dict)
+        or edits.keys() != original.keys()
+        or not all(isinstance(v, str) for v in edits.values())
+    ):
+        raise DeploymentError("Invalid deployment fields.")
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", edits["name"]):
+        raise DeploymentError(
+            "Use up to 63 lowercase letters, digits or hyphens. Start and end with a letter or digit."
+        )
+    uri = edits["uri"]
+    if not re.fullmatch(r"[a-z][a-z0-9+.-]*://[^/\s?#@]+(?:/[^\s?#]*)?", uri) or len(uri) > 2048:
+        raise DeploymentError("Enter a model URI without credentials or query parameters, e.g. pvc://weights/model.")
+    if len(edits["displayName"]) > 128 or len(edits["description"]) > 1024:
+        raise DeploymentError("Use up to 128 characters for the display name and 1024 for the description.")
+    meta = manifest["metadata"]
+    meta["name"] = edits["name"]
+    manifest["spec"]["model"]["uri"] = uri
+    for key, annotation in (("displayName", "openshift.io/display-name"), ("description", "openshift.io/description")):
+        if edits[key] != original[key]:
+            if edits[key]:
+                meta.setdefault("annotations", {})[annotation] = edits[key]
+            else:
+                meta["annotations"].pop(annotation)
+    return {key: {"from": original[key], "to": value} for key, value in edits.items() if original[key] != value}
+
+
 class Recipes:
-    def __init__(self, catalog, snapshot, inventory=None, project=None):
+    def __init__(self, catalog, snapshot, inventory=None, project=None, additional_projects=()):
         self.catalog = catalog
         self.snapshot = snapshot
         self.inventory = inventory
         if inventory and not project:
             raise ValueError("Live review requires a fixed target project")
         self.project = project
+        self.projects = sorted({project, *additional_projects}) if project else []
+        if any(not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", p) for p in self.projects):
+            raise ValueError("Invalid target project")
         self.entries = {e["id"]: e for e in catalog["entries"]}
         # Validate both inputs before serving; never trust a browser-supplied catalog.
         report = match_snapshot(catalog, snapshot)
-        self.revision = digest([report["catalogDigest"], report["snapshotRevision"], project])
+        self.revision = digest([report["catalogDigest"], report["snapshotRevision"], project, self.projects])
 
     def cards(self):
         for model in self.catalog.get("models") or []:
@@ -127,6 +175,7 @@ class Recipes:
             platform=self.snapshot["rhoai"].get("version"),
             liveReview=self.inventory is not None,
             project=self.project,
+            projects=self.projects,
             labels=self.snapshot["labelKeys"],
             models=sorted({entry["identity"][0] for entry in self.entries.values()}),
             classes=[
@@ -145,10 +194,12 @@ class Recipes:
         model, recipe, platform, version = match["identity"]
         serving = entry.get("serving") or {}
         source = None
+        defaults = None
         if platform == "rhoai" and not entry.get("blocked"):
             try:
                 body, _ = verified_entry(entry)
                 source = body.decode()
+                defaults = deployment_fields(load_yaml(body))
             except (ValueError, KeyError, TypeError):
                 # Keep the screening explanation, never present unverified YAML.
                 pass
@@ -178,7 +229,8 @@ class Recipes:
             deployable=bool(
                 suggested
                 and self.inventory
-                and project == self.project
+                and project in self.projects
+                and defaults is not None
                 and match["platformStatus"] == "exact"
                 and [platform, version] == ["rhoai", "3.6"]
             ),
@@ -194,11 +246,18 @@ class Recipes:
             ),
             servingArgs=display(serving.get("args")),
             sourceManifest=source,
+            defaults=defaults,
             notes=display(entry.get("notes")),
             benchmarks=[benchmark(e) for e in entry.get("evidence") or []],
         )
 
     def query(self, path, data):
+        edits = None
+        if path == "/review" and isinstance(data, dict) and "edits" in data:
+            data = data.copy()
+            edits = data.pop("edits")
+            if not isinstance(edits, dict):
+                raise DeploymentError("Invalid deployment fields.")
         expected = {"model", "project", "nodeType", "placement", "revision"}
         if path == "/review":
             expected.add("entryId")
@@ -207,7 +266,7 @@ class Recipes:
         if data["revision"] != self.revision:
             raise InventoryError("snapshot_changed")
         project = data["project"] or None
-        if self.project and project != self.project:
+        if self.project and project not in self.projects:
             raise InventoryError("project_mismatch")
         if project and not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", project):
             raise ValueError("Invalid project")
@@ -242,11 +301,24 @@ class Recipes:
             or result["inputs"].get("placement") != match.get("placementRevision")
         ):
             raise InventoryError("review_changed")
+        changes = result["diff"]
+        warnings = [r["message"] for r in result["compatibility"]["reasons"]]
+        if edits is not None:
+            overrides = customize(manifest, edits)
+            if overrides:
+                changes = {"adapter": changes, "deployment": overrides}
+                if "uri" in overrides:
+                    warnings.append(
+                        "The model URI differs from the recipe. Make sure it points to the same checkpoint."
+                    )
+                text = display(manifest) + "\n"
+                if digest(load_yaml(text.encode())) != digest(manifest):
+                    raise InventoryError("review_changed")
         return dict(
             manifest=manifest,
             yaml=text,
-            changes=display(result["diff"]),
-            warnings=[r["message"] for r in result["compatibility"]["reasons"]],
+            changes=display(changes),
+            warnings=warnings,
             revision=result["compatibility"]["evaluatedRevision"],
         )
 
@@ -274,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 32768 or self.headers.get_content_type() != "application/json":
                 return self.reply(400, {})
             result = self.server.recipes.query(self.path, json.loads(self.rfile.read(length)))
+        except DeploymentError as exc:
+            return self.reply(422, {"message": str(exc)})
         except InventoryError:
             return self.reply(409, {"message": "Live review unavailable or evidence changed. Reload and review again."})
         except (ValueError, KeyError, TypeError, RecursionError):
@@ -290,5 +364,6 @@ if __name__ == "__main__":
         load_yaml(Path(os.environ["CAPABILITIES"]).read_bytes()),
         inventory,
         os.getenv("TARGET_PROJECT"),
+        json.loads(os.getenv("ADDITIONAL_PROJECTS", "[]")),
     )
     server.serve_forever()

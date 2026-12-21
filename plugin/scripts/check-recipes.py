@@ -9,10 +9,26 @@ from inference_hardware_adapter import load_yaml, match_snapshot
 from inference_hardware_adapter.inventory import InventoryError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chart" / "files"))
-from recipes import Recipes  # noqa: E402
+from recipes import DeploymentError, Recipes, customize, deployment_fields  # noqa: E402
 
 
 def check(catalog, snapshot, project):
+    manifest = {
+        "metadata": {"name": "original", "namespace": project, "annotations": {"network": "approved"}},
+        "spec": {"model": {"uri": "pvc://old/path"}, "template": {"nodeSelector": {"pool": "approved"}}},
+    }
+    fields = dict(deployment_fields(manifest), name="custom", uri="pvc://new/model", displayName="Custom")
+    for invalid in (dict(fields, namespace="other"), dict(fields, template={}), dict(fields, uri="invalid")):
+        try:
+            customize(manifest, invalid)
+        except DeploymentError:
+            pass
+        else:
+            raise AssertionError("Invalid overrides accepted")
+    assert set(customize(manifest, fields)) == {"uri", "name", "displayName"}
+    assert manifest["metadata"]["annotations"]["network"] == "approved"
+    assert manifest["spec"]["template"]["nodeSelector"] == {"pool": "approved"}
+    assert deployment_fields(manifest) == fields
     expected = match_snapshot(catalog, snapshot, project=project)
     inventory = Mock()
     inventory.render.return_value = {"compatibility": {"reasons": [{"message": "Live binding changed"}]}}

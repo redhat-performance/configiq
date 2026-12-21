@@ -62,7 +62,7 @@ flowchart LR
 
 The native [Recipes page](../plugin/chart/README.md#recipes) is separate
 from the iframe. Its optional Python service matches a published hardware
-snapshot offline and can revalidate a fixed project's applied mapping
+snapshot offline and can revalidate an approved project's applied mapping
 with read-only access. Only the dashboard can submit the reviewed object.
 
 Three boundaries matter:

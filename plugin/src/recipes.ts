@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { renderedManifestSchema } from '../../shared/embed-protocol/protocol';
 import { createDeploymentOperations } from './operations';
-import { recipeSchema } from './recipe-types';
+import { recipeSchema, type DeploymentFields } from './recipe-types';
 import { bundlePublicPath, siteConfigUrl } from './site-url';
 
 const name = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
@@ -9,6 +9,7 @@ const revision = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const options = z.object({
   revision, capturedAt: z.string(), platform: z.string().nullable(), liveReview: z.boolean(),
   project: name.nullable(),
+  projects: z.array(name).default([]),
   labels: z.array(z.string()), models: z.array(z.string()),
   cards: z.array(z.object({
     id: z.string(), name: z.string(), family: z.string(), hub: z.string().nullish(),
@@ -26,7 +27,7 @@ export type Options = z.infer<typeof options>;
 export type Selection = {
   model: string; nodeType: string; project: string; placement: string; revision: string;
 };
-export type Review = z.infer<typeof rendered> & { reviewId: string; entryId: string };
+export type Review = z.infer<typeof rendered> & { reviewId: string; entryId: string; edits?: DeploymentFields };
 
 async function read(url: string, body?: unknown, signal?: AbortSignal) {
   const response = await fetch(url, {
@@ -56,26 +57,30 @@ export async function connectRecipes(signal: AbortSignal) {
 
 export function recipeClient(base: string) {
   const operations = createDeploymentOperations();
-  async function revalidate(input: Selection, entryId: string) {
-    const data = await read(`${base}/review`, { ...input, entryId });
+  async function revalidate(input: Selection, entryId: string, edits?: DeploymentFields) {
+    const data = await read(`${base}/review`, { ...input, entryId, edits });
     const blocked = z.object({ blocked: z.array(z.string()) }).safeParse(data);
     if (blocked.success) throw new Error(blocked.data.blocked.join(' ') || 'Live review blocked.');
     const result = rendered.parse(data);
     if (result.manifest.metadata.namespace !== input.project) throw new Error('Project changed during review.');
+    if (edits && (result.manifest.metadata.name !== edits.name ||
+      z.object({ model: z.object({ uri: z.string() }) }).parse(result.manifest.spec).model.uri !== edits.uri)) {
+      throw new Error('The deployment name or model URI changed during review.');
+    }
     return result;
   }
   return {
     async match(input: Selection, signal: AbortSignal) {
       return z.array(recipeSchema).parse(await read(`${base}/match`, input, signal));
     },
-    async review(input: Selection, entryId: string): Promise<Review> {
-      const result = await revalidate(input, entryId);
+    async review(input: Selection, entryId: string, edits?: DeploymentFields): Promise<Review> {
+      const result = await revalidate(input, entryId, edits);
       const dryRun = z.object({ reviewId: z.string(), warnings: z.array(z.string()) })
         .parse(await operations.execute({ action: 'review', manifest: result.manifest }));
-      return { ...result, entryId, reviewId: dryRun.reviewId, warnings: [...result.warnings, ...dryRun.warnings] };
+      return { ...result, entryId, edits, reviewId: dryRun.reviewId, warnings: [...result.warnings, ...dryRun.warnings] };
     },
     async submit(input: Selection, review: Review) {
-      const current = await revalidate(input, review.entryId);
+      const current = await revalidate(input, review.entryId, review.edits);
       if (current.revision !== review.revision || current.yaml !== review.yaml) {
         throw new Error('Hardware or manifest changed. Review the recipe again.');
       }

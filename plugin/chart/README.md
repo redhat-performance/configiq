@@ -302,7 +302,11 @@ resolved checkpoint. No credentials, hardware IDs or recipe flags cross
 into the sizing link.
 
 For Quick deploy also set `recipes.inventoryNamespace`, `recipes.targetProject`
-and `recipes.reviewerServiceAccount`. The account must already exist in
+and `recipes.reviewerServiceAccount`. The target is the default namespace.
+List any other permitted namespaces in `recipes.additionalProjects`. Only
+group projects whose users may share the same read-only recipe service.
+The dashboard checks the caller's create permission for the chosen project.
+The account must already exist in
 the release namespace with read-only adapter reviewer rights for that
 inventory and project, including platform discovery. The chart grants
 no RBAC. Keep the recipe service internal and restrict direct network
@@ -311,6 +315,11 @@ project's readers `get` and `create` on `services/proxy` in the release
 namespace for the exact resource name `<recipe-service>:8081` (see
 `site.json` for its service name). Confirm the dashboard permits these
 proxy requests. The static plugin pod remains tokenless.
+
+Quick deploy lets users edit the deployment name, namespace, model URI,
+display name and description. Users supply the model and ensure the target
+namespace can access it. A URI change should point to the same checkpoint.
+Editing after review discards that review and requires another dry run.
 
 The service exposes `GET /options`, `POST /match` and `POST /review`.
 Only review calls the live inventory. It checks the selected entry, project,

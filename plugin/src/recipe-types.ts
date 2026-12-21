@@ -4,7 +4,13 @@ const measurements = z.object({
   throughput: z.number().nullable(), ttft: z.number().nullable(), itl: z.number().nullable(),
 });
 
+const deploymentFields = z.object({
+  name: z.string(), uri: z.string(), displayName: z.string(), description: z.string(),
+});
+export type DeploymentFields = z.infer<typeof deploymentFields>;
+
 export const recipeSchema = z.object({
+  defaults: deploymentFields.nullish(),
   sourceSha: z.string().nullish(), path: z.string().nullish(),
   precision: z.string().nullish(),
   entryId: z.string(), recipe: z.string(), model: z.string(), checkpoint: z.string(),

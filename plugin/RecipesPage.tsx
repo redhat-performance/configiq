@@ -5,6 +5,7 @@ import {
   TextArea, TextInput, Title,
 } from '@patternfly/react-core';
 import RecipeCard from './RecipeCard';
+import DeploymentSettings, { type Draft } from './DeploymentSettings';
 import ModelGallery, { ModelHeading } from './ModelGallery';
 import { connectRecipes, type RecipeClient, type Review, type Selection } from './src/recipes';
 import type { RecipeResult } from './src/recipe-types';
@@ -52,6 +53,8 @@ function Browser({ client }: { client: RecipeClient }) {
   const [error, setError] = useState('');
   const [rows, setRows] = useState<RecipeResult[]>();
   const [review, setReview] = useState<Review>();
+  const [draft, setDraft] = useState<Draft>();
+  const projects = options.projects.length ? options.projects : options.project ? [options.project] : [];
   const [created, setCreated] = useState<{ namespace: string; name: string }>();
   const locked = useRef(false);
   const results = useRef<HTMLDivElement>(null);
@@ -61,6 +64,7 @@ function Browser({ client }: { client: RecipeClient }) {
     setError('');
     setCreated(undefined);
     setReview(undefined);
+    setDraft(undefined);
     client.dispose();
   }
   async function perform(label: string, action: () => Promise<void>) {
@@ -88,11 +92,19 @@ function Browser({ client }: { client: RecipeClient }) {
   const card = (recipe: RecipeResult) => (
     <RecipeCard key={recipe.entryId} recipe={recipe} busy={disabled || !!created}
       customize={sizingHref(recipe.checkpoint)}
-      onReview={() => void perform('Checking live hardware and deployment permission', async () => {
-        setReview(await client.review(selection, recipe.entryId));
-      })} />
+      onReview={() => {
+        setError('');
+        if (recipe.defaults) setDraft({ entryId: recipe.entryId, project: selection.project, edits: recipe.defaults });
+        else setError('Reload Recipes to get deployment settings.');
+      }} />
   );
-  const cancel = () => { if (!locked.current) { client.dispose(); setReview(undefined); } };
+  const cancel = () => {
+    if (locked.current) return;
+    client.dispose();
+    setReview(undefined);
+    setDraft(undefined);
+    setError('');
+  };
   return (
     <>
       <Card isCompact><CardBody>
@@ -118,7 +130,10 @@ function Browser({ client }: { client: RecipeClient }) {
               </FormSelect>
             </FormGroup>
             <FormGroup label="Target project" fieldId="recipe-project">
-              {options.project ? <div id="recipe-project" style={{ lineHeight: '36px' }}>{options.project}</div> :
+              {projects.length ? <FormSelect id="recipe-project" value={selection.project} isDisabled={disabled}
+                onChange={(_, project) => update({ project })}>
+                {projects.map(p => <FormSelectOption key={p} value={p} label={p} />)}
+              </FormSelect> :
               <TextInput id="recipe-project" value={selection.project} isDisabled={disabled}
                 placeholder="Optional for offline matching"
                 onChange={(_, project) => update({ project })} />}
@@ -141,7 +156,7 @@ function Browser({ client }: { client: RecipeClient }) {
         </Form>
       </CardBody></Card>
       {busy && <div role="status"><Spinner size="md" aria-label={busy} /> {busy}…</div>}
-      {error && <Alert isInline variant="danger" title={error} />}
+      {error && !draft && <Alert isInline variant="danger" title={error} />}
       {created && (
         <Alert isInline variant="success" title={`Created ${created.namespace}/${created.name}.`}>
           <a href={`/ai-hub/models/deployments/internal/${encodeURIComponent(created.namespace)}`}>
@@ -168,7 +183,12 @@ function Browser({ client }: { client: RecipeClient }) {
           </Stack>
         </div>
       )}
-      {review && (
+      {draft && !review && <DeploymentSettings draft={draft} projects={projects} disabled={disabled}
+        error={error} change={setDraft} cancel={cancel}
+        review={() => void perform('Checking deployment', async () => {
+          setReview(await client.review({ ...selection, project: draft.project }, draft.entryId, draft.edits));
+        })} />}
+      {review && draft && (
         <Modal isOpen onClose={cancel} aria-labelledby="recipe-review-title" variant="large">
           <ModalHeader title="Review deployment" labelId="recipe-review-title" />
           <ModalBody>
@@ -183,10 +203,15 @@ function Browser({ client }: { client: RecipeClient }) {
           <ModalFooter>
             <Button isDisabled={disabled} isLoading={disabled} onClick={() => void perform('Submitting deployment', async () => {
               try {
-                const receipt = await client.submit(selection, review);
+                const receipt = await client.submit({ ...selection, project: draft.project }, review);
                 setCreated(receipt);
+                setDraft(undefined);
               } finally { setReview(undefined); client.dispose(); }
-            })}>Deploy to {selection.project}</Button>
+            })}>Deploy to {draft.project}</Button>
+            <Button variant="secondary" isDisabled={disabled} onClick={() => {
+              client.dispose();
+              setReview(undefined);
+            }}>Edit settings</Button>
             <Button variant="link" isDisabled={disabled} onClick={cancel}>Cancel</Button>
           </ModalFooter>
         </Modal>

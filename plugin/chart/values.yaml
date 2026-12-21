@@ -25,6 +25,7 @@ recipes:
   reviewerServiceAccount: ""
   inventoryNamespace: ""
   targetProject: ""
+  additionalProjects: []
 
 image:
   repository: ghcr.io/redhat-performance/configiq-plugin

@@ -12,7 +12,7 @@ const manifest = {
 const rendered = { manifest, yaml: 'kind: LLMInferenceService\n', changes: '[]', warnings: [], revision };
 
 function setup() {
-  const reviews = [rendered, rendered];
+  const reviews = [{ ...rendered }, { ...rendered }];
   const calls: string[] = [];
   const creates: unknown[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -51,6 +51,15 @@ it('blocks a changed hardware revision even when YAML is identical', async () =>
 it('rejects cross-project renders before calling Kubernetes', async () => {
   const { client, calls } = setup();
   await expect(client.review({ ...input, project: 'another' }, 'entry')).rejects.toThrow('Project');
+  expect(calls).toEqual(['/recipes/review']);
+});
+
+it('refuses a changed URI before dry run even if the deployment name matches', async () => {
+  const { client, reviews, calls } = setup();
+  Object.assign(reviews[0], { manifest: { ...manifest, spec: { model: { uri: 'pvc://other/model' } } } });
+  await expect(client.review(input, 'entry', {
+    name: 'chat', uri: 'pvc://intended/model', displayName: '', description: '',
+  })).rejects.toThrow('model URI changed');
   expect(calls).toEqual(['/recipes/review']);
 });
 
