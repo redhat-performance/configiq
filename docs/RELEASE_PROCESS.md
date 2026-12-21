@@ -47,9 +47,12 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
    commit, not after the tag.
 
 2. **Merge the pull request, then create and push a signed git tag** on the merge
-   commit (replace `vX.Y.Z` with the release version):
+   commit. Name the merge commit's SHA (shown on the merged pull request) rather
+   than relying on the checked-out branch, which may still be the release branch
+   (replace `vX.Y.Z` with the release version):
    ```bash
-   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+   git fetch origin
+   git tag -s vX.Y.Z -m "Release vX.Y.Z" <merge-commit-sha>
    git push origin vX.Y.Z
    ```
    The `-s` flag creates a signed tag for release verification. The `-m` flag provides the tag message.
@@ -60,16 +63,18 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
 
-4. **Confirm the release host rolled.** `podman auto-update` on each `.io` host
-   moves it to the new `:latest` within a few minutes, and the two regional hosts
-   (`us.configiq.io`, `eu.configiq.io`) do not move together. Both must report the
-   tag and the tagged commit, with every container healthy:
+4. **Confirm the release site rolled.** The release hosts follow `:latest` with
+   `podman auto-update` and do not move at the same moment, so wait until the
+   public name reports the tag and the tagged commit three times in a row. The
+   same script the e2e workflows use does this and exits non-zero if it never
+   settles:
    ```bash
-   for h in us.configiq.io eu.configiq.io; do
-     ssh root@$h 'curl -s http://127.0.0.1:3000/api/version; echo; podman ps --format "{{.Names}} {{.Status}}" | grep -vc healthy'
-   done
+   PLAYWRIGHT_BASE_URL=https://configiq.io EXPECTED_COMMIT=<merge-commit-sha> REQUIRE_MATCH=1 \
+     node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 600
    ```
-   The `.dev` hosts follow `:dev`, so they already run the merge commit.
+   The `.dev` site follows `:dev`, so it already runs the merge commit. Checking
+   each host and its containers, rather than the public name, is done from the
+   deployment repository (`configiq-deploy`).
 
 5. **Run the release sanity workflow** (`ui-release-sanity`, a manual dispatch) and
    wait for it to pass. It tests the deployed commit, so it fails if a host is
@@ -314,25 +319,27 @@ oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
 
 To cut a plugin release:
 
-1. Bump the bundle version in `plugin/package.json` and `plugin/chart/Chart.yaml`
-   `appVersion` to the same value, and bump `plugin/chart/Chart.yaml` `version`
-   to the next chart version. Merge those changes to `main` with a signed
-   commit.
-2. Tag the merged commit `plugin-v<chart version>` (for example
-   `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
+1. In one signed commit, bump the bundle version in `plugin/package.json` and
+   `plugin/chart/Chart.yaml` `appVersion` to the same value, bump
+   `plugin/chart/Chart.yaml` `version` to the next chart version, and update
+   everything that states the chart version, so the tagged checkout (which the
+   workflow packages) is already correct:
+   - the "Versions and release" table in `plugin/README.md`;
+   - the `--version` pins in `docs/embedded-deployment.md`,
+     `docs/kubernetes-install.md`, `plugin/README.md`, `plugin/chart/README.md`
+     and `deploy/chart/templates/NOTES.txt`; find them all with
+     `grep -rn --exclude-dir=node_modules -- '--version 0\.' docs plugin deploy`.
+
+   Merge that commit to `main`.
+2. Tag the merge commit by its SHA, as for a site release, `plugin-v<chart version>`
+   (for example `plugin-v0.1.4`), and push the tag. The workflow refuses the release when the
    tag and `version` disagree, or when `appVersion` and the bundle version
    disagree.
 3. The workflow builds a `sha-<12 commit characters>` candidate for
    `linux/amd64` and `linux/arm64`, smoke-tests each half on a runner of that
    architecture, then promotes the digest under the bundle version and publishes
    the chart only after the image exists.
-4. Point the install docs at the new chart version. They pin `--version` in
-   `docs/embedded-deployment.md`, `docs/kubernetes-install.md`,
-   `plugin/README.md`, `plugin/chart/README.md` and
-   `deploy/chart/templates/NOTES.txt`; find them all with
-   `grep -rn --exclude-dir=node_modules -- '--version 0\.' docs plugin deploy`. The table in
-   `plugin/README.md` ("Versions and release") states the current versions.
-5. Upgrade with the chart (its default image is `appVersion`), roll the
+4. Upgrade with the chart (its default image is `appVersion`), roll the
    dashboard so it re-reads the registration, and hard-reload the browser: the
    Module Federation remote entry is cached per origin.
 

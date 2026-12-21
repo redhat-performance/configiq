@@ -141,22 +141,21 @@ cases failing with "element not found" at once, on pages that render fine by
 hand, is the same thing. The hosts limit requests per client address, and a
 Playwright run is one address (a GitHub runner) driving a real browser.
 
-Check the host, not the test: the public names resolve to a regional host in
-each environment (`us` and `eu` for `.dev` and for `.io`), so check the one that
-answered.
+The refusals are in the host's nginx error log, with the zone that refused and
+the client address, which identifies the run:
 
-```bash
-ssh root@us.configiq.dev 'grep limiting /var/log/nginx/error.log | tail'
-# limiting requests, excess: 50.290 by zone "webapp_page_limit", client: <runner IP>
+```text
+limiting requests, excess: 50.290 by zone "<zone>", client: <runner address>
 ```
 
-The `client` and the time identify the run. The zones, their rates, and why
-Next.js prefetch requests are not counted are documented in the `configiq-deploy`
-repository (`AGENTS.md`, "Request limits"). A page load sends a dozen or more
-prefetch requests at once, which exceeded the limit in December 2026 and failed
-the dashboard and Predict cases intermittently on both environments; the
-prefetch exemption fixed it.
+The public names resolve to more than one host serving the same build, so the
+log to read is the one on the host that answered. Reading it, and the limits
+themselves (the zones, their rates, and why Next.js prefetch requests are not
+counted), are documented in the deployment repository (`configiq-deploy`).
+
+A page load sends a dozen or more prefetch requests at once, which exceeded the
+limit in December 2026 and failed the dashboard and Predict cases
+intermittently on both environments; exempting prefetch requests fixed it.
 
 Do not add retries to hide a 503. If the logs show a limit refusing a normal page
 load again, fix the limit.
-
