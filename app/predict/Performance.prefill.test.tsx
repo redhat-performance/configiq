@@ -629,6 +629,30 @@ describe('performance page tested GPU selection', () => {
     expect(manualRequest).not.toHaveProperty('gpu_memory_utilization');
   });
 
+  it.each([undefined, 0.85])('discards old queued overrides when a new link arrives with memory utilization %s', async nextMemory => {
+    registry.isLoading = true;
+    const view = `?v=1&model=${encodeURIComponent(model)}&system=h200_sxm&testedOnly=on`;
+    const { gpu } = await mountAt(`${view}&maxNumSeqs=64&chunkedPrefill=off&gpuMemUtil=0.7`);
+    const calculate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+    expect(calculate.disabled).toBe(true);
+
+    registry.pairs = [registryPair(model, 'h200_sxm')];
+    registry.isLoading = false;
+    registry.isAvailable = true;
+    // The new link and the loaded registry arrive in the same render.
+    await mountAt(nextMemory === undefined ? view : `${view}&gpuMemUtil=${nextMemory}`);
+
+    expect(gpu!.value).toBe('h200_sxm');
+    expect(calculate.disabled).toBe(false);
+    await act(async () => calculate.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+    const request = vi.mocked(fetchEstimateAsInferenceResult).mock.lastCall?.[0];
+    expect(request?.system).toBe('h200_sxm');
+    expect(request).not.toHaveProperty('max_num_seqs');
+    expect(request).not.toHaveProperty('enable_chunked_prefill');
+    expect(request?.gpu_memory_utilization).toBe(nextMemory);
+  });
+
   it('keeps an empty filtered link blocked until the filter is turned off', async () => {
     registry.pairs = [registryPair(model, 'h100_sxm')];
     registry.isAvailable = true;

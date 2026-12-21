@@ -305,13 +305,24 @@ export default function Performance() {
   // `useSearchParams` so a pasted link opened on this page applies too.
   const searchParams = useSearchParams();
   const search = searchParams.toString();
+  const { parsedLink, canonicalSearch } = React.useMemo(() => {
+    const parsedLink = parsePredictLink(search);
+    const canonicalSearch = parsedLink.unsupportedVersion ? null : buildPredictLink(parsedLink.values, '');
+    return { parsedLink, canonicalSearch };
+  }, [search]);
+  // Rewriting the address bar to its canonical form keeps the same link.
+  const linkKey = canonicalSearch ?? `?${search}`;
   const deepLink = React.useRef<ParsedPredictLink | null>(null);
   const [linkWarnings, setLinkWarnings] = React.useState<string[]>([]);
-  // Commit linked overrides alongside the form changes that queued them.
-  // A ready GPU from a previous render must not consume them early.
-  const [parkedOverrides, setParkedOverrides] = React.useState<PredictionOverrides | null>(null);
+  // The registry can settle in the same render as navigation to a new link.
+  // Only the current link can use its queued overrides.
+  const [parkedOverrides, setParkedOverrides] = React.useState<{ linkKey: string; values: PredictionOverrides } | null>(null);
+  const parkedOverridesForLink = parkedOverrides?.linkKey === linkKey ? parkedOverrides : null;
   const parkOverride = (patch: PredictionOverrides) => {
-    setParkedOverrides(current => ({ ...current, ...patch }));
+    setParkedOverrides(current => ({
+      linkKey,
+      values: { ...(current?.linkKey === linkKey ? current.values : undefined), ...patch },
+    }));
   };
 
   // The linked system the shared simulator did not offer yet. It is re-applied
@@ -323,9 +334,8 @@ export default function Performance() {
   const pendingLinkedOverrides = React.useRef<PredictionOverrides | null>(null);
 
   React.useEffect(() => {
-    const parsed = parsePredictLink(search ? `?${search}` : '');
-    deepLink.current = parsed;
-    const { model: linkedModel, system: linkedSystem } = parsed.values;
+    deepLink.current = parsedLink;
+    const { model: linkedModel, system: linkedSystem } = parsedLink.values;
     modelWasPrefilled.current = Boolean(linkedModel);
     gpuWasPrefilled.current = Boolean(linkedSystem);
     if (linkedModel) {
@@ -334,23 +344,20 @@ export default function Performance() {
       setModel(linkedModel);
     }
     if (linkedSystem) setGpu(linkedSystem);
-    setLinkWarnings(parsed.warnings);
+    setLinkWarnings(parsedLink.warnings);
     setPrefillChecked(true);
     // A previous link's deferred values must not leak into this one.
-    setParkedOverrides(null);
+    setParkedOverrides(current => current?.linkKey === linkKey ? current : null);
     pendingLinkedSystem.current = null;
     pendingLinkedOverrides.current = null;
 
     // Rewrite the address bar to the canonical link: unknown and invalid
     // parameters are dropped, and `v=1` marks what this build understood. A
     // link from an unknown format version is left as written.
-    if (!parsed.unsupportedVersion) {
-      const canonical = buildPredictLink(parsed.values, window.location.pathname);
-      if (window.location.search !== canonical.slice(canonical.indexOf('?'))) {
-        window.history.replaceState(window.history.state, '', canonical);
-      }
+    if (canonicalSearch !== null && window.location.search !== canonicalSearch) {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${canonicalSearch}`);
     }
-  }, [search]);
+  }, [parsedLink, canonicalSearch, linkKey]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrated gates config.json readiness
   const modelItems: ComboBoxItem[] = React.useMemo(() => buildModelItems(catalogModels, modelSpecs, validatedModelIds), [catalogModels, modelSpecs, validatedModelIds, hydrated]);
@@ -1141,9 +1148,9 @@ export default function Performance() {
   // A linked GPU can be replaced after the catalog or tested registry settles.
   // Apply the overrides after that eligible selection and its reset have run.
   React.useEffect(() => {
-    const parked = parkedOverrides;
-    if (!gpuSelectionReady || !parked) return;
-    setParkedOverrides(current => current === parked ? null : current);
+    if (!gpuSelectionReady || !parkedOverridesForLink) return;
+    setParkedOverrides(current => current === parkedOverridesForLink ? null : current);
+    const parked = parkedOverridesForLink.values;
     if (parked.maxNumSeqs !== undefined) setVllmManualMaxNumSeqs(parked.maxNumSeqs);
     if (parked.chunkedPrefill !== undefined) setVllmManualChunkedPrefill(parked.chunkedPrefill);
     // The body only carries these while the override panel is on.
@@ -1164,7 +1171,7 @@ export default function Performance() {
       setServingManualContextLimit(parked.contextLimit);
       setServingPolicyOverride(true);
     }
-  }, [gpuSelectionReady, parkedOverrides]);
+  }, [gpuSelectionReady, parkedOverridesForLink]);
 
   const toggleAcc = (id: string) => {
     setExpanded((e) => (e.includes(id) ? e.filter((x) => x !== id) : [...e, id]));
@@ -1823,7 +1830,7 @@ export default function Performance() {
           <Button
             variant="primary"
             onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setTestErrorSubject(null); setCalcTrigger(t => t + 1); }}
-            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpuSelectionReady || parkedOverrides != null || !model || modelUnsupported || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
+            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpuSelectionReady || parkedOverridesForLink != null || !model || modelUnsupported || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
           >
             {isCalculating ? 'Calculating...' : 'Calculate'}
           </Button>
