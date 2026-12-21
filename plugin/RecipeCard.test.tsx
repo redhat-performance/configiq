@@ -24,6 +24,17 @@ const recipe: RecipeResult = {
   reasons: [{ role: 'worker', code: 'missing_binding', message: 'Missing mapping.' }],
   configuration: 'tp: 8', servingArgs: '', notes: '', benchmarks: [],
 };
+it('shows the platform once unless the benchmark used a different one', () => {
+  const render = (tested: string) => renderToStaticMarkup(<RecipeCard recipe={{
+    ...recipe, benchmarks: [{ tested, run: 'a', hardware: 'nvidia-h200-x8', attribution: 'same-platform',
+      concurrency: 64, throughput: 10, ttft: null, itl: null }],
+  }} onReview={() => {}} />);
+  const html = render('RHOAI 3.6');
+  expect(html.match(/rhoai 3\.6/gi)).toHaveLength(1);
+  expect(html).toContain('8 × H200 · Reference concurrency: 64');
+  expect(render('rhoai 3.5')).toContain('Tested on RHOAI 3.5');
+});
+
 it('labels each run by its own workload and leaves unknown context unspecified', () => {
   const base = { hardware: 'h200', attribution: 'same-platform', concurrency: 4, throughput: 4, ttft: null, itl: null };
   const html = renderToStaticMarkup(<RecipeCard recipe={{ ...recipe, benchmarks: [

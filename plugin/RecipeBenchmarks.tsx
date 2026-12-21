@@ -36,6 +36,8 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
   const run = recipe.benchmarks[index];
   if (!run) return <p style={{ marginTop: 16 }}>No benchmark results published for this recipe.</p>;
   const points = [...(run.sweep ?? [])].sort((a, b) => a.concurrency - b.concurrency);
+  const tested = run.tested?.trim().replace(/^rhoai /i, 'RHOAI ');
+  const differentPlatform = tested && tested.toLowerCase() !== recipe.platform.trim().toLowerCase();
   return (
     <section aria-label="Playbooks benchmarks" style={{ marginTop: 20, fontVariantNumeric: 'tabular-nums' }}>
       <div style={row}>
@@ -50,10 +52,10 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
       </div>
       <p style={{ margin: '10px 0' }}>
         {[run.hardware.replace(/^nvidia-(.+)-x(\d+)$/, '$2 × $1').toUpperCase(),
-          run.tested?.replace(/^rhoai /, 'RHOAI '),
+          differentPlatform && `Tested on ${tested}`,
+          run.concurrency != null && `Reference concurrency: ${run.concurrency}`,
         ].filter(Boolean).join(' · ')}
       </p>
-      {run.concurrency != null && <p>Reference concurrency: {run.concurrency}</p>}
       <div style={{ display: 'grid', gap: 12, marginBlock: 12,
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))' }}>
         {metrics.map(([metric, label]) => (
@@ -70,7 +72,7 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
         <summary style={{ cursor: 'pointer' }}>Measurements by concurrency ({points.length})</summary>
         <p>{[
           run.completeness === 'full-sweep' ? 'Full sweep' : run.completeness,
-          run.attribution.startsWith('other-platform') ? 'Tested on a different platform' : '',
+          !differentPlatform && run.attribution.startsWith('other-platform') ? 'Tested on a different platform' : '',
           run.attribution.endsWith('configuration: unproven') ? 'Exact configuration unverified' : run.attribution,
         ].filter(Boolean).join(' · ')}</p>
         <div style={{ overflowX: 'auto' }}>

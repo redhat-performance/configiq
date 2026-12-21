@@ -59,7 +59,7 @@ export default function RecipeCard({
       </CardTitle>
       <CardBody style={{ overflowWrap: 'anywhere' }}>
         <div style={{ color: subtle }}>
-          {[recipe.checkpoint, recipe.platform, recipe.maturity, recipe.scope, recipe.precision].filter(Boolean).join(' · ')}
+          {[recipe.checkpoint, recipe.platform.replace(/^rhoai /i, 'RHOAI '), recipe.maturity, recipe.scope, recipe.precision].filter(Boolean).join(' · ')}
         </div>
         {recipe.reasons.map((r, i) => (
           <div key={`${r.code}-${i}`} style={{ marginTop: 8, padding: 8, background: 'var(--pf-t--global--background--color--secondary--default)' }}>
