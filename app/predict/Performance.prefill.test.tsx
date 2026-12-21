@@ -1076,6 +1076,46 @@ describe('performance page link provenance', () => {
     });
   });
 
+  it.each([
+    { inFlight: false, state: 'completed' },
+    { inFlight: true, state: 'in-flight' },
+  ])('requires recalculation before saving a $state result after accepting the shared simulator on the same GPU', async ({ inFlight }) => {
+    const settings = makeSettings(false, 'aisim');
+    vi.mocked(useSettings).mockReturnValue(settings);
+    const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&simulator=blis';
+    const { gpu } = await mountAt(view);
+
+    const save = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Save result')!;
+    const calculate = async () => {
+      const button = [...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')!;
+      expect(button.disabled).toBe(false);
+      await act(async () => button.click());
+      await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+    };
+    let finishFirst!: (result: InferenceConfigResult) => void;
+    vi.mocked(fetchEstimateAsInferenceResult).mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }));
+    await calculate();
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.lastCall?.[0]).toMatchObject({ simulator: 'aisim', system: 'h200_sxm' });
+    if (!inFlight) await act(async () => finishFirst(estimateResult));
+    expect(save().disabled).toBe(inFlight);
+
+    const accept = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Use BLIS for this view'))!;
+    await act(async () => accept.click());
+    expect(settings.applyViewForSession).toHaveBeenCalledWith({ simulator: 'blis', backend: 'vllm', backendVersion: 'latest' });
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'blis'));
+    await mountAt(view);
+    expect(gpu?.value).toBe('h200_sxm');
+    if (inFlight) await act(async () => finishFirst(estimateResult));
+
+    expect(save().disabled).toBe(true);
+    expect(container.textContent).toContain('Inputs have changed');
+
+    vi.mocked(fetchEstimateAsInferenceResult).mockResolvedValueOnce({ ...estimateResult, simulator: 'blis' });
+    await calculate();
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.lastCall?.[0]).toMatchObject({ simulator: 'blis', system: 'h200_sxm' });
+    expect(save().disabled).toBe(false);
+  });
+
   it('applies a second shared link without remounting the page', async () => {
     vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
 

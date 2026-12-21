@@ -907,6 +907,7 @@ export default function Performance() {
         ? { contextLimit: servingManualContextLimit }
         : {}),
     };
+    markInputsDirty();
     acceptSharedSimulator();
     // The catalog narrows to the shared simulator on the next render, which
     // replaces a system that simulator does not offer. Keep the linked system
