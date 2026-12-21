@@ -165,7 +165,7 @@ in the dashboard's plugin ConfigMap:
 ```bash
 # --take-ownership: the Dashboard install created the shared ConfigMap first.
 helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-  --version 0.2.0 --namespace configiq --create-namespace \
+  --version 0.2.1 --namespace configiq --create-namespace \
   --take-ownership \
   --set siteUrl=https://configiq.apps.example.com
 ```

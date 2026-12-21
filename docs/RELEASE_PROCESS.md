@@ -31,15 +31,28 @@ has no port, so its smoke test runs the entry point's `--version`.
 
 ## Creating a Release
 
-1. **Update package.json version** (optional, for npm tracking):
-   ```bash
-   npm version patch --no-git-tag-version
-   ```
-   Use `patch`, `minor`, or `major` depending on the type of release.
+A site release is a version bump merged to `main`, then a signed tag on the
+merge commit. The tag builds the images; the hosts pick them up by themselves.
 
-2. **Create and push a signed git tag** (replace `vX.Y.Z` with the release version):
+1. **Bump the version in one commit** on a `release/vX.Y.Z` branch (use `-s`):
+
+   | File | Change |
+   | --- | --- |
+   | `package.json`, `package-lock.json` | `npm version patch --no-git-tag-version` (or `minor`, `major`) |
+   | `deploy/chart/Chart.yaml` | `appVersion` to the release; `version` only when the chart itself changed |
+   | `deploy/fleet/Chart.yaml` | `appVersion` to the release (it names the `configiq-fleet` image and must equal the site chart's) and `version` to the next fleet chart version |
+
+   The UI tests run from the commit a host reports, so anything the release
+   needs to pass them (a test fix, for instance) must be merged before this
+   commit, not after the tag.
+
+2. **Merge the pull request, then create and push a signed git tag** on the merge
+   commit. Name the merge commit's SHA (shown on the merged pull request) rather
+   than relying on the checked-out branch, which may still be the release branch
+   (replace `vX.Y.Z` with the release version):
    ```bash
-   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+   git fetch origin
+   git tag -s vX.Y.Z -m "Release vX.Y.Z" <merge-commit-sha>
    git push origin vX.Y.Z
    ```
    The `-s` flag creates a signed tag for release verification. The `-m` flag provides the tag message.
@@ -49,6 +62,49 @@ has no port, so its smoke test runs the entry point's `--version`.
    A release tag builds matching tags for the five `build.yml` images:
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+
+4. **Confirm the release site rolled.** The release hosts follow `:latest` with
+   `podman auto-update` and do not move at the same moment. The version checker
+   the e2e workflows use reads the public name until three answers in a row agree
+   and exits 75 (not "still waiting") if that build is not the expected one, so
+   while the previous release is still serving it fails within seconds. Retry it
+   until the new build is the stable one. `EXPECTED_COMMIT` must be the full
+   40-character SHA: a shorter value is ignored, and the check then accepts
+   whatever is stable.
+   ```bash
+   sha=$(git rev-parse vX.Y.Z^{commit})
+   ok=0
+   for attempt in $(seq 20); do
+     PLAYWRIGHT_BASE_URL=https://configiq.io EXPECTED_COMMIT=$sha REQUIRE_MATCH=1 \
+       node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 60 && { ok=1; break; }
+     sleep 30
+   done
+   [ "$ok" = 1 ]
+   ```
+   The `.dev` site follows `:dev`, so it already runs the merge commit. Checking
+   each host and its containers, rather than the public name, is done from the
+   deployment repository (`configiq-deploy`).
+
+5. **Run the release sanity workflow** (`ui-release-sanity`, a manual dispatch) and
+   wait for it to pass. It tests the deployed commit, so it fails if a host is
+   still serving the previous build; see
+   [UI_E2E_TESTING.md](UI_E2E_TESTING.md#when-a-case-fails) when it does not
+   pass. The scheduled Saturday run repeats it.
+
+### A site release and the plugin
+
+A site release does not need a plugin release. The plugin ships from its own tag
+(below), and a site tag neither builds nor requires one. Cut a plugin release only
+when `plugin/**` or `shared/embed-protocol/**` changed since the last
+`plugin-v*` tag:
+
+```bash
+git diff --stat "$(git describe --tags --abbrev=0 --match 'plugin-v*')" HEAD -- plugin shared/embed-protocol
+```
+
+No output means the published bundle is current. The protocol only grows by
+additive messages, so a bundle and a site of different releases keep working
+together; a page ignores a message it predates.
 
 ## Version Display in UI
 
@@ -272,12 +328,20 @@ oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
 
 To cut a plugin release:
 
-1. Bump the bundle version in `plugin/package.json` and `plugin/chart/Chart.yaml`
-   `appVersion` to the same value, and bump `plugin/chart/Chart.yaml` `version`
-   to the next chart version. Merge those changes to `main` with a signed
-   commit.
-2. Tag the merged commit `plugin-v<chart version>` (for example
-   `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
+1. In one signed commit, bump the bundle version in `plugin/package.json` and
+   `plugin/chart/Chart.yaml` `appVersion` to the same value, bump
+   `plugin/chart/Chart.yaml` `version` to the next chart version, and update
+   everything that states the chart version, so the tagged checkout (which the
+   workflow packages) is already correct:
+   - the "Versions and release" table in `plugin/README.md`;
+   - the `--version` pins in `docs/embedded-deployment.md`,
+     `docs/kubernetes-install.md`, `plugin/README.md`, `plugin/chart/README.md`
+     and `deploy/chart/templates/NOTES.txt`; find them all with
+     `grep -rn --exclude-dir=node_modules -- '--version 0\.' docs plugin deploy`.
+
+   Merge that commit to `main`.
+2. Tag the merge commit by its SHA, as for a site release, `plugin-v<chart version>`
+   (for example `plugin-v0.1.4`), and push the tag. The workflow refuses the release when the
    tag and `version` disagree, or when `appVersion` and the bundle version
    disagree.
 3. The workflow builds a `sha-<12 commit characters>` candidate for
