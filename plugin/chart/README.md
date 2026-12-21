@@ -270,9 +270,9 @@ mounted from a required `siteUrl` rather than a default.
 
 The dashboard route `/configiq/recipes` uses a separate optional service.
 Use a plugin image built from this checkout. The service uses the pinned
-[Alpha 5 adapter](https://github.com/thameem-abbas/inference-hardware-adapter/releases/tag/v0.1.0-alpha.5).
+[Alpha 5 adapter](https://github.com/openshift-psap/inference-hardware-adapter/releases/tag/v0.1.0-alpha.5).
 Supply a trusted Playbooks site catalog and the corresponding
-[capability export](https://github.com/thameem-abbas/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching).
+[capability export](https://github.com/openshift-psap/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching).
 Do not package raw hardware inventory in the plugin.
 
 ```sh
