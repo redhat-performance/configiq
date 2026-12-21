@@ -91,7 +91,7 @@ sequenceDiagram
   S->>D: deployment:request(review | submit | status)
   D->>K: /api/k8s as the signed-in user
   D-->>S: deployment:response
-  Note over S,D: every message checks origin, window and schema;<br/>a response must also match its request ID
+  Note over S,D: every message checks origin, window and schema,<br/>and a response must also match its request ID
 ```
 
 The child accepts only a versioned response with the current request ID, from

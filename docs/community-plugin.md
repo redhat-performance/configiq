@@ -110,7 +110,7 @@ sequenceDiagram
   A-->>D: { deploy: boolean }
   D-->>S: capabilities:response
   D-->>S: navigation:offer (console paths)
-  Note over D,S: every message checks origin, window and schema;<br/>a response must also match its request ID. The first<br/>valid capability reply pins the origin.
+  Note over D,S: every message checks origin, window and schema,<br/>and a response must also match its request ID. The first<br/>valid capability reply pins the origin.
   S->>D: navigate:request(path)
   D->>D: move the console route
   S->>D: deployment:review or deployment:submit
