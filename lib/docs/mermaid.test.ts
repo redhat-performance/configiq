@@ -33,7 +33,7 @@ interface Diagram {
 function diagrams(): Diagram[] {
   const found: Diagram[] = []
   for (const file of markdownFiles(root)) {
-    const text = readFileSync(file, 'utf8')
+    const text = readFileSync(file, 'utf8').replace(/\r\n?/g, '\n')
     for (const match of text.matchAll(/^[ \t]*```mermaid[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm)) {
       found.push({
         file: path.relative(root, file),
