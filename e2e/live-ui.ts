@@ -305,6 +305,16 @@ function predictErrorTitle(code?: string): string {
   }
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// An inline alert's heading starts with screen-reader text naming its severity
+// ("Warning alert: "), so the title is the end of the heading, not all of it.
+function alertTitle(page: Page, title: string): Locator {
+  return page.getByRole('heading', { name: new RegExp(`^(?:[A-Za-z]+ alert: )?${escapeRegExp(title)}$`) })
+}
+
 function recommendErrorTitle(code?: string): string {
   switch (code) {
     case 'AISIM_TIMEOUT': return 'Request timed out'
@@ -320,6 +330,19 @@ function recommendErrorTitle(code?: string): string {
     case 'NETWORK_ERROR': return 'Connection error'
     default: return 'Sizing failed'
   }
+}
+
+/**
+ * Open a page and fail on a gateway error with a message that names the cause.
+ * A 5xx from the host in front of the app leaves the page with none of the
+ * elements the case waits for, which otherwise reports as a missing control.
+ */
+export async function openPage(page: Page, path: string): Promise<void> {
+  const response = await page.goto(path)
+  expect(
+    response?.status(),
+    `GET ${path} must reach the app; a 503 from the host in front of it is rate limiting (see docs/UI_E2E_TESTING.md)`,
+  ).toBeLessThan(500)
 }
 
 export async function saveJson(testInfo: TestInfo, name: string, value: unknown) {
@@ -413,7 +436,7 @@ export async function checkPredict(
   const system = target.systems.find(item => item.id === systemId)
   expect(system, `The deployed ${target.id} catalog must contain ${systemId}`).toBeDefined()
   await page.addInitScript(() => localStorage.setItem('predict-performance-tour-seen', 'true'))
-  await page.goto('/predict')
+  await openPage(page, '/predict')
   const savedVersion = await page.evaluate(key => localStorage.getItem(key), target.versionKey)
   await selectModel(page, 'predict-performance-model', model)
   await selectSystem(page, 'predict-performance-gpu', system!.name)
@@ -484,7 +507,7 @@ export async function checkPredict(
       throw new Error(`Predict did not complete for ${model} on ${systemId}: ${errorCode}${errorMessage ? ` — ${errorMessage}` : ''}`)
     }
     assertKnownFailure(options, errorCode, errorMessage)
-    await expect(page.getByText(predictErrorTitle(errorCode), { exact: true })).toBeVisible()
+    await expect(alertTitle(page, predictErrorTitle(errorCode))).toBeVisible()
     if (!['OOM', 'AUTH_REQUIRED', 'MODEL_NOT_FOUND', 'AISIM_TIMEOUT'].includes(errorCode)) {
       // The alert always keeps the diagnostic under Technical details, even
       // when the response omitted its message and the adapter supplied a
@@ -554,7 +577,7 @@ export async function checkKvCache(
   await verifyDeployedPreset(page, model, workload, concurrency, target)
   const system = target.systems.find(item => item.id === systemId)
   expect(system, `The deployed ${target.id} catalog must contain ${systemId}`).toBeDefined()
-  await page.goto('/kv-cache')
+  await openPage(page, '/kv-cache')
   const savedVersion = await page.evaluate(key => localStorage.getItem(key), target.versionKey)
   await selectModel(page, 'kv-model', model)
   await selectSystem(page, 'kv-gpu', system!.name)
@@ -690,7 +713,7 @@ export async function checkRecommend(
   })
   if (scenario.action === 'sizing') await captureBrowserRecommendation(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/recommend')
+  await openPage(page, '/recommend')
   try {
     await expect(page.getByRole('button', { name: 'Default', exact: true })).toBeVisible({ timeout: 45_000 })
   } catch (error) {
@@ -837,7 +860,7 @@ export async function checkRecommend(
       throw new Error(`Recommend sizing did not complete for ${model} on ${systemId}: ${code}${detail ? ` — ${detail}` : ''}`)
     }
     assertKnownFailure(options, result.error?.code, result.error?.message)
-    await expect(page.getByText(recommendErrorTitle(result.error?.code), { exact: true })).toBeVisible()
+    await expect(alertTitle(page, recommendErrorTitle(result.error?.code))).toBeVisible()
     if (result.error?.message && ['AISIM_NO_CONFIGURATION', 'SIMULATOR_MISMATCH'].includes(result.error.code ?? '')) {
       await page.getByText('Technical details', { exact: true }).click()
       await expect(page.getByText(result.error.message, { exact: true })).toBeVisible()
@@ -861,8 +884,10 @@ export async function checkRecommend(
     await expect(displayedTileValue(page, /^Capacity /)).toHaveText(`${result.capacity?.capacitySequences ?? '—'}seq`)
   }
   if (scenario.goal !== 'capacity' || result.capacity?.performanceAvailable) {
-    await expect(displayedTileValue(page, /^Throughput [\d,]/)).toHaveText(`${Math.round(result.throughput.tokensPerSecond)}tok/s`)
+    // The tile's label names what it measures for the objective (a demand
+    // result reports the replay's throughput), so find it by its value.
+    await expect(page.getByTestId('recommend-throughput')).toHaveText(`${Math.round(result.throughput.tokensPerSecond)}tok/s`)
   } else {
-    await expect(page.getByRole('button', { name: /^Throughput [\d,]/ })).toHaveCount(0)
+    await expect(page.getByTestId('recommend-throughput')).toHaveCount(0)
   }
 }

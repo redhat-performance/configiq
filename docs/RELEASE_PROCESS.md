@@ -31,13 +31,23 @@ has no port, so its smoke test runs the entry point's `--version`.
 
 ## Creating a Release
 
-1. **Update package.json version** (optional, for npm tracking):
-   ```bash
-   npm version patch --no-git-tag-version
-   ```
-   Use `patch`, `minor`, or `major` depending on the type of release.
+A site release is a version bump merged to `main`, then a signed tag on the
+merge commit. The tag builds the images; the hosts pick them up by themselves.
 
-2. **Create and push a signed git tag** (replace `vX.Y.Z` with the release version):
+1. **Bump the version in one commit** on a `release/vX.Y.Z` branch (use `-s`):
+
+   | File | Change |
+   | --- | --- |
+   | `package.json`, `package-lock.json` | `npm version patch --no-git-tag-version` (or `minor`, `major`) |
+   | `deploy/chart/Chart.yaml` | `appVersion` to the release; `version` only when the chart itself changed |
+   | `deploy/fleet/Chart.yaml` | `appVersion` to the release (it names the `configiq-fleet` image and must equal the site chart's) and `version` to the next fleet chart version |
+
+   The UI tests run from the commit a host reports, so anything the release
+   needs to pass them (a test fix, for instance) must be merged before this
+   commit, not after the tag.
+
+2. **Merge the pull request, then create and push a signed git tag** on the merge
+   commit (replace `vX.Y.Z` with the release version):
    ```bash
    git tag -s vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
@@ -49,6 +59,38 @@ has no port, so its smoke test runs the entry point's `--version`.
    A release tag builds matching tags for the five `build.yml` images:
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+
+4. **Confirm the release host rolled.** `podman auto-update` on each `.io` host
+   moves it to the new `:latest` within a few minutes, and the two regional hosts
+   (`us.configiq.io`, `eu.configiq.io`) do not move together. Both must report the
+   tag and the tagged commit, with every container healthy:
+   ```bash
+   for h in us.configiq.io eu.configiq.io; do
+     ssh root@$h 'curl -s http://127.0.0.1:3000/api/version; echo; podman ps --format "{{.Names}} {{.Status}}" | grep -vc healthy'
+   done
+   ```
+   The `.dev` hosts follow `:dev`, so they already run the merge commit.
+
+5. **Run the release sanity workflow** (`ui-release-sanity`, a manual dispatch) and
+   wait for it to pass. It tests the deployed commit, so it fails if a host is
+   still serving the previous build; see
+   [UI_E2E_TESTING.md](UI_E2E_TESTING.md#when-a-case-fails) when it does not
+   pass. The scheduled Saturday run repeats it.
+
+### A site release and the plugin
+
+A site release does not need a plugin release. The plugin ships from its own tag
+(below), and a site tag neither builds nor requires one. Cut a plugin release only
+when `plugin/**` or `shared/embed-protocol/**` changed since the last
+`plugin-v*` tag:
+
+```bash
+git diff --stat "$(git describe --tags --abbrev=0 --match 'plugin-v*')" HEAD -- plugin shared/embed-protocol
+```
+
+No output means the published bundle is current. The protocol only grows by
+additive messages, so a bundle and a site of different releases keep working
+together; a page ignores a message it predates.
 
 ## Version Display in UI
 
@@ -284,7 +326,13 @@ To cut a plugin release:
    `linux/amd64` and `linux/arm64`, smoke-tests each half on a runner of that
    architecture, then promotes the digest under the bundle version and publishes
    the chart only after the image exists.
-4. Upgrade with the chart (its default image is `appVersion`), roll the
+4. Point the install docs at the new chart version. They pin `--version` in
+   `docs/embedded-deployment.md`, `docs/kubernetes-install.md`,
+   `plugin/README.md`, `plugin/chart/README.md` and
+   `deploy/chart/templates/NOTES.txt`; find them all with
+   `grep -rn --exclude-dir=node_modules -- '--version 0\.' docs plugin deploy`. The table in
+   `plugin/README.md` ("Versions and release") states the current versions.
+5. Upgrade with the chart (its default image is `appVersion`), roll the
    dashboard so it re-reads the registration, and hard-reload the browser: the
    Module Federation remote entry is cached per origin.
 
