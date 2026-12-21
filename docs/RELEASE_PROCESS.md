@@ -64,13 +64,22 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
    - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
 
 4. **Confirm the release site rolled.** The release hosts follow `:latest` with
-   `podman auto-update` and do not move at the same moment, so wait until the
-   public name reports the tag and the tagged commit three times in a row. The
-   same script the e2e workflows use does this and exits non-zero if it never
-   settles:
+   `podman auto-update` and do not move at the same moment. The version checker
+   the e2e workflows use reads the public name until three answers in a row agree
+   and exits 75 (not "still waiting") if that build is not the expected one, so
+   while the previous release is still serving it fails within seconds. Retry it
+   until the new build is the stable one. `EXPECTED_COMMIT` must be the full
+   40-character SHA: a shorter value is ignored, and the check then accepts
+   whatever is stable.
    ```bash
-   PLAYWRIGHT_BASE_URL=https://configiq.io EXPECTED_COMMIT=<merge-commit-sha> REQUIRE_MATCH=1 \
-     node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 600
+   sha=$(git rev-parse vX.Y.Z^{commit})
+   ok=0
+   for attempt in $(seq 20); do
+     PLAYWRIGHT_BASE_URL=https://configiq.io EXPECTED_COMMIT=$sha REQUIRE_MATCH=1 \
+       node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 60 && { ok=1; break; }
+     sleep 30
+   done
+   [ "$ok" = 1 ]
    ```
    The `.dev` site follows `:dev`, so it already runs the merge commit. Checking
    each host and its containers, rather than the public name, is done from the
