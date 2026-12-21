@@ -36,3 +36,21 @@ it('offers review for an eligible recipe and never invents a sizing link', () =>
   expect(html).toContain('Quick deploy');
   expect(html).not.toContain('href=');
 });
+
+it('links pinned Playbooks evidence, suppresses traversal and keeps smoke data out of graphs', () => {
+  const sha = 'a'.repeat(40);
+  const metrics = { throughput: 10, ttft: null, itl: 1 };
+  const html = renderToStaticMarkup(<RecipeCard recipe={{
+    ...recipe, sourceSha: sha, path: 'models/../private',
+    benchmarks: [{
+      ...metrics, run: 'one', hardware: 'h200', attribution: 'other-platform; configuration: unproven',
+      completeness: 'smoke', path: 'models/chat/result.json', concurrency: 4,
+      sweep: [1, 2, 4].map(concurrency => ({ concurrency, ...metrics })),
+    }],
+  }} onReview={() => {}} />);
+  expect(html).toContain(`https://github.com/openshift-psap/inference-playbooks/blob/${sha}/models/chat/result.json`);
+  expect(html).not.toContain('private');
+  expect(html).toContain('Tested on a different platform');
+  expect(html).toContain('Measurements by concurrency');
+  expect(html).not.toContain('<svg');
+});

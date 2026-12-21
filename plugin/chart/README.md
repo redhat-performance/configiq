@@ -278,7 +278,13 @@ recipes:
 
 The operator owns this ConfigMap (1 MiB limit). Use a new name and upgrade
 the chart to load new inputs. Matching reads neither Kubernetes nor the
-sizing service. Choose a model and an approved class. Enter the project
+sizing service. The gallery counts distinct recipe IDs and benchmark runs
+across platform variants. Choose **View recipes** to match a model against
+the selected class. Each run shows its own reference values and measured
+concurrency points. Smoke runs and short sweeps retain the table without
+graphs. Model links open Hugging Face; recipe and result links open the
+catalog's base revision on GitHub. Browsing the data works offline.
+Enter the project
 to check its network binding. Only use placement labels in the export:
 
 ```yaml

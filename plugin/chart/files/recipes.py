@@ -47,7 +47,23 @@ def benchmark(evidence):
     attribution = evidence.get("attribution") or {}
     origin = attribution.get("origin") or "unknown"
     comparison = (attribution.get("configuration") or {}).get("state") or "unproven"
+    platform = (evidence.get("run") or {}).get("platform") or {}
     return dict(
+        harness=result.get("harness") or "Unknown harness",
+        completeness=result.get("completeness") or "unknown",
+        tested=" ".join(str(platform[k]) for k in ("stack", "version") if platform.get(k)),
+        path=(evidence.get("result_source") or {}).get("path"),
+        sweep=[
+            dict(
+                concurrency=p["concurrency"],
+                throughput=p.get("output_tok_s"),
+                ttft=p.get("ttft_ms_p50"),
+                itl=p.get("itl_ms_p50"),
+                failed=p.get("failed_requests"),
+            )
+            for p in result.get("sweep") or []
+            if p.get("concurrency") is not None
+        ],
         run=result.get("run_id") or "Unknown run",
         hardware=result.get("accelerator_key") or "Hardware not recorded",
         attribution=f"{origin}; configuration: {comparison}",
@@ -71,8 +87,35 @@ class Recipes:
         report = match_snapshot(catalog, snapshot)
         self.revision = digest([report["catalogDigest"], report["snapshotRevision"], project])
 
+    def cards(self):
+        for model in self.catalog.get("models") or []:
+            entries = [e for e in self.entries.values() if e["identity"][0] == model["id"]]
+            if not entries:
+                continue
+            metadata = model.get("metadata") or {}
+            profiles = [(e.get("hardware") or {}).get("data") or {} for e in entries]
+            accelerators = [p.get("accelerators") or {} for p in profiles]
+            yield dict(
+                id=model["id"],
+                name=model.get("name") or model["id"],
+                family=metadata.get("family") or model["id"],
+                hub=metadata.get("huggingface_id"),
+                recipes=len({e["identity"][1] for e in entries}),
+                runs=len(
+                    {
+                        ev["result"]["run_id"]
+                        for e in entries
+                        for ev in e.get("evidence") or []
+                        if (ev.get("result") or {}).get("run_id")
+                    }
+                ),
+                precision=sorted({e["quantization"] for e in entries if e.get("quantization")}),
+                hardware=sorted({a["model"] for a in accelerators if a.get("model")}),
+            )
+
     def options(self):
         return dict(
+            cards=list(self.cards()),
             revision=self.revision,
             capturedAt=self.snapshot["capturedAt"],
             platform=self.snapshot["rhoai"].get("version"),
@@ -115,6 +158,10 @@ class Recipes:
         )
         return dict(
             entryId=entry["id"],
+            sourceSha=(self.catalog.get("build") or {}).get("source_sha"),
+            path=(entry.get("source") or {}).get("path"),
+            precision=entry.get("quantization"),
+            workload=entry.get("workload_profile"),
             model=model,
             recipe=recipe,
             checkpoint=checkpoint,

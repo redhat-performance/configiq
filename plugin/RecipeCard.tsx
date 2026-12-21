@@ -11,6 +11,7 @@ import {
   Label,
 } from '@patternfly/react-core';
 import type { RecipeResult } from './src/recipe-types';
+import RecipeBenchmarks, { PlaybooksLink } from './RecipeBenchmarks';
 
 const labels: Record<RecipeResult['decision'], { text: string; color: 'green' | 'orange' | 'grey' | 'red' }> = {
   compatible: { text: 'Compatible', color: 'green' },
@@ -58,7 +59,7 @@ export default function RecipeCard({
       </CardTitle>
       <CardBody style={{ overflowWrap: 'anywhere' }}>
         <div style={{ color: subtle }}>
-          {recipe.checkpoint} · {recipe.platform} · {recipe.maturity} · {recipe.scope}
+          {[recipe.checkpoint, recipe.platform, recipe.maturity, recipe.scope, recipe.precision, recipe.workload].filter(Boolean).join(' · ')}
         </div>
         {recipe.reasons.map((r, i) => (
           <div key={`${r.code}-${i}`} style={{ marginTop: 8, padding: 8, background: 'var(--pf-t--global--background--color--secondary--default)' }}>
@@ -66,26 +67,12 @@ export default function RecipeCard({
           </div>
         ))}
         <div style={{ display: 'flex', gap: 16, marginTop: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          {customize ? <Button variant="link" component="a" href={customize} isInline>Customize</Button> : null}
           {canDeploy ? <Button variant="primary" onClick={onReview} isDisabled={!!busy}>Quick deploy</Button> : null}
+          {customize ? <Button variant="link" component="a" href={customize} isInline>Customize</Button> : null}
+          <PlaybooksLink sha={recipe.sourceSha} path={recipe.path}>Recipe source</PlaybooksLink>
         </div>
+        <RecipeBenchmarks recipe={recipe} />
         <Accordion asDefinitionList={false} isBordered style={{ marginTop: 12 }}>
-          {recipe.benchmarks.length > 0 && (
-            <Detail title={`Benchmark evidence (${recipe.benchmarks.length})`}>
-                {recipe.benchmarks.map((x) => (
-                  <div key={x.run} style={{ padding: 8, border: '1px solid #d2d2d2', borderRadius: 6, marginBottom: 8 }}>
-                    <div style={{ fontWeight: 700 }}>{x.run}</div>
-                    <div style={{ fontSize: 12, color: subtle }}>{x.hardware} · {x.attribution}</div>
-                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 6, fontSize: 13 }}>
-                      {x.throughput !== null && <span>{x.throughput.toLocaleString()} output tokens/s</span>}
-                      {x.ttft !== null && <span>TTFT p50 {x.ttft.toLocaleString()} ms</span>}
-                      {x.itl !== null && <span>ITL p50 {x.itl.toLocaleString()} ms</span>}
-                      {x.concurrency !== null && <span>Concurrency {x.concurrency}</span>}
-                    </div>
-                  </div>
-                ))}
-            </Detail>
-          )}
           {recipe.configuration && <Detail title="Configuration">{recipe.configuration}</Detail>}
           {recipe.servingArgs && <Detail title="Serving arguments">{recipe.servingArgs}</Detail>}
           {recipe.sourceManifest && <Detail title="Source manifest · before adaptation">{recipe.sourceManifest}</Detail>}

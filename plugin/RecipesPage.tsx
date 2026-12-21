@@ -5,6 +5,7 @@ import {
   TextArea, TextInput, Title,
 } from '@patternfly/react-core';
 import RecipeCard from './RecipeCard';
+import ModelGallery, { ModelHeading } from './ModelGallery';
 import { connectRecipes, type RecipeClient, type Review, type Selection } from './src/recipes';
 import type { RecipeResult } from './src/recipe-types';
 import { sizingHref } from './src/sizing-intent';
@@ -30,7 +31,10 @@ export default function RecipesPage() {
   return (
     <main style={{ padding: 'var(--pf-t--global--spacer--lg)', maxWidth: 1280, margin: '0 auto', width: '100%' }}>
       <Stack hasGutter>
-        <Title headingLevel="h1">Recipes</Title>
+        <div>
+          <Title headingLevel="h1">Recipes</Title>
+          <p>Choose a model to see benchmark results and matching recipes from Inference Playbooks.</p>
+        </div>
         {failure ? <Alert isInline variant="warning" title={failure} /> :
           client ? <Browser client={client} /> : <Spinner aria-label="Loading recipes" />}
       </Stack>
@@ -69,6 +73,16 @@ function Browser({ client }: { client: RecipeClient }) {
     finally { locked.current = false; setBusy(''); }
   }
   const disabled = !!busy;
+  const selected = options.cards.find(m => m.id === selection.model);
+  function find(model: string) {
+    if (locked.current) return;
+    update({ model });
+    if (!selection.nodeType || !model) return;
+    void perform('Matching recipes', async () => {
+      setRows(await client.match({ ...selection, model }, AbortSignal.timeout(90000)));
+      requestAnimationFrame(() => results.current?.focus());
+    });
+  }
   const recommended = rows?.filter(r => r.suggested) ?? [];
   const other = rows?.filter(r => !r.suggested) ?? [];
   const card = (recipe: RecipeResult) => (
@@ -81,22 +95,18 @@ function Browser({ client }: { client: RecipeClient }) {
   const cancel = () => { if (!locked.current) { client.dispose(); setReview(undefined); } };
   return (
     <>
-      <Card><CardBody>
+      <Card isCompact><CardBody>
         <Form onSubmit={event => {
           event.preventDefault();
-          void perform('Matching recipes', async () => {
-            setRows(undefined);
-            setCreated('');
-            setRows(await client.match(selection, AbortSignal.timeout(90000)));
-            requestAnimationFrame(() => results.current?.focus());
-          });
+          find(selection.model);
         }}>
           <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' }}>
             <FormGroup label="Model" fieldId="recipe-model" isRequired>
               <FormSelect id="recipe-model" value={selection.model} isDisabled={disabled}
                 onChange={(_, model) => update({ model })}>
                 <FormSelectOption value="" label="Select a model" isPlaceholder />
-                {options.models.map(model => <FormSelectOption key={model} value={model} label={model} />)}
+                {options.models.map(model => <FormSelectOption key={model} value={model}
+                  label={options.cards.find(m => m.id === model)?.name ?? model} />)}
               </FormSelect>
             </FormGroup>
             <FormGroup label="Approved hardware" fieldId="recipe-hardware" isRequired>
@@ -104,37 +114,46 @@ function Browser({ client }: { client: RecipeClient }) {
                 onChange={(_, nodeType) => update({ nodeType })}>
                 <FormSelectOption value="" label="Select a hardware class" isPlaceholder />
                 {options.classes.map(c => <FormSelectOption key={c.name} value={c.name}
-                  label={`${c.name} · ${c.nodes} nodes × ${c.gpus} ${c.product}`} />)}
+                  label={`${c.nodes} ${c.nodes === 1 ? 'node' : 'nodes'} × ${c.gpus} ${c.product.replace(/^NVIDIA-/, '')} GPUs${options.classes.length > 1 ? ` · ${c.name}` : ''}`} />)}
               </FormSelect>
             </FormGroup>
             <FormGroup label="Target project" fieldId="recipe-project">
-              <TextInput id="recipe-project" value={selection.project} isDisabled={disabled || !!options.project}
+              {options.project ? <div id="recipe-project" style={{ lineHeight: '36px' }}>{options.project}</div> :
+              <TextInput id="recipe-project" value={selection.project} isDisabled={disabled}
                 placeholder="Optional for offline matching"
-                onChange={(_, project) => update({ project })} />
+                onChange={(_, project) => update({ project })} />}
             </FormGroup>
           </div>
-          <details>
-            <summary>Placement constraints</summary>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+            {selection.model && <Button type="submit" isDisabled={disabled || !selection.nodeType}>Find recipes</Button>}
+            <Button variant="link" isInline component="a" href={consolePath('/recommend')}>Size another model</Button>
+            <details style={{ flex: '1 1 260px' }}>
+            <summary style={{ cursor: 'pointer' }}>Placement constraints{selection.placement.trim() && ' · Custom'}</summary>
+            <p>{selection.nodeType} · RHOAI {options.platform ?? 'unknown'} · Updated {new Date(options.capturedAt).toLocaleString()}</p>
             <p>Captured labels: {options.labels.join(', ')}</p>
             <TextArea aria-label="Placement YAML" rows={6} value={selection.placement} isDisabled={disabled}
               placeholder={'nodeSelector:\n  topology.kubernetes.io/zone: zone-a\n# Also: roleSelectors, requiredAffinity, roleAffinities'}
               onChange={(_, placement) => update({ placement })} />
-          </details>
-          <p>Hardware snapshot: {new Date(options.capturedAt).toLocaleString()} · RHOAI {options.platform ?? 'unknown'} · Capacity, not current availability</p>
+            </details>
+          </div>
           {!options.liveReview && <Alert isInline variant="info" title="Offline matching only. Live deployment review is not configured." />}
           {!options.classes.length && <Alert isInline variant="warning" title="No approved hardware classes in this snapshot." />}
-          <StackItem>
-            <Button type="submit" isDisabled={disabled || !selection.nodeType || !selection.model}>Find recipes</Button>
-            {' '}<Button variant="link" component="a" href={consolePath('/recommend')}>Size another model</Button>
-          </StackItem>
         </Form>
       </CardBody></Card>
       {busy && <div role="status"><Spinner size="md" aria-label={busy} /> {busy}…</div>}
       {error && <Alert isInline variant="danger" title={error} />}
       {created && <Alert isInline variant="success" title={`Created ${created}. Check readiness in the OpenShift AI dashboard.`} />}
+      {!rows && !busy && !!options.cards.length && (
+        <StackItem>
+          <Title headingLevel="h2" style={{ marginBottom: 16 }}>Models ({options.cards.length})</Title>
+          <ModelGallery cards={options.cards} disabled={!selection.nodeType} select={find} />
+        </StackItem>
+      )}
       {rows && (
         <div ref={results} tabIndex={-1}>
           <Stack hasGutter>
+            <StackItem><Button variant="link" isInline isDisabled={disabled} onClick={() => update({ model: '' })}>← All models</Button></StackItem>
+            {selected && <ModelHeading model={selected} />}
             <Title headingLevel="h2">Recommended recipes ({recommended.length})</Title>
             {!recommended.length && <Alert isInline variant="info" title="No compatible recipe for this selection. Review the reasons below or customize sizing." />}
             {recommended.map(card)}

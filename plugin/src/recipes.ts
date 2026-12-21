@@ -10,6 +10,10 @@ const options = z.object({
   revision, capturedAt: z.string(), platform: z.string().nullable(), liveReview: z.boolean(),
   project: name.nullable(),
   labels: z.array(z.string()), models: z.array(z.string()),
+  cards: z.array(z.object({
+    id: z.string(), name: z.string(), family: z.string(), hub: z.string().nullish(),
+    recipes: z.number(), runs: z.number(), precision: z.array(z.string()), hardware: z.array(z.string()),
+  })).default([]),
   classes: z.array(z.object({ name, product: z.string(), nodes: z.number(), gpus: z.number() })),
 });
 const rendered = z.object({

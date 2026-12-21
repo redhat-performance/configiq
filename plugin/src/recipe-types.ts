@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
+const measurements = z.object({
+  throughput: z.number().nullable(), ttft: z.number().nullable(), itl: z.number().nullable(),
+});
+
 export const recipeSchema = z.object({
+  sourceSha: z.string().nullish(), path: z.string().nullish(),
+  precision: z.string().nullish(), workload: z.string().nullish(),
   entryId: z.string(), recipe: z.string(), model: z.string(), checkpoint: z.string(),
   platform: z.string(), scope: z.string(), maturity: z.string(),
   decision: z.enum(['compatible', 'compatible_with_warnings', 'unsupported', 'incompatible', 'indeterminate']),
@@ -8,9 +14,11 @@ export const recipeSchema = z.object({
   reasons: z.array(z.object({ role: z.string(), message: z.string(), code: z.string() })),
   configuration: z.string(), servingArgs: z.string(), notes: z.string(),
   sourceManifest: z.string().nullable().optional(),
-  benchmarks: z.array(z.object({
+  benchmarks: z.array(measurements.extend({
+    harness: z.string().optional(), tested: z.string().optional(), completeness: z.string().optional(),
+    path: z.string().nullish(),
+    sweep: z.array(measurements.extend({ concurrency: z.number(), failed: z.number().nullish() })).optional(),
     run: z.string(), hardware: z.string(), attribution: z.string(),
-    throughput: z.number().nullable(), ttft: z.number().nullable(), itl: z.number().nullable(),
     concurrency: z.number().nullable(),
   })),
 });
