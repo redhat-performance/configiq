@@ -51,9 +51,6 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
       <p style={{ margin: '10px 0' }}>
         {[run.hardware.replace(/^nvidia-(.+)-x(\d+)$/, '$2 × $1').toUpperCase(),
           run.tested?.replace(/^rhoai /, 'RHOAI '),
-          run.completeness === 'full-sweep' ? 'Full sweep' : run.completeness,
-          run.attribution.startsWith('other-platform') ? 'Tested on a different platform' : '',
-          run.attribution.endsWith('configuration: unproven') ? 'Exact configuration unverified' : run.attribution,
         ].filter(Boolean).join(' · ')}
       </p>
       {run.concurrency != null && <p>Reference concurrency: {run.concurrency}</p>}
@@ -71,6 +68,11 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
       </div>
       {!!points.length && <details>
         <summary style={{ cursor: 'pointer' }}>Measurements by concurrency ({points.length})</summary>
+        <p>{[
+          run.completeness === 'full-sweep' ? 'Full sweep' : run.completeness,
+          run.attribution.startsWith('other-platform') ? 'Tested on a different platform' : '',
+          run.attribution.endsWith('configuration: unproven') ? 'Exact configuration unverified' : run.attribution,
+        ].filter(Boolean).join(' · ')}</p>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', textAlign: 'right', borderSpacing: 8 }}>
             <thead><tr><th>Concurrency</th>{metrics.map(([key, label]) => <th key={key}>{label}</th>)}<th>Failed requests</th></tr></thead>

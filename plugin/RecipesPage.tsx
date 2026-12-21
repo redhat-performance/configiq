@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, CardBody, Form, FormGroup, FormSelect, FormSelectOption,
-  Modal, ModalBody, ModalFooter, ModalHeader, Spinner, Stack, StackItem,
+  Modal, ModalBody, ModalFooter, ModalHeader, SearchInput, Spinner, Stack, StackItem,
   TextArea, TextInput, Title,
 } from '@patternfly/react-core';
 import RecipeCard from './RecipeCard';
@@ -45,6 +45,7 @@ export default function RecipesPage() {
 
 function Browser({ client }: { client: RecipeClient }) {
   const { options } = client;
+  const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<Selection>({
     model: '', nodeType: options.classes.length === 1 ? options.classes[0].name : '',
     project: options.project ?? '', placement: '', revision: options.revision,
@@ -77,9 +78,22 @@ function Browser({ client }: { client: RecipeClient }) {
     finally { locked.current = false; setBusy(''); }
   }
   const disabled = !!busy;
-  const selected = options.cards.find(m => m.id === selection.model);
+  const models = options.models.map(id => options.cards.find(card => card.id === id) ?? {
+    id, name: id, family: id, hub: null, recipes: null, runs: null, hardware: [], precision: [],
+  });
+  const term = query.trim().toLowerCase();
+  const matches = models.filter(m => [m.id, m.name, m.hub, m.family]
+    .some(tag => tag?.toLowerCase().includes(term)));
+  const selected = models.find(m => m.id === selection.model);
+  const target = selected ?? (matches.length === 1 ? matches[0] : matches.find(m =>
+    [m.id, m.name, m.hub].some(tag => tag?.toLowerCase() === term)));
+  function search(value: string) {
+    setQuery(value);
+    update({ model: '' });
+  }
   function find(model: string) {
     if (locked.current) return;
+    setQuery(models.find(m => m.id === model)?.name ?? model);
     update({ model });
     if (!selection.nodeType || !model) return;
     void perform('Matching recipes', async () => {
@@ -110,16 +124,16 @@ function Browser({ client }: { client: RecipeClient }) {
       <Card isCompact><CardBody>
         <Form onSubmit={event => {
           event.preventDefault();
-          find(selection.model);
+          if (target && selection.nodeType) find(target.id);
         }}>
           <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' }}>
-            <FormGroup label="Model" fieldId="recipe-model" isRequired>
-              <FormSelect id="recipe-model" value={selection.model} isDisabled={disabled}
-                onChange={(_, model) => update({ model })}>
-                <FormSelectOption value="" label="Select a model" isPlaceholder />
-                {options.models.map(model => <FormSelectOption key={model} value={model}
-                  label={options.cards.find(m => m.id === model)?.name ?? model} />)}
-              </FormSelect>
+            <FormGroup label="Model" fieldId="recipe-model">
+              <SearchInput searchInputId="recipe-model" aria-label="Search models" placeholder="Search by model name or tag"
+                resetButtonLabel="Clear model search"
+                value={query} isDisabled={disabled} onChange={(_, value) => search(value)}
+                onClear={() => search('')} onSearch={() => {
+                  if (target && selection.nodeType) find(target.id);
+                }} />
             </FormGroup>
             <FormGroup label="Approved hardware" fieldId="recipe-hardware" isRequired>
               <FormSelect id="recipe-hardware" value={selection.nodeType} isDisabled={disabled}
@@ -140,7 +154,7 @@ function Browser({ client }: { client: RecipeClient }) {
             </FormGroup>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
-            {selection.model && <Button type="submit" isDisabled={disabled || !selection.nodeType}>Find recipes</Button>}
+            {target && <Button type="submit" isDisabled={disabled || !selection.nodeType}>Find recipes</Button>}
             <Button variant="link" isInline component="a" href={consolePath('/recommend')}>Size another model</Button>
             <details style={{ flex: '1 1 260px' }}>
             <summary style={{ cursor: 'pointer' }}>Placement constraints{selection.placement.trim() && ' · Custom'}</summary>
@@ -164,16 +178,17 @@ function Browser({ client }: { client: RecipeClient }) {
           </a>
         </Alert>
       )}
-      {!rows && !busy && !!options.cards.length && (
+      {!rows && !busy && (
         <StackItem>
-          <Title headingLevel="h2" style={{ marginBottom: 16 }}>Models ({options.cards.length})</Title>
-          <ModelGallery cards={options.cards} disabled={!selection.nodeType} select={find} />
+          <Title headingLevel="h2" aria-live="polite" style={{ marginBottom: 16 }}>Models ({matches.length})</Title>
+          {matches.length ? <ModelGallery cards={matches} disabled={!selection.nodeType} select={find} />
+            : <p>{term ? `No models match “${query.trim()}”.` : 'No models in this catalog.'}</p>}
         </StackItem>
       )}
       {rows && (
         <div ref={results} tabIndex={-1}>
           <Stack hasGutter>
-            <StackItem><Button variant="link" isInline isDisabled={disabled} onClick={() => update({ model: '' })}>← All models</Button></StackItem>
+            <StackItem><Button variant="link" isInline isDisabled={disabled} onClick={() => search('')}>← All models</Button></StackItem>
             {selected && <ModelHeading model={selected} />}
             <Title headingLevel="h2">Recommended recipes ({recommended.length})</Title>
             {!recommended.length && <Alert isInline variant="info" title="No compatible recipe for this selection. Review the reasons below or customize sizing." />}

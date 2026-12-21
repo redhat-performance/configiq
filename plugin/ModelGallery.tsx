@@ -2,7 +2,9 @@ import React from 'react';
 import { Button, Card, CardBody, Label, Title } from '@patternfly/react-core';
 import type { Options } from './src/recipes';
 
-type Model = Options['cards'][number];
+type Model = Omit<Options['cards'][number], 'recipes' | 'runs'> & {
+  recipes: number | null; runs: number | null;
+};
 const accents: Record<string, string> = {
   DeepSeek: '#004d99', GLM: '#4b2e83', Kimi: '#006b60', Nemotron: '#386b00',
   Qwen3: '#6138a7', 'Gemma 4': '#005f85',
@@ -38,10 +40,10 @@ export default function ModelGallery({ cards, disabled, select }: {
               {model.hardware.map(gpu => <Label key={gpu} color="blue">{gpu}</Label>)}
               {model.precision.map(mode => <Label key={mode}>{mode}</Label>)}
             </div>
-            <div style={{ marginTop: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+            {model.recipes !== null && <div style={{ marginTop: 'auto', fontVariantNumeric: 'tabular-nums' }}>
               {model.recipes} {model.recipes === 1 ? 'recipe' : 'recipes'} · {model.runs
                 ? `${model.runs} benchmark ${model.runs === 1 ? 'run' : 'runs'}` : 'No benchmarks yet'}
-            </div>
+            </div>}
             <div><Button variant="link" isInline isDisabled={disabled}
               aria-label={`View recipes for ${model.name}`} onClick={() => select(model.id)}>View recipes →</Button></div>
           </CardBody>
