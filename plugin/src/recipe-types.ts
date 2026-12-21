@@ -6,7 +6,7 @@ const measurements = z.object({
 
 export const recipeSchema = z.object({
   sourceSha: z.string().nullish(), path: z.string().nullish(),
-  precision: z.string().nullish(), workload: z.string().nullish(),
+  precision: z.string().nullish(),
   entryId: z.string(), recipe: z.string(), model: z.string(), checkpoint: z.string(),
   platform: z.string(), scope: z.string(), maturity: z.string(),
   decision: z.enum(['compatible', 'compatible_with_warnings', 'unsupported', 'incompatible', 'indeterminate']),
@@ -15,6 +15,7 @@ export const recipeSchema = z.object({
   configuration: z.string(), servingArgs: z.string(), notes: z.string(),
   sourceManifest: z.string().nullable().optional(),
   benchmarks: z.array(measurements.extend({
+    profile: z.string().nullish(),
     harness: z.string().optional(), tested: z.string().optional(), completeness: z.string().optional(),
     path: z.string().nullish(),
     sweep: z.array(measurements.extend({ concurrency: z.number(), failed: z.number().nullish() })).optional(),

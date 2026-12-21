@@ -52,14 +52,14 @@ function Browser({ client }: { client: RecipeClient }) {
   const [error, setError] = useState('');
   const [rows, setRows] = useState<RecipeResult[]>();
   const [review, setReview] = useState<Review>();
-  const [created, setCreated] = useState('');
+  const [created, setCreated] = useState<{ namespace: string; name: string }>();
   const locked = useRef(false);
   const results = useRef<HTMLDivElement>(null);
   function update(change: Partial<Selection>) {
     setSelection(value => ({ ...value, ...change }));
     setRows(undefined);
     setError('');
-    setCreated('');
+    setCreated(undefined);
     setReview(undefined);
     client.dispose();
   }
@@ -142,7 +142,13 @@ function Browser({ client }: { client: RecipeClient }) {
       </CardBody></Card>
       {busy && <div role="status"><Spinner size="md" aria-label={busy} /> {busy}…</div>}
       {error && <Alert isInline variant="danger" title={error} />}
-      {created && <Alert isInline variant="success" title={`Created ${created}. Check readiness in the OpenShift AI dashboard.`} />}
+      {created && (
+        <Alert isInline variant="success" title={`Created ${created.namespace}/${created.name}.`}>
+          <a href={`/ai-hub/models/deployments/internal/${encodeURIComponent(created.namespace)}`}>
+            Check readiness in OpenShift AI
+          </a>
+        </Alert>
+      )}
       {!rows && !busy && !!options.cards.length && (
         <StackItem>
           <Title headingLevel="h2" style={{ marginBottom: 16 }}>Models ({options.cards.length})</Title>
@@ -178,7 +184,7 @@ function Browser({ client }: { client: RecipeClient }) {
             <Button isDisabled={disabled} isLoading={disabled} onClick={() => void perform('Submitting deployment', async () => {
               try {
                 const receipt = await client.submit(selection, review);
-                setCreated(`${receipt.namespace}/${receipt.name}`);
+                setCreated(receipt);
               } finally { setReview(undefined); client.dispose(); }
             })}>Deploy to {selection.project}</Button>
             <Button variant="link" isDisabled={disabled} onClick={cancel}>Cancel</Button>

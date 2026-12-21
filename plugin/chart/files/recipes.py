@@ -48,7 +48,13 @@ def benchmark(evidence):
     origin = attribution.get("origin") or "unknown"
     comparison = (attribution.get("configuration") or {}).get("state") or "unproven"
     platform = (evidence.get("run") or {}).get("platform") or {}
+    workload = (evidence.get("run") or {}).get("workload") or {}
+    profiles = {test.get("benchmark_key") for test in workload.get("tests") or []}
+    if workload.get("profile"):
+        profiles.add(workload["profile"])
+    profiles.discard(None)
     return dict(
+        profile=next(iter(profiles)) if len(profiles) == 1 else None,
         harness=result.get("harness") or "Unknown harness",
         completeness=result.get("completeness") or "unknown",
         tested=" ".join(str(platform[k]) for k in ("stack", "version") if platform.get(k)),
@@ -161,7 +167,6 @@ class Recipes:
             sourceSha=(self.catalog.get("build") or {}).get("source_sha"),
             path=(entry.get("source") or {}).get("path"),
             precision=entry.get("quantization"),
-            workload=entry.get("workload_profile"),
             model=model,
             recipe=recipe,
             checkpoint=checkpoint,

@@ -21,6 +21,16 @@ const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const format = (value?: number | null) => value == null ? '—' : number.format(value);
 const row: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' };
 
+function benchmarkLabel({ harness, profile, run }: RecipeResult['benchmarks'][number]) {
+  if (harness === 'guidellm') return profile === 'IP-8k/1k' ? 'GuideLLM 8k/1k' : 'GuideLLM';
+  if (harness === 'aiperf') {
+    const context = profile?.match(/^aiperf-agentx-(\d+)([km])$/);
+    if (!context) return 'AIPerf';
+    return `AIPerf Agentx - ${context[1]}${context[2] === 'm' ? 'M' : 'k'} Context`;
+  }
+  return harness ?? run;
+}
+
 export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
   const [index, setIndex] = React.useState(0);
   const run = recipe.benchmarks[index];
@@ -33,7 +43,7 @@ export default function RecipeBenchmarks({ recipe }: { recipe: RecipeResult }) {
         {recipe.benchmarks.map((b, i) => (
           <Button key={b.run} size="sm" variant={i === index ? 'primary' : 'secondary'}
             aria-pressed={i === index} onClick={() => setIndex(i)} title={b.run}>
-            {b.harness === 'guidellm' ? 'GuideLLM' : b.harness === 'aiperf' ? 'AIPerf' : b.harness ?? b.run}
+            {benchmarkLabel(b)}
           </Button>
         ))}
         <PlaybooksLink sha={recipe.sourceSha} path={run.path}>Run results</PlaybooksLink>

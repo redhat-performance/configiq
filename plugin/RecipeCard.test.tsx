@@ -24,6 +24,19 @@ const recipe: RecipeResult = {
   reasons: [{ role: 'worker', code: 'missing_binding', message: 'Missing mapping.' }],
   configuration: 'tp: 8', servingArgs: '', notes: '', benchmarks: [],
 };
+it('labels each run by its own workload and leaves unknown context unspecified', () => {
+  const base = { hardware: 'h200', attribution: 'same-platform', concurrency: 4, throughput: 4, ttft: null, itl: null };
+  const html = renderToStaticMarkup(<RecipeCard recipe={{ ...recipe, benchmarks: [
+    { ...base, run: 'a', harness: 'guidellm', profile: 'IP-8k/1k' },
+    { ...base, run: 'b', harness: 'aiperf', profile: 'aiperf-agentx-128k' },
+    { ...base, run: 'c', harness: 'aiperf', profile: 'aiperf-agentx-1m' },
+    { ...base, run: 'd', harness: 'aiperf', profile: null },
+  ] }} onReview={() => {}} />);
+  expect(html).toContain('GuideLLM 8k/1k');
+  expect(html).toContain('AIPerf Agentx - 128k Context');
+  expect(html).toContain('AIPerf Agentx - 1M Context');
+  expect(html).toContain('>AIPerf</button>');
+});
 it('explains an unavailable recipe and offers sizing but not deployment', () => {
   const html = renderToStaticMarkup(<RecipeCard recipe={recipe} customize="/configiq/recommend?model=org%2Fchat" onReview={() => {}} />);
   expect(html).toContain('Missing mapping.');
