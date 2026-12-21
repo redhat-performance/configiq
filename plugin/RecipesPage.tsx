@@ -156,6 +156,7 @@ function Browser({ client }: { client: RecipeClient }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
             {target && <Button type="submit" isDisabled={disabled || !selection.nodeType}>Find recipes</Button>}
             <Button variant="link" isInline component="a" href={consolePath('/recommend')}>Size another model</Button>
+            <Button variant="link" isInline component="a" href={consolePath('/settings')}>Recipe settings</Button>
             <details style={{ flex: '1 1 260px' }}>
             <summary style={{ cursor: 'pointer' }}>Placement constraints{selection.placement.trim() && ' · Custom'}</summary>
             <p>{selection.nodeType} · RHOAI {options.platform ?? 'unknown'} · Updated {new Date(options.capturedAt).toLocaleString()}</p>
@@ -182,7 +183,9 @@ function Browser({ client }: { client: RecipeClient }) {
         <StackItem>
           <Title headingLevel="h2" aria-live="polite" style={{ marginBottom: 16 }}>Models ({matches.length})</Title>
           {matches.length ? <ModelGallery cards={matches} disabled={!selection.nodeType} select={find} />
-            : <p>{term ? `No models match “${query.trim()}”.` : 'No models in this catalog.'}</p>}
+            : <p>{term ? `No models match “${query.trim()}”.` : options.platform
+              ? `No recipes match RHOAI ${options.platform}. Check recipe settings.`
+              : 'The hardware snapshot has no verified RHOAI version.'}</p>}
         </StackItem>
       )}
       {rows && (

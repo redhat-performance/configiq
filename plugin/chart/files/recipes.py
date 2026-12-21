@@ -6,6 +6,7 @@ import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 from inference_hardware_adapter import Kubernetes, SharedInventory, load_yaml, match_snapshot
@@ -125,6 +126,20 @@ def customize(manifest, edits):
     return {key: {"from": original[key], "to": value} for key, value in edits.items() if original[key] != value}
 
 
+def version_group(identity, installed):
+    if identity[2] != "rhoai":
+        return None
+
+    def release(value):
+        match = re.fullmatch(r"v?(\d{1,5})\.(\d{1,5})(?:\.\d{1,5})?", value or "")
+        return tuple(map(int, match.groups())) if match else None
+
+    target, current = release(identity[3]), release(installed)
+    if not target or not current:
+        return None
+    return "exact" if target == current else "older" if target < current else "newer"
+
+
 class Recipes:
     def __init__(self, catalog, snapshot, inventory=None, project=None, additional_projects=()):
         self.catalog = catalog
@@ -137,13 +152,16 @@ class Recipes:
         if any(not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", p) for p in self.projects):
             raise ValueError("Invalid target project")
         self.entries = {e["id"]: e for e in catalog["entries"]}
+        self.groups = {
+            key: version_group(e["identity"], snapshot["rhoai"].get("version")) for key, e in self.entries.items()
+        }
         # Validate both inputs before serving; never trust a browser-supplied catalog.
         report = match_snapshot(catalog, snapshot)
         self.revision = digest([report["catalogDigest"], report["snapshotRevision"], project, self.projects])
 
-    def cards(self):
+    def cards(self, entries_by_id):
         for model in self.catalog.get("models") or []:
-            entries = [e for e in self.entries.values() if e["identity"][0] == model["id"]]
+            entries = [e for e in entries_by_id.values() if e["identity"][0] == model["id"]]
             if not entries:
                 continue
             metadata = model.get("metadata") or {}
@@ -167,9 +185,14 @@ class Recipes:
                 hardware=sorted({a["model"] for a in accelerators if a.get("model")}),
             )
 
-    def options(self):
+    def visible(self, versions):
+        allowed = {"exact"} | ({"older", "newer"} & set(versions))
+        return {key: e for key, e in self.entries.items() if self.groups[key] in allowed}
+
+    def options(self, versions=()):
+        entries = self.visible(versions)
         return dict(
-            cards=list(self.cards()),
+            cards=list(self.cards(entries)),
             revision=self.revision,
             capturedAt=self.snapshot["capturedAt"],
             platform=self.snapshot["rhoai"].get("version"),
@@ -177,7 +200,7 @@ class Recipes:
             project=self.project,
             projects=self.projects,
             labels=self.snapshot["labelKeys"],
-            models=sorted({entry["identity"][0] for entry in self.entries.values()}),
+            models=sorted({entry["identity"][0] for entry in entries.values()}),
             classes=[
                 dict(
                     name=c["nodeType"],
@@ -215,6 +238,7 @@ class Recipes:
         )
         return dict(
             entryId=entry["id"],
+            newer=self.groups[entry["id"]] == "newer",
             sourceSha=(self.catalog.get("build") or {}).get("source_sha"),
             path=(entry.get("source") or {}).get("path"),
             precision=entry.get("quantization"),
@@ -251,7 +275,7 @@ class Recipes:
             benchmarks=[benchmark(e) for e in entry.get("evidence") or []],
         )
 
-    def query(self, path, data):
+    def query(self, path, data, versions=()):
         edits = None
         if path == "/review" and isinstance(data, dict) and "edits" in data:
             data = data.copy()
@@ -277,7 +301,8 @@ class Recipes:
         ranking = {key: i for i, key in enumerate(group["suggestedEntryIds"])}
         matches.sort(key=lambda m: ranking.get(m["entryId"], len(ranking)))
         if path == "/match":
-            return [self.describe(m, m["entryId"] in ranking, project) for m in matches]
+            visible = self.visible(versions)
+            return [self.describe(m, m["entryId"] in ranking, project) for m in matches if m["entryId"] in visible]
         (match,) = [m for m in matches if m["entryId"] == data["entryId"]]
         if not self.describe(match, match["entryId"] in ranking, project)["deployable"]:
             raise InventoryError("not_deployable")
@@ -324,6 +349,10 @@ class Recipes:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def route(self):
+        url = urlsplit(self.path)
+        return url.path, parse_qs(url.query).get("include", [])
+
     def reply(self, status, data):
         body = json.dumps(data, allow_nan=False).encode()
         self.send_response(status)
@@ -334,18 +363,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/options":
-            return self.reply(200, self.server.recipes.options())
+        path, versions = self.route()
+        if path == "/options":
+            return self.reply(200, self.server.recipes.options(versions))
         return self.reply(404, {})
 
     def do_POST(self):
-        if self.path not in ("/match", "/review"):
+        path, versions = self.route()
+        if path not in ("/match", "/review"):
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 32768 or self.headers.get_content_type() != "application/json":
                 return self.reply(400, {})
-            result = self.server.recipes.query(self.path, json.loads(self.rfile.read(length)))
+            result = self.server.recipes.query(path, json.loads(self.rfile.read(length)), versions)
         except DeploymentError as exc:
             return self.reply(422, {"message": str(exc)})
         except InventoryError:

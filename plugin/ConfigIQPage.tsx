@@ -7,6 +7,9 @@ import {
   HOME, FRAME_ENTRIES, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
 } from './src/tools';
 
+// Recipes runs in the dashboard origin, separate from the framed site's storage.
+const RecipeSettings = React.lazy(() => import('./RecipeSettings'));
+
 /** The site this bundle frames, as far as this page knows. */
 type FramedSite =
   | { state: 'loading' }
@@ -114,6 +117,9 @@ export default function ConfigIQPage() {
         minHeight: 480,
       }}
     >
+      {tool.path === '/settings' && (
+        <React.Suspense fallback={null}><RecipeSettings /></React.Suspense>
+      )}
       {siteUrl && !tool.native ? (
         <iframe
           ref={frame}

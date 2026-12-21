@@ -3,6 +3,7 @@ import { renderedManifestSchema } from '../../shared/embed-protocol/protocol';
 import { createDeploymentOperations } from './operations';
 import { recipeSchema, type DeploymentFields } from './recipe-types';
 import { bundlePublicPath, siteConfigUrl } from './site-url';
+import { versionQuery } from './recipe-preferences';
 
 const name = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 const revision = z.string().regex(/^sha256:[a-f0-9]{64}$/);
@@ -49,13 +50,14 @@ export async function connectRecipes(signal: AbortSignal) {
   if (!config.recipes) throw new Error('Recipes are not configured. Ask the plugin administrator to connect a capability snapshot and Playbooks catalog.');
   const { namespace, service } = config.recipes;
   const base = `/api/k8s/api/v1/namespaces/${namespace}/services/${service}:8081/proxy`;
+  const versions = versionQuery();
   return {
-    options: options.parse(await read(`${base}/options`, undefined, signal)),
-    ...recipeClient(base),
+    options: options.parse(await read(`${base}/options${versions}`, undefined, signal)),
+    ...recipeClient(base, versions),
   };
 }
 
-export function recipeClient(base: string) {
+export function recipeClient(base: string, versions = '') {
   const operations = createDeploymentOperations();
   async function revalidate(input: Selection, entryId: string, edits?: DeploymentFields) {
     const data = await read(`${base}/review`, { ...input, entryId, edits });
@@ -71,7 +73,7 @@ export function recipeClient(base: string) {
   }
   return {
     async match(input: Selection, signal: AbortSignal) {
-      return z.array(recipeSchema).parse(await read(`${base}/match`, input, signal));
+      return z.array(recipeSchema).parse(await read(`${base}/match${versions}`, input, signal));
     },
     async review(input: Selection, entryId: string, edits?: DeploymentFields): Promise<Review> {
       const result = await revalidate(input, entryId, edits);

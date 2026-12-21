@@ -4,6 +4,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionToggle,
+  Alert,
   Button,
   Card,
   CardBody,
@@ -48,7 +49,7 @@ export default function RecipeCard({
   busy?: boolean;
 }) {
   const decision = labels[recipe.decision];
-  const canDeploy = recipe.suggested && recipe.deployable && (recipe.decision === 'compatible' || recipe.decision === 'compatible_with_warnings');
+  const canDeploy = !recipe.newer && recipe.suggested && recipe.deployable && (recipe.decision === 'compatible' || recipe.decision === 'compatible_with_warnings');
   const subtle = 'var(--pf-t--global--text--color--subtle)';
   return (
     <Card isCompact>
@@ -61,6 +62,9 @@ export default function RecipeCard({
         <div style={{ color: subtle }}>
           {[recipe.checkpoint, recipe.platform.replace(/^rhoai /i, 'RHOAI '), recipe.maturity, recipe.scope, recipe.precision].filter(Boolean).join(' · ')}
         </div>
+        {recipe.newer && <Alert isInline variant="warning" title="Unsupported on this RHOAI version">
+          This recipe requires a newer version of RHOAI. The source YAML has not been adapted to this cluster.
+        </Alert>}
         {recipe.reasons.map((r, i) => (
           <div key={`${r.code}-${i}`} style={{ marginTop: 8, padding: 8, background: 'var(--pf-t--global--background--color--secondary--default)' }}>
             {r.role !== 'all' && <strong>{r.role}: </strong>}{r.message}
@@ -68,6 +72,14 @@ export default function RecipeCard({
         ))}
         <div style={{ display: 'flex', gap: 16, marginTop: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           {canDeploy ? <Button variant="primary" onClick={onReview} isDisabled={!!busy}>Quick deploy</Button> : null}
+          {recipe.newer && <Button variant="primary" isDisabled>Quick deploy</Button>}
+          {recipe.newer && recipe.sourceManifest && (
+            <a download={`${recipe.recipe.replace(/[^\w.-]/g, '-')}.yaml`}
+              href={`data:application/yaml;charset=utf-8,${encodeURIComponent(recipe.sourceManifest)}`}>
+              Download YAML
+            </a>
+          )}
+          {recipe.newer && !recipe.sourceManifest && <span>No verified source manifest available.</span>}
           {customize ? <Button variant="link" component="a" href={customize} isInline>Customize</Button> : null}
           <PlaybooksLink sha={recipe.sourceSha} path={recipe.path}>Recipe source</PlaybooksLink>
         </div>

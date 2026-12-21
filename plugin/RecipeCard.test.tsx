@@ -8,11 +8,11 @@ import type { RecipeResult } from './src/recipe-types';
 // assertions focused on labels, links and action gating.
 vi.mock('@patternfly/react-core', () => {
   const box = ({ children }: React.PropsWithChildren) => <div>{children}</div>;
-  function Button({ children, href }: React.PropsWithChildren<{ href?: string }>) {
-    return href ? <a href={href}>{children}</a> : <button>{children}</button>;
+  function Button({ children, href, isDisabled }: React.PropsWithChildren<{ href?: string; isDisabled?: boolean }>) {
+    return href ? <a href={href}>{children}</a> : <button disabled={isDisabled}>{children}</button>;
   }
   return {
-    Button, Accordion: box, AccordionContent: box, AccordionItem: box, AccordionToggle: box,
+    Button, Alert: box, Accordion: box, AccordionContent: box, AccordionItem: box, AccordionToggle: box,
     Card: box, CardBody: box, CardTitle: box, Label: box,
   };
 });
@@ -24,6 +24,15 @@ const recipe: RecipeResult = {
   reasons: [{ role: 'worker', code: 'missing_binding', message: 'Missing mapping.' }],
   configuration: 'tp: 8', servingArgs: '', notes: '', benchmarks: [],
 };
+it('only offers verified source YAML and disables deployment for newer targets', () => {
+  const newer = { ...recipe, newer: true, suggested: true, deployable: true, decision: 'compatible' as const };
+  const yaml = 'kind: LLMInferenceService\nmetadata:\n  name: chat\n';
+  const html = renderToStaticMarkup(<RecipeCard recipe={{ ...newer, sourceManifest: yaml }} onReview={() => {}} />);
+  expect(html).toContain('requires a newer version');
+  expect(html).toContain('disabled="">Quick deploy');
+  expect(html).toContain(`data:application/yaml;charset=utf-8,${encodeURIComponent(yaml)}`);
+  expect(renderToStaticMarkup(<RecipeCard recipe={newer} onReview={() => {}} />)).not.toContain('Download YAML');
+});
 it('shows the platform once unless the benchmark used a different one', () => {
   const render = (tested: string) => renderToStaticMarkup(<RecipeCard recipe={{
     ...recipe, benchmarks: [{ tested, run: 'a', hardware: 'nvidia-h200-x8', attribution: 'same-platform',

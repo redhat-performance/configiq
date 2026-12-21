@@ -278,8 +278,16 @@ recipes:
 
 The operator owns this ConfigMap (1 MiB limit). Use a new name and upgrade
 the chart to load new inputs. Matching reads neither Kubernetes nor the
-sizing service. The gallery counts distinct recipe IDs and benchmark runs
-across platform variants. Choose **View recipes** to match a model against
+sizing service. The gallery and results include only RHOAI targets, matching
+the snapshot's major and minor version by default. Standalone vLLM and
+LeaderWorkerSet recipes are excluded. A missing version yields no matches.
+
+In **ConfigIQ → Settings → Recipes**, each browser can independently include
+older and newer RHOAI targets. Both switches default to off. Newer recipes
+are unsupported: users can inspect and download verified Playbooks source
+YAML, without cluster adaptation. Neither switch enables cross-version
+Quick deploy. The gallery counts distinct recipe IDs and benchmark runs
+among visible entries. Choose **View recipes** to match a model against
 the selected class. Each run shows its own reference values and measured
 concurrency points. Smoke runs and short sweeps retain the table without
 graphs. Model links open Hugging Face; recipe and result links open the

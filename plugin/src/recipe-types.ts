@@ -10,6 +10,7 @@ const deploymentFields = z.object({
 export type DeploymentFields = z.infer<typeof deploymentFields>;
 
 export const recipeSchema = z.object({
+  newer: z.boolean().optional(),
   defaults: deploymentFields.nullish(),
   sourceSha: z.string().nullish(), path: z.string().nullish(),
   precision: z.string().nullish(),

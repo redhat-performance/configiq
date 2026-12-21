@@ -9,7 +9,7 @@ from inference_hardware_adapter import load_yaml, match_snapshot
 from inference_hardware_adapter.inventory import InventoryError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chart" / "files"))
-from recipes import DeploymentError, Recipes, customize, deployment_fields  # noqa: E402
+from recipes import DeploymentError, Recipes, customize, deployment_fields, version_group  # noqa: E402
 
 
 def check(catalog, snapshot, project):
@@ -35,17 +35,27 @@ def check(catalog, snapshot, project):
     offline = Recipes(catalog, snapshot)
     live = Recipes(catalog, snapshot, inventory, project)
     assert expected["classes"], "Export has no approved classes"
+    assert version_group(["model", "recipe", "rhoai", "3.10"], "3.9.1") == "newer"
+    assert version_group(["model", "recipe", "rhoai", "3.6"], "3.6.1") == "exact"
+    assert version_group(["model", "recipe", "vllm", "3.6"], "3.6.1") is None
+    all_versions = ("older", "newer")
+    for choices in ((), ("older",), ("newer",), all_versions):
+        visible = offline.visible(choices)
+        assert all(e["identity"][2] == "rhoai" for e in visible.values())
+        assert set(offline.options(choices)["models"]) == {e["identity"][0] for e in visible.values()}
+        assert all(offline.groups[key] in ("exact", *choices) for key in visible)
     count = 0
     for group in expected["classes"]:
-        for model in offline.options()["models"]:
+        for model in {e["identity"][0] for e in catalog["entries"]}:
             data = dict(model=model, project=project, placement="", nodeType=group["nodeType"])
-            rows = offline.query("/match", dict(data, revision=offline.revision))
+            rows = offline.query("/match", dict(data, revision=offline.revision), all_versions)
             assert not any(row["deployable"] for row in rows)
             assert {r["entryId"]: r["decision"] for r in rows} == {
-                m["entryId"]: m["decision"] for m in group["entries"] if m["identity"][0] == model
+                m["entryId"]: m["decision"] for m in group["entries"]
+                if m["identity"][0] == model and m["identity"][2] == "rhoai" and m["platformStatus"] != "unknown"
             }
             data["revision"] = live.revision
-            results = live.query("/match", data)
+            results = live.query("/match", data, all_versions)
             for row in results:
                 count += 1
                 request = dict(data, entryId=row["entryId"])
@@ -62,7 +72,7 @@ def check(catalog, snapshot, project):
                     else:
                         raise AssertionError("Unexpected render")
                     inventory.render.assert_not_called()
-    assert count == len(expected["classes"]) * len(catalog["entries"])
+    assert count == len(expected["classes"]) * len(offline.visible(all_versions))
     print(f"Verified {count} class/recipe results and review gates without cluster access.")
 
 
