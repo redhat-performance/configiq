@@ -28,8 +28,8 @@ function mountedTool(): ConfigiqTool {
 /**
  * One tool page: the site, at that tool's path.
  *
- * The console supplies the title and the navigation, so this renders only the
- * frame. The adapter is attached to the frame so the site can ask for
+ * Overview puts the dashboard-only Recipes entry before the site's tools.
+ * The adapter is attached to the frame so the site can ask for
  * deployment operations, and so a cross-tool link inside the page moves the
  * console instead of leaving it behind.
  *
@@ -117,6 +117,18 @@ export default function ConfigIQPage() {
         minHeight: 480,
       }}
     >
+      {tool.path === HOME.path && (
+        <a
+          className="pf-v6-c-card pf-m-compact pf-m-clickable"
+          href={consolePath('/recipes')}
+          style={{ margin: '16px 24px 0', flexShrink: 0 }}
+        >
+          <span className="pf-v6-c-card__title">
+            <span className="pf-v6-c-card__title-text">Recipes</span>
+          </span>
+          <span className="pf-v6-c-card__body">Browse deployment recipes for your cluster.</span>
+        </a>
+      )}
       {tool.path === '/settings' && (
         <React.Suspense fallback={null}><RecipeSettings /></React.Suspense>
       )}
