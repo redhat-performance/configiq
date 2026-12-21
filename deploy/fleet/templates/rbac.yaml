@@ -1,0 +1,57 @@
+{{- if .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "configiq-fleet.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "configiq-fleet.labels" . | nindent 4 }}
+rules:
+  # Helm stores the release state in this namespace's Secrets.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Exactly the kinds deploy/chart renders today. A resource type added to the
+  # site chart needs a matching rule here, or the upgrade fails half way.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # `--atomic` implies `--wait`, and Helm's readiness check reads the pods and
+  # replica sets behind each Deployment. Without these it times out on a
+  # healthy release and rolls the upgrade back.
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  # The plugin chart renders its framed site as a ConfigMap in this namespace.
+  # A chart that also renders the registration ConfigMap writes to the
+  # Dashboard's namespace, which this Role deliberately does not cover: the
+  # updater refuses that chart rather than rolling the upgrade back.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "configiq-fleet.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "configiq-fleet.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "configiq-fleet.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "configiq-fleet.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

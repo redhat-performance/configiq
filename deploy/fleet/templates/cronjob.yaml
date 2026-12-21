@@ -1,0 +1,143 @@
+{{- include "configiq-fleet.channel" . -}}
+{{- if not .Values.valuesConfigMap -}}
+{{- fail "valuesConfigMap is required: name the ConfigMap holding this cluster's values.yaml, because the updater never reuses the values stored in the release" -}}
+{{- end -}}
+{{- if and (eq .Values.channel "manual") .Values.schedule -}}
+{{- fail "the manual channel is suspended; it is started with `kubectl create job --from=cronjob/...`, so schedule cannot be set" -}}
+{{- end -}}
+{{- if not .Values.dev.images -}}
+{{- fail "dev.images must name at least one image: the dev channel waits for each image's revision label and pins its digest" -}}
+{{- end -}}
+{{- $suspend := eq .Values.channel "manual" -}}
+{{- if .Values.suspend -}}
+{{- $suspend = true -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "configiq-fleet.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "configiq-fleet.labels" . | nindent 4 }}
+spec:
+  schedule: {{ include "configiq-fleet.schedule" . | trim | quote }}
+  suspend: {{ $suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "configiq-fleet.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ include "configiq-fleet.serviceAccountName" . }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: update
+              image: "{{ .Values.image.repository }}{{- if .Values.image.digest }}@{{ .Values.image.digest }}{{- else }}:{{ default .Chart.AppVersion .Values.image.tag }}{{- end }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+                readOnlyRootFilesystem: true
+              env:
+                - name: CHANNEL
+                  value: {{ .Values.channel | quote }}
+                - name: RELEASE_NAME
+                  value: {{ .Values.releaseName | quote }}
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: VALUES_FILE
+                  value: {{ printf "/config/%s" .Values.valuesKey | quote }}
+                - name: GIT_REPOSITORY
+                  value: {{ .Values.git.repository | quote }}
+                - name: GIT_BRANCH
+                  value: {{ .Values.git.branch | quote }}
+                - name: DEV_IMAGES
+                  value: {{ .Values.dev.images | toJson | quote }}
+                - name: TIMEOUT
+                  value: {{ .Values.timeout | quote }}
+                - name: PLUGIN_RELEASE_NAME
+                  value: {{ .Values.plugin.releaseName | quote }}
+                {{- if .Values.plugin.valuesConfigMap }}
+                - name: PLUGIN_VALUES_FILE
+                  value: {{ printf "/plugin-config/%s" .Values.plugin.valuesKey | quote }}
+                {{- end }}
+                - name: PLUGIN_IMAGE_REPOSITORY
+                  value: {{ .Values.plugin.imageRepository | quote }}
+                - name: PLUGIN_DASHBOARD_NAMESPACE
+                  value: {{ .Values.plugin.dashboardNamespace | quote }}
+                {{- if .Values.plugin.chartRef }}
+                - name: PLUGIN_CHART_REF
+                  value: {{ .Values.plugin.chartRef | quote }}
+                {{- end }}
+                {{- if .Values.plugin.chartVersion }}
+                - name: PLUGIN_CHART_VERSION
+                  value: {{ .Values.plugin.chartVersion | quote }}
+                {{- end }}
+                {{- if .Values.chartRef }}
+                - name: CHART_REF
+                  value: {{ .Values.chartRef | quote }}
+                {{- end }}
+                {{- if .Values.chartVersion }}
+                - name: CHART_VERSION
+                  value: {{ .Values.chartVersion | quote }}
+                {{- end }}
+                {{- with .Values.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              volumeMounts:
+                - name: values
+                  mountPath: /config
+                  readOnly: true
+                {{- if .Values.plugin.valuesConfigMap }}
+                - name: plugin-values
+                  mountPath: /plugin-config
+                  readOnly: true
+                {{- end }}
+                # Helm, git and skopeo all write under HOME, which is /tmp.
+                - name: tmp
+                  mountPath: /tmp
+                {{- with .Values.extraVolumeMounts }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+          volumes:
+            - name: values
+              configMap:
+                name: {{ .Values.valuesConfigMap }}
+            {{- if .Values.plugin.valuesConfigMap }}
+            - name: plugin-values
+              configMap:
+                name: {{ .Values.plugin.valuesConfigMap }}
+            {{- end }}
+            - name: tmp
+              emptyDir: {}
+            {{- with .Values.extraVolumes }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

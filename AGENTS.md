@@ -395,7 +395,7 @@ captions. Never put a number, value, or explanation in a gray lighter than #5458
 Fonts: Red Hat Display (headings + big numbers), Red Hat Text (body),
 Red Hat Mono (numbers, code, eyebrow labels).
 
-- Page title:        26px / Display / 500
+- Page title:        30px / Display / 700  (use `.gc-page-title`)
 - Card title:        16px / Display / 600
 - Big metric number: 32px / Display / 700
 - Scenario value:    26px / Display / 700

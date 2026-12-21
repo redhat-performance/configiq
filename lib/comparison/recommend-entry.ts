@@ -172,7 +172,10 @@ export function buildRecommendEntry({
   id = newComparisonId(),
 }: RecommendEntryInput): ComparisonResultEntry {
   const gpus = result.recommendation.gpusNeeded
-  const concurrency = result.performance.concurrency
+  const isDemand = goal.kind === 'throughput'
+  const concurrency = isDemand ? null : result.performance.concurrency
+  const meanInFlight = finite(result.demand?.observedConcurrency)
+  const concurrencyBasis = result.demand?.concurrencyBasis
   const memory = result.memoryAvailable ? result.memory.breakdown : null
   const kvUsed = finite(memory?.kvCacheGb)
   // A capacity run can size residency without a performance simulation. The
@@ -190,7 +193,7 @@ export function buildRecommendEntry({
     tokensPerSecondPerGpu: tokensPerSecond != null && gpus > 0 ? tokensPerSecond / gpus : null,
     tokensPerSecondPerUser: performanceReported ? finite(result.throughput.tokensPerSecondPerUser) : null,
     weightMemoryGb: finite(memory?.weightsGb),
-    kvCachePerRequestMb: kvUsed != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
+    kvCachePerRequestMb: kvUsed != null && concurrency != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
     kvCacheUsedGb: kvUsed,
     totalVramGb: null,
     ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
@@ -212,6 +215,11 @@ export function buildRecommendEntry({
     backend,
     backendVersion,
     goal,
+    ...(isDemand && {
+      demandReplay: meanInFlight != null && concurrencyBasis
+        ? { meanInFlight, basis: concurrencyBasis }
+        : null,
+    }),
     mode: result.mode,
     workload: {
       isl: result.metadata.inputTokens,

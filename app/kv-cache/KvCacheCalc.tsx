@@ -641,7 +641,7 @@ export default function KvCacheCalc() {
       <div className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>KV cache calculator</h1>
+            <h1 className="gc-page-title">KV cache calculator</h1>
             <p className={styles.subtitle}>
               Calculate KV cache memory requirements for any model on supported GPU systems.
             </p>

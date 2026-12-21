@@ -1265,7 +1265,7 @@ def _demand_metrics(
         "completed_requests": requests,
         "mean_ttft_ms": 180.0,
         "mean_tpot_ms": 18.0,
-        "output_throughput_tok_s": offered_rps * 128,
+        "output_throughput_tok_s": requests * 128 / (duration_ms / 1000.0),
     }
 
 
@@ -2753,8 +2753,8 @@ class TestDemandConfigFromRecord:
         assert config.moe_tp == 2
         assert config.mode == "agg"
         assert config.request_rate == 12.0
-        # Little's law: 12 req/s x 2 s mean E2E.
-        assert config.concurrency == 24
+        # The replay completed 10 req/s over its full window, with 2 s mean E2E.
+        assert config.concurrency == 20
         assert config.prefill_config is None
         assert config.decode_config is None
 
@@ -2789,6 +2789,23 @@ class TestDemandConfigFromRecord:
 
 
 class TestDemandOutcome:
+    def test_overloaded_replay_uses_its_full_window_for_concurrency(self):
+        metrics = _demand_metrics(15.889, e2e_ms=3727.36, completed=50)
+        record = MockLedgerCandidate(used_gpus=2, metrics=metrics)
+        outcome = app_module._demand_outcome(
+            record, target_rps=10.0, met=True, best_observed_rps=None, evaluated=1,
+        )
+        config = app_module._demand_config_from_record(
+            record, app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY),
+        )
+
+        assert outcome.achieved_rps == pytest.approx(15.889)
+        assert outcome.replay_completion_rps == pytest.approx(metrics["output_throughput_tok_s"] / 128)
+        assert outcome.observed_concurrency == 27.1
+        assert outcome.concurrency_basis == "estimated_in_flight"
+        assert config.concurrency == 27
+        assert config.tokens_per_second_per_user is None
+
     def test_reports_replay_derived_window_and_concurrency(self):
         record = MockLedgerCandidate(
             used_gpus=2,
@@ -2808,8 +2825,10 @@ class TestDemandOutcome:
         assert outcome.met is True
         assert outcome.best_observed_rps == 40.0
         assert outcome.evaluated_configurations == 5
-        # Little's law: 12 req/s x 2 s = 24 in flight.
-        assert outcome.observed_concurrency == 24.0
+        assert outcome.replay_window_seconds == 12.0
+        assert outcome.replay_completion_rps == 10.0
+        assert outcome.observed_concurrency == 20.0
+        assert outcome.concurrency_basis == "estimated_in_flight"
         assert outcome.window_seconds == 10.0
         assert outcome.completed_requests == 120
         assert outcome.simulator == "aisim"
@@ -2828,6 +2847,8 @@ class TestDemandOutcome:
         # Falling back to the selected candidate's own rate is explicit.
         assert outcome.best_observed_rps == 4.0
         assert outcome.observed_concurrency is None
+        assert outcome.concurrency_basis is None
+        assert outcome.replay_completion_rps is None
         assert outcome.window_seconds is None
 
 
@@ -2950,38 +2971,31 @@ class TestRecommendDemandEndpoint:
         resp = client.post("/recommend", json=body)
         assert resp.status_code == 422
 
-    @patch("tools.api_service.app._backend_memory_fraction_kind", return_value="of_total")
-    @patch("tools.api_service.app._backend_memory_fraction", return_value=0.9)
+    @patch("tools.api_service.app._build_memory_breakdown", return_value=None)
     @patch("tools.api_service.app._run_aisimulate_recommendation")
-    def test_include_config_sizes_from_measured_concurrency(self, mock_recommend, _fraction, _kind):
-        # 12 req/s at 2 s mean latency is 24 concurrent requests. A demand
-        # winner has no requested `bs`, so the config must fall back to the
-        # measured concurrency instead of a placeholder of 1.
+    def test_config_and_memory_use_evaluated_scheduler_limit(self, mock_recommend, mock_memory):
+        prediction = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY, max_num_seqs=384)
+        )
         mock_recommend.return_value = MockLedgerRecommendationResult(
-            candidates=[MockLedgerCandidate(used_gpus=2, metrics=_demand_metrics(12.0))],
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=prediction.model_dump(),
+                ),
+            ],
             counts=MockRecommendationCounts(evaluated=1),
         )
 
-        resp = client.post("/recommend?include=config", json=VALID_DEMAND_BODY)
+        resp = client.post("/recommend?include=config,memory", json=VALID_DEMAND_BODY)
 
-        assert resp.status_code == 200
-        serving = resp.json()["configs"][0]["serving_config"]
-        assert serving["max_num_seqs"] == 24
-
-    @patch("tools.api_service.app._build_memory_breakdown")
-    @patch("tools.api_service.app._run_aisimulate_recommendation")
-    def test_include_memory_sizes_from_measured_concurrency(self, mock_recommend, mock_breakdown):
-        mock_recommend.return_value = MockLedgerRecommendationResult(
-            candidates=[MockLedgerCandidate(used_gpus=2, metrics=_demand_metrics(12.0))],
-            counts=MockRecommendationCounts(evaluated=1),
-        )
-        mock_breakdown.return_value = None
-
-        resp = client.post("/recommend?include=memory", json=VALID_DEMAND_BODY)
-
-        assert resp.status_code == 200
-        # Positional args: ..., isl, osl, concurrency.
-        assert mock_breakdown.call_args.args[8] == 24
+        assert resp.status_code == 200, resp.text
+        config = resp.json()["configs"][0]
+        assert config["engine"] is None
+        assert config["concurrency"] == 20
+        assert config["bs"] == config["serving_config"]["max_num_seqs"] == 384
+        assert mock_memory.call_args.args[8] == 384
 
 
 # ─── concurrency-capacity tests ──────────────────────────────────────────────
@@ -6098,9 +6112,8 @@ class TestRecommendEngineIncludeEndpoints:
         resp = client.post("/recommend?include=engine", json=VALID_DEMAND_BODY)
 
         assert resp.status_code == 200, resp.text
-        engine = resp.json()["configs"][0]["engine"]
-        assert engine is not None
-        assert engine["agg"]["max_num_seqs"]["value"] == 128
+        config = resp.json()["configs"][0]
+        assert config["bs"] == config["engine"]["agg"]["max_num_seqs"]["value"] == 128
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_demand_winner_without_a_config_reports_no_engine(self, mock_recommend):
@@ -6115,10 +6128,14 @@ class TestRecommendEngineIncludeEndpoints:
             counts=MockRecommendationCounts(evaluated=1),
         )
 
-        resp = client.post("/recommend?include=engine", json=VALID_DEMAND_BODY)
+        resp = client.post("/recommend?include=config,memory,engine", json=VALID_DEMAND_BODY)
 
         assert resp.status_code == 200
-        assert resp.json()["configs"][0]["engine"] is None
+        config = resp.json()["configs"][0]
+        assert config["engine"] is None
+        assert config["serving_config"] is None
+        assert config["memory_breakdown"] is None
+        assert config["bs"] is None
 
     @patch("tools.api_service.app._run_pareto_recommendation")
     def test_pareto_candidates_each_report_their_own_limits(self, mock_run):

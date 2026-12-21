@@ -83,7 +83,7 @@
   --gc-sim-benchmark-text:  #b5150a;
 
   /* ---- Type scale (base 15px) ---- */
-  --gc-fs-page-title:  26px;
+  --gc-fs-page-title:  30px;
   --gc-fs-card-title:  16px;
   --gc-fs-metric:      32px;
   --gc-fs-scenario:    26px;
@@ -124,7 +124,19 @@ html, body {
 /* ---- Reusable text utility classes ----
    Use these instead of inline gray/size values in components. */
 
-.gc-page-title  { font-family: var(--gc-font-display); font-size: var(--gc-fs-page-title); font-weight: 500; letter-spacing: -0.01em; color: var(--gc-text); }
+/* The one page-heading ramp. Every page's h1 uses this class rather than
+   defining a local one, so the title cannot drift smaller or lighter again.
+   `.gc-page-title` is intentionally global: the docs article's h1 is rendered
+   from Markdown and cannot carry a component's CSS-module class. */
+.gc-page-title {
+  font-family: var(--gc-font-display);
+  font-size: var(--gc-fs-page-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--gc-text);
+  margin: 8px 0 4px;
+}
 .gc-card-title  { font-family: var(--gc-font-display); font-size: var(--gc-fs-card-title); font-weight: 600; color: var(--gc-text); }
 .gc-metric      { font-family: var(--gc-font-display); font-size: var(--gc-fs-metric); font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--gc-text); font-variant-numeric: tabular-nums; }
 .gc-scenario    { font-family: var(--gc-font-display); font-size: var(--gc-fs-scenario); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }

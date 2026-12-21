@@ -396,7 +396,7 @@ export function TestedModelPair({ pair, gate, dataset = null }: TestedModelPairP
           <p className={styles.eyebrow}>
             <Link href={testedModelsFilterHref({ modelId: pair.modelId })} className={styles.backLink}>Tested performance envelopes</Link>
           </p>
-          <h1 className={styles.pageTitle}>{pair.modelId}</h1>
+          <h1 className="gc-page-title">{pair.modelId}</h1>
           {modelChips.length > 0 && (
             <div className={styles.chipRow}>
               {modelChips.map(chip => <span key={chip} className={styles.chip}>{chip}</span>)}

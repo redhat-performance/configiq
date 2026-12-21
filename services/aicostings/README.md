@@ -216,6 +216,7 @@ Routing Economics are unchanged.
 | Variable | Default | Description |
 |---|---|---|
 | `VALKEY_URL` | `valkey://localhost:6379/0` | Valkey connection URL |
+| `SCRAPING_MODE` | `all` | How much of the public feeds this deployment may reach: `all` scrapes every configured provider on schedule; `curated` makes no outbound request, serves only what ships in the image (curated model overrides, the curated offer catalogue, the hardware cost seed) and replaces the catalogue, cloud rates and provider offers a previous mode left in the store; `none` refreshes nothing and serves the store as it stands, so it needs a store that already has data — one another deployment fills, or an earlier `all`/`curated` run's cache. A fresh store stays empty. Model catalogues expire 25 hours after their last write, and cloud rates, hardware entries and offer snapshots after seven days (the curated offer catalogue after 30); reads do not renew them, so a store nothing refreshes empties on that schedule. Any other value stops the process at start-up. |
 | `AWS_PRICING_REGIONS` | `us-east-1,us-west-2` | Comma-separated AWS regions to scrape GPU on-demand prices for |
 | `RUNPOD_API_KEY` | _(unset)_ | Activates the RunPod scraper (parsing TODO) |
 | `LAMBDA_API_KEY` | _(unset)_ | Activates the Lambda Labs scraper (parsing TODO) |

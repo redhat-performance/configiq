@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from tools.api_service import app as app_module
@@ -593,7 +595,7 @@ def _blis_demand_outcome() -> SimpleNamespace:
             "total_gpus_needed": 2,
             "replicas_needed": 1,
             "num_total_gpus": 2,
-            "bs": 32,
+            "bs": 50,
             "ttft": 80,
             "tpot": 20,
             "request_latency": 2640,
@@ -607,10 +609,10 @@ def _blis_demand_outcome() -> SimpleNamespace:
             "simulator": "blis",
             "provenance": _prediction().provenance,
             "prefill_config": {
-                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 50,
             },
             "decode_config": {
-                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 32,
+                "tp": 1, "pp": 1, "dp": 1, "num_workers": 1, "batch_size": 50,
             },
         }],
         demand=SimpleNamespace(
@@ -618,7 +620,11 @@ def _blis_demand_outcome() -> SimpleNamespace:
             achieved_rps=12.0,
             met=True,
             observed_concurrency=31.7,
+            concurrency_basis="engine_in_flight",
             window_seconds=4.2,
+            replay_window_seconds=6.2,
+            replay_completion_rps=50 / 6.2,
+            decode_tokens_per_second_per_request=15.6,
             completed_requests=50,
             evaluated_configurations=3,
             best_observed_rps=12.0,
@@ -649,6 +655,10 @@ def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
     assert payload["simulator"] == "blis"
     assert payload["demand"]["met"] is True
     assert payload["demand"]["simulator"] == "blis"
+    assert payload["demand"]["concurrency_basis"] == "engine_in_flight"
+    assert payload["demand"]["replay_window_seconds"] == 6.2
+    assert payload["demand"]["replay_completion_rps"] == pytest.approx(50 / 6.2)
+    assert payload["demand"]["decode_tokens_per_second_per_request"] == 15.6
     assert payload["chosen_mode"] == "disagg"
     # The fabric is a reported assumption, not echoed request state a client
     # has to reconstruct.
@@ -659,6 +669,31 @@ def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
     assert sent.demand is True
     assert sent.fabric == "ib-400g"
     run_aisimulate.assert_not_called()
+
+
+def test_blis_demand_with_unavailable_concurrency_matches_documented_response():
+    outcome = _blis_demand_outcome()
+    outcome.configs[0]["concurrency"] = None
+    outcome.demand.observed_concurrency = None
+    outcome.demand.concurrency_basis = None
+    outcome.demand.replay_window_seconds = None
+    outcome.demand.replay_completion_rps = None
+
+    with patch("tools.api_service.app.run_blis_recommend", return_value=outcome):
+        response = client.post("/recommend", json=DEMAND_BODY)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["configs"][0]["concurrency"] is None
+    assert payload["demand"]["observed_concurrency"] is None
+    assert payload["demand"]["concurrency_basis"] is None
+    assert payload["demand"]["decode_tokens_per_second_per_request"] == 15.6
+
+    spec = Path(__file__).resolve().parents[3] / "docs/api/openapi.yaml"
+    schemas = yaml.safe_load(spec.read_text(encoding="utf-8"))["components"]["schemas"]
+    concurrency = schemas["RecommendConfig"]["properties"]["concurrency"]
+    assert concurrency["type"] == "integer"
+    assert concurrency["nullable"] is True
 
 
 def test_blis_recommend_forwards_the_full_prompt_and_shared_prefix():

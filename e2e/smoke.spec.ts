@@ -253,7 +253,7 @@ const secondaryPages = [
   { path: '/validation/scorecard', heading: 'Simulator scorecard' },
   { path: '/validation/compare', heading: 'Benchmark comparison' },
   { path: '/sources', heading: 'Cost sources' },
-  { path: '/docs', heading: 'ConfigIQ documentation' },
+  { path: '/docs', heading: 'Documentation' },
 ] as const
 
 for (const route of secondaryPages) {

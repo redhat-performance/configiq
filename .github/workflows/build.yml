@@ -18,11 +18,12 @@ jobs:
       packages: write
 
     strategy:
-      # Release all four images in unison. fail-fast cancels the remaining legs
+      # Release every image in unison. fail-fast cancels the remaining legs
       # the moment one fails, which shrinks — but does not eliminate — the window
       # where a tag has only some images: each leg promotes independently, so a
       # leg that finished before the failure has already moved its tag. A
-      # corrected rerun republishes all four at the same tag, restoring the set.
+      # corrected rerun republishes every image at the same tag, restoring the
+      # set.
       fail-fast: true
       matrix:
         include:
@@ -73,6 +74,15 @@ jobs:
             build-args: ""
             smoke-port: 8090
             smoke-path: /health
+          # The fleet updater is a Job, not a server: it has no port to poll.
+          # `--version` runs the same entry point the CronJob runs and proves
+          # every tool the update script calls resolves in the image.
+          - name: configiq-fleet
+            context: deploy/fleet
+            file: deploy/fleet/Containerfile
+            image: ghcr.io/redhat-performance/configiq-fleet
+            build-args: ""
+            smoke-command: --version
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,6 +154,13 @@ jobs:
         run: |
           set -euo pipefail
           image="${{ matrix.image }}:${{ steps.candidate.outputs.tag }}"
+          if [ -n "${{ matrix.smoke-command }}" ]; then
+            # A short-lived image: run it the way the Job does, with the same
+            # read-only root and non-root uid, and let it exit.
+            docker run --rm --read-only --tmpfs /tmp --user 1001:1001 \
+              "$image" ${{ matrix.smoke-command }}
+            exit 0
+          fi
           url="http://127.0.0.1:${{ matrix.smoke-port }}${{ matrix.smoke-path }}"
           docker run --detach --name smoke-${{ matrix.name }} \
             --network host \

@@ -727,6 +727,59 @@ describe('recommend sizing shared views', () => {
     expect(saveControl.buildEntry?.()?.link).toContain('servingMode=disagg');
   })
 
+  it('labels the sizing estimate, full replay throughput and estimated concurrency', async () => {
+    const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=demand';
+    await mountAt(view);
+    const sent = await calculate();
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = {
+      ...resultFixture(),
+      demand: {
+        targetRps: 10,
+        achievedRps: 18.208,
+        met: true,
+        observedConcurrency: 42.1,
+        concurrencyBasis: 'estimated_in_flight',
+        windowSeconds: 2.746,
+        replayWindowSeconds: 17.308,
+        replayCompletionRps: 2.889,
+        completedRequests: 50,
+        evaluatedConfigurations: 1,
+        bestObservedRps: 18.208,
+        simulator: 'aisim',
+      },
+      throughput: { tokensPerSecond: 369.76, tokensPerSecondPerGpu: 369.76, tokensPerSecondPerUser: 9.8 },
+    };
+    await mountAt(view);
+
+    expect(container.textContent).toContain('Demand sizing estimate');
+    expect(container.textContent).toContain('estimate meets target');
+    expect(container.textContent).toContain('Replay output throughput');
+    expect(container.textContent).toContain('2.89 completed req/s');
+    expect(container.textContent).toContain('42.1 estimated in flight on average');
+    expect(container.textContent).toContain('decode speed per request');
+    expect(container.textContent).toContain('9.80 tok/s');
+    expect(container.textContent).not.toContain('Concurrent users supported');
+
+    const result = recommendState.result;
+    recommendState.result = {
+      ...result,
+      demand: {
+        ...result.demand!,
+        observedConcurrency: null,
+        concurrencyBasis: null,
+        replayWindowSeconds: null,
+        replayCompletionRps: null,
+      },
+    };
+    await mountAt(view);
+    expect(container.textContent).toContain('replay window through final completion: unavailable');
+    expect(container.textContent).toMatch(/Replay concurrency\s*Unavailable/);
+    expect(container.textContent).not.toContain('Estimated mean requests in flight');
+    expect(container.textContent).toContain('9.80 tok/s');
+  });
+
   it('forwards the per-pool context limits a legacy link carries', async () => {
     // A link written before the serving mode existed names pool lengths only.
     // The page keeps the pre-mode search, so those lengths apply to a

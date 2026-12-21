@@ -40,10 +40,6 @@ export default async function DocsPage({ params }: DocsPageProps) {
     <div className={styles.page}>
       <div className={styles.layout}>
         <article className={styles.article}>
-          <header className={styles.header}>
-            <p className={styles.eyebrow}>Documentation</p>
-          </header>
-
           {/* Content is repository-owned Markdown rendered at build time. It is
               never user-supplied and there is no client-side parser. */}
           <div dangerouslySetInnerHTML={{ __html: doc.html }} />

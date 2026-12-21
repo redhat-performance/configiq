@@ -4,6 +4,7 @@ import {
   type EmbedCapabilities,
 } from '../../shared/embed-protocol/protocol';
 import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
+import { PLUGIN_VERSION } from './version';
 
 /**
  * Parent-side entry point for the thin plugin. The plugin supplies its iframe
@@ -72,6 +73,11 @@ export function attachConfigiqAdapter({
     // this one — so a new console never breaks an older page's handshake.
     child.postMessage({
       channel: CHANNEL, type: 'navigation:offer', paths: [...entries],
+    }, configiqOrigin);
+    // Third, for the same reason: the framed page can show which bundle is
+    // running, and an older page ignores a message it does not know.
+    child.postMessage({
+      channel: CHANNEL, type: 'plugin:identity', version: PLUGIN_VERSION,
     }, configiqOrigin);
   };
   hostWindow.addEventListener('message', receive);

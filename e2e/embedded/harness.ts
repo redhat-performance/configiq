@@ -109,6 +109,13 @@ function dashboardBundle(): string {
     target: 'es2022',
     write: false,
     logLevel: 'silent',
+    // The real bundle gets this from webpack's DefinePlugin; the harness builds
+    // the same adapter with esbuild, so it stamps the same version.
+    define: {
+      __PLUGIN_VERSION__: JSON.stringify(
+        JSON.parse(readFileSync(join(process.cwd(), 'plugin/package.json'), 'utf8')).version,
+      ),
+    },
   })
   const output = built.outputFiles[0]
   if (!output) throw new Error('esbuild produced no dashboard bundle.')

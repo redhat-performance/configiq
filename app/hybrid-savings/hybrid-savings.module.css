@@ -9,14 +9,16 @@
   --hosted-line: #258466;
   --rented-line: #ee0000;
   --purchased-line: #db8b1d;
-  /* Match Recommend sizing and KV cache, including shared PatternFly controls. */
+  /* Match Recommend sizing and KV cache for this page's own body text. Keep
+     headings on the site's shared display token: this page never loads Plus
+     Jakarta Sans, so pointing `--gc-font-display` (or the PatternFly heading
+     token) at it made the title and card headings fall back to system-ui while
+     every other page used Red Hat Display. */
   --display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
-  --gc-font-display: var(--display);
   --gc-font-sans: var(--sans);
   --gc-font-mono: var(--mono);
-  --pf-t--global--font--family--heading: var(--display);
   --pf-t--global--font--family--body: var(--sans);
   --pf-t--global--font--family--code: var(--mono);
   color: var(--t);
@@ -30,7 +32,6 @@
    itself a flex container shrank it to its content, leaving the shared-view
    buttons short of the right edge. */
 .header { margin-bottom: 20px; }
-.pageTitle { font-family: var(--gc-font-display); font-size: 30px; font-weight: 700; letter-spacing: -0.01em; margin: 8px 0 4px; }
 .subtitle { color: var(--text-muted); margin: 0; font-size: 15px; }
 .page h2, .page h3 { color: var(--t); font-family: var(--gc-font-display); }
 .page h2 { font-size: 16px; font-weight: 600; margin: 0 0 16px; }

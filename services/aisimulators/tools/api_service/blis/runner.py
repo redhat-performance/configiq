@@ -182,6 +182,9 @@ def normalize_result(result: dict[str, Any]) -> dict[str, Any]:
     return {
         "ttft_mean_ms": metric("ttft_mean_ms"),
         "itl_mean_ms": metric("itl_mean_ms"),
+        "request_tpot_ms": metric("tpot_mean_ms"),
+        "mean_decode_tok_s_per_request": metric("interactivity_mean"),
+        "engine_in_flight": number(cluster, "in_flight_requests_mean"),
         # The medians beside the means. A benchmark report states the median of
         # the per-request values, so a prediction compared with one has to be a
         # median over requests too: `ttft_p50_ms` over the requests' TTFTs and

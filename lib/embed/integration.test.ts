@@ -4,6 +4,7 @@ import { GET } from '@/app/api/integration/route';
 import { readEmbedConfig } from './config';
 import { connectDashboard, requestNavigation, CAPABILITY_REFRESH_MS, CAPABILITY_TIMEOUT_MS } from './bridge';
 import { attachConfigiqAdapter } from '../../plugin/src/adapter';
+import { PLUGIN_VERSION } from '../../plugin/src/version';
 import { CHANNEL } from '../../shared/embed-protocol/protocol';
 
 const dashboard = 'https://dashboard.example.com';
@@ -184,6 +185,60 @@ describe('child capability handshake', () => {
     });
   });
 
+  it("takes the bundle identity only from the dashboard that pinned it", () => {
+    const { events, parent, changed, data, send } = client([dashboard, secondDashboard]);
+    const identity = { channel: CHANNEL, type: 'plugin:identity', version: '0.3.0' };
+    const identityFrom = (overrides: MessageEventInit = {}) => events.dispatchEvent(
+      new MessageEvent('message', { origin: dashboard, source: parent, data: identity, ...overrides }),
+    );
+    // Identity identifies no framer: it cannot pin one or open a session.
+    identityFrom();
+    expect(changed).not.toHaveBeenCalled();
+    send();
+    expect(changed).toHaveBeenLastCalledWith({ origin: dashboard, capabilities: { deploy: true } });
+    // Only the pinned dashboard can add to what the page already agreed to.
+    identityFrom({ source: window });
+    identityFrom({ origin: secondDashboard });
+    identityFrom({ data: { ...identity, version: '0.3.0 extra' } });
+    identityFrom({ data: { ...data } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    identityFrom();
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true, pluginVersion: '0.3.0' },
+    });
+  });
+
+  it('drops the bundle identity with the session that earned it', () => {
+    vi.useFakeTimers();
+    const { events, parent, changed, send } = client();
+    const identity = { channel: CHANNEL, type: 'plugin:identity', version: '0.3.0' };
+    send();
+    events.dispatchEvent(new MessageEvent('message', {
+      origin: dashboard, source: parent, data: identity,
+    }));
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true, pluginVersion: '0.3.0' },
+    });
+    // The dashboard goes quiet: the version belonged to that session, so the
+    // next answered probe must not carry it as if the console had said it again.
+    vi.advanceTimersByTime(CAPABILITY_REFRESH_MS);
+    vi.advanceTimersByTime(CAPABILITY_TIMEOUT_MS);
+    expect(changed).toHaveBeenLastCalledWith(null);
+    vi.advanceTimersByTime(CAPABILITY_REFRESH_MS - 1000);
+    const reply = vi.mocked(parent.postMessage).mock.calls.at(-1)![0] as { requestId: string };
+    events.dispatchEvent(new MessageEvent('message', {
+      origin: dashboard,
+      source: parent,
+      data: {
+        channel: CHANNEL, type: 'capabilities:response', requestId: reply.requestId,
+        capabilities: { deploy: true },
+      },
+    }));
+    expect(changed).toHaveBeenLastCalledWith({
+      origin: dashboard, capabilities: { deploy: true },
+    });
+  });
+
   it('never connects when opened top-level and cleans up listeners/timers', () => {
     const changed = vi.fn();
     const top = { postMessage: vi.fn() } as unknown as Window;
@@ -284,8 +339,11 @@ describe('parent adapter', () => {
     }, configiq);
     // The reply keeps the shape every deployed site validates; the entries are
     // offered in a separate message a page that predates it ignores.
-    expect(child.postMessage).toHaveBeenLastCalledWith({
+    expect(child.postMessage).toHaveBeenCalledWith({
       channel: CHANNEL, type: 'navigation:offer', paths: [],
+    }, configiq);
+    expect(child.postMessage).toHaveBeenLastCalledWith({
+      channel: CHANNEL, type: 'plugin:identity', version: PLUGIN_VERSION,
     }, configiq);
     getCapabilities.mockRejectedValueOnce(new Error('Access review unavailable'));
     send(configiq, child);
@@ -325,8 +383,11 @@ describe('framed navigation', () => {
         channel: CHANNEL, type: 'capabilities:response', requestId: request.requestId,
         capabilities: { deploy: true },
       }, configiq);
-      expect(child.postMessage).toHaveBeenLastCalledWith({
+      expect(child.postMessage).toHaveBeenCalledWith({
         channel: CHANNEL, type: 'navigation:offer', paths: ['/', '/predict'],
+      }, configiq);
+      expect(child.postMessage).toHaveBeenLastCalledWith({
+        channel: CHANNEL, type: 'plugin:identity', version: PLUGIN_VERSION,
       }, configiq);
       navigate('/predict');
       expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/predict');

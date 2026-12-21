@@ -46,15 +46,36 @@ The site calls it as AICOSTINGS_GATEWAY_URL.
 Its store is an external Valkey named by aicostings.valkeyUrl.
 {{- else if .Values.valkey.enabled }}
 Its store is {{ include "configiq.valkeyName" . }} on port
-{{ .Values.valkey.service.port }}: an in-memory cache with no volume, rebuilt
-from the providers after a restart.
+{{ .Values.valkey.service.port }}: an in-memory cache with no volume.
+{{- if eq .Values.aicostings.scrapers "all" }}
+It is rebuilt from the providers after a restart.
+{{- else if eq .Values.aicostings.scrapers "curated" }}
+It is reloaded from the image after a restart.
+{{- else }}
+Nothing in this release writes to it, so it holds only what an earlier mode
+left there and empties as those entries expire; for a store another deployment
+fills, set aicostings.valkeyUrl (with valkey.enabled=false).
+{{- end }}
 {{- else }}
 Its store is the VALKEY_URL key of Secret {{ .Values.aicostings.existingSecret }}.
-{{- end }}
+{{- end }}{{- if eq .Values.aicostings.scrapers "all" }}
 
 It scrapes public provider catalogues on a schedule, so it needs egress to them.
-An install without egress still serves the hardware estimates bundled in the
-image and reports the other sources as stale in its own /health.
+An install without egress sets `--set aicostings.scrapers=curated`, which serves
+only the catalogues bundled in the image and makes no outbound request.
+{{- else if eq .Values.aicostings.scrapers "curated" }}
+
+aicostings.scrapers=curated: it makes no outbound request. It serves the
+hardware cost seed, the curated offer catalogue and any bundled model overrides,
+and replaces the catalogue, cloud rates and provider offers a previous mode left
+in the store. Live provider rates and feeds are absent rather than stale, and
+model prices are empty unless model-overrides.yaml ships in the image.
+{{- else }}
+
+aicostings.scrapers=none: it refreshes nothing and serves whatever the store
+already holds, so it depends on data another writer left there — another
+deployment, or this release's own previous mode.
+{{- end }}
 {{- else if .Values.site.costingsUrl }}
 
 This release rendered no pricing service, so the site calls site.costingsUrl
@@ -92,7 +113,7 @@ Next, register the Dashboard community plugin. One image serves every site: the
 page reads the site it frames from this chart's `siteUrl`.
 
   helm install configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
-    --version 0.2.0 --namespace {{ .Release.Namespace }} \
+    --version 0.2.1 --namespace {{ .Release.Namespace }} \
     --set siteUrl=https://configiq.apps.example.com \
     --set registration.manage=false
 

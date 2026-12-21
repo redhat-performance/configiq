@@ -37,12 +37,18 @@
 {{- end -}}
 
 {{- define "configiq.valuesShape" -}}
-{{- /* A release created before the pricing workloads existed has neither block
-       in its stored values, and `helm upgrade --reuse-values` discards the new
-       chart's defaults instead of adopting them. Fail with the command that
-       works rather than a nil-pointer from a template that reads the block. */ -}}
-{{- if or (not (hasKey .Values "aicostings")) (not (hasKey .Values "valkey")) -}}
-{{- fail "this chart added aicostings and valkey values, and --reuse-values does not adopt new chart defaults: upgrade with --reset-then-reuse-values (Helm 3.14 or later), or pass both blocks with --set" -}}
+{{- /* A release created before the pricing workloads existed has no aicostings or
+       valkey block, and one from before the scrape mode has no
+       aicostings.scrapers: `helm upgrade --reuse-values` discards the new
+       chart's defaults instead of adopting them, and a missing mode would
+       otherwise read as an empty string and refuse to start. Fail with the
+       command that works rather than a nil-pointer or an unexplained crash. */ -}}
+{{- $complete := and
+      (hasKey .Values "aicostings")
+      (hasKey .Values "valkey")
+      (hasKey .Values.aicostings "scrapers") -}}
+{{- if not $complete -}}
+{{- fail "this chart added aicostings, valkey and aicostings.scrapers values, and --reuse-values does not adopt new chart defaults: upgrade with --reset-then-reuse-values (Helm 3.14 or later), or pass every new value with --set" -}}
 {{- end -}}
 {{- end -}}
 
@@ -53,6 +59,15 @@
        explicitly, because an envFrom key would be shadowed by the bundled one. */ -}}
 {{- if and .Values.aicostings.enabled (not .Values.valkey.enabled) (not .Values.aicostings.valkeyUrl) (not .Values.aicostings.existingSecret) -}}
 {{- fail "aicostings needs a store: set valkey.enabled=true, aicostings.valkeyUrl, or aicostings.existingSecret carrying a VALKEY_URL key" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "configiq.scrapeMode" -}}
+{{- /* The mode is read by the pod, so a typo would only surface as a crashed
+       container; refuse it here while the values are still in hand. */ -}}
+{{- $mode := .Values.aicostings.scrapers -}}
+{{- if not (has $mode (list "all" "curated" "none")) -}}
+{{- fail (printf "aicostings.scrapers=%q is not all, curated or none" (toString $mode)) -}}
 {{- end -}}
 {{- end -}}
 

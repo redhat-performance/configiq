@@ -6,12 +6,14 @@ ConfigIQ uses semantic versioning with git tags to version the UI and its
 container images. The image build workflows are stored in this repository under
 `.github/workflows/`.
 
-The deployment contract consists of five container images:
+The deployment contract consists of seven container images:
 
 - `ghcr.io/redhat-performance/configiq` (Next.js webapp)
 - `ghcr.io/redhat-performance/aisimulators` (GPU sizing / estimation API)
 - `ghcr.io/redhat-performance/aicostings` (GPU / LLM pricing API)
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
+- `ghcr.io/redhat-performance/configiq-fleet` (in-cluster upgrade Job for the
+  site release; see [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current))
 - `ghcr.io/redhat-performance/tritonserver` (FIL classifiers; carries the
   assistant's vLLM runtime)
 - `ghcr.io/redhat-performance/configiq-plugin` (dashboard community plugin
@@ -21,30 +23,88 @@ Keep the image versions compatible when releasing the frontend and services.
 The dashboard plugin has its own chart and version sequence; see
 [Plugin and chart releases](#plugin-and-chart-releases).
 
-`build.yml` builds four of them; `tritonserver.yml` builds the fifth. The
-`configiq-mcp` image is built by the matrix leg named `mcp-gateway`, so read a
-leg's `image:` value rather than its `name:` when auditing this list.
+`build.yml` builds five of them; `tritonserver.yml` builds the Triton image and
+`plugin.yml` the bundle. The `configiq-mcp` image is built by the matrix leg
+named `mcp-gateway` and the fleet image by `configiq-fleet`, so read a leg's
+`image:` value rather than its `name:` when auditing this list. `configiq-fleet`
+has no port, so its smoke test runs the entry point's `--version`.
 
 ## Creating a Release
 
-1. **Update package.json version** (optional, for npm tracking):
-   ```bash
-   npm version patch --no-git-tag-version
-   ```
-   Use `patch`, `minor`, or `major` depending on the type of release.
+A site release is a version bump merged to `main`, then a signed tag on the
+merge commit. The tag builds the images; the hosts pick them up by themselves.
 
-2. **Create and push a signed git tag** (replace `vX.Y.Z` with the release version):
+1. **Bump the version in one commit** on a `release/vX.Y.Z` branch (use `-s`):
+
+   | File | Change |
+   | --- | --- |
+   | `package.json`, `package-lock.json` | `npm version patch --no-git-tag-version` (or `minor`, `major`) |
+   | `deploy/chart/Chart.yaml` | `appVersion` to the release; `version` only when the chart itself changed |
+   | `deploy/fleet/Chart.yaml` | `appVersion` to the release (it names the `configiq-fleet` image and must equal the site chart's) and `version` to the next fleet chart version |
+
+   The UI tests run from the commit a host reports, so anything the release
+   needs to pass them (a test fix, for instance) must be merged before this
+   commit, not after the tag.
+
+2. **Merge the pull request, then create and push a signed git tag** on the merge
+   commit. Name the merge commit's SHA (shown on the merged pull request) rather
+   than relying on the checked-out branch, which may still be the release branch
+   (replace `vX.Y.Z` with the release version):
    ```bash
-   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+   git fetch origin
+   git tag -s vX.Y.Z -m "Release vX.Y.Z" <merge-commit-sha>
    git push origin vX.Y.Z
    ```
    The `-s` flag creates a signed tag for release verification. The `-m` flag provides the tag message.
 
 3. Build, publish, and deploy the images using the workflows in
    `.github/workflows/build.yml` and `.github/workflows/tritonserver.yml`.
-   A release tag builds matching tags for all five images:
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,tritonserver}:X.Y.Z`
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,tritonserver}:latest`
+   A release tag builds matching tags for the five `build.yml` images:
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+
+4. **Confirm the release site rolled.** The release hosts follow `:latest` with
+   `podman auto-update` and do not move at the same moment. The version checker
+   the e2e workflows use reads the public name until three answers in a row agree
+   and exits 75 (not "still waiting") if that build is not the expected one, so
+   while the previous release is still serving it fails within seconds. Retry it
+   until the new build is the stable one. `EXPECTED_COMMIT` must be the full
+   40-character SHA: a shorter value is ignored, and the check then accepts
+   whatever is stable.
+   ```bash
+   sha=$(git rev-parse vX.Y.Z^{commit})
+   ok=0
+   for attempt in $(seq 20); do
+     PLAYWRIGHT_BASE_URL=https://configiq.io EXPECTED_COMMIT=$sha REQUIRE_MATCH=1 \
+       node scripts/check-deployed-version.mjs --stable 3 --interval 5 --timeout 60 && { ok=1; break; }
+     sleep 30
+   done
+   [ "$ok" = 1 ]
+   ```
+   The `.dev` site follows `:dev`, so it already runs the merge commit. Checking
+   each host and its containers, rather than the public name, is done from the
+   deployment repository (`configiq-deploy`).
+
+5. **Run the release sanity workflow** (`ui-release-sanity`, a manual dispatch) and
+   wait for it to pass. It tests the deployed commit, so it fails if a host is
+   still serving the previous build; see
+   [UI_E2E_TESTING.md](UI_E2E_TESTING.md#when-a-case-fails) when it does not
+   pass. The scheduled Saturday run repeats it.
+
+### A site release and the plugin
+
+A site release does not need a plugin release. The plugin ships from its own tag
+(below), and a site tag neither builds nor requires one. Cut a plugin release only
+when `plugin/**` or `shared/embed-protocol/**` changed since the last
+`plugin-v*` tag:
+
+```bash
+git diff --stat "$(git describe --tags --abbrev=0 --match 'plugin-v*')" HEAD -- plugin shared/embed-protocol
+```
+
+No output means the published bundle is current. The protocol only grows by
+additive messages, so a bundle and a site of different releases keep working
+together; a page ignores a message it predates.
 
 ## Version Display in UI
 
@@ -63,7 +123,7 @@ from the catalog API, so adding a simulator needs no footer change.
 
 ## Container Tags
 
-When the five images are released together, they carry the same tag set:
+When the `build.yml` images are released together, they carry the same tag set:
 
 - **`latest`** - Most recent tagged release (release-tracking; the `configiq.io` host follows this)
 - **`dev`** - Latest commit from `main` (commit-tracking; the `.dev` host follows this)
@@ -244,21 +304,44 @@ separate sequences and need not match. It publishes the bundle image under the
 bundle version, then publishes the chart. Publishing the chart first would
 release an install whose default image does not exist.
 
+The fleet chart (`deploy/fleet`) ships with the site release, not with the
+plugin. Its `appVersion` names the `configiq-fleet` image and must equal the site
+chart's `appVersion`, because `build.yml` publishes every image under one tag;
+its `version` moves when the chart itself changes. It is installed from a
+checkout of the tag, so it needs no publishing step — and `release`-channel
+upgrades clone the same tag for the site chart they apply. A cluster where the
+plugin release is installed also follows the newest `plugin-v*` tag for it;
+that tag, not a merge, is what carries a plugin fix to it.
+
 A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
 builds a candidate and moves the moving `dev` tag; it publishes no chart and no
 version tag. That is why a merged plugin fix does not appear in a chart-based
 install until a release is cut: the site can redeploy on every commit, but the
 frame's own code only reaches the dashboard through the plugin image the chart
-selects.
+selects (or, on a `dev`-channel fleet install, through the `dev` bundle the
+updater pins). Either way the Dashboard samples its
+registration at start-up, so restart it once the bundle has moved:
+
+```bash
+oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+```
 
 To cut a plugin release:
 
-1. Bump the bundle version in `plugin/package.json` and `plugin/chart/Chart.yaml`
-   `appVersion` to the same value, and bump `plugin/chart/Chart.yaml` `version`
-   to the next chart version. Merge those changes to `main` with a signed
-   commit.
-2. Tag the merged commit `plugin-v<chart version>` (for example
-   `plugin-v0.1.4`) and push the tag. The workflow refuses the release when the
+1. In one signed commit, bump the bundle version in `plugin/package.json` and
+   `plugin/chart/Chart.yaml` `appVersion` to the same value, bump
+   `plugin/chart/Chart.yaml` `version` to the next chart version, and update
+   everything that states the chart version, so the tagged checkout (which the
+   workflow packages) is already correct:
+   - the "Versions and release" table in `plugin/README.md`;
+   - the `--version` pins in `docs/embedded-deployment.md`,
+     `docs/kubernetes-install.md`, `plugin/README.md`, `plugin/chart/README.md`
+     and `deploy/chart/templates/NOTES.txt`; find them all with
+     `grep -rn --exclude-dir=node_modules -- '--version 0\.' docs plugin deploy`.
+
+   Merge that commit to `main`.
+2. Tag the merge commit by its SHA, as for a site release, `plugin-v<chart version>`
+   (for example `plugin-v0.1.4`), and push the tag. The workflow refuses the release when the
    tag and `version` disagree, or when `appVersion` and the bundle version
    disagree.
 3. The workflow builds a `sha-<12 commit characters>` candidate for

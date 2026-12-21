@@ -475,7 +475,7 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
     <div className={styles.page}>
       <div className={styles.header}>
         <div>
-          <h1 className={styles.pageTitle}>Saved results</h1>
+          <h1 className="gc-page-title">Saved results</h1>
           <p className={styles.subtitle}>
             Results you saved from a result page, side by side. The set lives in this
             browser only and is never sent to a ConfigIQ service.

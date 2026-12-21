@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type FrameLocator, type Page } from '@playwright/test'
 
 import { startHarness, type Harness } from './harness'
 import { siteFrame, stubSite } from './site'
+
+/** The bundle version the harness announces, from its one source of truth. */
+const pluginVersion = JSON.parse(
+  readFileSync(join(process.cwd(), 'plugin/package.json'), 'utf8'),
+).version as string
 
 /**
  * Cross-tool navigation, end to end in a real browser.
@@ -72,6 +79,31 @@ test('moves the console when the page links to a tool it has an entry for', asyn
   await expect.poll(() => framePaths(page)).toContain('/predict')
 })
 
+test('shows the project mark inside the dashboard, not on a direct visit', async ({ page }) => {
+  await stubSite(page, harness.siteOrigin)
+  await page.goto(harness.parentOrigin)
+  await openOverview(page)
+
+  // The console sets a product mark beside the page title, so the framed
+  // Overview does the same. A standalone visit already has the logo in its
+  // masthead and must not show a second copy.
+  const logo = siteFrame(page).getByTestId('overview-logo')
+  await expect(logo).toBeVisible()
+
+  const logoBox = await logo.boundingBox()
+  const titleBox = await siteFrame(page).getByRole('heading', { level: 1, name: 'ConfigIQ' }).boundingBox()
+  expect(logoBox).not.toBeNull()
+  expect(titleBox).not.toBeNull()
+  // It sits left of the title and overlaps it vertically, like the console's
+  // own page header, rather than floating at the right edge of the row.
+  expect(logoBox!.x + logoBox!.width).toBeLessThanOrEqual(titleBox!.x)
+  expect(logoBox!.y).toBeLessThan(titleBox!.y + titleBox!.height)
+  expect(logoBox!.y + logoBox!.height).toBeGreaterThan(titleBox!.y)
+
+  await page.goto(`${harness.siteOrigin}/`)
+  await expect(page.getByTestId('overview-logo')).toBeHidden()
+})
+
 test('keeps a link the console did not advertise inside the frame', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
   // The console has an entry for Overview only, so `/predict` is a link it cannot
@@ -100,6 +132,25 @@ test('keeps its own navigation when the console advertises no entries', async ({
   await expect(site.locator('html')).toHaveAttribute('data-standalone-chrome', '1')
   await expect(site.locator('.pf-v6-c-page__sidebar')).toBeVisible()
   await expect(site.locator('html')).not.toHaveAttribute('data-console-nav', '1')
+  // The sidebar footer carries the versions; the framed strip would repeat it.
+  await expect(site.getByTestId('version-strip')).toHaveCount(0)
+})
+
+test('shows the site and plugin versions in the frame, and not standalone', async ({ page }) => {
+  await stubSite(page, harness.siteOrigin)
+  await page.goto(harness.parentOrigin)
+  await openOverview(page)
+
+  // The dashboard hides the sidebar that carries the footer, so the bundle and
+  // the site it frames are named by a strip outside it.
+  const strip = siteFrame(page).getByTestId('version-strip')
+  await expect(strip).toBeVisible()
+  await expect(strip).toContainText('ConfigIQ')
+  await expect(strip).toContainText(`Plugin ${pluginVersion}`)
+
+  // A top-level visit has no plugin to name; the sidebar footer is enough.
+  await page.goto(`${harness.siteOrigin}/`)
+  await expect(page.getByTestId('version-strip')).toHaveCount(0)
 })
 
 test('ignores a navigation from a frame it does not own', async ({ page }) => {

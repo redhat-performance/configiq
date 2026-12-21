@@ -134,7 +134,7 @@ export default function RoutingEconomics() {
     <div className={styles.page}>
       {/* Header */}
       <div className={styles.header}>
-        <h1 className={styles.pageTitle}>Routing economics</h1>
+        <h1 className="gc-page-title">Routing economics</h1>
         <p className={styles.subtitle}>
           Compare frontier API costs vs self-hosted open models across traffic tiers
         </p>

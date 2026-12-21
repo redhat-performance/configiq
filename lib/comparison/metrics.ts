@@ -35,8 +35,16 @@ export function topologyLabel(entry: ComparisonEntry): string {
 
 export function workloadLabel(entry: ComparisonEntry): string {
   const { isl, osl, concurrency } = entry.workload
-  const load = concurrency == null ? 'load chosen by the sweep' : `${concurrency} users`
-  return `ISL ${isl} · OSL ${osl} · ${load}`
+  const tokens = `ISL ${isl} · OSL ${osl}`
+  if (entry.kind === 'candidate') return `${tokens} · load chosen by the sweep`
+  if (entry.goal?.kind === 'throughput') {
+    const replay = entry.demandReplay
+    if (replay == null) return tokens
+    const mean = formatNumber(replay.meanInFlight, 1)
+    const basis = replay.basis === 'engine_in_flight' ? 'measured' : 'estimated'
+    return `${tokens} · ${mean} mean in flight (${basis})`
+  }
+  return concurrency == null ? tokens : `${tokens} · ${concurrency} users`
 }
 
 /** Which page produced a saved snapshot. */

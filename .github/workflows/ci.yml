@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 
-# No path filters on any job: every push/PR checks all four components, matching
+# No path filters on any job: every push/PR checks every component, matching
 # the "release in unison" model of the build workflow.
 #
 # Service jobs pin one interpreter (3.12) so a runner-image bump cannot change
@@ -187,6 +187,27 @@ jobs:
         run: |
           helm lint deploy/chart
           node scripts/check-site-chart.mjs
+
+      # The fleet updater is what moves a cluster's release, so its guards are
+      # what keep one from moving to a chart nobody chose: the values ConfigMap
+      # is required, the channel must be one it knows, and the suspended channel
+      # cannot acquire a schedule. The rest are the wiring a render-only check
+      # would miss — one namespace, one Role, the updater's own image.
+      - name: Lint and render the fleet chart
+        run: |
+          helm lint deploy/fleet --set valuesConfigMap=configiq-values
+          node scripts/check-fleet-chart.mjs
+          shellcheck deploy/fleet/files/update.sh
+
+      # The updater ships as an image, and nothing else builds it before the
+      # release does. Build it here and run the entry point's `--version`: the
+      # same smoke test the release build uses, without a cluster.
+      - name: Build and smoke the fleet image
+        run: |
+          docker build --file deploy/fleet/Containerfile \
+            --tag configiq-fleet:ci deploy/fleet
+          docker run --rm --read-only --tmpfs /tmp --user 1001:1001 \
+            configiq-fleet:ci --version
 
       # The bundle imports the shared protocol the site validates with, so this
       # also proves both sides of the embed still build together.

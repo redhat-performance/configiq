@@ -141,6 +141,7 @@ function collectionDate(value: string | null | undefined, fallback = 'Not suppli
 function collectionLabel(source: string): string {
   const labels: Record<string, string> = {
     'models.litellm': 'LiteLLM', 'models.openrouter': 'OpenRouter',
+    'models.curated': 'Curated',
   }
   return labels[source] ?? source
 }
@@ -789,7 +790,7 @@ export default function HybridSavings() {
       <header className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>Hybrid savings</h1>
+            <h1 className="gc-page-title">Hybrid savings</h1>
             <p className={styles.subtitle}>
               Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
             </p>
