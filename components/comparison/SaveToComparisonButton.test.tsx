@@ -191,4 +191,24 @@ describe('SaveToComparisonButton', () => {
     await act(async () => button().click());
     expect(upsertComparisonEntry).not.toHaveBeenCalled();
   });
+
+  it('writes to the store the page supplies when its results are another kind of record', async () => {
+    const persist = vi.fn(() => ({ ok: true as const }));
+    await act(async () => root.render(
+      <SaveToComparisonButton<{ name: string }> buildEntry={() => ({ name: 'scenario' })} persist={persist} disabledReason={null} />,
+    ));
+    await act(async () => host.querySelector('button')!.click());
+    expect(persist).toHaveBeenCalledWith({ name: 'scenario' });
+    expect(upsertComparisonEntry).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Saved');
+  });
+
+  it('reports a refusal from the supplied store', async () => {
+    const persist = vi.fn(() => ({ ok: false as const, problem: 'The set is full.' }));
+    await act(async () => root.render(
+      <SaveToComparisonButton<{ name: string }> buildEntry={() => ({ name: 'scenario' })} persist={persist} disabledReason={null} />,
+    ));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('Not saved. The set is full.');
+  });
 });

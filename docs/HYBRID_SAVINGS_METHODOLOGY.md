@@ -212,6 +212,30 @@ is a different question from "lowest cost overall". A missing crossover is
 labelled *Unavailable* (no priced estimate), *Not verified* (the search could not
 confirm it) or *Not within 1T* (none up to the planning horizon).
 
+### Saving a comparison and sizing it in Recommend
+
+**Save result** keeps the comparison in this browser (nothing is sent to a
+ConfigIQ service) under Saved results, in its own section: a Hybrid comparison
+prices three ways of serving a workload and is not a sized simulator result, so
+it has no GPU count, latency or memory figures and is not mixed into that
+table. An entry records the monthly cost and unit cost of each option, what was
+priced (hosted model and provider, the instance or server, whole units, billed or
+installed GPUs, modeled capacity use, billable instance-hours), the price status
+and the date, the workload and targets, the cost view, billing mode and analysis
+period, whether hardware was limited, how many systems were evaluated, sized and
+priced, and the link that reopens the scenario. An evaluation with a failed or
+unfinished system is marked incomplete, and prices that were stale when saved are
+flagged, so a saved figure is not read as more than it was. Saving the same
+result again refreshes it; a changed price is kept as a second result. It can be
+exported, imported and removed. Saving is unavailable while sizing runs or after
+the inputs have changed.
+
+**Size and deploy** opens Recommend with a demand target for the cheaper
+self-managed option: the peak requests per second the comparison sized for, the
+request shape, the latency targets and the system. Serving mode is left open so
+the service searches aggregated and disaggregated deployments. If any value is
+outside what the Recommend link accepts, the page says so rather than rounding.
+
 ## AISimulators field contract
 
 Hybrid Savings requests each supported GPU system using the selected request

@@ -8,6 +8,7 @@ import { useSettings } from '@/contexts/SettingsContext'
 import { useCostings } from '@/lib/hooks/useCostings'
 import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { TEST_OFFERS, rentalOffer, serverOffer } from '@/lib/hybrid-savings/__fixtures__/offers'
+import { loadHybridSaved } from '@/lib/hybrid-savings/saved'
 import type { CostPoint } from '@/lib/hybrid-savings/calc'
 import type { FixedDeploymentSample } from '@/lib/hybrid-savings/fixed-deployment'
 import { readRecommendStream } from '@/lib/api/recommend-stream'
@@ -1150,6 +1151,80 @@ describe('Hybrid page composition', () => {
       expect(host.querySelector('[data-testid="comparison-summary"]')!.textContent).not.toContain('quality')
       await chooseApiModel('gpt-5')
       expect(host.querySelector('[data-testid="comparison-summary"]')!.textContent).toContain('quality and capability may differ')
+    })
+  })
+
+  describe('saving a Hybrid result and sizing it in Recommend', () => {
+    const text = () => host.textContent ?? ''
+    const saved = () => loadHybridSaved().document.entries
+
+    it('offers Save result only beside a comparison', async () => {
+      await render()
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Save result')).toBe(false)
+      await click('Calculate')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Save result')).toBe(true)
+    })
+
+    it('saves the figures, assumptions, evaluation and the link that reopens the scenario', async () => {
+      await render(); await click('Calculate'); await click('Save result')
+      expect(text()).toContain('Saved')
+      expect(saved()).toHaveLength(1)
+      const entry = saved()[0]
+      expect(entry.model).toBe('Qwen/Qwen3-8B')
+      expect(entry.options.map(option => option.key).sort()).toEqual(['hosted', 'owned', 'rented'])
+      expect(entry.options.every(option => option.monthlyCost > 0)).toBe(true)
+      expect(entry.link).toContain('/hybrid-savings?v=1')
+      expect(entry.link).toContain('model=Qwen%2FQwen3-8B')
+      expect(entry.basis).toMatchObject({ costView: 'fully-loaded', billingMode: 'scale-to-zero', analysisMonths: 36 })
+      expect(entry.evaluation).toMatchObject({ evaluated: 1, sized: 1, failed: 0, complete: true })
+      expect(entry.lowest).not.toBeNull()
+      expect(entry.workload.peakRequestsPerSecond).toBeGreaterThan(0)
+    })
+
+    it('records the cost view it was saved under', async () => {
+      await render(); await click('Calculate')
+      await select('hybrid-cost-view', 'marginal')
+      await click('Save result')
+      expect(saved()[0].basis.costView).toBe('marginal')
+    })
+
+    it('saving the same result again refreshes it instead of adding a duplicate', async () => {
+      await render(); await click('Calculate'); await click('Save result')
+      // The control keeps working under its feedback label.
+      await click('Saved')
+      expect(saved()).toHaveLength(1)
+    })
+
+    it('says an evaluation with a failed system was incomplete when it was saved', async () => {
+      const catalog = vi.mocked(useCatalog)()
+      vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [...catalog.gpuOptions, { ...catalog.gpuOptions[0], label: 'Other GPU', systemId: 'other' }] })
+      vi.mocked(readRecommendStream).mockResolvedValueOnce(sizing).mockResolvedValueOnce({
+        status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' },
+      } as unknown as RecommendResponse)
+      await render(); await click('Calculate'); await click('Save result')
+      expect(saved()[0].evaluation).toMatchObject({ evaluated: 2, sized: 1, failed: 1, complete: false })
+    })
+
+    it('does not save while sizing is running', async () => {
+      vi.mocked(readRecommendStream).mockReturnValue(new Promise(() => {}))
+      await render(); await click('Calculate')
+      expect(host.querySelector('[aria-label="Cost comparison"]')).toBeNull()
+      expect(saved()).toHaveLength(0)
+    })
+
+    it('links the cheaper self-managed option to Recommend at the priced workload', async () => {
+      await render(); await click('Calculate')
+      const link = host.querySelector<HTMLAnchorElement>('[data-testid="recommend-handoff"] a')!
+      expect(link.textContent).toContain('Size and deploy NVIDIA L40S in Recommend sizing')
+      const params = new URL(link.getAttribute('href')!, 'http://x').searchParams
+      expect(params.get('goal')).toBe('demand')
+      expect(params.get('system')).toBe('l40s')
+      expect(params.get('model')).toBe('Qwen/Qwen3-8B')
+      expect(Number(params.get('demandRate'))).toBeGreaterThan(0)
+      expect(params.get('isl')).toBe('2048')
+      expect(params.get('osl')).toBe('128')
+      expect(params.has('servingMode')).toBe(false)
+      expect(host.querySelector('[data-testid="recommend-handoff"]')!.textContent).toContain('disaggregated')
     })
   })
 

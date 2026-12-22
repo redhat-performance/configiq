@@ -3,6 +3,7 @@
 import * as React from 'react';
 
 import { CompareResults } from '@/components/comparison/CompareResults';
+import { HybridSavedResults } from './HybridSavedResults';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useCostAssumptions } from '@/contexts/CostAssumptionsContext';
 import { useCatalog } from '@/lib/hooks/useCatalog';
@@ -36,5 +37,5 @@ export default function SavedResultsPage() {
     };
   }, [ready, offers.rented, offers.purchased, gpuOptions, assumptions, preferredCloudProvider]);
 
-  return <CompareResults costSources={costSources} />;
+  return <><CompareResults costSources={costSources} /><HybridSavedResults /></>;
 }

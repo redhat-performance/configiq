@@ -17,7 +17,7 @@ AISimulators and aicostings services without exposing service URLs to the browse
 | Performance | Instant GPU memory and throughput estimate |
 | Recommend Sizing | Full inference sizing with batching and quantization |
 | KV Cache Calculator | Memory breakdown and KV cache capacity analysis |
-| Saved results | Compare, export, and import saved result snapshots |
+| Saved results | Compare, export, and import saved result snapshots, and keep Hybrid savings cost scenarios |
 | Hybrid Savings | Cloud vs on-premise cost modeling |
 | GPU Explorer | Side-by-side GPU comparison table and charts |
 | Routing Economics | Multi-tier model routing cost analysis |

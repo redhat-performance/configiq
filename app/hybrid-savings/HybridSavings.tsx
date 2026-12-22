@@ -32,6 +32,10 @@ import { HybridCostCard } from './HybridCostCard'
 import { WorkloadChangeNotice, WorkloadConsistency } from './WorkloadConsistency'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
 import { CostBasisStrip, RentalBillingNote } from './CostBasis'
+import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton'
+import { newComparisonId } from '@/lib/comparison/entry-common'
+import { buildHybridSavedEntry, hybridSaveDisabledReason, upsertHybridSaved, type HybridSavedEntry } from '@/lib/hybrid-savings/saved'
+import { recommendHandoff } from '@/lib/hybrid-savings/handoff'
 import { summarizeComparison } from '@/lib/hybrid-savings/comparison-summary'
 import { EvaluationSummary, HardwareScope, ScopeUnsizedNotice } from './HardwareScope'
 import { useHybridSizing, type SizingFailure } from './useHybridSizing'
@@ -722,6 +726,33 @@ export default function HybridSavings() {
     () => summarizeComparison(comparison?.options ?? [], { hosted: hostedComparisonModel || undefined, selfManaged: model || undefined }),
     [comparison, hostedComparisonModel, model],
   )
+  const saveDisabledReason = hybridSaveDisabledReason({ hasComparison: comparison !== null, isSizing, isStale })
+  const buildSavedEntry = (): HybridSavedEntry | null => {
+    const link = shared.build()
+    if (!comparison || !link) return null
+    return buildHybridSavedEntry({
+      id: newComparisonId(), savedAt: new Date().toISOString(), link,
+      model, hostedModel: hostedComparisonModel || null, hostedOffer: hostedModel ? hostedOfferLabel(hostedModel) : null,
+      simulator: resultSimulator ?? simulator, backend: inferenceBackend || null, backendVersion: backendVersion || null,
+      workload: {
+        monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, activeHoursPerMonth, peakToAverage,
+        peakRequestsPerSecond: facts.peakRequestsPerSecond, prefixTokens, targetTtftMs, targetTpotMs, targetConcurrency,
+      },
+      costView: assumptions.costLens, billingMode: assumptions.cloudBillingMode,
+      analysisMonths: assumptions.analysisMonths, planningCapacityUsePct: assumptions.planningCapacityUsePct,
+      hardware: { chosen: hardwareScope !== null, systems: hardwareScope ?? [] },
+      counts, pricesStale: costingInputsStale, options: comparison.options, lowest: comparison.cheapest?.key ?? null,
+    })
+  }
+  // The self-managed option to carry into Recommend: the cheaper of the two that were priced.
+  const handoffOption = [rentedOption, ownedOption]
+    .filter((option): option is CostOption => option !== undefined && option.candidate !== null)
+    .sort((a, b) => a.monthlyCost - b.monthlyCost)[0]
+  const handoff = handoffOption?.candidate ? recommendHandoff({
+    model, systemId: handoffOption.candidate.systemId, isl: averageInputTokens, osl: averageOutputTokens,
+    ttftMs: targetTtftMs, tpotMs: targetTpotMs, prefixTokens, peakRequestsPerSecond: facts.peakRequestsPerSecond,
+    simulator: resultSimulator ?? simulator, backend: inferenceBackend, backendVersion: backendVersion || null,
+  }) : null
   const rentedOptions = React.useMemo(() => infrastructureOptionsAtVolume('rented', workload, candidates, assumptions, facts.monthlyTokens), [workload, candidates, assumptions, facts.monthlyTokens])
   const ownedOptions = React.useMemo(() => infrastructureOptionsAtVolume('owned', workload, candidates, assumptions, facts.monthlyTokens), [workload, candidates, assumptions, facts.monthlyTokens])
   React.useEffect(() => {
@@ -834,9 +865,9 @@ export default function HybridSavings() {
     .filter(candidate => candidate.cloudHourlyCostPerInstance !== null || candidate.purchasePricePerReplica !== null)
     .map(candidate => candidate.systemId)), [candidates])
   const failedSystemIds = React.useMemo(() => new Set(sizingFailures.map(failure => failure.systemId)), [sizingFailures])
-  const counts = React.useMemo(() => evaluationCounts({
+  const counts = evaluationCounts({
     evaluatedSystemIds: gpuOptions.map(gpu => gpu.systemId), sizedSystemIds, pricedSystemIds, failedSystemIds,
-  }), [gpuOptions, sizedSystemIds, pricedSystemIds, failedSystemIds])
+  })
   const unpricedSystemIds = [...sizedSystemIds].filter(id => !pricedSystemIds.has(id) && gpuOptions.some(gpu => gpu.systemId === id))
   const unfinishedSystemIds = gpuOptions.map(gpu => gpu.systemId)
     .filter(id => !sizedSystemIds.has(id) && !failedSystemIds.has(id))
@@ -1345,6 +1376,7 @@ export default function HybridSavings() {
           <div className={styles.sectionHeading}>
             <h2>Cost comparison</h2>
             {resultSimulator && !isStale && <SimulatorBadge simulator={resultSimulator} />}
+            <SaveToComparisonButton<HybridSavedEntry> buildEntry={buildSavedEntry} persist={upsertHybridSaved} disabledReason={saveDisabledReason} />
             <FormGroup label="Cost view" fieldId="hybrid-cost-view" className={styles.lensControl}>
               <FormSelect id="hybrid-cost-view" value={assumptions.costLens} onChange={(_event, value) => setCostLens(value as CostLens)}>
                 <FormSelectOption value="fully-loaded" label="Full TCO" />
@@ -1355,6 +1387,14 @@ export default function HybridSavings() {
           <div className={styles.comparisonSummary} role="status" data-testid="comparison-summary">
             {!isSizing && comparisonSummary.statements.map(statement => <p key={statement}>{statement}</p>)}
           </div>
+          {!isSizing && handoffOption?.candidate && handoff && (
+            <p className={styles.handoff} data-testid="recommend-handoff">
+              {handoff.ok
+                ? <><Link href={handoff.href}>Size and deploy {handoffOption.candidate.label} in Recommend sizing</Link>
+                  <span> · opens Recommend at your peak demand of {preciseRate(facts.peakRequestsPerSecond)} requests/s, {formatter.format(averageInputTokens)} input / {formatter.format(averageOutputTokens)} output tokens and your latency targets, so it can also search disaggregated serving.</span></>
+                : <span>Recommend sizing is not available from this comparison: {handoff.reason}</span>}
+            </p>
+          )}
           <CostBasisStrip assumptions={assumptions} />
           <div className={styles.resultGrid}>
             <HybridCostCard title="Hosted API" option={hostedOption} cheapest={!isSizing && comparison.options.length > 1 && comparison.cheapest?.key === 'hosted'} lens={assumptions.costLens}
