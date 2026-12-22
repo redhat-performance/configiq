@@ -109,7 +109,7 @@ when the service lands.
 | Method and path | Purpose |
 |---|---|
 | `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `recipes` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
-| `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include. |
+| `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include, and the current `revision`. |
 | `POST /recipes/match` | Recipes for a model, hardware class and project. Each result states a decision, reasons, benchmark evidence and whether it can be deployed. |
 | `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedReviewDigest` of a review already shown (see [detecting a stale review](#detecting-a-stale-review)). |
 
@@ -163,10 +163,23 @@ before `submit`.
   the facts, checks, warnings and changes as well as the manifest, so a new
   warning from an adapter update is caught even if the rendered object is
   identical.
-- Immediately before sending `submit`, the site repeats `recipes/review` with
-  the same selection, edits and `expectedReviewDigest`. It proceeds only on
-  success. On either code it shows the new review and requires the user to
-  confirm again. Single-use consumption stays with `submit`.
+- When the user confirms, and before it sends `submit`, the site repeats
+  `recipes/review` with the same selection, edits, `revision` and
+  `expectedReviewDigest`. It proceeds to `submit` only if that succeeds.
+- On `review_changed` the revision still matches. The site calls `recipes/review`
+  again without `expectedReviewDigest` to get the current review, shows it, and
+  requires the user to confirm again.
+- On `snapshot_changed` the site loads `recipes/options` to get the current
+  `revision`, repeats `recipes/match` for the same model, hardware class and
+  project, and reviews the same recipe if it is still listed and deployable. If
+  it is not, or the class or project is gone, or the service answers
+  `not_deployable`, the site shows the service's reasons and returns the user to
+  selection. It never substitutes another recipe, class or project on its own.
+- A deployment `reviewId` belongs to one manifest. Whenever the manifest the user
+  is asked to confirm changes, the site calls the deployment `review` operation
+  for that manifest and discards the earlier `reviewId`. It sends `submit` only
+  with the `reviewId` returned for the manifest the user confirmed. Single-use
+  consumption stays with `submit`.
 - A small window remains between that check and the create. A guard carried by
   the deployment operation itself would close it, and is a later change to that
   operation, not part of this decision.
