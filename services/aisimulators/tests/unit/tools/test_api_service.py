@@ -4258,6 +4258,16 @@ class TestMemory:
         kwargs = mock_kv.call_args.kwargs
         assert (kwargs["moe_tp_size"], kwargs["moe_ep_size"]) == (4, 1)
 
+    @pytest.mark.parametrize("field", ["moe_tp_size", "moe_ep_size"])
+    @patch("tools.api_service.app.estimate_kv_cache")
+    def test_a_non_positive_moe_width_is_a_validation_error(self, mock_kv, field):
+        body = {**VALID_MEMORY_BODY, field: 0}
+
+        resp = client.post("/memory", json=body)
+
+        assert resp.status_code == 422
+        mock_kv.assert_not_called()
+
     @patch("tools.api_service.app.estimate_kv_cache")
     def test_an_explicit_moe_pair_is_passed_through(self, mock_kv):
         mock_kv.return_value = MOCK_KV_CACHE_RESULT

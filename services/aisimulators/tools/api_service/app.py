@@ -378,8 +378,9 @@ class RecommendRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     fabric: str | None = Field(
         default=None,
@@ -652,8 +653,9 @@ class EstimateRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     fabric: str | None = Field(
         default=None,
@@ -1231,8 +1233,8 @@ class MemoryRequest(BaseModel):
     tp_size: int = Field(default=1)
     pp_size: int = Field(default=1)
     attention_dp_size: int = Field(default=1)
-    moe_tp_size: int | None = Field(default=None)
-    moe_ep_size: int | None = Field(default=None)
+    moe_tp_size: int | None = Field(default=None, gt=0)
+    moe_ep_size: int | None = Field(default=None, gt=0)
     gemm_quant_mode: str | None = Field(default=None)
     moe_quant_mode: str | None = Field(default=None)
     kvcache_quant_mode: str | None = Field(default=None)
@@ -1243,8 +1245,9 @@ class MemoryRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     simulator: str = Field(
         default="aisim",
@@ -5629,7 +5632,8 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
         # incomplete (e.g. missing 'architectures'); str(KeyError('x')) is "'x'".
         detail = (
             f"Invalid or incomplete model_config for model={model_path}: missing key {msg}. "
-            "Omit model_config (or send null) to resolve the model from HuggingFace."
+            "Send a complete model_config, or omit it (or send null) to use the deployment's "
+            "offline model cache; a model the cache does not hold needs a valid inline config."
         )
         raise HTTPException(status_code=422, detail=detail)
     if isinstance(e, (ValueError, AttributeError)):
