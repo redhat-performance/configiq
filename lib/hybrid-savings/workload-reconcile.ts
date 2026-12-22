@@ -30,7 +30,7 @@ export interface ReconcileOption {
   unit: 'tokens' | 'tokens per request'
 }
 
-const SHAPE_EFFECT = 'Changes the simulated request shape, so latency and the GPUs needed can change. Monthly totals stay as entered.'
+const SHAPE_EFFECT = 'Changes the simulated request shape, so latency and the GPUs needed can change. Monthly totals stay as entered, and hosted token charges use them as entered, but a different request length can change which hosted tariff or per-request fee applies.'
 const VOLUME_EFFECT = 'Changes monthly volume and so the hosted bill. The request shape and simulated performance stay as they are.'
 
 const OPTIONS: Record<ReconcileField, { label: string, unit: ReconcileOption['unit'], effect: string }> = {

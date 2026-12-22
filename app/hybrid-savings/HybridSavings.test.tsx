@@ -715,7 +715,8 @@ describe('Hybrid page composition', () => {
       expect(panel.textContent).toContain('50,000')
       expect(panel.textContent).toContain('100,000')
       expect(panel.textContent).toContain('Sizing uses the larger count, 100,000 requests a month (from the output side)')
-      expect(panel.textContent).toContain('Hosted billing uses your monthly totals as entered')
+      expect(panel.textContent).toContain('Hosted token charges use your monthly totals as entered')
+      expect(panel.textContent).toContain('can still change which hosted tariff')
       expect(text()).not.toContain('Align request mix')
     })
 
@@ -908,6 +909,26 @@ describe('Hybrid page composition', () => {
       return new URL(String(writeText.mock.calls.at(-1)![0]))
     }
 
+    it('shows a request-mode link whose totals disagree as monthly tokens, as entered', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&workloadMode=requests&monthlyInputTokens=100000000&monthlyOutputTokens=10000000&averageInputTokens=2000&averageOutputTokens=100')
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBeUndefined()
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+      expect(messages()).toContain('The link asked for monthly requests, but its monthly totals do not match its request count')
+      await click('Monthly requests')
+      expect(messages()).not.toContain('The link asked for monthly requests')
+    })
+
+    it('restores a coherent request-mode link unchanged, with no notice', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&workloadMode=requests&monthlyInputTokens=102400000&monthlyOutputTokens=6400000&averageInputTokens=2048&averageOutputTokens=128')
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(messages()).not.toContain('The link asked for monthly requests')
+    })
+
     it('is left out of a shared link in token mode', async () => {
       await render(); await click('Calculate')
       expect((await copiedLink()).searchParams.has('workloadMode')).toBe(false)
@@ -970,9 +991,11 @@ describe('Hybrid page composition', () => {
       expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
 
       vi.mocked(readRecommendStream).mockResolvedValue(sizing)
-      await click('Evaluate all eligible systems')
+      await click('Switch to Automatic')
       expect(host.querySelector('#hybrid-hardware-b')).toBeNull()
       expect(text()).toContain('ConfigIQ will evaluate 2 eligible GPU systems')
+      // Switching only changes the selection; nothing is calculated until asked.
+      expect(requestedSystems()).toEqual(['b'])
     })
 
     it('keeps attempted, sized and failed systems apart and leads with the usable result', async () => {

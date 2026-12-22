@@ -57,13 +57,15 @@ export function summarizeSizingFailures(
  * job. A timeout, a busy or unreachable service or an unreadable reply verifies
  * nothing either way, so those stay "unverified" and never read as infeasible.
  */
-export type FailureCategory = 'unsupported' | 'does-not-fit' | 'targets-unmet' | 'unverified'
+export type FailureCategory = 'unsupported' | 'credentials' | 'rejected' | 'does-not-fit' | 'targets-unmet' | 'unverified'
 
-const UNSUPPORTED = new Set(['AISIM_UNSUPPORTED', 'MODEL_NOT_FOUND', 'INVALID_REQUEST', 'AUTH_REQUIRED'])
+const UNSUPPORTED = new Set(['AISIM_UNSUPPORTED', 'MODEL_NOT_FOUND'])
 const DOES_NOT_FIT = new Set(['OOM', 'OOM_MODEL', 'OOM_KV_CACHE', 'NO_FIT'])
 
 export function failureCategory(failure: Pick<SizingFailure, 'code'>): FailureCategory {
   if (failure.code && UNSUPPORTED.has(failure.code)) return 'unsupported'
+  if (failure.code === 'AUTH_REQUIRED') return 'credentials'
+  if (failure.code === 'INVALID_REQUEST') return 'rejected'
   if (failure.code && DOES_NOT_FIT.has(failure.code)) return 'does-not-fit'
   if (failure.code === 'AISIM_NO_CONFIGURATION') return 'targets-unmet'
   return 'unverified'
@@ -73,6 +75,14 @@ export const FAILURE_CATEGORY_LABELS: Record<FailureCategory, { title: string, d
   'unsupported': {
     title: 'Not supported for this request',
     detail: 'The simulator cannot model this model, backend or system combination.',
+  },
+  'credentials': {
+    title: 'Needs a Hugging Face token',
+    detail: 'The model could not be read without credentials. Add a Hugging Face token in Settings and retry; this says nothing about the hardware.',
+  },
+  'rejected': {
+    title: 'Request rejected',
+    detail: 'The request failed validation, so the system was not evaluated. See the technical details; this says nothing about the hardware.',
   },
   'does-not-fit': {
     title: 'Model does not fit',

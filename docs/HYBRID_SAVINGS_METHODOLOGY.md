@@ -74,16 +74,18 @@ The two request counts agree when they are within 0.5% of each other, so rounded
 figures do not raise a warning. Beyond that the page says "Your monthly totals
 and average request sizes do not match", shows both counts and the formula
 (`monthly tokens ÷ average tokens per request`, once per side), and states what
-each side uses: sizing follows the larger count, and hosted billing follows the
-totals as entered. The summary above the results gives the range of counts
+each side uses: sizing follows the larger count, and hosted token charges follow
+the totals as entered (the request lengths can still change which hosted tariff
+or per-request fee applies). The summary above the results gives the range of counts
 rather than one settled number.
 
 The page never rewrites an input on its own. It offers each single change that
 would make the two sides agree: the average input length, the monthly input
 tokens, the average output length or the monthly output tokens. Each states
 what else it affects. Changing an average length changes the simulated request
-shape, so latency and the GPUs needed can change. Changing a monthly total
-changes the hosted bill and leaves the request shape alone. A change that cannot
+shape, so latency and the GPUs needed can change, and, because hosted tariffs
+can depend on request length, which hosted tariff applies. Changing a monthly
+total changes the hosted bill and leaves the request shape alone. A change that cannot
 be made (a result below one token, shorter than the cached prefix, beyond the 1T
 horizon, or one that rounding keeps outside the tolerance) is not offered and
 the reason is shown. Every change the page makes can be undone.
@@ -201,16 +203,18 @@ options and, when it states a saving, names its baseline (the hosted API). With 
 hosted price it states no saving. When the hosted model differs from the model
 hardware is sized for, it says quality and capability may differ.
 
-The charts use total input + output tokens a month on the horizontal axis and
-the effective total cost per 1M output tokens on the vertical. The rented and
-purchased lines step because hardware is added in whole instances or servers,
-and the configuration can change automatically as demand grows. *Growing
-demand* sizes hardware again at each volume; *Hardware usage* keeps the
-deployment fixed and varies how much of it the workload uses. A crossover is a
-monthly demand threshold, not a hardware payback time, and "cheaper than hosted"
-is a different question from "lowest cost overall". A missing crossover is
-labelled *Unavailable* (no priced estimate), *Not verified* (the search could not
-confirm it) or *Not within 1T* (none up to the planning horizon).
+Both charts put the effective total cost per 1M output tokens on the vertical
+axis. In *Growing demand* the horizontal axis is total input + output tokens a
+month, and hardware is sized again at each volume. In *Hardware usage* the
+horizontal axis is the planning capacity used (%), the deployment is fixed as
+sized, and the workload's current use is marked on that scale. The rented and
+purchased lines in *Growing demand* step because hardware is added in whole
+instances or servers, and the configuration can change automatically as demand
+grows. A crossover is a monthly demand threshold, not a hardware payback time,
+and "cheaper than hosted" is a different question from "lowest cost overall". A
+missing crossover is labelled *Unavailable* (no priced estimate), *Not verified*
+(the search could not confirm it) or *Not within 1T* (none up to the planning
+horizon).
 
 ### Saving a comparison and sizing it in Recommend
 
