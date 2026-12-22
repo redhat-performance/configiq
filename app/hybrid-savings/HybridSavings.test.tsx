@@ -1486,6 +1486,45 @@ describe('Hybrid page composition', () => {
     expect(host.textContent).not.toContain('Sizing was cancelled')
   })
 
+  it('sizes every system without a result on retry after a cancelled run, and counts against the whole run', async () => {
+    const catalog = vi.mocked(useCatalog)()
+    vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [
+      ...catalog.gpuOptions,
+      { ...catalog.gpuOptions[0], label: 'GPU B', systemId: 'b' },
+      { ...catalog.gpuOptions[0], label: 'GPU C', systemId: 'c' },
+    ] })
+    vi.mocked(readRecommendStream)
+      .mockResolvedValueOnce(sizing)
+      .mockResolvedValueOnce({ status: 'failed', requestId: 'b', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' } })
+      .mockReturnValueOnce(new Promise(() => {}))
+    await render(); await click('Calculate')
+    await click('Cancel')
+    expect(host.textContent).toContain('Showing the 1 of 3 GPU systems that finished')
+
+    vi.mocked(readRecommendStream).mockResolvedValue(sizing)
+    await click('Retry the failed system')
+
+    const retried = vi.mocked(fetch).mock.calls.slice(3).map(([, init]) => JSON.parse(init!.body as string).system)
+    expect(retried.sort()).toEqual(['b', 'c'])
+    expect(host.textContent).not.toContain('Sizing was cancelled')
+    expect(host.textContent).not.toContain('could not be sized')
+  })
+
+  it('can size just the remaining systems after a cancelled run', async () => {
+    const catalog = vi.mocked(useCatalog)()
+    vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [
+      ...catalog.gpuOptions, { ...catalog.gpuOptions[0], label: 'Other GPU', systemId: 'other' },
+    ] })
+    vi.mocked(readRecommendStream).mockResolvedValueOnce(sizing).mockReturnValueOnce(new Promise(() => {}))
+    await render(); await click('Calculate'); await click('Cancel')
+    vi.mocked(readRecommendStream).mockResolvedValue(sizing)
+
+    await click('Size the remaining systems')
+
+    expect(vi.mocked(fetch).mock.calls.slice(2).map(([, init]) => JSON.parse(init!.body as string).system)).toEqual(['other'])
+    expect(host.textContent).not.toContain('Sizing was cancelled')
+  })
+
   it('explains why sizing cannot start when the catalog has no matching hardware', async () => {
     const catalog = vi.mocked(useCatalog)()
     vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [] })
@@ -1628,6 +1667,44 @@ describe('hybrid savings shared view', () => {
     expect(fetch).not.toHaveBeenCalled()
     await click('Calculate')
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({ prefix: 64 })
+  })
+
+  describe('hosted cache counts and shared views', () => {
+    const cachedOffer = () => ({ ...models[0], billing: { currency: 'USD' as const, request_price: 0,
+      input_cache_read_per_million: 0, input_cache_write_per_million: 0.15, overrides: [], unsupported: [] } })
+    const readCount = () => host.querySelector<HTMLInputElement>('#hybrid-hosted-cache-read')!.value
+    const writeCount = () => host.querySelector<HTMLInputElement>('#hybrid-hosted-cache-write')!.value
+
+    it('treats a change of provider after a cache-only link as a real change of offer', async () => {
+      vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [cachedOffer(), ...models.slice(1)] })
+      await render(); await click('Calculate')
+      // The offer is already resolved when the link arrives, so its counts belong to it.
+      window.history.replaceState({}, '', `/hybrid-savings?v=1&prefix=${DEFAULT_WORKLOAD.prefix ?? 0}&hostedCacheReadTokens=1000000000`)
+      navigation.search = window.location.search
+      await render()
+      expect(readCount()).toBe('1,000,000,000')
+
+      await chooseComboOption('hybrid-hosted-provider', 1)
+
+      expect(host.textContent).toContain('Cache counts were reset because the hosted offer changed.')
+      await chooseComboOption('hybrid-hosted-provider', 0)
+      expect(readCount()).toBe('0')
+    })
+
+    it('clears counts the next link leaves out instead of keeping the previous ones', async () => {
+      vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [cachedOffer(), ...models.slice(1)] })
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000')
+      navigation.search = window.location.search
+      await render(); await click('Calculate')
+      expect(writeCount()).toBe('200,000,000')
+
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=500000000')
+      navigation.search = window.location.search
+      await render()
+
+      expect(readCount()).toBe('500,000,000')
+      expect(writeCount()).toBe('0')
+    })
   })
 
   it('applies hosted cache counts from a link to the resolved offer once prices are available', async () => {
