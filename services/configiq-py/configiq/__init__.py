@@ -6,7 +6,7 @@ This package holds cross-service machinery so the FastAPI microservices under
 `services/` (aisimulators, aicostings, ...) don't each carry their own copy:
 
 - `configiq.systems`       — GPU system ids and display names from the
-                             aisimulate SDK (lazy-imported; no hard SDK dep)
+                             aisim SDK (lazy-imported; no hard SDK dep)
 - `configiq.otel`          — OpenTelemetry tracing + dual Prometheus/OTLP metrics
 - `configiq.metrics`       — generic HTTP + process instruments and middleware
 - `configiq.observability` — one-call wiring of the above onto a FastAPI app
