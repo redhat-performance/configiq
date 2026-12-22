@@ -45,6 +45,7 @@ import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
 import { getAppConfig } from '@/lib/app-config'
 import { backendDisplayLabel } from '@/lib/backend-labels'
+import { providerDisplayName } from '@/lib/provider-labels'
 import { gpuSystemDisplayLabel } from '@/lib/tested-models/display'
 import { presentApiError } from '@/lib/utils/api-error'
 import { DEFAULT_WORKLOAD, type WorkloadPreset } from '@/lib/workload-presets'
@@ -990,9 +991,9 @@ export default function HybridSavings() {
                   { value: '', label: `Automatic · ${rentedOptions[0]?.candidate?.cloudGpusPerInstance ?? 1} × ${rentedOptions[0]?.candidate?.label ?? ''}`, group: '', description: 'Cheapest eligible configuration' },
                   ...rentedOptions.flatMap(option => option.candidate ? [{ value: infrastructureCandidateKey(option.candidate, 'rented'),
                     label: `${option.candidate.cloudGpusPerInstance ?? 1} × ${option.candidate.label}`, group: '',
-                    description: `${option.candidate.cloudProvider?.toUpperCase()} · ${instanceLabel(option.candidate.cloudProvider, option.candidate.cloudInstanceName)} · ${option.candidate.cloudProviderRegion} · ${formatCostPerMillionOutputTokens(option.costPerMillionOutputTokens)} / 1M output tokens` }] : []),
+                    description: `${option.candidate.cloudProvider ? providerDisplayName(option.candidate.cloudProvider) : ''} · ${instanceLabel(option.candidate.cloudProvider, option.candidate.cloudInstanceName)} · ${option.candidate.cloudProviderRegion} · ${formatCostPerMillionOutputTokens(option.costPerMillionOutputTokens)} / 1M output tokens` }] : []),
                 ]} />}>
-              <p className={styles.costSelectionNote}>{rentedOption?.candidate?.cloudProvider?.toUpperCase()} · {instanceLabel(rentedOption?.candidate?.cloudProvider, rentedOption?.candidate?.cloudInstanceName)}</p>
+              <p className={styles.costSelectionNote}>{rentedOption?.candidate?.cloudProvider ? providerDisplayName(rentedOption.candidate.cloudProvider) : ''} · {instanceLabel(rentedOption?.candidate?.cloudProvider, rentedOption?.candidate?.cloudInstanceName)}</p>
             </HybridCostCard>
             <HybridCostCard title="Purchased hardware" option={ownedOption} cheapest={comparison.cheapest?.key === 'owned'} lens={assumptions.costLens}
               requestedOutputTokens={facts.monthlyOutputTokens}
