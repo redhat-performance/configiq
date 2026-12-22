@@ -742,10 +742,23 @@ class TestAzureRetry:
         assert [call.args[0] for call in sleep.await_args_list] == [0.0]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("value", ["soon", "1.5", "-5", ""])
+    @pytest.mark.parametrize("value", [
+        "soon", "1.5", "-5", "",
+        "Wed, 01 Jan 999999999999 00:00:00 GMT",  # OverflowError on Python 3.11, ValueError on 3.12
+        "Sat, 01 Jan 10000 00:00:00 GMT",
+    ])
     async def test_an_unreadable_retry_after_falls_back_to_backoff(self, sleep, value):
         session = _Script(_Reply(429, headers={"Retry-After": value}), _Reply(200, {"Items": [_item()]}))
         assert len(await _azure_items(session, "Standard_ND96asr_v4")) == 1
+        assert [call.args[0] for call in sleep.await_args_list] == [15.0]
+
+    @pytest.mark.asyncio
+    async def test_a_date_the_parser_overflows_on_is_treated_as_unreadable(self, sleep):
+        # Forced, because which error an absurd date raises depends on the Python version.
+        session = _Script(_Reply(429, headers={"Retry-After": "Wed, 01 Jan 2026 00:00:00 GMT"}),
+                          _Reply(200, {"Items": [_item()]}))
+        with patch("tools.api_service.scrapers.cloud_rates.parsedate_to_datetime", side_effect=OverflowError):
+            assert len(await _azure_items(session, "Standard_ND96asr_v4")) == 1
         assert [call.args[0] for call in sleep.await_args_list] == [15.0]
 
     @pytest.mark.asyncio

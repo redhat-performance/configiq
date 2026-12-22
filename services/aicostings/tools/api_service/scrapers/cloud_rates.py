@@ -59,7 +59,7 @@ def _retry_after_seconds(value: str) -> float | None:
         return float(value)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # an absurd year overflows on Python 3.11
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
