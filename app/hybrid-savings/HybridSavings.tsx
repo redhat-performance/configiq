@@ -455,6 +455,9 @@ export default function HybridSavings() {
   const [averageInputTokens, setAverageInputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.averageInputTokens)
   const [averageOutputTokens, setAverageOutputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.averageOutputTokens)
   const [workloadMode, setWorkloadMode] = React.useState<'tokens' | 'requests'>('tokens')
+  // Bumped when a link names an entry mode, so the page can check the totals it restored.
+  const [linkedModeCheck, setLinkedModeCheck] = React.useState(0)
+  const [linkedModeNotice, setLinkedModeNotice] = React.useState(false)
   const [workloadChange, setWorkloadChange] = React.useState<{ message: string, undo: () => void } | null>(null)
   // What the workload looked like once the change landed. Any later edit, from
   // any control or an applied link, makes Undo stale: it would also revert it.
@@ -835,6 +838,19 @@ export default function HybridSavings() {
   const unfinishedSystemIds = gpuOptions.map(gpu => gpu.systemId)
     .filter(id => !sizedSystemIds.has(id) && !failedSystemIds.has(id))
 
+  // Request mode derives the totals from the request count, so they cannot
+  // disagree. A link that names request mode with totals that do disagree
+  // (hand-edited, or from a different shape) is shown as the totals it carries,
+  // in token mode, where a disagreement is kept as entered and explained.
+  const checkedLinkedMode = React.useRef(0)
+  React.useEffect(() => {
+    if (linkedModeCheck === 0 || checkedLinkedMode.current === linkedModeCheck) return
+    checkedLinkedMode.current = linkedModeCheck
+    if (workloadMode === 'requests' && requestMix.twoSided && !requestMix.aligned) {
+      setWorkloadMode('tokens')
+      setLinkedModeNotice(true)
+    }
+  }, [linkedModeCheck, workloadMode, requestMix])
   const workloadKey = JSON.stringify([monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, prefixTokens, workloadMode])
   React.useEffect(() => {
     if (!workloadChange) { changeBaseline.current = null; return }
@@ -880,6 +896,7 @@ export default function HybridSavings() {
   }
 
   const chooseWorkloadMode = (mode: 'tokens' | 'requests') => {
+    setLinkedModeNotice(false)
     if (mode === workloadMode) return
     if (mode === 'tokens') {
       setWorkloadChange(null)
@@ -1025,7 +1042,10 @@ export default function HybridSavings() {
         read: () => monthlyOutputTokens,
         write: (value) => setMonthlyOutputTokens(value),
       },
-      workloadMode: { read: () => (workloadMode === 'requests' ? 'requests' : undefined), write: (value) => setWorkloadMode(value) },
+      workloadMode: {
+        read: () => (workloadMode === 'requests' ? 'requests' : undefined),
+        write: (value) => { setWorkloadMode(value); setLinkedModeNotice(false); setLinkedModeCheck(check => check + 1) },
+      },
       averageInputTokens: {
         read: () => averageInputTokens,
         write: (value) => setAverageInputTokens(value),
@@ -1171,6 +1191,7 @@ export default function HybridSavings() {
                 That is {formatter.format(monthlyInputTokens)} input and {formatter.format(monthlyOutputTokens)} output tokens a month.
               </p>
             )}
+            {linkedModeNotice && <p role="status" className={styles.workloadChange}>The link asked for monthly requests, but its monthly totals do not match its request count, so they are shown as monthly tokens, as entered.</p>}
             <WorkloadConsistency mix={requestMix} options={reconcileOptions} onChoose={reconcile} />
             {workloadChange && <WorkloadChangeNotice message={workloadChange.message} onUndo={workloadChange.undo} />}
             <HardwareScope eligible={eligibleGpus} selected={hardwareScope} onChange={setHardwareScope}

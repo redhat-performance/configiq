@@ -44,7 +44,7 @@ export function WorkloadConsistency({ mix, options, onChoose }: {
       </div>
       <p>
         <strong>Sizing</strong> uses the larger count, {count.format(sizing)} requests a month (from the {sizedOn} side), so the hardware
-        is sized for the heavier of the two. <strong>Hosted billing</strong> uses your monthly totals as entered, so it does not change.
+        is sized for the heavier of the two. <strong>Hosted token charges</strong> use your monthly totals as entered, so they do not change; the request lengths can still change which hosted tariff or per-request fee applies.
       </p>
       {usable.length > 0 && (
         <div role="group" aria-label="Make the totals and request sizes agree" className={styles.consistencyActions}>
