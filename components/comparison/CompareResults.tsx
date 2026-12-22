@@ -42,6 +42,7 @@ import {
   mergeMemoryFigures,
   missingMemory,
   resolveCandidateMemory,
+  type MemoryFigures,
   type MemoryOutcome,
 } from '@/lib/comparison/memory-backfill';
 import {
@@ -254,6 +255,9 @@ export function CompareResults({
   const fileInput = React.useRef<HTMLInputElement>(null);
   const [memoryStatus, setMemoryStatus] = React.useState<Record<string, MemoryStatus>>({});
   const memoryAttempted = React.useRef(new Set<string>());
+  // Figures that were estimated but could not be written. They stay on screen
+  // for the visit: a later reload of the stored set must not drop them.
+  const memoryUnsaved = React.useRef(new Map<string, { entry: ComparisonCandidateEntry; figures: MemoryFigures }>());
   const mounted = React.useRef(true);
 
   React.useEffect(() => {
@@ -271,6 +275,15 @@ export function CompareResults({
       setNotice({ kind: 'danger', message: loadedSet.problem });
     }
   }, [load]);
+
+  const applyUnsavedMemory = React.useCallback(
+    (stored: ComparisonDocument) =>
+      Array.from(memoryUnsaved.current.values()).reduce(
+        (merged, kept) => mergeMemoryFigures(merged, kept.entry, kept.figures),
+        stored,
+      ),
+    [],
+  );
 
   // A saved result keeps the cost figures its page could see. Completing a
   // missing one here means an old or costings-off snapshot still shows a price,
@@ -295,7 +308,7 @@ export function CompareResults({
     }
 
     const merged = mergeCostFigures(current.document, backfilled.document);
-    setDocument(merged);
+    setDocument(applyUnsavedMemory(merged));
     const written = writeComparison(merged);
     if (!written.ok) {
       setNotice({
@@ -303,7 +316,7 @@ export function CompareResults({
         message: `Cost figures are shown but could not be saved: ${written.problem}`,
       });
     }
-  }, [loaded, costSources, document, load]);
+  }, [loaded, costSources, document, load, applyUnsavedMemory]);
 
   // A sweep candidate is saved with no memory because the sweep reports none.
   // Each is sized now from the engine limits it kept, once per visit, and the
@@ -339,7 +352,8 @@ export function CompareResults({
         }
         const current = load();
         if (current.problem != null) {
-          setDocument(previous => mergeMemoryFigures(previous, entry.id, outcome.figures));
+          memoryUnsaved.current.set(entry.id, { entry, figures: outcome.figures });
+          setDocument(previous => applyUnsavedMemory(previous));
           setNotice({
             kind: 'danger',
             message: `Memory figures are shown but could not be saved: ${current.problem}`,
@@ -347,19 +361,20 @@ export function CompareResults({
           finish(entry.id, null);
           continue;
         }
-        const merged = mergeMemoryFigures(current.document, entry.id, outcome.figures);
-        setDocument(merged);
+        const merged = mergeMemoryFigures(current.document, entry, outcome.figures);
         const written = writeComparison(merged);
         if (!written.ok) {
+          memoryUnsaved.current.set(entry.id, { entry, figures: outcome.figures });
           setNotice({
             kind: 'danger',
             message: `Memory figures are shown but could not be saved: ${written.problem}`,
           });
         }
+        setDocument(applyUnsavedMemory(merged));
         finish(entry.id, null);
       }
     })();
-  }, [loaded, document, load, resolveMemory]);
+  }, [loaded, document, load, resolveMemory, applyUnsavedMemory]);
 
   const entries = document.entries;
   const baseline = entries.find(entry => entry.id === baselineId) ?? null;

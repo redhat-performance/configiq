@@ -17,8 +17,22 @@ const ERROR_STATUS_MAP: Record<string, number> = {
 }
 
 export async function POST(req: NextRequest) {
+  let body: unknown
   try {
-    const body = await req.json()
+    body = await req.json()
+  } catch {
+    recordErrorCode(ROUTE, 'INVALID_REQUEST', 400)
+    return NextResponse.json(
+      {
+        requestId: generateEngineMemoryRequestId(),
+        status: 'failed',
+        error: { code: 'INVALID_REQUEST', message: 'The request body is not valid JSON' },
+      },
+      { status: 400 },
+    )
+  }
+
+  try {
     const validated = EngineMemoryRequestSchema.parse(body)
     const result = await callEngineMemory(validated)
 

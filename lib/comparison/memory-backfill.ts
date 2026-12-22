@@ -62,6 +62,24 @@ export function missingMemory(entry: ComparisonEntry): entry is ComparisonCandid
     && MEMORY_FIELDS.every(field => entry.figures[field] == null)
 }
 
+/**
+ * What a memory answer was computed from: the model, system, simulator,
+ * workload, and engine limits. An answer is only written to an entry that still
+ * has exactly these, so one that arrives after the set was replaced cannot fill
+ * a different entry that happens to reuse the id.
+ */
+export function memoryInputsKey(entry: ComparisonCandidateEntry): string {
+  return JSON.stringify([
+    entry.model,
+    entry.system,
+    entry.simulator,
+    entry.workload.isl,
+    entry.workload.osl,
+    entry.deployment?.engine ?? null,
+    entry.deployment?.modelConfigData ?? null,
+  ])
+}
+
 interface RoleAnswer {
   weightsBytes: number
   kvPerRequestBytes: number | null
@@ -146,6 +164,10 @@ export async function resolveCandidateMemory(
   if (engine == null) return { ok: false, reason: 'This result kept no engine limits to size.' }
   const roles = engineRoles(engine)
   if (roles.length === 0) return { ok: false, reason: 'The saved engine limits describe no role.' }
+  // A P/D deployment is two pools. One pool's memory would read as the whole.
+  if (engine.mode === 'disagg' && roles.length < 2) {
+    return { ok: false, reason: 'The saved P/D limits do not describe both pools.' }
+  }
 
   const fetchImpl = options.fetchImpl ?? fetch
   const answers = await Promise.all(roles.map(role => askRole(entry, engine, role, fetchImpl, options.signal)))
@@ -173,16 +195,19 @@ export async function resolveCandidateMemory(
  * The page may have loaded the set minutes ago and another tab may have saved
  * or removed a result since. The figures are matched by id and only a figure
  * that is still missing is filled, so nothing removed comes back and nothing a
- * newer save recorded is replaced.
+ * newer save recorded is replaced. An entry that now carries other sizing
+ * inputs than the one that was asked is left alone.
  */
 export function mergeMemoryFigures(
   current: ComparisonDocument,
-  id: string,
+  asked: ComparisonCandidateEntry,
   figures: MemoryFigures,
 ): ComparisonDocument {
+  const inputs = memoryInputsKey(asked)
   let changed = false
   const entries = current.entries.map(entry => {
-    if (entry.id !== id) return entry
+    if (entry.id !== asked.id) return entry
+    if (entry.kind !== 'candidate' || memoryInputsKey(entry) !== inputs) return entry
     const next: ComparisonFigures = { ...entry.figures }
     for (const field of MEMORY_FIELDS) {
       if (next[field] == null && figures[field] != null) next[field] = figures[field]

@@ -154,6 +154,15 @@ class TestEngineRoleReading:
             resolve_role(section, None)
         assert resolve_role(section, "decode") == "decode"
 
+    def test_a_disaggregated_section_with_one_pool_still_needs_a_role(self):
+        engine = _engine("disagg")
+        engine["decode"] = None
+        section = EngineSection.model_validate(engine)
+
+        with pytest.raises(EngineMemoryError, match="name which one"):
+            resolve_role(section, None)
+        assert resolve_role(section, "prefill") == "prefill"
+
     def test_a_role_the_section_does_not_report_is_refused(self):
         section = EngineSection.model_validate(_engine())
 
@@ -244,7 +253,16 @@ class TestMemoryFromEngine:
 
     @pytest.mark.parametrize(
         "extra",
-        [{"tp_size": 4}, {"gemm_quant_mode": "fp8"}, {"memory_fraction_value": 0.5}, {"backend": "sglang"}],
+        [
+            {"tp_size": 4},
+            {"gemm_quant_mode": "fp8"},
+            {"moe_quant_mode": "fp8"},
+            {"fmha_quant_mode": "fp8"},
+            {"comm_quant_mode": "fp8"},
+            {"tolerance_fraction": 0.1},
+            {"memory_fraction_value": 0.5},
+            {"backend": "sglang"},
+        ],
     )
     @patch("tools.api_service.app.estimate_kv_cache", return_value=KV_RESULT)
     def test_a_sizing_field_beside_the_engine_is_refused(self, estimate, extra):

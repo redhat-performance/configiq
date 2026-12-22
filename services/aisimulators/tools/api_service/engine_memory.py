@@ -69,7 +69,9 @@ def resolve_role(engine: EngineSection, role: Role | None) -> Role:
     """The role a request answers, refusing an ambiguous or absent one."""
     available = roles_of(engine)
     if role is None:
-        if len(available) == 1:
+        # A disaggregated section is sized one pool per request, so the pool is
+        # always named, even when the section happens to report only one.
+        if engine.mode != "disagg" and len(available) == 1:
             return available[0]
         raise EngineMemoryError(
             "The engine section describes more than one role; name which one to size with "

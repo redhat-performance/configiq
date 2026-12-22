@@ -642,6 +642,36 @@ describe('CompareResults', () => {
       expect(resolveMemory).not.toHaveBeenCalled();
     });
 
+    it('keeps an estimate that could not be saved when the next candidate finishes', async () => {
+      const first = sizable({ id: 'first', candidateId: 'candidate-000001' });
+      const second = sizable({ id: 'second', candidateId: 'candidate-000002' });
+      writeComparison(doc([first, second]));
+      let writes = 0;
+      const store = localStorage;
+      vi.stubGlobal('localStorage', {
+        ...store,
+        getItem: (key: string) => store.getItem(key),
+        setItem: (key: string, value: string) => {
+          writes += 1;
+          if (writes === 1) throw new Error('quota');
+          store.setItem(key, value);
+        },
+      });
+
+      await act(async () => {
+        root.render(
+          <CompareResults
+            resolveMemory={async candidate => ({
+              ok: true,
+              figures: { weightMemoryGb: candidate.id === 'first' ? 40 : 50, kvCachePerRequestMb: null },
+            })}
+          />,
+        );
+      });
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0', '50.0']);
+    });
+
     it('shows the figures but refuses to write when storage cannot be re-read', async () => {
       writeComparison(doc([sizable()]));
       const initial = loadComparison();

@@ -228,6 +228,19 @@ describe('resolveCandidateMemory', () => {
     expect(outcome).toEqual({ ok: false, reason: 'The memory estimate could not be reached.' })
   })
 
+  it('refuses a P/D candidate whose saved limits describe only one pool, without asking', async () => {
+    const fetchImpl = vi.fn()
+    const lopsided = section('disagg')
+    lopsided.decode = null
+    const entry = candidate({ mode: 'disagg' })
+    entry.deployment = { engine: lopsided, modelConfigData: null }
+
+    const outcome = await resolveCandidateMemory(entry, { fetchImpl })
+
+    expect(outcome).toEqual({ ok: false, reason: 'The saved P/D limits do not describe both pools.' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('refuses a candidate that kept no engine limits without asking', async () => {
     const fetchImpl = vi.fn()
 
@@ -242,12 +255,13 @@ describe('mergeMemoryFigures', () => {
   function documentOf(...entries: ComparisonCandidateEntry[]): ComparisonDocument {
     return { schemaVersion: COMPARISON_SCHEMA_VERSION, entries }
   }
+  const FIGURES = { weightMemoryGb: 40, kvCachePerRequestMb: 500 }
 
   it('fills the missing figures of the matching entry only', () => {
     const merged = mergeMemoryFigures(
       documentOf(candidate({ id: 'a' }), candidate({ id: 'b' })),
-      'b',
-      { weightMemoryGb: 40, kvCachePerRequestMb: 500 },
+      candidate({ id: 'b' }),
+      FIGURES,
     )
 
     expect(merged.entries[0].figures.weightMemoryGb).toBeNull()
@@ -260,7 +274,7 @@ describe('mergeMemoryFigures', () => {
     saved.figures.weightMemoryGb = 38
     const current = documentOf(saved)
 
-    const merged = mergeMemoryFigures(current, 'a', { weightMemoryGb: 40, kvCachePerRequestMb: 500 })
+    const merged = mergeMemoryFigures(current, candidate({ id: 'a' }), FIGURES)
 
     expect(merged.entries[0].figures.weightMemoryGb).toBe(38)
     expect(merged.entries[0].figures.kvCachePerRequestMb).toBe(500)
@@ -269,14 +283,21 @@ describe('mergeMemoryFigures', () => {
   it('does not bring back an entry another tab removed', () => {
     const current = documentOf(candidate({ id: 'other' }))
 
-    const merged = mergeMemoryFigures(current, 'gone', { weightMemoryGb: 40, kvCachePerRequestMb: 500 })
+    expect(mergeMemoryFigures(current, candidate({ id: 'gone' }), FIGURES)).toBe(current)
+  })
 
-    expect(merged).toBe(current)
+  it('leaves an imported entry that reuses the id but carries other sizing inputs', () => {
+    const imported = candidate({ id: 'a', workload: { ...candidate().workload, isl: 4096 } })
+    const current = documentOf(imported)
+
+    expect(mergeMemoryFigures(current, candidate({ id: 'a' }), FIGURES)).toBe(current)
   })
 
   it('returns the same document when nothing changed', () => {
     const current = documentOf(candidate({ id: 'a' }))
 
-    expect(mergeMemoryFigures(current, 'a', { weightMemoryGb: null, kvCachePerRequestMb: null })).toBe(current)
+    expect(
+      mergeMemoryFigures(current, candidate({ id: 'a' }), { weightMemoryGb: null, kvCachePerRequestMb: null }),
+    ).toBe(current)
   })
 })

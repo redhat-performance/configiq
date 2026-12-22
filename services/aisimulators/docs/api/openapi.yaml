@@ -2693,8 +2693,9 @@ components:
             one role of it. The sizing fields (`backend`, `backend_version`,
             `max_num_tokens`, `max_batch_size`, `memory_fraction_kind`,
             `memory_fraction_value`, `tp_size`, `pp_size`, `attention_dp_size`,
-            `moe_tp_size`, `moe_ep_size`, `gemm_quant_mode`,
-            `kvcache_quant_mode`) come from the section and are refused beside
+            `moe_tp_size`, `moe_ep_size`, `gemm_quant_mode`, `moe_quant_mode`,
+            `kvcache_quant_mode`, `fmha_quant_mode`, `comm_quant_mode`,
+            `tolerance_fraction`) come from the section and are refused beside
             it with 422.
           $ref: '#/components/schemas/EngineSection'
         role:

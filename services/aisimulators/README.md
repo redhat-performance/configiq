@@ -204,9 +204,9 @@ sweep row's `candidates[].engine` or a result's `engine`), the `role` to size
   per pool and reads each answer's `role`. A disaggregated section with no `role`
   is a 422.
 - Sizing fields sent beside `engine` (`backend`, `backend_version`,
-  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths and
-  the quantization modes) are a 422, as is a `model_path` that is not the
-  section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
+  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths, the
+  quantization modes and `tolerance_fraction`) are a 422, as is a `model_path` that
+  is not the section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
   the served context is the section's `max_model_len` or else `isl + osl`; a
   limit the section leaves unmodeled is never guessed. A pipeline or data width it
   does not model is one, and the two MoE widths are forwarded only as a pair.

@@ -1263,7 +1263,8 @@ class MemoryRequest(BaseModel):
             "from the limits of one role of that section, so a caller forwards what it saved "
             "instead of translating limits into the sizing fields above. The sizing fields "
             "(parallelism, quantization, batch and token limits, memory fraction, backend and "
-            "its version) come from the section and are refused beside it; `model_path` must "
+            "its version, and the tolerance margin) come from the section and are refused beside "
+            "it; `model_path` must "
             "name the section's model. A limit the section does not state is never guessed: "
             "`tensor_parallel_size` and `max_num_seqs` are required, and the served context "
             "falls back only to `isl + osl`."
@@ -1320,7 +1321,11 @@ _ENGINE_SUPPLIED_MEMORY_FIELDS = frozenset({
     "moe_tp_size",
     "moe_ep_size",
     "gemm_quant_mode",
+    "moe_quant_mode",
     "kvcache_quant_mode",
+    "fmha_quant_mode",
+    "comm_quant_mode",
+    "tolerance_fraction",
 })
 
 
