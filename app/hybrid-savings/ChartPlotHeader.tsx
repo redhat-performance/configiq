@@ -11,8 +11,8 @@ export function ChartPlotHeader({ path, series }: {
   return (
     <div className={styles.chartPlotHeader}>
       <div className={styles.chartAxisTitle}>
-        Cost per 1M output tokens (USD)
-        <JargonPopover term="Cost per 1M output tokens"
+        Effective total cost per 1M output tokens (USD)
+        <JargonPopover term="Effective total cost per 1M output tokens"
           explanation="All costs in the selected cost view, including input processing, divided by requested output tokens in millions. Every option uses the same denominator. This is not the provider's output-token tariff. Lower is better." />
       </div>
       <List isPlain variant={ListVariant.inline} className={styles.chartLegend} aria-label="Chart legend">

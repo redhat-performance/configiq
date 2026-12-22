@@ -31,6 +31,8 @@ import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
 import { HybridCostCard } from './HybridCostCard'
 import { WorkloadChangeNotice, WorkloadConsistency } from './WorkloadConsistency'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
+import { CostBasisStrip, RentalBillingNote } from './CostBasis'
+import { summarizeComparison } from '@/lib/hybrid-savings/comparison-summary'
 import { EvaluationSummary, HardwareScope, ScopeUnsizedNotice } from './HardwareScope'
 import { useHybridSizing, type SizingFailure } from './useHybridSizing'
 import { evaluationCounts, type SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
@@ -716,6 +718,10 @@ export default function HybridSavings() {
   const rentedOption = comparison?.options.find(option => option.key === 'rented')
   const ownedOption = comparison?.options.find(option => option.key === 'owned')
 
+  const comparisonSummary = React.useMemo(
+    () => summarizeComparison(comparison?.options ?? [], { hosted: hostedComparisonModel || undefined, selfManaged: model || undefined }),
+    [comparison, hostedComparisonModel, model],
+  )
   const rentedOptions = React.useMemo(() => infrastructureOptionsAtVolume('rented', workload, candidates, assumptions, facts.monthlyTokens), [workload, candidates, assumptions, facts.monthlyTokens])
   const ownedOptions = React.useMemo(() => infrastructureOptionsAtVolume('owned', workload, candidates, assumptions, facts.monthlyTokens), [workload, candidates, assumptions, facts.monthlyTokens])
   React.useEffect(() => {
@@ -1092,7 +1098,7 @@ export default function HybridSavings() {
           <div>
             <h1 className="gc-page-title">Hybrid savings</h1>
             <p className={styles.subtitle}>
-              Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
+              Compare inference costs: a hosted API, rented GPU instances and purchased servers, each priced separately at your monthly volume. It does not model splitting traffic between them.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
@@ -1346,6 +1352,10 @@ export default function HybridSavings() {
               </FormSelect>
             </FormGroup>
           </div>
+          <div className={styles.comparisonSummary} role="status" data-testid="comparison-summary">
+            {!isSizing && comparisonSummary.statements.map(statement => <p key={statement}>{statement}</p>)}
+          </div>
+          <CostBasisStrip assumptions={assumptions} />
           <div className={styles.resultGrid}>
             <HybridCostCard title="Hosted API" option={hostedOption} cheapest={!isSizing && comparison.options.length > 1 && comparison.cheapest?.key === 'hosted'} lens={assumptions.costLens}
               unavailable={costings.isLoading ? 'Loading hosted prices…' : costings.error ? 'Hosted prices could not be loaded. Check Cost sources.' : 'No compatible standard text price is available for this request length.'}
@@ -1394,6 +1404,8 @@ export default function HybridSavings() {
                     description: `${option.candidate.cloudProvider ? providerDisplayName(option.candidate.cloudProvider) : ''} · ${instanceLabel(option.candidate.cloudProvider, option.candidate.cloudInstanceName)} · ${option.candidate.cloudProviderRegion} · ${formatCostPerMillionOutputTokens(option.costPerMillionOutputTokens)} / 1M output tokens` }] : []),
                 ]} /> : undefined}>
               <p className={styles.costSelectionNote}>{rentedOption?.candidate?.cloudProvider ? providerDisplayName(rentedOption.candidate.cloudProvider) : ''} · {instanceLabel(rentedOption?.candidate?.cloudProvider, rentedOption?.candidate?.cloudInstanceName)}</p>
+              {rentedOption && <RentalBillingNote option={rentedOption} assumptions={assumptions} activeHoursPerMonth={activeHoursPerMonth}
+                onChange={() => { setWorkloadAdvancedOpen(true); window.setTimeout(() => document.getElementById('hybrid-billing-mode')?.focus(), 0) }} />}
             </HybridCostCard>
             <HybridCostCard title="Purchased hardware" option={ownedOption} cheapest={!isSizing && comparison.options.length > 1 && comparison.cheapest?.key === 'owned'} lens={assumptions.costLens}
               requestedOutputTokens={facts.monthlyOutputTokens}
@@ -1433,6 +1445,11 @@ export default function HybridSavings() {
                     </div>
                   )}
                 </div>
+                <p className={styles.chartScopeNote}>
+                  {chartView === 'fixed'
+                    ? 'Hardware usage holds the deployment fixed as sized above and varies how much of it the workload uses; the cost stays the same while the cost per token falls as the hardware fills.'
+                    : 'Growing demand sizes the hardware again as demand grows, so the deployment expands with the workload.'}
+                </p>
                 {fixedNotice && <p className={styles.chartControlNote} role="status">{fixedNotice}</p>}
                 {chartView === 'fixed' && fixedCapture ? (
                   <FixedDeploymentChart

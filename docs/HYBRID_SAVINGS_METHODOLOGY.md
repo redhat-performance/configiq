@@ -162,6 +162,56 @@ what it means, classified from the API's error code and never its wording:
 When no system produced a usable result the page shows the full alert with
 the cause instead.
 
+### Reading the results
+
+The page compares a hosted API, rented GPU instances and purchased servers,
+each priced separately at your monthly volume. It does not model splitting
+traffic between them.
+
+Each card shows the **monthly cost** and the **effective total cost per 1M
+output tokens** side by side. The unit cost is the selected monthly cost,
+including input processing and every other item in the cost view, divided by the
+requested monthly output tokens; it is not a provider's output-token tariff. The
+card also shows the selected system, whole instances or servers, billed (rented)
+or installed (purchased) GPUs, and the **modeled capacity use**: a planning
+estimate from the simulator's throughput at the planning capacity, never
+measured GPU utilization. The three largest costs in the current view and the
+price status (automatically collected or curated estimate, indicative, stale)
+are on the front; the full breakdown is one labelled action away.
+
+The cost basis sits above the cards with a link to edit it in Cost sources: the
+cost view, analysis period, planning capacity and the operations allowance.
+**Full TCO** counts every cost in each breakdown. **Direct running costs** leaves
+out acquisition, capital, installation, operations staffing and initial
+implementation. The rule is the same for all three options.
+
+Beside the rented cost the page states the billing policy and the billable
+instance-hours. Under *scale to zero* the instances are assumed to stop between
+workloads and are billed for the serving hours scaled by load plus the runtime
+buffer; under *active window* they are billed for all processing hours; under
+*always on* for the full month. A capacity block is always billed for the whole
+period.
+
+Deployments are sized for the workload only. No failover or redundancy reserve
+is added, and contract costs that have not been entered in the assumptions are
+not included.
+
+A short summary names the lowest estimated monthly cost among the evaluated
+options and, when it states a saving, names its baseline (the hosted API). With no
+hosted price it states no saving. When the hosted model differs from the model
+hardware is sized for, it says quality and capability may differ.
+
+The charts use total input + output tokens a month on the horizontal axis and
+the effective total cost per 1M output tokens on the vertical. The rented and
+purchased lines step because hardware is added in whole instances or servers,
+and the configuration can change automatically as demand grows. *Growing
+demand* sizes hardware again at each volume; *Hardware usage* keeps the
+deployment fixed and varies how much of it the workload uses. A crossover is a
+monthly demand threshold, not a hardware payback time, and "cheaper than hosted"
+is a different question from "lowest cost overall". A missing crossover is
+labelled *Unavailable* (no priced estimate), *Not verified* (the search could not
+confirm it) or *Not within 1T* (none up to the planning horizon).
+
 ## AISimulators field contract
 
 Hybrid Savings requests each supported GPU system using the selected request

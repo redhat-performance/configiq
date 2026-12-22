@@ -228,7 +228,7 @@ describe('Hybrid page composition', () => {
     await click('Calculate')
     expect(host.textContent).toContain('Token rates / 1M$3 input · $4 output · standard uncached text + $0.01/request')
     expect(host.querySelector('[class*="costValue"]')!.textContent).not.toBe(original)
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API details"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API cost breakdown"]')!.click())
     expect(host.textContent).toContain('API request fees')
   })
   it('requests only hosted pricing and ignores legacy infrastructure health in its comparison', async () => {
@@ -449,7 +449,7 @@ describe('Hybrid page composition', () => {
     expect(front.querySelectorAll('dt')).toHaveLength(0)
     expect(front.querySelector('label[for="hybrid-hosted-provider"]')!.textContent).toBe('Provider')
     await chooseApiModel('gpt-5')
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API details"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API cost breakdown"]')!.click())
     const back = host.querySelector('[class*="costBack"]')!
     expect(back.getAttribute('aria-hidden')).toBe('false')
     expect(back.textContent).toContain('$5,816.67')
@@ -467,7 +467,7 @@ describe('Hybrid page composition', () => {
     await chooseApiModel('gpt-5')
     const costs = [...host.querySelectorAll('[class*="costValue"]')].map(element => element.textContent)
     expect(costs[0]).toContain('$38.78') // $5,816.67 monthly over 150M requested output tokens.
-    expect([...host.querySelectorAll('[class*="costPeriod"]')][0].textContent).toContain('$5,816.67')
+    expect([...host.querySelectorAll('[class*="costMonthlyValue"]')][0].textContent).toContain('$5,816.67')
     expect(costs.slice(1)).toEqual(originalCosts.slice(1))
     expect(vi.mocked(readRecommendStream).mock.calls.length).toBe(calls)
     expect(host.querySelector('[data-testid="chart"]')!.textContent).not.toBe(originalChart)
@@ -576,7 +576,7 @@ describe('Hybrid page composition', () => {
     const sizingCalls = vi.mocked(readRecommendStream).mock.calls.length
     const titles = ['Hosted API', 'Rented GPU', 'Purchased hardware']
     for (const title of titles) {
-      await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="View ${title} details"]`)!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="View ${title} cost breakdown"]`)!.click())
     }
     expect([...host.querySelectorAll('[class*="costBack"]')].filter(element => element.getAttribute('aria-hidden') === 'false')).toHaveLength(3)
     expect([...host.querySelectorAll('[class*="costValue"]')].map(element => element.textContent)).toEqual(costs)
@@ -589,7 +589,7 @@ describe('Hybrid page composition', () => {
     expect([...host.querySelectorAll('[class*="costValue"]')][0].textContent).not.toBe(costs[0])
     expect(chart.textContent).not.toBe(originalChart)
     expect(host.querySelector('[class*="costBack"]')?.getAttribute('aria-hidden')).toBe('true')
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API details"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API cost breakdown"]')!.click())
     const period = [...host.querySelectorAll('[class*="costPeriod"]')][0].textContent!
     expect(host.querySelector('[class*="costBack"]')?.textContent).toContain(period.replace(' / month', ''))
   })
@@ -611,7 +611,7 @@ describe('Hybrid page composition', () => {
     expect(rescaled[0]).not.toBe(originalCosts[0])
     expect(host.querySelector('#hybrid-chart-metric')).toBeNull()
     await select('hybrid-cost-view', 'marginal')
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Rented GPU details"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Rented GPU cost breakdown"]')!.click())
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Back to Rented GPU summary"]')!.click())
     expect(vi.mocked(readRecommendStream).mock.calls.length).toBe(calls)
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -1060,6 +1060,99 @@ describe('Hybrid page composition', () => {
     })
   })
 
+  describe('cost assumptions and results explained beside the costs', () => {
+    const text = () => host.textContent ?? ''
+
+    it('says what the page compares, and that it does not split traffic', async () => {
+      await render()
+      expect(text()).toContain('Compare inference costs')
+      expect(text()).toContain('each priced separately at your monthly volume')
+      expect(text()).toContain('does not model splitting traffic')
+    })
+
+    it('says which option is lowest, against which baseline, and what the unit cost means', async () => {
+      await render(); await click('Calculate')
+      const summary = host.querySelector('[data-testid="comparison-summary"]')!.textContent!
+      expect(summary).toMatch(/Lowest estimated cost among the \d evaluated options: /)
+      expect(summary).toMatch(/Hosted API( baseline|\))/)
+      expect(text()).toContain('Effective total cost per 1M output tokens')
+      expect(text()).toContain('Monthly cost')
+    })
+
+    it('shows the applied financial assumptions beside the results, with a way to edit them', async () => {
+      await render(); await click('Calculate')
+      const basis = host.querySelector('[data-testid="cost-basis"]')!
+      expect(basis.textContent).toContain('Full TCO')
+      expect(basis.textContent).toContain('36 months')
+      expect(basis.textContent).toContain('Planning capacity')
+      expect(basis.textContent).toContain('per FTE')
+      expect(basis.querySelector('a[href="/sources#cost-assumptions"]')).not.toBeNull()
+    })
+
+    it('follows the cost view: direct running costs leaves operations out of the basis', async () => {
+      await render(); await click('Calculate')
+      await select('hybrid-cost-view', 'marginal')
+      const basis = host.querySelector('[data-testid="cost-basis"]')!.textContent!
+      expect(basis).toContain('Direct running costs')
+      expect(basis).toContain('Not counted in direct running costs')
+      expect(text()).toContain('Direct running costs: excludes acquisition, capital, installation, operations and initial implementation.')
+    })
+
+    it('shows the rental billing policy beside the rented cost, with the billable hours, and how to change it', async () => {
+      await render(); await click('Calculate')
+      const note = host.querySelector('[data-testid="rental-billing"]')!
+      expect(note.textContent).toContain('Billing: Scale to zero')
+      expect(note.textContent).toMatch(/billable instance-hours a month/)
+      expect(note.textContent).toContain('stop between workloads')
+      expect(note.textContent).toContain('runtime buffer')
+      await select('hybrid-billing-mode', 'active-window')
+      expect(host.querySelector('[data-testid="rental-billing"]')!.textContent).toContain('Billing: Active window')
+      expect(host.querySelector('[data-testid="rental-billing"]')!.textContent).toContain('busy or not')
+      await select('hybrid-billing-mode', 'always-on')
+      expect(host.querySelector('[data-testid="rental-billing"]')!.textContent).toContain('full 730-hour month')
+    })
+
+    it('opens the setting when the user chooses to change the billing policy', async () => {
+      await render(); await click('Calculate')
+      await click('Change billing policy')
+      expect(host.querySelector('#hybrid-advanced-workload')!.hasAttribute('hidden')).toBe(false)
+    })
+
+    it('shows the main costs on the card without opening the breakdown', async () => {
+      await render(); await click('Calculate')
+      const cards = [...host.querySelectorAll('[class*="costFront"]')]
+      expect(cards.length).toBe(3)
+      for (const card of cards) expect(card.textContent).toContain('Main costs')
+      expect(host.querySelector('[class*="costBreakdownAction"]')!.textContent).toContain('View cost breakdown')
+    })
+
+    it('says no failover reserve is included beside the deployment size', async () => {
+      await render(); await click('Calculate')
+      expect(text()).toContain('no failover or redundancy reserve is added')
+    })
+
+    it('shows the price status beside a purchased result', async () => {
+      await render(); await click('Calculate')
+      expect(text()).toMatch(/Curated estimate|Automatically collected/)
+    })
+
+    it('explains what each chart view holds fixed and what a crossover is', async () => {
+      await render(); await click('Calculate')
+      await click('Cost vs workload (break-even analysis)')
+      expect(text()).toContain('Growing demand sizes the hardware again as demand grows')
+      await click('Hardware usage')
+      expect(text()).toContain('Hardware usage holds the deployment fixed')
+    })
+
+    it('says quality may differ when the hosted model is not the model being sized', async () => {
+      vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [...models, frontierOffer] })
+      await render(); await click('Calculate')
+      expect(host.querySelector('[data-testid="comparison-summary"]')!.textContent).not.toContain('quality')
+      await chooseApiModel('gpt-5')
+      expect(host.querySelector('[data-testid="comparison-summary"]')!.textContent).toContain('quality and capability may differ')
+    })
+  })
+
   it('does not add a Custom button when edited values do not match a preset', async () => {
     await render()
     expect(host.textContent).toContain('Based on Default')
@@ -1345,13 +1438,13 @@ describe('Hybrid page composition', () => {
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({
       isl: 45_000, osl: 300, target_concurrency: 100,
     })
-    expect(host.textContent).toContain('66 instances · 264 GPUs')
-    expect(host.textContent).toContain('33 servers · 264 GPUs')
+    expect(host.textContent).toContain('66 instances · 264 billed GPUs')
+    expect(host.textContent).toContain('33 servers · 264 installed GPUs')
     expect(host.textContent?.match(/Includes sizing for 100 concurrent requests/g)).toHaveLength(2)
     await click('Data and assumptions')
     expect(host.textContent).toContain('Requested concurrency100 concurrent requests')
     expect(host.textContent).toContain('Reported concurrency91 concurrent requests')
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API details"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View Hosted API cost breakdown"]')!.click())
     expect(host.querySelector('[class*="costBack"]')!.textContent).toContain('Input tokens$0.42Output tokens$0.04')
     expect(host.querySelector('[class*="costBack"]')!.textContent).toContain('Total / month$1,317.13')
     await click('Cost vs workload (break-even analysis)')
@@ -1385,8 +1478,8 @@ describe('Hybrid page composition', () => {
     } as RecommendResponse)
     await click('X-Small (2)')
     await click('Calculate')
-    expect(host.textContent).toContain('2 instances · 8 GPUs')
-    expect(host.textContent).toContain('1 server · 8 GPUs')
+    expect(host.textContent).toContain('2 instances · 8 billed GPUs')
+    expect(host.textContent).toContain('1 server · 8 installed GPUs')
     const smaller = (JSON.parse(chart().getAttribute('data-points')!) as CostPoint[]).find(point => point.tokens === current.tokens)!
     expect(smaller.rented).toBeCloseTo(2 * 730 * 42 + 500 + 3_600 + 40_000 / 36)
     expect(smaller.owned).toBeLessThan(warm.owned!)
@@ -1684,7 +1777,7 @@ describe('Hybrid page composition', () => {
     expect([...host.querySelectorAll('[class*="costValue"]')][0].textContent).not.toBe(rentedCosts[0])
     const rentedMarginalItems = await comboOptions('hybrid-rented-configuration')
     expect(rentedMarginalItems.at(-1)?.textContent).not.toBe(rentedItems.at(-1)?.textContent)
-    expect(host.textContent).toContain('Cheapest')
+    expect(host.textContent).toContain('Lowest estimated cost')
   })
 
   it('updates provider token-usage prices and cheapest order for the entered token mix, independently of the TCO view', async () => {

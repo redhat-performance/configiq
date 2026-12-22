@@ -120,6 +120,22 @@
 .costUnit { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
 .costFront .costUnitHelp { display: inline-flex; align-items: center; }
 .costFront .costUnitHelp :global(svg) { width: 16px; height: 16px; }
+.costMetrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start; }
+.costMonthlyValue { font: 700 26px var(--gc-font-display, inherit); font-variant-numeric: tabular-nums; color: var(--gc-text, #151515); }
+.costMonthlyValue span { font: 500 13px var(--gc-font-text, inherit); white-space: nowrap; }
+.costBasis, .costDrivers, .costPriceStatus { margin: 8px 0 0; font-size: 13px; color: var(--gc-text-2, #3c3f42); }
+.costDrivers span { font-weight: 600; color: var(--gc-text, #151515); }
+.costBreakdownAction { margin-top: auto; align-self: flex-start; padding: 4px 12px; border: 1px solid var(--blue); border-radius: 999px; color: var(--blue); font: 600 13px var(--gc-font-text, inherit); }
+.costFlip:hover .costBreakdownAction { background: var(--blue); color: #fff; }
+.costBasisStrip { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 24px; margin: 12px 0 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.costBasisStrip dl { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0; }
+.costBasisStrip dt { font: 500 12px var(--gc-font-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--gc-text-2, #3c3f42); }
+.costBasisStrip dd { margin: 2px 0 0; font-size: 13px; color: var(--gc-text, #151515); display: flex; align-items: center; gap: 4px; }
+.comparisonSummary { margin: 8px 0 0; font-size: 14px; color: var(--gc-text, #151515); }
+.comparisonSummary p { margin: 0 0 4px; }
+.rentalBilling { margin-top: 8px; font-size: 13px; color: var(--gc-text-2, #3c3f42); pointer-events: auto; }
+.rentalBilling p { margin: 0 0 4px; }
+.chartScopeNote { margin: 4px 0 0; font-size: 13px; color: var(--gc-text-2, #3c3f42); }
 .costFlipHint { margin-top: auto; padding-top: 12px; color: var(--text-muted); font: 400 11.5px var(--gc-font-mono); letter-spacing: 0.04em; }
 .costFlip:hover .costFlipHint { color: var(--blue); }
 .costBackHeading { margin-bottom: 14px; }
