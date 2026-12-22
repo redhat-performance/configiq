@@ -5539,6 +5539,25 @@ def _resource_refusal(e: Exception) -> _ClientError:
     )
 
 
+#: The SDK's offline refusal, which a ValueError wrapper or the supervised
+#: process boundary can carry as text without the exception's name.
+_MODEL_CONFIG_UNAVAILABLE_MESSAGE = re.compile(
+    r"ModelFileMissingError|offline \(AISIM_DATA_OFFLINE=1\):.*?(?:has no pinned commit|is not cached)"
+)
+
+
+def _is_model_config_unavailable(e: BaseException) -> bool:
+    """Whether the SDK refused for want of a model config in its offline cache.
+
+    The refusal crosses the supervised-process boundary as text, so match the
+    exception's name through its chain as well as its type.
+    """
+    return (
+        any(cls.__name__ == "ModelFileMissingError" for cls in type(e).__mro__)
+        or _MODEL_CONFIG_UNAVAILABLE_MESSAGE.search(_exception_chain_text(e)) is not None
+    )
+
+
 def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, system: str) -> None:
     # A handler that already chose a status and detail (for example the
     # capacity enumeration's no-fit 422) must keep it; re-wrapping it as a 500
@@ -5550,6 +5569,19 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
     # version that no declared version can serve. Both are client-actionable.
     if isinstance(e, _PerfDataGap):
         raise HTTPException(status_code=422, detail=e.detail())
+    # The deployment reads model configs from an offline cache, so a model it
+    # did not cache is the caller's to resolve: send the config with the request
+    # or choose a model the catalog lists. The SDK's own hint (a fetch command)
+    # is for an operator, so name the caller's options instead.
+    if _is_model_config_unavailable(e):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The Hugging Face config for model={model_path} is not available in this "
+                "deployment's offline model cache. Send it as model_config, or choose a model "
+                f"the catalog lists. SDK detail: {_unwrapped_detail(msg)}"
+            ),
+        )
     # The model does not fit in GPU memory for any parallel config, or the
     # requested batch exceeds KV-cache capacity for all of them. Both are
     # expected `NoResultsError` outcomes that more GPUs or a smaller batch can
@@ -7115,6 +7147,9 @@ def post_memory(
             capture_into(recorder),
             _with_model_config(req.model_path, req.model_config_data) as effective_path,
         ):
+            moe_tp_size, moe_ep_size = _resolve_moe_widths(
+                req.tp_size, req.attention_dp_size, req.moe_tp_size, req.moe_ep_size
+            )
             kwargs = {
                 "model_path": effective_path,
                 "system": req.system,
@@ -7132,8 +7167,8 @@ def post_memory(
                 "tp_size": req.tp_size,
                 "pp_size": req.pp_size,
                 "attention_dp_size": req.attention_dp_size,
-                "moe_tp_size": req.moe_tp_size,
-                "moe_ep_size": req.moe_ep_size,
+                "moe_tp_size": moe_tp_size,
+                "moe_ep_size": moe_ep_size,
                 "gemm_quant_mode": req.gemm_quant_mode,
                 "moe_quant_mode": req.moe_quant_mode,
                 "kvcache_quant_mode": req.kvcache_quant_mode,

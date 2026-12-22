@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("aisim_core", reason="the aisim SDK is not installed")
 
-from tools.api_service.deploy import DeployModelFactsError, resolve_model_facts  # noqa: E402
+from tools.api_service.deploy import DeployModelFactsError, resolve_model_facts
 
 
 def test_a_dense_architecture_resolves_through_the_installed_sdk():

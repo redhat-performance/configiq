@@ -629,6 +629,16 @@ class TestRecommend:
         assert "does not fit in GPU memory" in body["detail"]
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_model_config_missing_from_the_offline_cache_returns_422(self, mock_recommend):
+        mock_recommend.side_effect = RuntimeError(
+            "ModelFileMissingError: offline (AISIM_DATA_OFFLINE=1): example/model's config.json at "
+            "revision 'main' has no pinned commit in the AISim data cache"
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert "Send it as model_config" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_kv_cache_capacity_returns_422_with_resource_code(self, mock_recommend):
         mock_recommend.side_effect = KVCacheCapacityError(
             "sweep_agg: no results — requested batch_size exceeds KV cache "
@@ -4234,6 +4244,55 @@ class TestMemory:
         mock_kv.side_effect = RuntimeError("crash")
         resp = client.post("/memory", json=VALID_MEMORY_BODY)
         assert resp.status_code == 500
+
+    @patch("tools.api_service.app.estimate_kv_cache")
+    def test_an_omitted_moe_pair_is_resolved_before_the_sdk(self, mock_kv):
+        mock_kv.return_value = MOCK_KV_CACHE_RESULT
+        body = {**VALID_MEMORY_BODY, "tp_size": 2, "attention_dp_size": 2}
+        body.pop("moe_tp_size", None)
+        body.pop("moe_ep_size", None)
+
+        resp = client.post("/memory", json=body)
+
+        assert resp.status_code == 200
+        kwargs = mock_kv.call_args.kwargs
+        assert (kwargs["moe_tp_size"], kwargs["moe_ep_size"]) == (4, 1)
+
+    @patch("tools.api_service.app.estimate_kv_cache")
+    def test_an_explicit_moe_pair_is_passed_through(self, mock_kv):
+        mock_kv.return_value = MOCK_KV_CACHE_RESULT
+        body = {**VALID_MEMORY_BODY, "tp_size": 4, "moe_tp_size": 1, "moe_ep_size": 4}
+
+        resp = client.post("/memory", json=body)
+
+        assert resp.status_code == 200
+        kwargs = mock_kv.call_args.kwargs
+        assert (kwargs["moe_tp_size"], kwargs["moe_ep_size"]) == (1, 4)
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            (
+                "ModelFileMissingError: offline (AISIM_DATA_OFFLINE=1): example/model's config.json at "
+                "revision 'main' has no pinned commit in the AISim data cache"
+            ),
+            (
+                "unsupported model/backend/GPU for KV-cache estimation: model=example/model: offline "
+                "(AISIM_DATA_OFFLINE=1): example/model's config.json at revision 'main' has no pinned "
+                "commit in the AISim data cache"
+            ),
+        ],
+    )
+    @patch("tools.api_service.app.estimate_kv_cache")
+    def test_a_model_config_missing_from_the_offline_cache_is_a_client_answer(self, mock_kv, message):
+        mock_kv.side_effect = ValueError(message)
+
+        resp = client.post("/memory", json=VALID_MEMORY_BODY)
+
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "Send it as model_config" in detail
+        assert "no pinned commit" in detail
 
     def test_requires_model_path(self):
         body = {**VALID_MEMORY_BODY}

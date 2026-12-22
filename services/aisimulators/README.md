@@ -566,6 +566,22 @@ classification matches the exception type in-process and the supervised worker's
 message when the SDK crosses a process boundary. Any other unexpected failure
 remains a 500.
 
+### Model configs offline
+
+The image runs with `AISIM_DATA_OFFLINE=1`, so the SDK never contacts Hugging
+Face while serving. It reads a model's `config.json` from its data cache, and
+the image build fills that cache once with `aisim data fetch --category
+model-config`, which caches the configs of the SDK's shipped model manifest
+(about 90 models, 50 MB). The build pins each model's `main` branch as it is
+then. Gated repositories (the `meta-llama` ones) are skipped without a Hugging
+Face token and stay unavailable.
+
+A model outside that cache needs its config in the request: send it as
+`model_config` (the ConfigIQ UI does) or the request is refused with a 422 that
+says so. This is a change from the 0.15 SDK, which bundled some configs and
+downloaded the rest at request time. `GET /models` lists what the catalog
+offers.
+
 ### MoE / FFN width resolution
 
 AISim validates that `tp_size * attention_dp_size * cp_size` equals
@@ -574,7 +590,8 @@ including dense variants such as dense Gemma 4. The service therefore resolves
 an omitted width pair per worker to
 `(tp_size * attention_dp_size, 1)`, meaning the FFN or expert block is
 tensor-sharded across the attention group with no expert parallelism. This
-applies to dense and MoE models alike.
+applies to dense and MoE models alike, and to `/memory` as well as `/predict` and
+`/recommend`.
 
 An explicit pair is passed through unchanged. If only one width is supplied,
 the other is inferred when it divides the attention width. Disaggregated

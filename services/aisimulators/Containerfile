@@ -148,6 +148,13 @@ RUN ln -sf /opt/venv/bin/aisimulate /usr/local/bin/aisimulate \
 # cache is only its input and would otherwise double the image size. Offline
 # from here on, so a missing file fails the build rather than a deployment.
 #
+# The SDK reads a model's Hugging Face config through the same data cache, and
+# offline it refuses any model that cache has not pinned. Fetch the configs of
+# the SDK's shipped model manifest now, so the models the catalog lists answer
+# without the Hub. Each build pins the manifest's `main` branches as they are
+# then; gated repositories (the meta-llama ones) are skipped without a token and
+# stay unavailable offline, as `aisim data fetch` reports.
+#
 # The composed root's name ends in `_specs_fingerprint()`, a hash over the
 # packaged spec files' paths, sizes, and mtimes. Pin those mtimes first: a
 # restored build-cache layer can otherwise carry different ones than the layer
@@ -162,7 +169,9 @@ stamp = 1600000000; \
     && python -c \
         "from aisim_core.data.default_systems import default_systems_path; print(default_systems_path())" \
     && test -d /app/.cache/aisim/data/systems \
-    && find /app/.cache/aisim/data -mindepth 1 -maxdepth 1 ! -name systems -exec rm -rf {} +
+    && AISIM_DATA_OFFLINE=0 aisim data fetch --category model-config >/dev/null \
+    && test -d /app/.cache/aisim/data/model-configs \
+    && find /app/.cache/aisim/data -mindepth 1 -maxdepth 1 ! -name systems ! -name model-configs -exec rm -rf {} +
 ENV AISIM_DATA_OFFLINE=1
 
 # Thin REST wrapper. CMD imports it as api_service.app:app. Kept below the
