@@ -90,11 +90,41 @@ and `GET /models?source=` serves a single feed or the merged view:
   they patch a feed. Every record carries the snapshot's `as_of` date as
   `updated_at`, `/models` reports the oldest record's date as its own, and the
   catalogue is `stale` once that date is more than 120 days old, however
-  recently the service started. Models whose reasoning tokens are priced
-  separately (some Gemini models) are left out, since the hosted comparison
-  cannot price them. Refresh it with
-  `uv run python -m tools.refresh_model_catalogue [--add ID ...] [--remove ID ...]`
-  and review the diff like any data change; it is never run at build or runtime.
+  recently the service started.
+
+  *Which offers are in it* follows a stated rule, not a hand-picked list
+  (`data/model-catalogue-selection.json` records the result and the reason for
+  each offer):
+
+  1. **tested**: every model ConfigIQ measures (`approvedModels` and
+     `huggingFaceModels` in `public/config.json`, and the default models);
+  2. **known**: every model both simulators can size (the intersection of the
+     AISim and BLIS catalogues, recorded with their versions in
+     `scripts/curated-hosted-models/simulator-models.json`);
+  3. **baseline**: the hosted comparison models the application itself names
+     (`FRONTIER_MODELS`), since a closed model has no checkpoint to match.
+
+  Tested and known models are matched to offers with the same function the
+  Hybrid page uses (`resolveHostedPricing`), restricted to the offers the page
+  accepts as standard token prices. The snapshot therefore holds exactly the
+  prices the page would pick, never one it would reject, and a serving-format
+  variant (an NVFP4 or FP8 build) resolves to the checkpoint's offer as it does
+  on the page. A model with no hosted offer is listed under `uncovered` in the
+  selection rather than dropped, so a gap is visible. Every tested model has an
+  offer; what remains uncovered is a few simulator-known models with no
+  hosted counterpart and the application's stale Gemini baselines. Models whose
+  reasoning tokens are priced separately are not priceable and are never
+  selected.
+
+  To refresh, regenerate the selection and then the records:
+
+  ```bash
+  npx tsx scripts/curated-hosted-models/cli.ts --refresh-simulators   # when a simulator pin changes
+  npx tsx scripts/curated-hosted-models/cli.ts
+  cd services/aicostings && uv run python -m tools.refresh_model_catalogue
+  ```
+
+  Review the diff like any data change; it is never run at build or runtime.
 
 The default `merged` view is a union keyed by model id. On a duplicate id the
 precedence is **overrides > OpenRouter > LiteLLM**. Overrides are applied as

@@ -2,7 +2,9 @@
 
 """The bundled hosted-model price snapshot a curated install serves."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import yaml
@@ -11,7 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from tools.api_service import app as api
 from tools.api_service.scrape_mode import MODE_ENV
 from tools.api_service.scrapers import models as scrapers
-from tools.refresh_model_catalogue import build, render
+from tools.refresh_model_catalogue import SELECTION_PATH, build, render, selected_ids
 
 RECORD = {
     "id": "acme/model-1", "name": "Acme: Model 1", "provider": "Acme", "tier": "balanced",
@@ -161,3 +163,41 @@ class TestRefreshTool:
         as_of, records = scrapers.load_model_catalogue()
         assert as_of == "2026-12-22"
         assert records[0]["billing"]["input_cache_read_per_million"] == 0.1
+
+
+class TestSelection:
+    """The snapshot holds exactly the offers its selection names."""
+
+    def test_the_snapshot_is_the_selection(self):
+        _, records = scrapers.load_model_catalogue()
+        assert sorted(m["id"] for m in records) == sorted(selected_ids())
+
+    def test_every_selected_offer_says_why_it_is_there(self):
+        selection = json.loads(SELECTION_PATH.read_text())
+        for entry in selection["selected"]:
+            assert set(entry["reasons"]) <= {"tested", "known", "baseline"} and entry["reasons"], entry["id"]
+            assert entry["models"], entry["id"]
+
+    def test_the_selection_names_the_catalogues_it_was_built_from(self):
+        selection = json.loads(SELECTION_PATH.read_text())
+        assert set(selection["inputs"]["simulators"]) == {"aisim", "blis"}
+        assert selection["inputs"]["feed"]["source"] == "openrouter"
+
+    def test_every_tested_model_has_a_hosted_price(self):
+        config = Path(__file__).resolve().parents[4] / "public" / "config.json"
+        if not config.exists():
+            pytest.skip("repository config not available")
+        tested = json.loads(config.read_text())
+        selection = json.loads(SELECTION_PATH.read_text())
+        priced = {m for entry in selection["selected"] for m in entry["models"]}
+        for model in [*tested["approvedModels"], *tested.get("huggingFaceModels", [])]:
+            assert model in priced, f"{model} has no hosted offer in the snapshot"
+
+    def test_a_missing_or_duplicated_selection_stops_the_refresh(self, tmp_path):
+        path = tmp_path / "s.json"
+        path.write_text(json.dumps({"selected": []}))
+        with pytest.raises(SystemExit):
+            selected_ids(path)
+        path.write_text(json.dumps({"selected": [{"id": "a/b"}, {"id": "a/b"}]}))
+        with pytest.raises(SystemExit):
+            selected_ids(path)

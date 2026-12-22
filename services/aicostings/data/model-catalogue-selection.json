@@ -1,0 +1,392 @@
+{
+  "inputs": {
+    "simulators": {
+      "aisim": "v0.15.0",
+      "blis": "v0.25.0"
+    },
+    "feed": {
+      "source": "openrouter",
+      "updatedAt": "2026-12-22T09:38:21.561724+00:00",
+      "records": 461
+    },
+    "tested": {
+      "google/gemma-4-31B-it": "approvedModels",
+      "RedHatAI/gemma-4-26B-A4B-it": "approvedModels",
+      "RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic": "approvedModels",
+      "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": "approvedModels",
+      "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8": "approvedModels",
+      "deepseek-ai/DeepSeek-V4-Pro": "approvedModels",
+      "openai/gpt-oss-120b": "approvedModels",
+      "RedHatAI/GLM-5.2-FP8": "approvedModels",
+      "moonshotai/Kimi-K2.5": "approvedModels",
+      "moonshotai/Kimi-K3": "approvedModels",
+      "RedHatAI/gemma-4-26B-A4B-it-NVFP4": "huggingFaceModels",
+      "RedHatAI/GLM-5.2-NVFP4-FP8": "huggingFaceModels",
+      "RedHatAI/GLM-5.3-MXFP4": "huggingFaceModels",
+      "RedHatAI/Qwen3.8-27B-INT4": "huggingFaceModels",
+      "Qwen/Qwen3-32B": "defaultModel"
+    }
+  },
+  "knownToBoth": [
+    "MiniMaxAI/MiniMax-M2.5",
+    "MiniMaxAI/MiniMax-M2.7",
+    "MiniMaxAI/MiniMax-M3",
+    "Qwen/Qwen3-30B-A3B",
+    "Qwen/Qwen3-VL-32B-Instruct",
+    "Qwen/Qwen3.5-397B-A17B",
+    "deepseek-ai/DeepSeek-V3",
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4.1-Flash",
+    "moonshotai/Kimi-K2.5",
+    "moonshotai/Kimi-K3",
+    "nvidia/DeepSeek-V4-Pro-NVFP4",
+    "nvidia/GLM-5-NVFP4",
+    "nvidia/GLM-5.1-NVFP4",
+    "nvidia/GLM-5.2-NVFP4",
+    "nvidia/GLM-5.3-Flash-NVFP4",
+    "nvidia/GLM-5.3-NVFP4",
+    "nvidia/Kimi-K2.5-NVFP4",
+    "nvidia/Kimi-K2.6-NVFP4",
+    "nvidia/MiniMax-M2.5-NVFP4",
+    "nvidia/MiniMax-M3-NVFP4",
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
+    "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
+    "nvidia/Qwen3.5-397B-A17B-NVFP4",
+    "nvidia/Qwen3.5-397B-A17B-NVFP4-V2",
+    "openai/gpt-oss-120b",
+    "zai-org/GLM-5-FP8",
+    "zai-org/GLM-5.1-FP8",
+    "zai-org/GLM-5.2",
+    "zai-org/GLM-5.2-FP8",
+    "zai-org/GLM-5.3",
+    "zai-org/GLM-5.3-Flash"
+  ],
+  "selected": [
+    {
+      "id": "anthropic/claude-fable-5",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "claude-fable-5"
+      ]
+    },
+    {
+      "id": "anthropic/claude-opus-5",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "claude-opus-5"
+      ]
+    },
+    {
+      "id": "anthropic/claude-sonnet-5",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "claude-sonnet-5"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-chat",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "deepseek-ai/DeepSeek-V3"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-v4-pro",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "deepseek-ai/DeepSeek-V4-Pro",
+        "nvidia/DeepSeek-V4-Pro-NVFP4"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "deepseek-ai/DeepSeek-V4.1-Flash"
+      ]
+    },
+    {
+      "id": "google/gemma-4-26b-a4b-it",
+      "reasons": [
+        "tested"
+      ],
+      "models": [
+        "RedHatAI/gemma-4-26B-A4B-it",
+        "RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic",
+        "RedHatAI/gemma-4-26B-A4B-it-NVFP4"
+      ]
+    },
+    {
+      "id": "google/gemma-4-31b-it",
+      "reasons": [
+        "tested"
+      ],
+      "models": [
+        "google/gemma-4-31B-it"
+      ]
+    },
+    {
+      "id": "minimax/minimax-m2.5",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "MiniMaxAI/MiniMax-M2.5",
+        "nvidia/MiniMax-M2.5-NVFP4"
+      ]
+    },
+    {
+      "id": "minimax/minimax-m2.7",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "MiniMaxAI/MiniMax-M2.7"
+      ]
+    },
+    {
+      "id": "minimax/minimax-m3",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "MiniMaxAI/MiniMax-M3",
+        "nvidia/MiniMax-M3-NVFP4"
+      ]
+    },
+    {
+      "id": "moonshotai/kimi-k2.5",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "moonshotai/Kimi-K2.5",
+        "nvidia/Kimi-K2.5-NVFP4"
+      ]
+    },
+    {
+      "id": "moonshotai/kimi-k2.6",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/Kimi-K2.6-NVFP4"
+      ]
+    },
+    {
+      "id": "moonshotai/kimi-k3",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "moonshotai/Kimi-K3"
+      ]
+    },
+    {
+      "id": "nvidia/nemotron-3-super-120b-a12b",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
+      ]
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+        "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8",
+        "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4"
+      ]
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.6-luna",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "gpt-5.6-luna"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.6-sol",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "gpt-5.6-sol"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.6-terra",
+      "reasons": [
+        "baseline"
+      ],
+      "models": [
+        "gpt-5.6-terra"
+      ]
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "openai/gpt-oss-120b"
+      ]
+    },
+    {
+      "id": "qwen/qwen3-30b-a3b",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "Qwen/Qwen3-30B-A3B"
+      ]
+    },
+    {
+      "id": "qwen/qwen3-32b",
+      "reasons": [
+        "tested"
+      ],
+      "models": [
+        "Qwen/Qwen3-32B"
+      ]
+    },
+    {
+      "id": "qwen/qwen3.5-397b-a17b",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/Qwen3.5-397B-A17B-NVFP4",
+        "Qwen/Qwen3.5-397B-A17B"
+      ]
+    },
+    {
+      "id": "qwen/qwen3.8-27b",
+      "reasons": [
+        "tested"
+      ],
+      "models": [
+        "RedHatAI/Qwen3.8-27B-INT4"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/GLM-5-NVFP4",
+        "zai-org/GLM-5-FP8"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.1",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/GLM-5.1-NVFP4",
+        "zai-org/GLM-5.1-FP8"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.2",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "nvidia/GLM-5.2-NVFP4",
+        "RedHatAI/GLM-5.2-FP8",
+        "RedHatAI/GLM-5.2-NVFP4-FP8",
+        "zai-org/GLM-5.2",
+        "zai-org/GLM-5.2-FP8"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.3",
+      "reasons": [
+        "known",
+        "tested"
+      ],
+      "models": [
+        "nvidia/GLM-5.3-NVFP4",
+        "RedHatAI/GLM-5.3-MXFP4",
+        "zai-org/GLM-5.3"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.3-flash",
+      "reasons": [
+        "known"
+      ],
+      "models": [
+        "nvidia/GLM-5.3-Flash-NVFP4",
+        "zai-org/GLM-5.3-Flash"
+      ]
+    }
+  ],
+  "uncovered": [
+    {
+      "model": "nvidia/Qwen3.5-397B-A17B-NVFP4-V2",
+      "reasons": [
+        "known"
+      ]
+    },
+    {
+      "model": "Qwen/Qwen3-VL-32B-Instruct",
+      "reasons": [
+        "known"
+      ]
+    },
+    {
+      "model": "Google/gemini-2.0-flash",
+      "reasons": [
+        "baseline"
+      ]
+    },
+    {
+      "model": "Google/gemini-2.5-pro",
+      "reasons": [
+        "baseline"
+      ]
+    }
+  ]
+}

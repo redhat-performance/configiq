@@ -1,6 +1,7 @@
 # Hosted-model price snapshot, served as the whole catalogue by a deployment
 # that cannot reach the live feeds (SCRAPING_MODE=curated). It is never merged
-# under live data. Regenerate with:
+# under live data. Which models are here is decided by
+# model-catalogue-selection.json. Regenerate with:
 #   uv run python -m tools.refresh_model_catalogue
 # Records are exactly what the OpenRouter parser produces; `source` and
 # `updated_at` are added when the file is read. Cache rates are included where
@@ -28,37 +29,12 @@ models:
     input_cache_read_per_million: 1.0
     input_cache_write_per_million: 12.5
     cache_write_variant: true
-- id: anthropic/claude-haiku-5.5
-  name: 'Anthropic: Claude Haiku 5.5'
-  provider: Anthropic
-  tier: fast
-  price_per_m_input: 0.1
-  price_per_m_output: 0.5
-  context_window: 1000000
-  model_author: Anthropic
-  serving_provider: null
-  max_context_tokens: 1000000
-  max_output_tokens: 128000
-  billing:
-    currency: USD
-    request_price: 0
-    overrides:
-    - min_prompt_tokens: 100000
-      input_per_million: 0.5
-      output_per_million: 2.5
-      input_cache_read_per_million: 0.05
-      input_cache_write_per_million: 0.625
-      cache_write_variant: true
-    unsupported: []
-    input_cache_read_per_million: 0.01
-    input_cache_write_per_million: 0.125
-    cache_write_variant: true
-- id: anthropic/claude-opus-5.6
-  name: 'Anthropic: Claude Opus 5.6'
+- id: anthropic/claude-opus-5
+  name: 'Anthropic: Claude Opus 5'
   provider: Anthropic
   tier: frontier
-  price_per_m_input: 4.0
-  price_per_m_output: 20.0
+  price_per_m_input: 5.0
+  price_per_m_output: 25.0
   context_window: 1000000
   model_author: Anthropic
   serving_provider: null
@@ -69,11 +45,11 @@ models:
     request_price: 0
     overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.2
-    input_cache_write_per_million: 5.0
+    input_cache_read_per_million: 0.5
+    input_cache_write_per_million: 6.25
     cache_write_variant: true
-- id: anthropic/claude-sonnet-5.6
-  name: 'Anthropic: Claude Sonnet 5.6'
+- id: anthropic/claude-sonnet-5
+  name: 'Anthropic: Claude Sonnet 5'
   provider: Anthropic
   tier: balanced
   price_per_m_input: 2.0
@@ -88,9 +64,26 @@ models:
     request_price: 0
     overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.1
+    input_cache_read_per_million: 0.2
     input_cache_write_per_million: 2.5
     cache_write_variant: true
+- id: deepseek/deepseek-chat
+  name: 'DeepSeek: DeepSeek V3'
+  provider: DeepSeek
+  tier: balanced
+  price_per_m_input: 0.2574
+  price_per_m_output: 1.0287
+  context_window: 163840
+  model_author: DeepSeek
+  serving_provider: null
+  max_context_tokens: 128000
+  max_output_tokens: 16000
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+  hugging_face_id: deepseek-ai/DeepSeek-V3
 - id: deepseek/deepseek-v4-pro
   name: 'DeepSeek: DeepSeek V4 Pro 0423'
   provider: DeepSeek
@@ -109,6 +102,24 @@ models:
     unsupported: []
     input_cache_read_per_million: 0.2
   hugging_face_id: deepseek-ai/DeepSeek-V4-Pro
+- id: deepseek/deepseek-v4.1-flash
+  name: 'DeepSeek: DeepSeek V4.1 Flash'
+  provider: DeepSeek
+  tier: fast
+  price_per_m_input: 0.13
+  price_per_m_output: 0.59
+  context_window: 1048576
+  model_author: DeepSeek
+  serving_provider: null
+  max_context_tokens: 1048576
+  max_output_tokens: 943718
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.002
+  hugging_face_id: deepseek-ai/DeepSeek-V4.1-Flash
 - id: google/gemma-4-26b-a4b-it
   name: 'Google: Gemma 4 26B A4B '
   provider: Google
@@ -144,42 +155,59 @@ models:
     overrides: []
     unsupported: []
   hugging_face_id: google/gemma-4-31B-it
-- id: meta-llama/llama-3.3-70b-instruct
-  name: 'Meta: Llama 3.3 70B Instruct'
-  provider: Meta
-  tier: balanced
-  price_per_m_input: 0.59
-  price_per_m_output: 0.79
-  context_window: 131072
-  model_author: Meta
+- id: minimax/minimax-m2.5
+  name: 'MiniMax: MiniMax M2.5'
+  provider: Minimax
+  tier: fast
+  price_per_m_input: 0.3
+  price_per_m_output: 1.2
+  context_window: 65536
+  model_author: Minimax
   serving_provider: null
-  max_context_tokens: 131072
-  max_output_tokens: 32768
+  max_context_tokens: 65536
+  max_output_tokens: 58982
   billing:
     currency: USD
     request_price: 0
     overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.295
-  hugging_face_id: meta-llama/Llama-3.3-70B-Instruct
-- id: mistralai/mistral-large-4-0
-  name: 'Mistral: Mistral Large 4'
-  provider: Mistral
-  tier: balanced
-  price_per_m_input: 0.7
-  price_per_m_output: 2.1
+    input_cache_read_per_million: 0.06
+  hugging_face_id: MiniMaxAI/MiniMax-M2.5
+- id: minimax/minimax-m2.7
+  name: 'MiniMax: MiniMax M2.7'
+  provider: Minimax
+  tier: fast
+  price_per_m_input: 0.6
+  price_per_m_output: 1.8
+  context_window: 196608
+  model_author: Minimax
+  serving_provider: null
+  max_context_tokens: 196608
+  max_output_tokens: 131072
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+  hugging_face_id: MiniMaxAI/MiniMax-M2.7
+- id: minimax/minimax-m3
+  name: 'MiniMax: MiniMax M3'
+  provider: Minimax
+  tier: fast
+  price_per_m_input: 0.3
+  price_per_m_output: 1.2
   context_window: 1048576
-  model_author: Mistral
+  model_author: Minimax
   serving_provider: null
-  max_context_tokens: 1048576
-  max_output_tokens: 262144
+  max_context_tokens: 524288
+  max_output_tokens: 512000
   billing:
     currency: USD
     request_price: 0
     overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.07
-  hugging_face_id: mistralai/Mistral-Large-4-1T-A52B
+    input_cache_read_per_million: 0.06
+  hugging_face_id: MiniMaxAI/Minimax-M3
 - id: moonshotai/kimi-k2.5
   name: 'MoonshotAI: Kimi K2.5'
   provider: Moonshotai
@@ -198,6 +226,24 @@ models:
     unsupported: []
     input_cache_read_per_million: 0.1
   hugging_face_id: moonshotai/Kimi-K2.5
+- id: moonshotai/kimi-k2.6
+  name: 'MoonshotAI: Kimi K2.6'
+  provider: Moonshotai
+  tier: balanced
+  price_per_m_input: 0.65
+  price_per_m_output: 3.41
+  context_window: 262144
+  model_author: Moonshotai
+  serving_provider: null
+  max_context_tokens: 262144
+  max_output_tokens: 235929
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.15
+  hugging_face_id: moonshotai/Kimi-K2.6
 - id: moonshotai/kimi-k3
   name: 'MoonshotAI: Kimi K3'
   provider: Moonshotai
@@ -233,10 +279,69 @@ models:
     overrides: []
     unsupported: []
   hugging_face_id: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8
-- id: openai/gpt-5.5
-  name: 'OpenAI: GPT-5.5'
-  provider: OpenAI
+- id: nvidia/nemotron-3-ultra-550b-a55b
+  name: 'NVIDIA: Nemotron 3 Ultra'
+  provider: Nvidia
+  tier: frontier
+  price_per_m_input: 0.3
+  price_per_m_output: 1.2
+  context_window: 262144
+  model_author: Nvidia
+  serving_provider: null
+  max_context_tokens: 262144
+  max_output_tokens: 235929
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.06
+  hugging_face_id: nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16
+- id: nvidia/nemotron-3.5-lightning
+  name: 'NVIDIA: Nemotron 3.5 Lightning'
+  provider: Nvidia
   tier: balanced
+  price_per_m_input: 0.025
+  price_per_m_output: 0.1
+  context_window: 262144
+  model_author: Nvidia
+  serving_provider: null
+  max_context_tokens: 262144
+  max_output_tokens: 235929
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.005
+  hugging_face_id: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+- id: openai/gpt-5.6-luna
+  name: 'OpenAI: GPT-5.6 Luna'
+  provider: OpenAI
+  tier: fast
+  price_per_m_input: 0.2
+  price_per_m_output: 1.2
+  context_window: 1050000
+  model_author: OpenAI
+  serving_provider: null
+  max_context_tokens: 1050000
+  max_output_tokens: 128000
+  billing:
+    currency: USD
+    request_price: 0
+    overrides:
+    - min_prompt_tokens: 272000
+      input_per_million: 0.4
+      output_per_million: 1.8
+      input_cache_read_per_million: 0.04
+      input_cache_write_per_million: 0.5
+    unsupported: []
+    input_cache_read_per_million: 0.02
+    input_cache_write_per_million: 0.25
+- id: openai/gpt-5.6-sol
+  name: 'OpenAI: GPT-5.6 Sol'
+  provider: OpenAI
+  tier: frontier
   price_per_m_input: 5.0
   price_per_m_output: 30.0
   context_window: 1050000
@@ -252,60 +357,16 @@ models:
       input_per_million: 10.0
       output_per_million: 45.0
       input_cache_read_per_million: 1.0
+      input_cache_write_per_million: 12.5
     unsupported: []
     input_cache_read_per_million: 0.5
-- id: openai/gpt-6-luna
-  name: 'OpenAI: GPT-6 Luna'
-  provider: OpenAI
-  tier: fast
-  price_per_m_input: 0.1
-  price_per_m_output: 0.5
-  context_window: 1050000
-  model_author: OpenAI
-  serving_provider: null
-  max_context_tokens: 1050000
-  max_output_tokens: 128000
-  billing:
-    currency: USD
-    request_price: 0
-    overrides:
-    - min_prompt_tokens: 272000
-      input_per_million: 0.2
-      output_per_million: 0.75
-      input_cache_read_per_million: 0.02
-      input_cache_write_per_million: 0.25
-    unsupported: []
-    input_cache_read_per_million: 0.01
-    input_cache_write_per_million: 0.125
-- id: openai/gpt-6.2-astra
-  name: 'OpenAI: GPT-6.2 Astra'
+    input_cache_write_per_million: 6.25
+- id: openai/gpt-5.6-terra
+  name: 'OpenAI: GPT-5.6 Terra'
   provider: OpenAI
   tier: balanced
-  price_per_m_input: 8.0
-  price_per_m_output: 40.0
-  context_window: 1050000
-  model_author: OpenAI
-  serving_provider: null
-  max_context_tokens: 1050000
-  max_output_tokens: 128000
-  billing:
-    currency: USD
-    request_price: 0
-    overrides:
-    - min_prompt_tokens: 272000
-      input_per_million: 16.0
-      output_per_million: 60.0
-      input_cache_read_per_million: 0.8
-      input_cache_write_per_million: 20.0
-    unsupported: []
-    input_cache_read_per_million: 0.4
-    input_cache_write_per_million: 10.0
-- id: openai/gpt-6.2-sol
-  name: 'OpenAI: GPT-6.2 Sol'
-  provider: OpenAI
-  tier: frontier
   price_per_m_input: 2.0
-  price_per_m_output: 10.0
+  price_per_m_output: 12.0
   context_window: 1050000
   model_author: OpenAI
   serving_provider: null
@@ -317,11 +378,11 @@ models:
     overrides:
     - min_prompt_tokens: 272000
       input_per_million: 4.0
-      output_per_million: 15.0
-      input_cache_read_per_million: 0.2
+      output_per_million: 18.0
+      input_cache_read_per_million: 0.4
       input_cache_write_per_million: 5.0
     unsupported: []
-    input_cache_read_per_million: 0.1
+    input_cache_read_per_million: 0.2
     input_cache_write_per_million: 2.5
 - id: openai/gpt-oss-120b
   name: 'OpenAI: gpt-oss-120b'
@@ -340,42 +401,163 @@ models:
     overrides: []
     unsupported: []
   hugging_face_id: openai/gpt-oss-120b
-- id: openai/gpt-oss-20b
-  name: 'OpenAI: gpt-oss-20b'
-  provider: OpenAI
+- id: qwen/qwen3-30b-a3b
+  name: 'Qwen: Qwen3 30B A3B'
+  provider: Qwen
   tier: balanced
-  price_per_m_input: 0.03
-  price_per_m_output: 0.13
-  context_window: 131072
-  model_author: OpenAI
+  price_per_m_input: 0.12
+  price_per_m_output: 0.5
+  context_window: 40960
+  model_author: Qwen
   serving_provider: null
-  max_context_tokens: 131072
-  max_output_tokens: 117964
+  max_context_tokens: 40960
+  max_output_tokens: 16384
   billing:
     currency: USD
     request_price: 0
     overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.03
-  hugging_face_id: openai/gpt-oss-20b
-- id: x-ai/grok-4.7
-  name: 'SpaceXSI: Grok 4.7'
-  provider: X-Ai
+  hugging_face_id: Qwen/Qwen3-30B-A3B
+- id: qwen/qwen3-32b
+  name: 'Qwen: Qwen3 32B'
+  provider: Qwen
   tier: balanced
-  price_per_m_input: 2.0
-  price_per_m_output: 6.0
-  context_window: 500000
-  model_author: X-Ai
+  price_per_m_input: 0.08
+  price_per_m_output: 0.28
+  context_window: 131072
+  model_author: Qwen
   serving_provider: null
-  max_context_tokens: 500000
-  max_output_tokens: 450000
+  max_context_tokens: 40960
+  max_output_tokens: 16384
   billing:
     currency: USD
     request_price: 0
-    overrides:
-    - min_prompt_tokens: 200000
-      input_per_million: 4.0
-      output_per_million: 12.0
-      input_cache_read_per_million: 1.0
+    overrides: []
     unsupported: []
-    input_cache_read_per_million: 0.5
+  hugging_face_id: Qwen/Qwen3-32B
+- id: qwen/qwen3.5-397b-a17b
+  name: 'Qwen: Qwen3.5 397B A17B'
+  provider: Qwen
+  tier: balanced
+  price_per_m_input: 0.45
+  price_per_m_output: 3.0
+  context_window: 262144
+  model_author: Qwen
+  serving_provider: null
+  max_context_tokens: 262144
+  max_output_tokens: 81920
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.22
+  hugging_face_id: Qwen/Qwen3.5-397B-A17B
+- id: qwen/qwen3.8-27b
+  name: 'Qwen: Qwen3.8 27B'
+  provider: Qwen
+  tier: balanced
+  price_per_m_input: 0.06
+  price_per_m_output: 1.96
+  context_window: 1024000
+  model_author: Qwen
+  serving_provider: null
+  max_context_tokens: 262144
+  max_output_tokens: 235929
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.059
+  hugging_face_id: Qwen/Qwen3.8-27B
+- id: z-ai/glm-5
+  name: 'Z.ai: GLM 5'
+  provider: Z-Ai
+  tier: balanced
+  price_per_m_input: 0.6
+  price_per_m_output: 1.92
+  context_window: 204800
+  model_author: Z-Ai
+  serving_provider: null
+  max_context_tokens: 198000
+  max_output_tokens: 128000
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.12
+  hugging_face_id: zai-org/GLM-5
+- id: z-ai/glm-5.1
+  name: 'Z.ai: GLM 5.1'
+  provider: Z-Ai
+  tier: balanced
+  price_per_m_input: 0.966
+  price_per_m_output: 3.036
+  context_window: 204800
+  model_author: Z-Ai
+  serving_provider: null
+  max_context_tokens: 200000
+  max_output_tokens: 128000
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.1794
+  hugging_face_id: zai-org/GLM-5.1
+- id: z-ai/glm-5.2
+  name: 'Z.ai: GLM 5.2'
+  provider: Z-Ai
+  tier: balanced
+  price_per_m_input: 0.62
+  price_per_m_output: 2.42
+  context_window: 1048576
+  model_author: Z-Ai
+  serving_provider: null
+  max_context_tokens: 1048576
+  max_output_tokens: 943718
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.14
+  hugging_face_id: zai-org/GLM-5.2
+- id: z-ai/glm-5.3
+  name: 'Z.ai: GLM 5.3'
+  provider: Z-Ai
+  tier: balanced
+  price_per_m_input: 0.0774
+  price_per_m_output: 1.554
+  context_window: 1048576
+  model_author: Z-Ai
+  serving_provider: null
+  max_context_tokens: 1048576
+  max_output_tokens: 943718
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.0765
+  hugging_face_id: zai-org/GLM-5.3
+- id: z-ai/glm-5.3-flash
+  name: 'Z.ai: GLM 5.3 Flash'
+  provider: Z-Ai
+  tier: fast
+  price_per_m_input: 0.11
+  price_per_m_output: 0.6
+  context_window: 1048576
+  model_author: Z-Ai
+  serving_provider: null
+  max_context_tokens: 1048576
+  max_output_tokens: 943718
+  billing:
+    currency: USD
+    request_price: 0
+    overrides: []
+    unsupported: []
+    input_cache_read_per_million: 0.02
+  hugging_face_id: zai-org/GLM-5.3-Flash
