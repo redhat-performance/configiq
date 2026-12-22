@@ -30,8 +30,8 @@
 # The index digest covers the release's linux/amd64 and linux/arm64 images, so
 # the same pin resolves to the target platform's binary. Its binary is static, so
 # it runs in this image without a toolchain or libc beyond what is present.
-ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.25.0
-ARG BLIS_IMAGE_DIGEST=sha256:1507691b6baefd5e2b5b6798d641ad44e40ef16d2d37586e5981f1efd346e8e8
+ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.26.0
+ARG BLIS_IMAGE_DIGEST=sha256:45240527b297b838d31973d84750bbc06f8c195dd9c84c31751a4b9c0f1d4135
 FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis
 
 # --- llm-d deployment target ------------------------------------------------------
@@ -76,10 +76,10 @@ LABEL org.opencontainers.image.licenses=Apache-2.0
 # The upstream release this BLIS image is, reported by GET /simulators with the
 # build commit alongside: the tag the copied image was published from, without
 # the `v`. Keep in step with BLIS_IMAGE above.
-ARG BLIS_VERSION=0.25.0
+ARG BLIS_VERSION=0.26.0
 # The commit the release tag points at, reported alongside BLIS_VERSION. The
 # binary embeds no revision in the version string, so the image states it.
-ARG BLIS_COMMIT=b6f672478b57412bdf19102b7ed315a7070da107
+ARG BLIS_COMMIT=93da4b49d15c542ff60cadecf950b0f4f56d1aa2
 
 # Link the GHCR package to this repo (configiq), not the SDK-wheels fork whose
 # name it shares. Set on package creation; add here so future publishes resolve

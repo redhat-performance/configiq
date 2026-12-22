@@ -210,7 +210,7 @@ is an explicit unsupported response rather than a build-time import.
 BLIS comes from the upstream multi-arch release image
 `ghcr.io/inference-sim/blis:<tag>`, pinned by tag and index digest. The
 Containerfile copies `/usr/local/bin/blis` from it, so the image carries exactly
-the binary upstream published and no Go toolchain is involved. v0.25.0 carries
+the binary upstream published and no Go toolchain is involved. v0.26.0 carries
 every report the adapter reads, including `blis version --json`
 (inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
 run's Result (#2694), the chip board power (#2696), and the version and catalog
@@ -250,6 +250,15 @@ on an arm64 runner, starts it, and checks the container is `aarch64` with a
 working `blis`, `kustomize`, and SDK import. Both halves of the pinned index are
 therefore exercised on every pull request, and the arm64 job is one of the
 required checks that gate a merge (see `scripts/required-checks.mjs`).
+
+The pin is v0.26.0, not the newest release. The v0.26.1, v0.26.2 and v0.26.3
+release images do not start: their binary was built from a file list
+(`go build … main.go`), so it carries no module build information and the
+start-up pin check added in v0.26.1 refuses it ("the binary carries no module
+build information"). `blis version --json` exits non-zero on them, which the
+image build, the smoke gate and `/simulators` all depend on. Before moving the
+pin past v0.26.0, run `blis version --json` from the candidate image; the smoke
+gate fails the same way.
 
 To move to a new BLIS build:
 
