@@ -43,6 +43,15 @@ the dashboard's service proxy as the signed-in user, never through the site's
 Route, which is anonymous. It holds a service-account token only when live
 review is enabled, and that account is read-only.
 
+**RBAC on the proxy is not enough on its own.** A pod can call a cluster-internal
+Service directly, and that call skips the proxy and its authorization check.
+The chart therefore renders a NetworkPolicy that admits only the API server's
+proxy traffic and the readiness probe. A NetworkPolicy is enforced by the
+cluster's network plugin, so the service is also built to be safe when it is
+not: it is read-only, and it exposes only approved, sanitized hardware classes
+and published recipes, which a signed-in dashboard user can already browse. A
+direct caller learns nothing a user could not, and can change nothing.
+
 **The site owns the experience; the plugin relays.** The site sends recipe
 requests as new, additive messages. The plugin validates them and forwards each
 through the dashboard's proxy as the user. Availability is announced in a
@@ -76,9 +85,10 @@ hard-codes one.
   air-gapped mirroring notes. Required checks are a repository setting that an
   administrator updates.
 - The plugin chart renders only what the service needs: a Deployment and a
-  Service that reference our image, scheduling and pull-secret values, and an
-  optional reviewer account name. It creates no RBAC. A chart check asserts that
-  no write permission is rendered.
+  Service that reference our image, scheduling and pull-secret values, a
+  NetworkPolicy limiting ingress, and an optional reviewer account name. It
+  creates no RBAC. A chart check asserts that no write permission is rendered and
+  that the NetworkPolicy is present.
 - Moving the renderer into this service, which would also give other tools a
   stable boundary for deployment output, is deferred to its own ADR.
 
@@ -101,7 +111,7 @@ when the service lands.
 | `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `recipes` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
 | `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include. |
 | `POST /recipes/match` | Recipes for a model, hardware class and project. Each result states a decision, reasons, benchmark evidence and whether it can be deployed. |
-| `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. |
+| `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedDigest` of a manifest already shown (see [detecting a stale review](#detecting-a-stale-review)). |
 
 All routes are read-only toward the cluster. A route for a disabled capability is
 not registered.
@@ -126,9 +136,36 @@ assumption a review must show.
 
 ### Errors
 
-Errors carry a code and a message. Codes include `snapshot_changed`,
-`project_mismatch`, `not_deployable`, `review_changed` and `blocked`. A client
-never has to guess from message text.
+Every error the service returns carries a code and a message. Codes include
+`snapshot_changed`, `project_mismatch`, `not_deployable`, `review_changed` and
+`blocked`. The plugin's own refusals in `recipes:response` are coded the same way
+(for example `unauthorized`, `unavailable` and `invalid_request`), so a client
+never has to guess from message text for anything in the recipes flow.
+
+The existing deployment operations are unchanged and keep their plain error
+strings, such as an expired or already-submitted review. The site treats any
+refusal of `submit` as "review again" and does not interpret the text.
+
+### Detecting a stale review
+
+The deployment operations do not know about the hardware snapshot: `submit`
+checks only that the stored review is unexpired and unconsumed, and that the
+user may create the object. Staleness is therefore checked in the recipes flow,
+before `submit`.
+
+- A recipes request carries the `revision` it was made against, which names the
+  catalog, the hardware snapshot and the project. A `review` request can also
+  carry the `expectedDigest` of the manifest the user was shown.
+- The service answers `snapshot_changed` when the revision no longer matches the
+  current catalog and snapshot, and `review_changed` when the revision matches
+  but the rendered manifest's digest differs from `expectedDigest`.
+- Immediately before sending `submit`, the site repeats `recipes/review` with
+  the same selection, edits and `expectedDigest`. It proceeds only on success. On
+  either code it shows what changed and requires a new review. Single-use
+  consumption stays with `submit`.
+- A small window remains between that check and the create. A guard carried by
+  the deployment operation itself would close it, and is a later change to that
+  operation, not part of this decision.
 
 ### Messages between the site and the plugin
 
@@ -144,5 +181,6 @@ only after the origin is pinned.
 - The plugin forwards only an allow-listed operation to the service named in its
   own configuration (`site.json`). The iframe never learns the namespace or
   Service name, and cannot ask for another path.
-- Before a manifest is reviewed or created, the plugin rechecks authorization as
-  the user. A stale review is refused and the user reviews again.
+- Authorization is rechecked as the user when a manifest is reviewed and again
+  when it is created, as the deployment operations already do. Whether a review
+  is still current is a separate check, described above.
