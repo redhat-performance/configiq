@@ -182,14 +182,10 @@ The supported tariff is **standard synchronous text** in USD, uncached by defaul
   writes at the selected offer's applicable rates, and output normally. If a
   requested cache rate is missing or has multiple retention prices, show the
   uncached baseline. Both graphs and break-even keep these input shares fixed.
-- **Self-hosted cache reads** count toward the monthly input total. Enter the
-  monthly cache-read count from the self-hosted model, not the hosted provider.
-  The calculator divides those reads by the larger request count implied by
-  monthly input and output, rounds down, and shows the estimated reuse per
-  request. Sizing uses that estimate as a reusable prefix. Cache misses still
-  need regular input processing. Self-hosted writes aren't a separate cost
-  input, and these counts don't affect the hosted bill or guarantee hits.
-  Batch, tools, audio/image and other optional modalities are excluded.
+- Batch, tools, audio/image and other optional modalities are excluded from
+  the hosted calculation. Self-hosted prompt caching enters only through the
+  cached prefix tokens per request used for sizing; it does not change the
+  hosted bill.
 - Offers with unsupported token-pricing conditions (for example time-window
   rates), invalid additional charges or separately priced reasoning tokens are
   not eligible for this comparison. They are not silently charged at base rates.

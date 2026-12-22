@@ -63,9 +63,6 @@
 .page h3.advancedSectionLabel { margin: 16px 0 8px; font: 600 11.5px var(--gc-font-mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
 .workloadGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: end; }
 /* Put both fields on the same row so cache guidance can't shift either input. */
-.sizingFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; align-items: start; margin-top: 16px; }
-.sizingFields > :global(.pf-v6-c-form__group) { grid-area: 2 / 1; }
-.selfHostedCache { display: grid; grid-area: 1 / 2 / span 2; grid-template-rows: subgrid; }
 .workloadBilling { grid-column: span 2; }
 .advancedLead { color: var(--text-muted); font-size: 13px; margin: 12px 0; }
 .sizingProgress { margin-top: 20px; display: grid; gap: 8px; font-size: 13px; }
@@ -210,11 +207,6 @@
   .basisList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .advancedToggle { flex-wrap: wrap; }
   .advancedSummary { flex-basis: 100%; margin-left: 18px; }
-}
-@media (max-width: 600px) {
-  .sizingFields { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
-  .sizingFields > :global(.pf-v6-c-form__group), .selfHostedCache { grid-area: auto; }
-  .selfHostedCache { grid-template-rows: auto; row-gap: 8px; }
 }
 @media (max-width: 480px) {
   .calculationDetailsHeader { flex-direction: column; align-items: flex-start; }

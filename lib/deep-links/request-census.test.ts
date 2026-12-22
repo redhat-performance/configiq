@@ -208,11 +208,13 @@ const hybridSavingsCensus: RequestCensus = {
     ttft: { from: ['ttft'] },
     tpot: { from: ['tpot'] },
     target_concurrency: { from: ['concurrency'] },
-    prefix: { from: ['prefix', 'selfHostedCacheReadTokens', 'averageInputTokens', 'averageOutputTokens', 'monthlyInputTokens', 'monthlyOutputTokens'] },
+    prefix: { from: ['prefix'] },
     top_n: { notShareable: 'a fixed cap on the number of requested options' },
     model_config: { notShareable: 'loaded for the requested model; links do not embed configuration files' },
   },
   viewOnly: {
+    monthlyInputTokens: 'sets the monthly demand the cost engine scales, not the sizing request',
+    monthlyOutputTokens: 'sets the monthly demand the cost engine scales, not the sizing request',
     apiModel: 'selects the hosted price, not the self-hosted model',
     hours: 'scales monthly demand and running costs locally',
     peak: 'scales peak demand locally',
@@ -344,7 +346,7 @@ describe('every request key is accounted for by a link field', () => {
 
 it('/hybrid-savings', () => {
   const payload = buildHybridSizingRequest({
-    model: 'Qwen/Qwen3-32B', backend: 'vllm', simulator: 'aisimulate', backendVersion: '0.31.0',
+    model: 'Qwen/Qwen3-32B', backend: 'vllm', simulator: 'aisim', backendVersion: '0.31.0',
     averageInputTokens: 4096, averageOutputTokens: 512, targetTtftMs: 1000, targetTpotMs: 30,
     targetConcurrency: 100, prefixTokens: 512, modelConfig: { hidden_size: 4096 },
   }, 'h200_sxm');

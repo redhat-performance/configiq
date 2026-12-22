@@ -25,7 +25,6 @@ import {
 import { ComboBox } from '@/components/ModelComboBox/ModelComboBox'
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip'
 import { FieldHelp } from '@/components/ui/FieldHelp'
-import { JargonPopover } from '@/components/ui/JargonPopover'
 import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
@@ -78,7 +77,7 @@ import {
 } from '@/lib/hybrid-savings/cloud-offer-catalog'
 import { applyHostedCachePricing, hostedPriceForWorkload, hostedTokenUsageCost, resolveHostedPricing } from '@/lib/hybrid-savings/hosted-pricing'
 import { buildApiModelItems, hostedOfferLabel, hostedPricingSource, isStandardTokenOffer, SAME_API_MODEL } from '@/lib/hybrid-savings/api-models'
-import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, estimateSelfHostedPrefix, matchRequestShapePreset, proposeRequestMixAlignment } from '@/lib/hybrid-savings/workload-basis'
+import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, matchRequestShapePreset, proposeRequestMixAlignment } from '@/lib/hybrid-savings/workload-basis'
 import { captureFixedDeployment, fixedDeploymentSamples, type FixedDeploymentCapture } from '@/lib/hybrid-savings/fixed-deployment'
 import { formatCostPerMillionOutputTokens, formatPlanningCapacityUse } from '@/lib/hybrid-savings/token-economics'
 import { normalizeModelId } from '@/lib/model-metadata'
@@ -121,7 +120,6 @@ const HYBRID_LINK_DEFAULTS: HybridSavingsLinkValues = {
   ttft: 1000,
   tpot: 30,
   concurrency: 1,
-  selfHostedCacheReadTokens: 0,
   hours: 730,
   peak: 1,
   billingMode: 'scale-to-zero',
@@ -223,7 +221,8 @@ function NumberField({
   max,
   step,
   formatWithCommas = false,
-  help,
+  labelHelp,
+  unavailable,
 }: {
   id: string
   label: string
@@ -233,7 +232,10 @@ function NumberField({
   max?: number
   step?: number | 'any'
   formatWithCommas?: boolean
-  help?: string
+  /** A "?" popover beside the label: the field's range, formula or basis. */
+  labelHelp?: React.ReactElement
+  /** A visible state the value cannot show for itself, such as an unavailable rate. */
+  unavailable?: string
 }) {
   const displayValue = formatWithCommas
     ? Math.round(value).toLocaleString('en-US')
@@ -249,10 +251,10 @@ function NumberField({
   }
 
   return (
-    <FormGroup label={label} fieldId={id}>
+    <FormGroup label={label} fieldId={id} labelHelp={labelHelp}>
       <TextInput
         id={id}
-        aria-describedby={help ? `${id}-help` : undefined}
+        aria-describedby={unavailable ? `${id}-help` : undefined}
         type={formatWithCommas ? 'text' : 'number'}
         inputMode={formatWithCommas ? 'numeric' : undefined}
         min={min}
@@ -272,7 +274,7 @@ function NumberField({
           }
         }}
       />
-      {help && <p id={`${id}-help`} className={styles.fieldHelp}>{help}</p>}
+      {unavailable && <p id={`${id}-help`} className={styles.fieldHelp}>{unavailable}</p>}
     </FormGroup>
   )
 }
@@ -445,9 +447,7 @@ export default function HybridSavings() {
   // Selection follows the committed value, so typing a matching concurrency
   // selects the preset and changing it deselects without extra state.
   const activeConcurrencyPreset = matchConcurrencyPresetKey(getAppConfig().concurrencyPresets, targetConcurrency)
-  // Presets and older links supply a per-call estimate. Measured monthly
-  // reads take precedence when supplied.
-  const [linkedPrefixTokens, setLinkedPrefixTokens] = React.useState(DEFAULT_WORKLOAD.prefix ?? 0)
+  const [prefixTokens, setPrefixTokens] = React.useState(DEFAULT_WORKLOAD.prefix ?? 0)
   const [activeHoursPerMonth, setActiveHoursPerMonth] = React.useState(730)
   const [peakToAverage, setPeakToAverage] = React.useState(1)
   const { assumptions: planningAssumptions, hydrated: assumptionsHydrated } = useCostAssumptions()
@@ -461,7 +461,6 @@ export default function HybridSavings() {
   const [selectionNotice, setSelectionNotice] = React.useState<string | null>(null)
   const [selectedHostedOfferKey, setSelectedHostedOfferKey] = React.useState<string | null>(null)
   const [hostedCache, setHostedCache] = React.useState({ readTokens: 0, writeTokens: 0 })
-  const [selfCacheReads, setSelfCacheReads] = React.useState(0)
   const [apiModel, setApiModel] = React.useState(SAME_API_MODEL)
   const [workloadAdvancedOpen, setWorkloadAdvancedOpen] = React.useState(false)
   const [chartOpen, setChartOpen] = React.useState(false)
@@ -580,16 +579,12 @@ export default function HybridSavings() {
   ])
   const facts = React.useMemo(() => workloadFacts(workload), [workload])
   const requestMix = React.useMemo(() => analyzeRequestMix(workload), [workload])
-  const { prefixTokens: estimatedPrefix, issue: selfCacheIssue } = React.useMemo(
-    () => estimateSelfHostedPrefix(selfCacheReads, requestMix), [selfCacheReads, requestMix],
-  )
-  const prefixTokens = selfCacheReads > 0 ? estimatedPrefix : linkedPrefixTokens
   const activePreset = matchRequestShapePreset(
     { averageInputTokens, averageOutputTokens },
     workloadPresets,
     prefixTokens,
   )
-  const mixAlignment = proposeRequestMixAlignment(workload, selfCacheReads > 0 ? 0 : linkedPrefixTokens)
+  const mixAlignment = proposeRequestMixAlignment(workload, prefixTokens)
   const outputShare = workloadOutputShare(workload)
   const hasOutput = facts.monthlyOutputTokens > 0
   const invalidWorkload =
@@ -645,10 +640,10 @@ export default function HybridSavings() {
   const comparison = React.useMemo(() => {
     // Do not show the result cards before Calculate or for superseded inputs.
     // A valid partial estimate can appear before the rest of the catalog finishes.
-    if (invalidWorkload || selfCacheIssue || !hasCurrentSizingRun || (isSizing && candidates.length === 0)) return null
+    if (invalidWorkload || !hasCurrentSizingRun || (isSizing && candidates.length === 0)) return null
     const result = calculateHybridComparison(workload, hostedPrice, candidates, assumptions, { rented: rentedSelection, owned: ownedSelection })
     return result.options.length > 0 ? result : null
-  }, [workload, hostedPrice, candidates, assumptions, hasCurrentSizingRun, isSizing, invalidWorkload, selfCacheIssue, rentedSelection, ownedSelection])
+  }, [workload, hostedPrice, candidates, assumptions, hasCurrentSizingRun, isSizing, invalidWorkload, rentedSelection, ownedSelection])
   const hostedOption = comparison?.options.find(option => option.key === 'hosted')
   const rentedOption = comparison?.options.find(option => option.key === 'rented')
   const ownedOption = comparison?.options.find(option => option.key === 'owned')
@@ -764,7 +759,7 @@ export default function HybridSavings() {
   const applyProfile = (profile: WorkloadPreset) => {
     setAverageInputTokens(profile.isl)
     setAverageOutputTokens(profile.osl)
-    setLinkedPrefixTokens(profile.prefix ?? 0)
+    setPrefixTokens(profile.prefix ?? 0)
     setWorkloadAdvancedOpen(true)
   }
 
@@ -804,7 +799,6 @@ export default function HybridSavings() {
   const sizingBlockedReason = !hydrated ? 'Loading sizing inputs…'
     : !assumptionsHydrated ? 'Loading cost assumptions…'
     : invalidWorkload ? 'Review the workload inputs.'
-    : selfCacheIssue ? 'Review the self-hosted cache reads.'
     : catalogLoading ? 'Loading the GPU catalog…'
     : backendUnavailable ? 'Choose a supported backend in Settings.'
     : !model ? 'Select a model to size hardware.'
@@ -854,8 +848,7 @@ export default function HybridSavings() {
       ttft: { read: () => targetTtftMs, write: (value) => setTargetTtftMs(value) },
       tpot: { read: () => targetTpotMs, write: (value) => setTargetTpotMs(value) },
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
-      prefix: { read: () => linkedPrefixTokens, write: setLinkedPrefixTokens },
-      selfHostedCacheReadTokens: { read: () => selfCacheReads, write: setSelfCacheReads },
+      prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
       hours: { read: () => activeHoursPerMonth, write: (value) => setActiveHoursPerMonth(value) },
       peak: { read: () => peakToAverage, write: (value) => setPeakToAverage(value) },
       billingMode: { read: () => cloudBillingMode, write: (value) => setCloudBillingMode(value) },
@@ -974,7 +967,7 @@ export default function HybridSavings() {
                 <span>{progress.completed} / {progress.total} GPU systems checked</span>
               </div>
             )}
-            {!isSizing && sizingBlockedReason && !configError && !invalidWorkload && !selfCacheIssue && <p role="status">{sizingBlockedReason}</p>}
+            {!isSizing && sizingBlockedReason && !configError && !invalidWorkload && <p role="status">{sizingBlockedReason}</p>}
             {configError && <Alert title="Model configuration could not be loaded" variant="warning" isInline>{configError}</Alert>}
             <button
               type="button"
@@ -1001,24 +994,10 @@ export default function HybridSavings() {
                 <NumberField id="hybrid-ttft" label="Maximum TTFT (ms)" value={targetTtftMs} min={1} step="any" onChange={setTargetTtftMs} />
                 <NumberField id="hybrid-tpot" label="Maximum TPOT (ms/token)" value={targetTpotMs} min={1} step="any" onChange={setTargetTpotMs} />
               </div>
-              <div className={`${styles.sizingFields} ${styles.compactFields}`}>
+              <div className={styles.workloadGrid}>
                 <NumberField id="hybrid-concurrency" label="Sizing concurrency (requests)" value={targetConcurrency} min={1} step={1} onChange={setTargetConcurrency} />
-                <div className={styles.selfHostedCache} role="group" aria-labelledby="hybrid-self-cache-title">
-                  <div className={styles.cacheHeading}>
-                    <span id="hybrid-self-cache-title">Self-hosted prompt caching · tokens/month</span>
-                    <JargonPopover term="Self-hosted prompt caching" explanation="Use cache reads measured on your self-hosted model. Include those tokens once in the monthly input total. ConfigIQ estimates cached tokens per request for GPU sizing, not hosted API pricing." appendTo={() => document.body} />
-                  </div>
-                  <div>
-                    <NumberField id="hybrid-self-cache-reads" label="Cache reads" value={selfCacheReads} formatWithCommas
-                      onChange={value => { setSelfCacheReads(value); setLinkedPrefixTokens(0) }}
-                      help={selfCacheIssue ?? (selfCacheReads > 0
-                        ? `Estimated reuse: ${formatter.format(prefixTokens)} tokens per request.`
-                        : linkedPrefixTokens > 0
-                          ? `Sizing uses ${formatter.format(linkedPrefixTokens)} cached tokens per request.`
-                          : 'Leave at 0 if unknown.')} />
-                    {linkedPrefixTokens > 0 && selfCacheReads === 0 && <Button type="button" variant="link" isInline size="sm" onClick={() => setLinkedPrefixTokens(0)}>Clear cache estimate</Button>}
-                  </div>
-                </div>
+                <NumberField id="hybrid-prefix" label="Cached prefix tokens per request" value={prefixTokens} min={0} max={averageInputTokens} step={1} onChange={setPrefixTokens}
+                  labelHelp={<FieldHelp label="Cached prefix tokens per request" body="The part of each prompt a self-hosted deployment reads from its prefix cache. Sizing assumes this many cached tokens per request." />} />
               </div>
               {requestMix.twoSided && !requestMix.aligned && (
                 <div className={styles.alignRequestMix}>
@@ -1029,10 +1008,13 @@ export default function HybridSavings() {
                     }}>
                     Align request mix
                   </Button>
-                  <span className={styles.alignRequestMixNote}>Monthly totals and request shape use different token mixes.</span>
-                  <JargonPopover term="Request mix alignment" explanation={mixAlignment.proposedInputTokens !== null
-                      ? `Monthly totals imply ${formatter.format(requestMix.inputImpliedRequests!)} input-side and ${formatter.format(requestMix.outputImpliedRequests!)} output-side requests. Hardware sizing uses the larger request count implied by the input or output totals. Aligning sets the average input length to ${formatter.format(mixAlignment.proposedInputTokens)} tokens so both sides imply one request count; monthly totals and every other input stay unchanged.`
-                      : mixAlignment.reason ?? ''} />
+                  <span className={styles.alignRequestMixNote}>
+                    {mixAlignment.proposedInputTokens === null
+                      ? mixAlignment.reason
+                      : 'Monthly totals and request shape use different token mixes.'}
+                  </span>
+                  {mixAlignment.proposedInputTokens !== null && <FieldHelp label="Align request mix" appendTo={() => document.body}
+                    body={`Monthly totals imply ${formatter.format(requestMix.inputImpliedRequests!)} input-side and ${formatter.format(requestMix.outputImpliedRequests!)} output-side requests. Hardware sizing uses the larger request count implied by the input or output totals. Aligning sets the average input length to ${formatter.format(mixAlignment.proposedInputTokens)} tokens so both sides imply one request count; monthly totals and every other input stay unchanged.`} />}
                 </div>
               )}
               <h3 className={styles.advancedSectionLabel}>Processing and billing</h3>
@@ -1058,7 +1040,6 @@ export default function HybridSavings() {
         </span>
       </InfoStrip>
             {invalidWorkload && <Alert title="Review the workload inputs" variant="warning" isInline>The combined monthly token total must be positive and no more than 1T, performance targets must be positive, processing hours must be between 1 and {assumptions.hoursPerMonth}, and peak demand must be at least 1× average. Concurrency must be a positive whole number; cached tokens per request must be a whole number between zero and the average input length.</Alert>}
-            {selfCacheIssue && <Alert title="Review the self-hosted cache reads" variant="warning" isInline>{selfCacheIssue}</Alert>}
             {hasCurrentSizingRun && !isSizing && !costings.isLoading && hostedModel === null && model && <Alert title="Hosted comparison unavailable" variant="warning" isInline>
               No compatible standard text price was found for this API model and request length. Choose another API model to compare; rented and purchased sizing still uses {model}.
               {!comparison && <div className={styles.apiModelFallback}>{apiModelSelector}</div>}
@@ -1091,7 +1072,7 @@ export default function HybridSavings() {
               Showing the {sizedSystemCount} of {progress.total} GPU systems that finished. The comparison covers only those systems.
               {canCalculate && <div><Button type="button" variant="secondary" size="sm" onClick={() => runSizing(false, true)}>Calculate all systems</Button></div>}
             </Alert>}
-            {hasCurrentSizingRun && !isSizing && !comparison && !currentSizingError && candidates.length > 0 && !selfCacheIssue && !invalidWorkload && <Alert title="Hardware prices not available" variant="info" isInline>
+            {hasCurrentSizingRun && !isSizing && !comparison && !currentSizingError && candidates.length > 0 && !invalidWorkload && <Alert title="Hardware prices not available" variant="info" isInline>
               {infrastructure.isLoading ? 'Sizing is complete. Loading hardware prices…' : 'No eligible rental or purchase price was found for the sized configurations. Check Cost sources.'}
             </Alert>}
 
@@ -1129,14 +1110,16 @@ export default function HybridSavings() {
                 {baseHostedPrice && (baseHostedPrice.cacheReadPerMillion !== undefined || baseHostedPrice.cacheWritePerMillion !== undefined || hasCacheUsage) && <div className={styles.hostedCacheControl}>
                   <div className={styles.cacheHeading}>
                     <span id="hybrid-hosted-cache-title">Prompt caching · tokens/month</span>
-                    <JargonPopover term="Hosted prompt caching" explanation="Enter the provider’s cache reads and writes. Both are part of your monthly input total. Leave unreported counts at 0." appendTo={() => document.body} />
+                    <FieldHelp label="Prompt caching" body="Enter the provider’s cache reads and writes. Both are part of your monthly input total. Leave unreported counts at 0." appendTo={() => document.body} />
                   </div>
                   <div className={`${styles.hostedCacheFields} ${styles.compactFields}`} role="group" aria-labelledby="hybrid-hosted-cache-title">
                       <NumberField id="hybrid-hosted-cache-read" label="Cache reads" value={currentHostedCache.readTokens} formatWithCommas
-                        help={baseHostedPrice.cacheReadPerMillion === undefined ? 'Rate not listed' : `$${baseHostedPrice.cacheReadPerMillion} / 1M`}
+                        unavailable={baseHostedPrice.cacheReadPerMillion === undefined ? 'Rate not listed' : undefined}
+                        labelHelp={baseHostedPrice.cacheReadPerMillion === undefined ? undefined : <FieldHelp label="Cache reads" body={`Billed at $${baseHostedPrice.cacheReadPerMillion} per 1M tokens for this offer and request length.`} appendTo={() => document.body} />}
                         onChange={readTokens => { setHostedCache({ ...currentHostedCache, readTokens }); setHostedCacheReset(false) }} />
                       <NumberField id="hybrid-hosted-cache-write" label="Cache writes" value={currentHostedCache.writeTokens} formatWithCommas
-                        help={baseHostedPrice.cacheWritePerMillion === undefined ? 'Rate not listed' : `$${baseHostedPrice.cacheWritePerMillion} / 1M`}
+                        unavailable={baseHostedPrice.cacheWritePerMillion === undefined ? 'Rate not listed' : undefined}
+                        labelHelp={baseHostedPrice.cacheWritePerMillion === undefined ? undefined : <FieldHelp label="Cache writes" body={`Billed at $${baseHostedPrice.cacheWritePerMillion} per 1M tokens for this offer and request length.`} appendTo={() => document.body} />}
                         onChange={writeTokens => { setHostedCache({ ...currentHostedCache, writeTokens }); setHostedCacheReset(false) }} />
                   </div>
                   {cachePricing?.issue && <Alert variant="warning" isInline title="Showing uncached estimate">{cachePricing.issue}</Alert>}

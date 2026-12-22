@@ -541,26 +541,6 @@ describe('Hybrid page composition', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(calls)
   })
 
-  it('derives self-hosted reuse from monthly reads and leaves hosted costs unchanged', async () => {
-    await render(); await click('Calculate'); await click('Adjust')
-    const cacheGroup = host.querySelector('[role="group"][aria-labelledby="hybrid-self-cache-title"]')!
-    const reads = cacheGroup.querySelector<HTMLInputElement>('#hybrid-self-cache-reads')!
-    expect(cacheGroup.textContent).toContain('Self-hosted prompt caching · tokens/month')
-    expect(cacheGroup.querySelectorAll('input')).toHaveLength(1)
-    expect(reads.labels?.[0]?.textContent).toBe('Cache reads')
-    const helper = host.querySelector(`#${reads.getAttribute('aria-describedby')}`)!
-    expect(helper.textContent).toBe('Sizing uses 200 cached tokens per request.')
-    const hostedCost = () => host.querySelector('[class*="costValue"]')!.textContent
-    const uncached = hostedCost()
-    await editNumber('hybrid-self-cache-reads', '117187500')
-    expect(helper.textContent).toBe('Estimated reuse: 100 tokens per request.')
-    expect(host.querySelector('#hybrid-self-cache-requests')).toBeNull()
-    expect(host.querySelector('#hybrid-prefix')).toBeNull()
-    await click('Calculate')
-    expect(JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string)).toMatchObject({ prefix: 100, isl: 2048, osl: 128 })
-    expect(hostedCost()).toBe(uncached)
-  })
-
   it('does not silently substitute a different model when a selected live price disappears', async () => {
     vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [...models, frontierOffer] })
     await render(); await click('Calculate'); await chooseApiModel('gpt-5')
@@ -642,7 +622,7 @@ describe('Hybrid page composition', () => {
     // Restore the intentionally mismatched demand for this alignment-helper case.
     await editNumber('hybrid-input-tokens', '2000000000')
     await editNumber('hybrid-output-tokens', '500000000')
-    expect(host.textContent).toContain('Monthly totals and request shape use different token mixes.')
+    expect(host.textContent).toContain('Hardware sizing uses the larger request count implied by the input or output totals.')
     const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
     expect(align).toBeTruthy()
     expect(align.disabled).toBe(false)
@@ -653,25 +633,23 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector<HTMLInputElement>('#hybrid-output-tokens')!.value).toBe('500,000,000')
     expect(host.querySelector<HTMLInputElement>('#hybrid-ttft')!.value).toBe('1000')
     expect(host.querySelector<HTMLInputElement>('#hybrid-concurrency')!.value).toBe('1')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-self-cache-reads')!.value).toBe('0')
+    expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(DEFAULT_WORKLOAD.prefix ?? 0))
     // The mix is aligned, so the action and explanation disappear.
     expect([...host.querySelectorAll('button')].find(button => button.textContent === 'Align request mix')).toBeUndefined()
-    expect(host.textContent).not.toContain('Monthly totals and request shape use different token mixes.')
+    expect(host.textContent).not.toContain('Hardware sizing uses the larger request count')
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it('blocks alignment when the cached prefix cannot fit the proposed input length', async () => {
-    window.history.replaceState({}, '', '/hybrid-savings?v=1&prefix=2048')
-    navigation.search = window.location.search
-    await render()
+    await render(); await click('Default')
     await editNumber('hybrid-input-tokens', '2000000000')
     await editNumber('hybrid-output-tokens', '500000000')
     // 2,048-token prefix with a proposal of 512 tokens: alignment stays disabled with a reason.
+    await editNumber('hybrid-prefix', '2048')
     const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
     expect(align).toBeTruthy()
     expect(align.disabled).toBe(true)
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Help for Request mix alignment"]')!.click())
-    expect(document.body.textContent).toContain('shorter than the cached prefix')
+    expect(host.textContent).toContain('shorter than the cached prefix')
     await act(async () => align.click())
     expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('2048')
   })
@@ -1178,12 +1156,13 @@ describe('Hybrid page composition', () => {
   })
 
   it.each([DEFAULT_WORKLOAD, ...appConfig.workloadPresets])('applies token lengths and prefix for $label without changing the other workload settings', async preset => {
+    const presetPrefix = preset.prefix ?? 0
     vi.mocked(readRecommendStream).mockResolvedValue({ ...sizing, performance: { ttftLatencyMs: 100, tpotMs: 10 } } as RecommendResponse)
     await render(); await click('Adjust')
     await editNumber('hybrid-ttft', '900')
     await editNumber('hybrid-tpot', '25')
     await editNumber('hybrid-concurrency', '3')
-    await editNumber('hybrid-self-cache-reads', '75000000')
+    await editNumber('hybrid-prefix', '64')
     await editNumber('hybrid-active-hours', '200')
     await editNumber('hybrid-peak', '2')
     await select('hybrid-billing-mode', 'always-on')
@@ -1194,7 +1173,7 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector<HTMLInputElement>('#hybrid-ttft')!.value).toBe('900')
     expect(host.querySelector<HTMLInputElement>('#hybrid-tpot')!.value).toBe('25')
     expect(host.querySelector<HTMLInputElement>('#hybrid-concurrency')!.value).toBe('3')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-self-cache-reads')!.value).toBe('75,000,000')
+    expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(presetPrefix))
     expect(host.querySelector<HTMLInputElement>('#hybrid-active-hours')!.value).toBe('200')
     expect(host.querySelector<HTMLInputElement>('#hybrid-peak')!.value).toBe('2')
     expect(host.querySelector<HTMLSelectElement>('#hybrid-billing-mode')!.value).toBe('always-on')
@@ -1203,7 +1182,7 @@ describe('Hybrid page composition', () => {
     await click('Calculate')
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({
       isl: preset.isl, osl: preset.osl, ttft: 900, tpot: 25,
-      target_concurrency: 3, prefix: Math.floor(75_000_000 / Math.max(2_400_000_000 / preset.isl, 150_000_000 / preset.osl)),
+      target_concurrency: 3, prefix: presetPrefix,
     })
     await click('Data and assumptions')
     const reference = [...host.querySelectorAll('dt')].find(term => term.textContent === 'Concurrency target')!
@@ -1229,24 +1208,24 @@ describe('Hybrid page composition', () => {
     expect(host.textContent).toContain('Inputs changed')
     await click('Calculate')
     expect(host.textContent).not.toContain('Inputs changed')
-    await editNumber('hybrid-self-cache-reads', '150000000')
+    await editNumber('hybrid-prefix', '128')
     expect(host.textContent).toContain('Inputs changed')
     await click('Calculate')
     const payload = JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string)
     expect(payload).toMatchObject({ target_concurrency: 2, prefix: 128 })
   })
 
-  it('blocks fractional concurrency and cache reads greater than monthly input', async () => {
+  it('blocks fractional concurrency and a cached prefix longer than the input', async () => {
     await render(); await click('Default')
     await editNumber('hybrid-concurrency', '1.5')
     const calculate = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Calculate')!
     expect(calculate.disabled).toBe(true)
     expect(host.textContent).toContain('Concurrency must be a positive whole number')
     await editNumber('hybrid-concurrency', '1')
-    await editNumber('hybrid-self-cache-reads', '2400000001')
+    await editNumber('hybrid-prefix', '1024')
+    await editNumber('hybrid-average-input', '512')
     expect(calculate.disabled).toBe(true)
-    expect(host.textContent).toContain('Cache reads must be included in, and cannot exceed, monthly input tokens.')
-    await editNumber('hybrid-self-cache-reads', '2400000000')
+    await editNumber('hybrid-prefix', '512')
     expect(calculate.disabled).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -1540,14 +1519,11 @@ describe('Hybrid page composition', () => {
 })
 
 describe('hybrid savings shared view', () => {
-  it.each([
-    ['prefix=64', 'Sizing uses 64 cached tokens per request.'],
-    ['selfHostedCacheReadTokens=75000000', 'Estimated reuse: 64 tokens per request.'],
-  ])('loads %s without submitting and sends the same sizing prefix', async (query, help) => {
-    window.history.replaceState({}, '', `/hybrid-savings?v=1&${query}`)
+  it('loads prefix=64 without submitting and sends the same sizing prefix', async () => {
+    window.history.replaceState({}, '', '/hybrid-savings?v=1&prefix=64')
     navigation.search = window.location.search
     await render(); await click('Adjust')
-    expect(host.textContent).toContain(help)
+    expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe('64')
     expect(fetch).not.toHaveBeenCalled()
     await click('Calculate')
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({ prefix: 64 })
