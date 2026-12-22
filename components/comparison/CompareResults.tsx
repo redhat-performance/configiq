@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   Alert,
+  AlertActionLink,
   Button,
   EmptyState,
   EmptyStateActions,
@@ -35,7 +36,10 @@ import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
 import {
   backfillComparisonCosts,
+  isLegacyCost,
   mergeCostFigures,
+  mergeRecomputedCosts,
+  recomputeLegacyCosts,
   type ComparisonCostSources,
 } from '@/lib/comparison/backfill';
 import {
@@ -281,6 +285,7 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   }, [loaded, costSources, document, load]);
 
   const entries = document.entries;
+  const legacyCount = entries.filter(isLegacyCost).length;
   const baseline = entries.find(entry => entry.id === baselineId) ?? null;
   // The modal reads the same document as the table, so a figure completed
   // while it is open updates there too.
@@ -290,6 +295,33 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
     setDocument(next);
     if (!next.entries.some(entry => entry.id === baselineId)) setBaselineId(null);
     if (!next.entries.some(entry => entry.id === detailsId)) setDetailsId(null);
+  };
+
+  // Legacy figures were priced per GPU. Repricing replaces them, so it happens
+  // only when the reader asks, on the set that is in storage now.
+  const handleRecomputeLegacy = () => {
+    if (costSources == null) return;
+    const current = load();
+    if (current.problem != null) {
+      setNotice({ kind: 'danger', message: `Costs could not be recomputed: ${current.problem}` });
+      return;
+    }
+    const recomputed = recomputeLegacyCosts(current.document, costSources);
+    if (recomputed.recomputed === 0) {
+      setNotice({ kind: 'info', message: 'No saved result could be repriced yet. Its prices may still be loading.' });
+      return;
+    }
+    const merged = mergeRecomputedCosts(current.document, recomputed.document);
+    const written = writeComparison(merged);
+    if (!written.ok) {
+      setNotice({ kind: 'danger', message: `Costs were recomputed but could not be saved: ${written.problem}` });
+      return;
+    }
+    setDocument(merged);
+    setNotice({
+      kind: 'success',
+      message: `Repriced ${recomputed.recomputed} saved result${recomputed.recomputed === 1 ? '' : 's'} with whole-instance and whole-server prices.`,
+    });
   };
 
   const handleExportCsv = () => {
@@ -493,10 +525,23 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
         />
       )}
 
+      {legacyCount > 0 && costSources != null && (
+        <Alert
+          className={styles.notice}
+          variant="info"
+          isInline
+          title={`${legacyCount} saved result${legacyCount === 1 ? ' uses' : 's use'} the older per-GPU cost estimate`}
+          actionLinks={<AlertActionLink onClick={handleRecomputeLegacy}>Recompute with current prices</AlertActionLink>}
+        >
+          Those figures multiplied one GPU price by the GPU count. Recomputing prices whole rented instances
+          and whole purchased servers, the same way the result pages now do.
+        </Alert>
+      )}
+
       {entries.length === 0 ? (
         <EmptyState className={styles.empty} titleText="No results saved yet" headingLevel="h2">
           <EmptyStateBody>
-            Open a result page and choose <strong>Save result</strong> to keep its
+            Open a result page, or Hybrid savings, and choose <strong>Save result</strong> to keep its
             figures here. Saved results can be shown side by side, exported, and imported
             again later.
           </EmptyStateBody>

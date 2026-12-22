@@ -44,7 +44,8 @@ import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
-import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useDeploymentPricer } from '@/lib/hooks/useDeploymentPricer';
+import { describeDeploymentCost, HARDWARE_SCOPE_NOTE } from '@/lib/deployment-cost/presentation';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -237,7 +238,7 @@ export default function Performance() {
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
-  const costings = useCostings(costingsEnabled, pricingSource);
+  const pricer = useDeploymentPricer(costingsEnabled);
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
 
   // A simulator may price only a subset of the catalog. Its override narrows
@@ -1219,21 +1220,14 @@ export default function Performance() {
   // Use live pricing if available, fallback to estimated pricing from hardware cost
   const currentCatalogGpu = selectableGpus.find(g => g.systemId === gpu);
   const { prediction: classifierPrediction, isLoading: classifierLoading } = useTestedClassifier(testClassifierInput);
-  const hwCostEntry = costings.gpuHardwareCosts.get(gpu)
-  const catalogGpuForPricing = hwCostEntry?.new_usd != null
-    ? { hardware_cost_usd: hwCostEntry.new_usd, name: currentCatalogGpu?.label ?? gpu }
-    : null
-
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(gpu), preferredCloudProvider)
-  const gpuPricePerHour: number | null = resolvedCloudRate?.rate ?? null;
-  const cloudRateLabel = resolvedCloudRate
-    ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
-    : '';
-
-  const realMonthlyCost = testResult && gpuPricePerHour != null ?
-    realGpuCount * gpuPricePerHour * HOURS_PER_MONTH :
-    null;
-  const realMonthlyCostForDisplay = realMonthlyCost ?? 0;
+  // One result is one replica of `realGpuCount` GPUs, billed as whole rented
+  // instances or bought as whole servers from the offer catalogue.
+  const costShape = testResult
+    ? { systemId: gpu, gpusPerReplica: realGpuCount, replicas: 1 }
+    : null;
+  const costTdp = currentCatalogGpu?.tdpWatts ?? null;
+  const deploymentCost = costShape ? pricer.price(costShape, costTdp) : null;
+  const costTiles = deploymentCost ? describeDeploymentCost(deploymentCost) : null;
 
   // A saved comparison is a result snapshot, so it is only offered while the
   // displayed result still matches the inputs that produced it.
@@ -1280,8 +1274,7 @@ export default function Performance() {
         kvPrecision: testKVCachePrecision,
       },
       gpus: realGpuCount,
-      cloudRatePerHour: gpuPricePerHour,
-      hardwareCostUsd: catalogGpuForPricing?.hardware_cost_usd ?? null,
+      costing: pricer.costing({ systemId: gpu, gpusPerReplica: realGpuCount, replicas: 1 }, costTdp),
       result: testResult,
       modelInfo: testResult.modelInfo ?? null,
       deploymentModelConfigData: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
@@ -1291,7 +1284,6 @@ export default function Performance() {
   const gpus = useCountUp(realGpuCount);
   const weight = useCountUp(realWeightGB);
   const kv = useCountUp(realKVPerReqMB);
-  const cost = useCountUp(realMonthlyCostForDisplay);
 
   // Validation warnings for manual overrides
   const getValidationWarnings = (): string[] => {
@@ -2140,80 +2132,70 @@ export default function Performance() {
       </div>
       )}
 
-        {testResult && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
-          <div style={{
+        {testResult && costingsEnabled && pricer.isLoading && (
+          <div role="status" style={{
             border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
-            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-3)',
+            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-2)',
           }}>
-            <DollarSignIcon /> Cloud rate unavailable for this GPU — pick a
-            provider on the Cost sources page or choose a GPU with published rates to
-            see the cost comparison.
+            <DollarSignIcon /> Loading hardware prices…
           </div>
         )}
 
-        {testResult && costingsEnabled && gpuPricePerHour != null && (
-        <div className={styles.costTilesGrid}>
-          <div data-testid="cloud-cost-tile">
-            <FlipTile
-              front={
-                <>
-                  <span className={styles.tileLabel}><DollarSignIcon /> Cloud cost <Term k="cloudPricing" /></span>
-                  <span className={styles.tileValue}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH) / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
-                  <span className={styles.tileSub}>
-                    {cloudRateLabel && `${cloudRateLabel} · `}${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH * AMORT_MONTHS_5YR) / 1000).toFixed(0)}K over 5yr
-                  </span>
-                </>
-              }
-              back={
-                <>
-                  <div className={styles.backTitle}>Cloud cost</div>
-                  <div className={styles.formula}>
-                    {Math.round(gpus)} GPUs × <span className={styles.em}>${gpuPricePerHour.toFixed(2)}/gpu-hr</span> × <span className={styles.em}>730 hrs</span><br />
-                    = <span className={styles.em}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH) / 1000).toFixed(1)}K/mo</span><br /><br />
-                    5-year total: <span className={styles.em}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH * AMORT_MONTHS_5YR) / 1000).toFixed(0)}K</span>
-                  </div>
-                </>
-              }
-            />
+        {testResult && costingsEnabled && !pricer.isLoading && pricer.error != null && !pricer.ready && (
+          <div style={{
+            border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
+            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-2)',
+          }}>
+            <DollarSignIcon /> Hardware prices could not be loaded: {pricer.error}
           </div>
+        )}
 
-          {catalogGpuForPricing && (
-          <div data-testid="self-hosted-cost-tile">
-            <FlipTile
-              front={
-                <>
-                  <span className={styles.tileLabel}><MemoryIcon /> On-prem cost <Term k="selfHosted" /></span>
-                  <span className={styles.tileValue}>${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / AMORT_MONTHS_5YR / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
-                  <span className={styles.tileSub}>
-                    5yr amort · ${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / 1000).toFixed(0)}K total
-                  </span>
-                  {(() => {
-                    const cloudMonthly = Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH
-                    const selfHostedMonthly = (catalogGpuForPricing.hardware_cost_usd * Math.round(gpus)) / AMORT_MONTHS_5YR
-                    const diff = cloudMonthly - selfHostedMonthly
-                    const cheaper = diff >= 0 ? 'On-prem' : 'Cloud'
-                    const color = diff >= 0 ? 'var(--gc-success)' : '#8250df'
-                    return (
-                      <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-display)', fontWeight: 600, color, marginTop: '8px' }}>
-                        {cheaper} saves ${(Math.abs(diff) / 1000).toFixed(1)}K/mo
+        {testResult && costingsEnabled && costTiles && (
+        <div className={styles.costTilesGrid}>
+          {(['rented', 'owned'] as const).map(path => {
+            const tile = costTiles[path];
+            const rented = path === 'rented';
+            const label = rented ? 'Rented GPU cost' : 'Purchased hardware cost';
+            const testId = rented ? 'cloud-cost-tile' : 'self-hosted-cost-tile';
+            if (tile.status !== 'priced' || tile.monthlyUsd == null) {
+              return (
+                <div key={path} data-testid={`${testId}-unavailable`} style={{
+                  border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
+                  fontSize: '13px', color: 'var(--gc-text-2)',
+                }}>
+                  <DollarSignIcon /> {label} unavailable: {tile.unavailableReason}
+                </div>
+              );
+            }
+            return (
+              <div key={path} data-testid={testId}>
+                <FlipTile
+                  front={
+                    <>
+                      <span className={styles.tileLabel}>
+                        {rented ? <DollarSignIcon /> : <MemoryIcon />} {label} <Term k={rented ? 'cloudPricing' : 'selfHosted'} />
                       </span>
-                    )
-                  })()}
-                </>
-              }
-              back={
-                <>
-                  <div className={styles.backTitle}>On-prem cost</div>
-                  <div className={styles.formula}>
-                    ${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / 1000).toFixed(0)}K ÷ <span className={styles.em}>60 months</span><br />
-                    = <span className={styles.em}>${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / AMORT_MONTHS_5YR / 1000).toFixed(1)}K/mo</span><br /><br />
-                    Hardware only. Excludes power, cooling, staff, and networking.
-                  </div>
-                </>
-              }
-            />
-          </div>
-          )}
+                      <span className={styles.tileValue}>${(tile.monthlyUsd / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
+                      <span className={styles.tileSub}>{tile.basis}</span>
+                      {tile.fiveYearUsd != null && (
+                        <span className={styles.tileSub}>${(tile.fiveYearUsd / 1000).toFixed(0)}K over 5yr</span>
+                      )}
+                    </>
+                  }
+                  back={
+                    <>
+                      <div className={styles.backTitle}>{label}</div>
+                      <div className={styles.formula}>
+                        {tile.detail.map(line => <React.Fragment key={line}>{line}<br /></React.Fragment>)}
+                        {tile.priceNotes.map(note => <React.Fragment key={note}>{note}<br /></React.Fragment>)}
+                        <br />{HARDWARE_SCOPE_NOTE}
+                      </div>
+                    </>
+                  }
+                />
+              </div>
+            );
+          })}
         </div>
         )}
 

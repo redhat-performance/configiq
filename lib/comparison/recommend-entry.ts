@@ -1,6 +1,6 @@
 import type { RecommendResult } from '../api/recommend'
 import type { ModelInfo } from '../api/model-info'
-import { comparisonCost } from './cost'
+import { costingFigures, type EntryCosting } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
   ComparisonFigures,
@@ -133,8 +133,8 @@ export interface RecommendEntryInput {
   backendVersion: string | null
   /** What the sizing run was asked to achieve. */
   goal: ComparisonSizingGoal
-  cloudRatePerHour: number | null
-  hardwareCostUsd: number | null
+  /** How the deployment was priced; null when no costing was available. */
+  costing?: EntryCosting | null
   result: RecommendResult
   /** Architecture facts this run reported, when it asked for them. */
   modelInfo?: ModelInfo | null
@@ -163,8 +163,7 @@ export function buildRecommendEntry({
   backend,
   backendVersion,
   goal,
-  cloudRatePerHour,
-  hardwareCostUsd,
+  costing = null,
   result,
   modelInfo = null,
   deploymentModelConfigData = null,
@@ -196,7 +195,7 @@ export function buildRecommendEntry({
     kvCachePerRequestMb: kvUsed != null && concurrency != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
     kvCacheUsedGb: kvUsed,
     totalVramGb: null,
-    ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
+    ...costingFigures(costing),
   }
 
   const modelName = model.split('/').filter(Boolean).pop() ?? model
@@ -230,6 +229,7 @@ export function buildRecommendEntry({
     },
     topology: topologyFor(result),
     figures,
+    costBasis: costing?.basis ?? null,
     modelInfo,
     deployment: result.engine
       ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }

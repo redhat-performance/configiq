@@ -13,7 +13,7 @@ const shortLabels: Partial<Record<CostAssumptionKey, string>> = {
   ownedFacilityMonthlyPerServer: 'Facilities / server', ownedDirectInfrastructureMonthly: 'Shared infrastructure',
 }
 
-function inputValue(key: CostAssumptionKey, value: number): string {
+export function inputValue(key: CostAssumptionKey, value: number): string {
   if (key.endsWith('Pct')) return `${number.format(value)}%`
   if (key.endsWith('OperationsFte')) return `${number.format(value)} FTE`
   if (key === 'hardwareLifeYears') return `${number.format(value)} years`

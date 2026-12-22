@@ -99,7 +99,7 @@ it('shows the frozen deployment without automatic-forecast milestones', async ()
     expect(host.querySelector('[data-voronoi]')!.textContent).not.toContain('Purchased hardware')
     expect(host.textContent).toContain('Your usage · 50%')
     expect(host.querySelector('[data-axis="Planning capacity used (%)"]')).not.toBeNull()
-    expect(host.textContent).toContain('Cost per 1M output tokens (USD)')
+    expect(host.textContent).toContain('Effective total cost per 1M output tokens (USD)')
     const domain = JSON.parse(host.querySelector('[data-domain]')!.getAttribute('data-domain')!)
     expect(domain.x).toEqual([10, 100])
     // Fit the entire explicitly displayed range, not only selected references.

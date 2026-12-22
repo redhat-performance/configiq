@@ -1,28 +1,47 @@
-import { AMORT_MONTHS_5YR } from '../utils/format'
-import { resolveCloudRate, type CloudRates, type HardwareCost } from '../hooks/useCostings'
-import { comparisonCost, type CostFigures } from './cost'
+import type { PlanningCostAssumptions } from '../costing-assumptions'
+import { costDeployment } from '../deployment-cost/deployment'
+import type { RentedCloudOffer } from '../hybrid-savings/cloud-offer-catalog'
+import type { ServerPurchaseConfiguration } from '../hybrid-savings/purchase-catalog'
+import { costingFigures, deploymentShapeOf, entryCosting } from './cost'
 import type { ComparisonDocument, ComparisonEntry, ComparisonFigures } from './types'
 
 /**
- * Cost figures a saved snapshot can be completed from prices after the fact.
+ * Cost figures a saved snapshot can be completed or recomputed from prices
+ * after the fact.
  *
  * A result page records what it could see at save time. When costings were off,
- * or the price catalogue had not arrived yet, the four money figures stayed
- * null and the saved result looked free. This fills only those gaps from the
- * current catalogue; a figure the page actually computed is never replaced.
+ * or the offer catalogue had not arrived yet, the four money figures stayed
+ * null and the saved result looked free. Completion prices those entries from
+ * the current catalogue with the same whole-unit costing the result pages use,
+ * and records how. It never touches an entry that already carries a figure.
+ *
+ * An entry saved before cost bases existed carries per-GPU figures with no
+ * record of how they were priced. It is read as a legacy estimate and is only
+ * repriced when the reader asks.
  */
 
 export interface ComparisonCostSources {
-  gpuCloudRates: Map<string, Record<string, CloudRates>>
-  gpuHardwareCosts: Map<string, HardwareCost>
-  /** Provider the reader prefers, as the result pages resolve their rate. */
+  rentedOffers: readonly RentedCloudOffer[]
+  purchasedServers: readonly ServerPurchaseConfiguration[]
+  /** Board power per GPU for each system, as the simulator catalogue states it. */
+  tdpBySystem: ReadonlyMap<string, number | null>
+  assumptions: PlanningCostAssumptions
+  /** Provider the reader prefers, as the result pages resolve their offer. */
   preferredProvider?: string | null
+  /** Overrides for tests. */
+  now?: Date
 }
 
 export interface ComparisonBackfill {
   document: ComparisonDocument
-  /** Entries that gained at least one figure; zero when nothing was missing. */
+  /** Entries that gained a cost; zero when nothing was missing. */
   filled: number
+}
+
+export interface ComparisonRecompute {
+  document: ComparisonDocument
+  /** Legacy entries repriced. */
+  recomputed: number
 }
 
 const COST_FIELDS = [
@@ -32,58 +51,45 @@ const COST_FIELDS = [
   'selfHostedFiveYearUsd',
 ] as const satisfies readonly (keyof ComparisonFigures)[]
 
-/** True when a snapshot is missing at least one money figure. */
+function hasAnyCost(entry: ComparisonEntry): boolean {
+  return COST_FIELDS.some(field => entry.figures[field] != null)
+}
+
+/** True when a snapshot carries no money figure at all. */
 export function missingCost(entry: ComparisonEntry): boolean {
-  return COST_FIELDS.some(field => entry.figures[field] == null)
+  return !hasAnyCost(entry)
 }
 
-function entryCost(entry: ComparisonEntry, sources: ComparisonCostSources): CostFigures {
-  const rate = resolveCloudRate(
-    sources.gpuCloudRates.get(entry.system),
-    sources.preferredProvider ?? null,
-  )
-  return comparisonCost({
-    gpus: entry.figures.gpus,
-    cloudRatePerHour: rate?.rate ?? null,
-    hardwareCostUsd: sources.gpuHardwareCosts.get(entry.system)?.new_usd ?? null,
+/** Figures saved with no record of how they were priced: the per-GPU estimate of earlier builds. */
+export function isLegacyCost(entry: ComparisonEntry): boolean {
+  return hasAnyCost(entry) && entry.costBasis == null
+}
+
+function priced(entry: ComparisonEntry, sources: ComparisonCostSources): ComparisonEntry | null {
+  const shape = deploymentShapeOf(entry)
+  if (!shape) return null
+  const cost = costDeployment({
+    shape,
+    rentedOffers: sources.rentedOffers,
+    purchasedServers: sources.purchasedServers,
+    tdpWattsPerGpu: sources.tdpBySystem.get(entry.system) ?? null,
+    assumptions: sources.assumptions,
+    preferredProvider: sources.preferredProvider,
   })
+  const costing = entryCosting(cost, sources.assumptions, sources.now)
+  return { ...entry, figures: { ...entry.figures, ...costingFigures(costing) }, costBasis: costing.basis }
 }
 
-function filledFigures(
-  entry: ComparisonEntry,
-  sources: ComparisonCostSources,
-): ComparisonFigures {
-  const computed = entryCost(entry, sources)
-  const figures: ComparisonFigures = { ...entry.figures }
-
-  // Each pair is one quantity in two windows. When one side is already saved,
-  // the other follows it rather than the catalogue, so a row cannot show a
-  // monthly figure and a five-year total that disagree.
-  figures.cloudMonthlyUsd = figures.cloudMonthlyUsd
-    ?? (figures.cloudFiveYearUsd == null
-      ? computed.cloudMonthlyUsd
-      : figures.cloudFiveYearUsd / AMORT_MONTHS_5YR)
-  figures.cloudFiveYearUsd = figures.cloudFiveYearUsd
-    ?? (figures.cloudMonthlyUsd == null ? null : figures.cloudMonthlyUsd * AMORT_MONTHS_5YR)
-
-  figures.selfHostedFiveYearUsd = figures.selfHostedFiveYearUsd
-    ?? (figures.selfHostedMonthlyUsd == null
-      ? computed.selfHostedFiveYearUsd
-      : figures.selfHostedMonthlyUsd * AMORT_MONTHS_5YR)
-  figures.selfHostedMonthlyUsd = figures.selfHostedMonthlyUsd
-    ?? (figures.selfHostedFiveYearUsd == null
-      ? null
-      : figures.selfHostedFiveYearUsd / AMORT_MONTHS_5YR)
-
-  return figures
+function gained(before: ComparisonEntry, after: ComparisonEntry): boolean {
+  return COST_FIELDS.some(field => before.figures[field] == null && after.figures[field] != null)
 }
 
 /**
- * Complete missing cost figures from the price catalogue.
+ * Price entries that carry no money figure.
  *
- * The returned document is a new object only when something changed, so a
- * caller can persist it without writing on every render. An entry with no
- * catalogue price stays null rather than being given a zero.
+ * The returned document is a new object only when an entry gained a price, so
+ * a caller can persist it without writing on every render. An entry whose
+ * system has no offer stays unpriced rather than being given a zero.
  */
 export function backfillComparisonCosts(
   document: ComparisonDocument,
@@ -92,16 +98,35 @@ export function backfillComparisonCosts(
   let filled = 0
   const entries = document.entries.map(entry => {
     if (!missingCost(entry)) return entry
-    const figures = filledFigures(entry, sources)
-    if (COST_FIELDS.every(field => figures[field] === entry.figures[field])) return entry
+    const next = priced(entry, sources)
+    if (!next || !gained(entry, next)) return entry
     filled += 1
-    return { ...entry, figures }
+    return next
   })
+  return { document: filled === 0 ? document : { ...document, entries }, filled }
+}
 
-  return {
-    document: filled === 0 ? document : { ...document, entries },
-    filled,
-  }
+/**
+ * Reprice legacy entries with the whole-unit costing.
+ *
+ * Every four figures of a legacy entry are replaced together, so a row cannot
+ * show a monthly figure from one basis and a total from another. A path that
+ * has no offer becomes unavailable rather than keeping its old figure, because
+ * the old figure described a different thing.
+ */
+export function recomputeLegacyCosts(
+  document: ComparisonDocument,
+  sources: ComparisonCostSources,
+): ComparisonRecompute {
+  let recomputed = 0
+  const entries = document.entries.map(entry => {
+    if (!isLegacyCost(entry)) return entry
+    const next = priced(entry, sources)
+    if (!next) return entry
+    recomputed += 1
+    return next
+  })
+  return { document: recomputed === 0 ? document : { ...document, entries }, recomputed }
 }
 
 /**
@@ -109,10 +134,10 @@ export function backfillComparisonCosts(
  *
  * The set this page loaded can be out of date by the time prices arrive: another
  * tab may have saved or removed a result. Writing the loaded set back would
- * restore what was removed or drop what was added, so the filled figures are
- * matched to the current entries by id and everything else is left as stored.
- * Entries that appeared after the load are untouched and gain their own figures
- * on the next pass.
+ * restore what was removed or drop what was added, so the priced entries are
+ * matched to the current ones by id. Only an entry that is still unpriced in
+ * storage takes the figures and basis; one another tab priced meanwhile, or
+ * recomputed, is left as stored.
  */
 export function mergeCostFigures(
   current: ComparisonDocument,
@@ -123,17 +148,31 @@ export function mergeCostFigures(
 
   const entries = current.entries.map(entry => {
     const source = completed.get(entry.id)
-    if (source == null) return entry
-    const figures: ComparisonFigures = { ...entry.figures }
-    for (const field of COST_FIELDS) {
-      if (figures[field] == null && source.figures[field] != null) {
-        figures[field] = source.figures[field]
-      }
-    }
-    if (COST_FIELDS.every(field => figures[field] === entry.figures[field])) return entry
+    if (source == null || !missingCost(entry) || !hasAnyCost(source)) return entry
     changed = true
-    return { ...entry, figures }
+    return { ...entry, figures: { ...entry.figures, ...pickCost(source) }, costBasis: source.costBasis ?? null }
   })
 
   return changed ? { ...current, entries } : current
 }
+
+/** Replace legacy entries in storage with their repriced versions, by id. */
+export function mergeRecomputedCosts(
+  current: ComparisonDocument,
+  recomputed: ComparisonDocument,
+): ComparisonDocument {
+  const repriced = new Map(recomputed.entries.map(entry => [entry.id, entry]))
+  let changed = false
+  const entries = current.entries.map(entry => {
+    const source = repriced.get(entry.id)
+    if (source == null || !isLegacyCost(entry) || source.costBasis == null) return entry
+    changed = true
+    return { ...entry, figures: { ...entry.figures, ...pickCost(source) }, costBasis: source.costBasis }
+  })
+  return changed ? { ...current, entries } : current
+}
+
+function pickCost(entry: ComparisonEntry): Pick<ComparisonFigures, (typeof COST_FIELDS)[number]> {
+  return Object.fromEntries(COST_FIELDS.map(field => [field, entry.figures[field]])) as Pick<ComparisonFigures, (typeof COST_FIELDS)[number]>
+}
+

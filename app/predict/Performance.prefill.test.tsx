@@ -52,8 +52,8 @@ vi.mock('@/lib/hooks/useCatalog', () => {
   // effects that depend on the catalog's identity.
   const catalog = {
     gpuOptions: [
-      { systemId: 'h200_sxm', displayName: 'NVIDIA H200', vramGb: 141 },
-      { systemId: 'h100_sxm', displayName: 'NVIDIA H100', vramGb: 80 },
+      { systemId: 'h200_sxm', displayName: 'NVIDIA H200', vramGb: 141, tdpWatts: 700 },
+      { systemId: 'h100_sxm', displayName: 'NVIDIA H100', vramGb: 80, tdpWatts: 700 },
     ],
     modelOptions: ['Qwen/Qwen2.5-7B-Instruct', 'settings/default-model'],
     modelSpecs: new Map(),
@@ -103,40 +103,24 @@ vi.mock('@/lib/hooks/useCatalog', () => {
   };
 });
 
-vi.mock('@/lib/hooks/useCostings', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/hooks/useCostings')>();
+vi.mock('@/contexts/CostAssumptionsContext', async () => {
+  const { DEFAULT_COST_ASSUMPTIONS } = await import('@/lib/costing-assumptions');
   return {
-    ...actual,
-    useCostings: vi.fn(() => ({
-      models: [],
-      gpuCloudRates: new Map([
-        ['h100_sxm', {
-          'aws.us-east-1': {
-            on_demand: 2,
-            reserved_1yr: null,
-            reserved_3yr: null,
-            spot_median: null,
-            rate_basis: 'gpu_hour',
-          },
-        }],
-      ]),
-      gpuHardwareCosts: new Map([
-        ['h100_sxm', {
-          new_usd: 30000,
-          new_usd_low: null,
-          new_usd_high: null,
-          indicative: true,
-          source_label: 'test',
-          source_url: null,
-          source_date: null,
-        }],
-      ]),
-      health: null,
-      modelsUpdatedAt: null,
-      modelsStale: false,
-      isLoading: false,
-      error: null,
-    })),
+    useCostAssumptions: () => ({
+      assumptions: DEFAULT_COST_ASSUMPTIONS, overrides: {}, hydrated: true, storageError: false,
+      updateAssumption: () => undefined, resetAssumptions: () => undefined,
+    }),
+  };
+});
+
+vi.mock('@/lib/hooks/useInfrastructureOffers', async () => {
+  const { rentalOffer, serverOffer } = await import('@/lib/hybrid-savings/__fixtures__/offers');
+  return {
+    useInfrastructureOffers: () => ({
+      rented: [rentalOffer({ id: 'aws-h100-8', systemId: 'h100_sxm', instanceName: 'p5.48xlarge', gpuCount: 8, hourlyCost: 55 })],
+      purchased: [serverOffer({ id: 'h100_sxm:server:8', systemId: 'h100_sxm', gpuCount: 8, purchasePrice: 285_000, installationCost: 22_300 })],
+      sources: {}, rejectedRecords: 0, isLoading: false, error: null, stale: false,
+    }),
   };
 });
 vi.mock('@/lib/api/estimate-adapter', () => ({
@@ -177,7 +161,7 @@ vi.mock('@/components/ui/GpuSystemInput', () => ({
 
 vi.mock('./performanceHelpers', () => ({
   Term: ({ k }: { k: string }) => <span data-term={k}>?</span>,
-  FlipTile: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  FlipTile: ({ front, back }: { front?: React.ReactNode; back?: React.ReactNode }) => <>{front}{back}</>,
   Sparkline: () => null,
   useCountUp: (value: number) => value,
 }));
@@ -511,8 +495,47 @@ describe('performance page widget handoff', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
-    expect(container.querySelector('[data-testid="cloud-cost-tile"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="self-hosted-cost-tile"]')).not.toBeNull();
+    const rented = container.querySelector('[data-testid="cloud-cost-tile"]');
+    const purchased = container.querySelector('[data-testid="self-hosted-cost-tile"]');
+    expect(rented).not.toBeNull();
+    expect(purchased).not.toBeNull();
+    expect(rented!.textContent).toContain('Rented GPU cost');
+    expect(rented!.textContent).toContain('p5.48xlarge');
+    expect(rented!.textContent).toContain('GPUs billed');
+    expect(purchased!.textContent).toContain('Purchased hardware cost');
+    expect(purchased!.textContent).toContain('server');
+    expect(container.textContent).toContain('Hardware only. People, implementation and shared platform costs are not included');
+  });
+
+  it('says why a path has no price instead of showing a zero', async () => {
+    vi.mocked(useSettings).mockReturnValue(makeSettings(true));
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm');
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Calculate')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(container.querySelector('[data-testid="cloud-cost-tile"]')).toBeNull();
+    expect(container.querySelector('[data-testid="self-hosted-cost-tile"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-cost-tile-unavailable"]')!.textContent)
+      .toContain('Rented GPU cost unavailable: No standard on-demand cloud offer is listed for this GPU system.');
+    expect(container.querySelector('[data-testid="self-hosted-cost-tile-unavailable"]')!.textContent)
+      .toContain('Purchased hardware cost unavailable: No complete-server purchase price is listed for this GPU system.');
+  });
+
+  it('shows no cost tiles when costings are off', async () => {
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false));
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Calculate')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(container.querySelector('[data-testid^="cloud-cost-tile"]')).toBeNull();
+    expect(container.querySelector('[data-testid^="self-hosted-cost-tile"]')).toBeNull();
   });
 });
 

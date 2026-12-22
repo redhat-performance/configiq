@@ -54,7 +54,7 @@ describe('Hybrid cost flip cards', () => {
     expect(back.inert).toBe(true)
     expect(back.getAttribute('aria-hidden')).toBe('true')
     expect(front.textContent).toContain('$1,467')
-    await click(`View ${key} details`)
+    await click(`View ${key} cost breakdown`)
     expect(front.inert).toBe(true)
     expect(front.getAttribute('aria-hidden')).toBe('true')
     expect(back.inert).toBe(false)
@@ -73,12 +73,12 @@ describe('Hybrid cost flip cards', () => {
     }
     expect(back.querySelector('[role="region"]')).toBeNull()
     expect(back.textContent).not.toContain('Estimated latency')
-    expect(front.textContent).toContain('↻ see details')
-    expect(back.textContent).toContain('↻ flip back')
+    expect(front.textContent).toContain('View cost breakdown')
+    expect(back.textContent).toContain('Back to summary')
     await click(`Back to ${key} summary`)
     expect(front.inert).toBe(false)
     expect(back.inert).toBe(true)
-    expect(document.activeElement?.getAttribute('aria-label')).toBe(`View ${key} details`)
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(`View ${key} cost breakdown`)
   })
 
   it('keeps selectors independent, preserves their state and permits Escape from the back', async () => {
@@ -93,7 +93,7 @@ describe('Hybrid cost flip cards', () => {
     expect(surfaceButton.contains(select)).toBe(false)
     expect(surfaceButton.getAttribute('aria-controls')).toBe(host.querySelector('[class*="costBack"]')!.id)
     expect(host.querySelector('[class*="costBack"]')?.getAttribute('aria-hidden')).toBe('true')
-    await click('View Hosted API details')
+    await click('View Hosted API cost breakdown')
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(select.value).toBe('second')
     expect(host.querySelector('[class*="costBack"]')?.getAttribute('aria-hidden')).toBe('true')
@@ -106,7 +106,7 @@ describe('Hybrid cost flip cards', () => {
       { label: 'Other owned-platform costs', monthlyCost: 0, includedInMarginal: true },
     ] }
     await act(async () => root.render(<HybridCostCard title="Purchased hardware" option={marginal} cheapest lens="marginal" />))
-    await click('View Purchased hardware details')
+    await click('View Purchased hardware cost breakdown')
     const back = host.querySelector('[class*="costBack"]')!
     expect(back.textContent).toContain('Monthly cost breakdown · Direct running costs')
     expect(back.textContent).not.toContain('Implementation')
@@ -116,20 +116,22 @@ describe('Hybrid cost flip cards', () => {
     expect(marginal.breakdown).toHaveLength(3)
   })
 
-  it('makes the output-unit metric primary with the monthly cost secondary', async () => {
+  it('shows the monthly cost beside the effective unit cost, and what the deployment is', async () => {
     await act(async () => root.render(<HybridCostCard title="Rented" option={option('rented')} cheapest lens="fully-loaded"
       requestedOutputTokens={500_000_000} />))
     const front = host.querySelector<HTMLElement>('[class*="costFront"]')!
     const value = front.querySelector<HTMLElement>('[class*="costValue"]')!
-    const period = front.querySelector<HTMLElement>('[class*="costPeriod"]')!
+    const monthly = front.querySelector<HTMLElement>('[class*="costMonthlyValue"]')!
     expect(value.textContent).toContain('$2.93')
-    expect(front.textContent).toContain('per 1M output tokens')
-    expect(front.querySelector('button[aria-label="Help for Cost per 1M output tokens"]')).not.toBeNull()
-    expect(period.textContent).toBe('$1,467.00 / month')
-    expect(front.textContent).toContain('1 instance · 2 GPUs')
-    expect(front.textContent).toContain('Modeled output capacity')
+    expect(front.textContent).toContain('Effective total cost per 1M output tokens')
+    expect(front.querySelector('button[aria-label="Help for Effective total cost per 1M output tokens"]')).not.toBeNull()
+    expect(monthly.textContent).toBe('$1,467.00 / month')
+    expect(front.textContent).toContain('1 instance · 2 billed GPUs')
+    expect(front.textContent).toContain('Modeled capacity use')
+    expect(front.textContent).not.toMatch(/GPU utilization(?! )/)
+    expect(front.textContent).toContain('no failover or redundancy reserve is added')
     expect(front.textContent).toContain('2.5M tokens/month · 50% used')
-    await click('View Rented details')
+    await click('View Rented cost breakdown')
     const back = host.querySelector<HTMLElement>('[class*="costBack"]')!
     for (const removed of ['Planning output capacity', 'Planning capacity used', 'Reference concurrency', 'Effective billing mode', 'replica slots', 'Average request']) {
       expect(back.textContent).not.toContain(removed)
@@ -150,8 +152,8 @@ describe('Hybrid cost flip cards', () => {
       ],
     }
     await act(async () => root.render(<HybridCostCard title="Hosted API" option={hosted} cheapest lens="fully-loaded" />))
-    expect(host.querySelector('[class*="costPeriod"]')!.textContent).toBe('$0.47 / month')
-    await click('View Hosted API details')
+    expect(host.querySelector('[class*="costMonthlyValue"]')!.textContent).toBe('$0.47 / month')
+    await click('View Hosted API cost breakdown')
     expect(host.querySelector('[class*="costCompactBreakdown"]')!.textContent)
       .toBe('Input tokens$0.42Output tokens$0.04Cache-read input tokens<$0.01')
     expect(host.querySelector('[class*="costBackTotal"]')!.textContent).toBe('Total / month$0.47')
@@ -186,7 +188,7 @@ describe('Hybrid cost flip cards', () => {
     expect(cards).toHaveLength(3)
     for (const [index, key] of keys.entries()) {
       for (let cycle = 0; cycle < 2; cycle++) {
-        await click(`View ${key} details`)
+        await click(`View ${key} cost breakdown`)
         cards.forEach((card, cardIndex) => {
           expect(card.querySelector('[class*="costBack"]')?.getAttribute('aria-hidden'))
             .toBe(cardIndex === index ? 'false' : 'true')
@@ -194,8 +196,31 @@ describe('Hybrid cost flip cards', () => {
         await click(`Back to ${key} summary`)
         expect(cards[index].querySelector<HTMLSelectElement>('select')?.value).toBe('second')
         expect(cards[index].querySelector('[class*="costFront"]')?.textContent).toContain('$1,467')
-        expect(document.activeElement?.getAttribute('aria-label')).toBe(`View ${key} details`)
+        expect(document.activeElement?.getAttribute('aria-label')).toBe(`View ${key} cost breakdown`)
       }
     }
+  })
+
+  it('shows the biggest costs and the price status on the front, without flipping', async () => {
+    const owned = { ...option('owned'), candidate: { ...candidate, purchasePriceStale: true, purchasePriceCollectionKind: 'curated' as const } }
+    await act(async () => root.render(<HybridCostCard title="Purchased hardware" option={owned} cheapest={false} lens="fully-loaded" />))
+    const front = host.querySelector<HTMLElement>('[class*="costFront"]')!
+    expect(front.querySelector('[class*="costDrivers"]')!.textContent).toBe('Main costs Implementation $1,111.00 · Token usage $356.00')
+    expect(front.textContent).toContain('Curated estimate · indicative price · stale price')
+    expect(front.textContent).toContain('installed GPUs')
+    expect(front.textContent).not.toContain('Lowest estimated cost')
+  })
+
+  it('counts only direct running costs among the main costs in that view, and says what the view leaves out', async () => {
+    await act(async () => root.render(<HybridCostCard title="Rented" option={option('rented')} cheapest={false} lens="marginal" />))
+    const front = host.querySelector<HTMLElement>('[class*="costFront"]')!
+    expect(front.querySelector('[class*="costDrivers"]')!.textContent).toBe('Main costs Token usage $356.00')
+    expect(front.textContent).toContain('excludes acquisition, capital, installation, operations and initial implementation')
+  })
+
+  it('does not call the capacity figure GPU utilization', async () => {
+    await act(async () => root.render(<HybridCostCard title="Rented" option={option('rented')} cheapest lens="fully-loaded" />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Help for Modeled capacity use"]')!.click())
+    expect(document.body.textContent).toContain('not measured GPU utilization')
   })
 })

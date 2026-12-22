@@ -22,13 +22,20 @@ type SaveState =
   | { kind: 'saved' }
   | { kind: 'error'; message: string };
 
-interface SaveToComparisonButtonProps {
+type SaveOutcome = { ok: true } | { ok: false; problem: string };
+
+interface SaveToComparisonButtonProps<T> {
   /**
    * Build the snapshot at the moment of saving, or null when there is no
    * result to save. Building on click keeps the saved figures the ones the
    * button was pressed against.
    */
-  buildEntry: () => ComparisonEntry | null;
+  buildEntry: () => T | null;
+  /**
+   * Where the snapshot is written. Defaults to the comparison set of sized
+   * results; a page whose results are a different kind of record supplies its own.
+   */
+  persist?: (entry: T) => SaveOutcome;
   /** Why saving is unavailable right now, or null when it is available. */
   disabledReason: string | null;
   /**
@@ -53,12 +60,13 @@ interface SaveToComparisonButtonProps {
  * announced in a hidden live region and its reason is available on the button
  * itself, rather than printed inline where it would reflow the toolbar.
  */
-export function SaveToComparisonButton({
+export function SaveToComparisonButton<T = ComparisonEntry>({
   buildEntry,
+  persist,
   disabledReason,
   accessibleName,
   iconOnly = false,
-}: SaveToComparisonButtonProps) {
+}: SaveToComparisonButtonProps<T>) {
   const [state, setState] = React.useState<SaveState>({ kind: 'idle' });
 
   React.useEffect(() => {
@@ -73,7 +81,8 @@ export function SaveToComparisonButton({
       setState({ kind: 'error', message: 'There is no result to save yet.' });
       return;
     }
-    const written = upsertComparisonEntry(entry);
+    const write = persist ?? (upsertComparisonEntry as unknown as (value: T) => SaveOutcome);
+    const written = write(entry);
     setState(written.ok
       ? { kind: 'saved' }
       : { kind: 'error', message: written.problem });

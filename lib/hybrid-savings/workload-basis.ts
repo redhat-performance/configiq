@@ -7,8 +7,8 @@ import type { HybridWorkload } from './calc'
  * Monthly input/output totals and the representative request shape are two
  * independent inputs. Sizing conservatively follows the larger side's
  * implied request count (see workloadMix in calc.ts); these helpers make
- * that basis visible and offer a deterministic alignment that keeps the
- * output length and both monthly totals unchanged.
+ * that basis visible. Ways to make the two sides agree are in
+ * workload-reconcile.ts.
  */
 
 /** Relative request-count mismatch at or below this is treated as aligned. */
@@ -118,68 +118,6 @@ export function estimateSelfHostedPrefix(cacheReadTokens: number, mix: RequestMi
   // The larger implied request count is the one the cost engine sizes for.
   // Round down to avoid modeling more reuse than the reported volume.
   return { prefixTokens: Math.min(mix.averageInputTokens, Math.floor(cacheReadTokens / mix.sizingRequests)), issue: null }
-}
-
-export interface RequestMixAlignment {
-  /** Deterministic proposal for averageInputTokens; null when not applicable. */
-  proposedInputTokens: number | null
-  /** Why no proposal is available; null when a proposal is offered. */
-  reason: string | null
-}
-
-/**
- * Deterministic alignment proposal: the average input length that makes the
- * input-implied request count match the output-implied request count,
- * keeping the output length and both monthly totals unchanged.
- *
- * A returned proposal has already been validated: it is a safe integer of at
- * least one token, not shorter than the cached prefix, and it brings the
- * mix within tolerance. When alignment is not possible the reason explains
- * why.
- */
-export function proposeRequestMixAlignment(
-  workload: HybridWorkload,
-  prefixTokens: number,
-): RequestMixAlignment {
-  const analysis = analyzeRequestMix(workload)
-  if (!analysis.twoSided) {
-    return {
-      proposedInputTokens: null,
-      reason: 'Enter positive monthly input and output volumes to align the request mix.',
-    }
-  }
-  if (analysis.aligned) {
-    return { proposedInputTokens: null, reason: null }
-  }
-
-  const raw = workload.averageOutputTokens * workload.monthlyInputTokens / workload.monthlyOutputTokens
-  const proposed = Math.round(raw)
-  if (!Number.isFinite(raw)) {
-    return { proposedInputTokens: null, reason: 'The proposed average input length is not a finite number.' }
-  }
-  if (!Number.isSafeInteger(proposed)) {
-    return { proposedInputTokens: null, reason: 'The proposed average input length is not a safe integer.' }
-  }
-  if (proposed < 1) {
-    return { proposedInputTokens: null, reason: 'The proposed average input length is below one token.' }
-  }
-  if (proposed < prefixTokens) {
-    return {
-      proposedInputTokens: null,
-      reason: `The proposed average input length (${proposed.toLocaleString()}) is shorter than the cached prefix (${prefixTokens.toLocaleString()}).`,
-    }
-  }
-
-  const revisedInputRequests = analysis.monthlyInputTokens / proposed
-  const denominator = Math.max(revisedInputRequests, analysis.outputImpliedRequests ?? 0)
-  const revisedMismatch = denominator > 0
-    ? Math.abs(revisedInputRequests - (analysis.outputImpliedRequests ?? 0)) / denominator
-    : 0
-  if (revisedMismatch > REQUEST_MIX_ALIGNMENT_TOLERANCE) {
-    return { proposedInputTokens: null, reason: 'Rounding prevents aligning this mix within tolerance.' }
-  }
-
-  return { proposedInputTokens: proposed, reason: null }
 }
 
 /**
