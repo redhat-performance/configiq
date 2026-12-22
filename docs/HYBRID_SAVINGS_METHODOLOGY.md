@@ -203,16 +203,18 @@ options and, when it states a saving, names its baseline (the hosted API). With 
 hosted price it states no saving. When the hosted model differs from the model
 hardware is sized for, it says quality and capability may differ.
 
-The charts use total input + output tokens a month on the horizontal axis and
-the effective total cost per 1M output tokens on the vertical. The rented and
-purchased lines step because hardware is added in whole instances or servers,
-and the configuration can change automatically as demand grows. *Growing
-demand* sizes hardware again at each volume; *Hardware usage* keeps the
-deployment fixed and varies how much of it the workload uses. A crossover is a
-monthly demand threshold, not a hardware payback time, and "cheaper than hosted"
-is a different question from "lowest cost overall". A missing crossover is
-labelled *Unavailable* (no priced estimate), *Not verified* (the search could not
-confirm it) or *Not within 1T* (none up to the planning horizon).
+Both charts put the effective total cost per 1M output tokens on the vertical
+axis. In *Growing demand* the horizontal axis is total input + output tokens a
+month, and hardware is sized again at each volume. In *Hardware usage* the
+horizontal axis is the planning capacity used (%), the deployment is fixed as
+sized, and the workload's current use is marked on that scale. The rented and
+purchased lines in *Growing demand* step because hardware is added in whole
+instances or servers, and the configuration can change automatically as demand
+grows. A crossover is a monthly demand threshold, not a hardware payback time,
+and "cheaper than hosted" is a different question from "lowest cost overall". A
+missing crossover is labelled *Unavailable* (no priced estimate), *Not verified*
+(the search could not confirm it) or *Not within 1T* (none up to the planning
+horizon).
 
 ## AISimulators field contract
 
