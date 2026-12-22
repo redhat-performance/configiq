@@ -3,6 +3,7 @@ import type { HybridWorkload } from './calc'
 import {
   analyzeRequestMix,
   DEFAULT_HYBRID_WORKLOAD,
+  estimateSelfHostedPrefix,
   matchRequestShapePreset,
   proposeRequestMixAlignment,
   REQUEST_MIX_ALIGNMENT_TOLERANCE,
@@ -224,5 +225,51 @@ describe('matchRequestShapePreset', () => {
     expect(matchRequestShapePreset({ ...shape, averageInputTokens: preset.isl + 1 }, presets, prefix)).toBeNull()
     expect(matchRequestShapePreset({ ...shape, averageOutputTokens: preset.osl + 1 }, presets, prefix)).toBeNull()
     expect(matchRequestShapePreset(shape, presets, prefix + 1)).toBeNull()
+  })
+})
+
+describe('estimateSelfHostedPrefix', () => {
+  // 2.4B input at 2,048 per request and 150M output at 128 per request both
+  // imply 1,171,875 requests, so the sizing request count is unambiguous.
+  const mix = analyzeRequestMix(DEFAULT_HYBRID_WORKLOAD)
+
+  it('suggests nothing for no cache reads, and says nothing is wrong', () => {
+    expect(estimateSelfHostedPrefix(0, mix)).toEqual({ prefixTokens: 0, issue: null })
+  })
+
+  it('divides the monthly reads by the requests the cost engine sizes for', () => {
+    expect(mix.sizingRequests).toBe(1_171_875)
+    expect(estimateSelfHostedPrefix(117_187_500, mix)).toEqual({ prefixTokens: 100, issue: null })
+  })
+
+  it('rounds down so it never models more reuse than the reported volume', () => {
+    expect(estimateSelfHostedPrefix(117_187_499, mix).prefixTokens).toBe(99)
+    expect(estimateSelfHostedPrefix(1, mix).prefixTokens).toBe(0)
+  })
+
+  it('never suggests a prefix longer than the average input', () => {
+    expect(estimateSelfHostedPrefix(mix.monthlyInputTokens, mix).prefixTokens).toBe(DEFAULT_HYBRID_WORKLOAD.averageInputTokens)
+  })
+
+  it('uses the larger of the input-implied and output-implied request counts', () => {
+    const skewed = analyzeRequestMix(workload({ monthlyInputTokens: 2_000_000_000, monthlyOutputTokens: 500_000_000 }))
+    expect(skewed.sizingRequests).toBe(Math.max(2_000_000_000 / 2_048, 500_000_000 / 128))
+    const suggested = estimateSelfHostedPrefix(1_000_000_000, skewed).prefixTokens
+    expect(suggested).toBe(Math.floor(1_000_000_000 / skewed.sizingRequests!))
+  })
+
+  it.each([
+    [-1, 'Enter a whole number of cache-read tokens.'],
+    [1.5, 'Enter a whole number of cache-read tokens.'],
+    [Number.NaN, 'Enter a whole number of cache-read tokens.'],
+    [2_400_000_001, 'Cache reads must be included in, and cannot exceed, monthly input tokens.'],
+  ])('reports a problem with %s reads and suggests no prefix', (reads, issue) => {
+    expect(estimateSelfHostedPrefix(reads, mix)).toEqual({ prefixTokens: 0, issue })
+  })
+
+  it('asks for a valid request shape when the request count cannot be computed', () => {
+    const unusable = analyzeRequestMix(workload({ averageInputTokens: 0, averageOutputTokens: 0 }))
+    expect(unusable.sizingRequests).toBeNull()
+    expect(estimateSelfHostedPrefix(1_000, unusable).issue).toBe('Enter a valid request shape to estimate cache reuse.')
   })
 })
