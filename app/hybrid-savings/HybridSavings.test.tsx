@@ -990,9 +990,11 @@ describe('Hybrid page composition', () => {
       expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
 
       vi.mocked(readRecommendStream).mockResolvedValue(sizing)
-      await click('Evaluate all eligible systems')
+      await click('Switch to Automatic')
       expect(host.querySelector('#hybrid-hardware-b')).toBeNull()
       expect(text()).toContain('ConfigIQ will evaluate 2 eligible GPU systems')
+      // Switching only changes the selection; nothing is calculated until asked.
+      expect(requestedSystems()).toEqual(['b'])
     })
 
     it('keeps attempted, sized and failed systems apart and leads with the usable result', async () => {
