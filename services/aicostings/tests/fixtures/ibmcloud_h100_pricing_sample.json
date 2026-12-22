@@ -1,0 +1,199 @@
+{
+  "deployment_id": "99548819-fcbc-486c-8eeb-0355a56b035e:us-south4638eb76",
+  "deployment_location": "us-south",
+  "deployment_region": "us-south",
+  "origin": "pricing_catalog",
+  "type": "Paid",
+  "effective_from": "2026-12-01T00:00:00Z",
+  "effective_until": "2026-12-31T23:59:59.999Z",
+  "metrics": [
+    {
+      "part_ref": "",
+      "metric_id": "part-is.instance-hours-gx3d-160x1792x8h100",
+      "tier_model": "Linear Tier",
+      "resource_display_name": "InstanceHours",
+      "charge_unit_display_name": "Virtual Server Instance Hours",
+      "charge_unit_name": "INSTANCE_HOURS_MULTI_TENANT",
+      "charge_unit": "Instance-Hour",
+      "charge_unit_quantity": 1,
+      "amounts": [
+        {
+          "country": "USA",
+          "currency": "USD",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 85.85
+            }
+          ]
+        },
+        {
+          "country": "EURO",
+          "currency": "EUR",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 78.17693304
+            }
+          ]
+        }
+      ],
+      "usage_cap_qty": 0,
+      "display_cap": 0,
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_until": "2026-12-31T23:59:59.999Z",
+      "additional_properties": {
+        "included_quantities": {
+          "account": 0,
+          "instance": 0
+        }
+      },
+      "scope": "DEFAULT"
+    },
+    {
+      "part_ref": "",
+      "metric_id": "part-is.redhatOS",
+      "tier_model": "Simple Tier",
+      "resource_display_name": "REDHAT_VCPU_HOURS",
+      "charge_unit_display_name": "Redhat-vCPU-Hour",
+      "charge_unit_name": "REDHAT_VCPU_HOURS",
+      "charge_unit": "Virtual Processor Core-Hour",
+      "charge_unit_quantity": 1,
+      "amounts": [
+        {
+          "country": "USA",
+          "currency": "USD",
+          "prices": [
+            {
+              "quantity_tier": 8,
+              "price": 0.01717
+            },
+            {
+              "quantity_tier": 127,
+              "price": 0.01111
+            },
+            {
+              "quantity_tier": 10000,
+              "price": 0.00909
+            }
+          ]
+        },
+        {
+          "country": "EURO",
+          "currency": "EUR",
+          "prices": [
+            {
+              "quantity_tier": 8,
+              "price": 0.015635386608000002
+            },
+            {
+              "quantity_tier": 127,
+              "price": 0.010117014864
+            },
+            {
+              "quantity_tier": 10000,
+              "price": 0.008277557616
+            }
+          ]
+        }
+      ],
+      "usage_cap_qty": 0,
+      "display_cap": 0,
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_until": "2026-12-31T23:59:59.999Z",
+      "additional_properties": {
+        "included_quantities": {
+          "account": 0,
+          "instance": 0
+        }
+      },
+      "scope": "DEFAULT"
+    },
+    {
+      "part_ref": "",
+      "metric_id": "part-is.spot-gx3d-160x1792x8h100",
+      "tier_model": "Linear Tier",
+      "resource_display_name": "INSTANCE_MULTI_TENANT_SPOT",
+      "charge_unit_display_name": "INSTANCE_MULTI_TENANT_SPOT",
+      "charge_unit_name": "INSTANCE_MULTI_TENANT_SPOT",
+      "charge_unit": "Instance-Hour",
+      "charge_unit_quantity": 1,
+      "amounts": [
+        {
+          "country": "USA",
+          "currency": "USD",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 21.4625
+            }
+          ]
+        },
+        {
+          "country": "EURO",
+          "currency": "EUR",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 19.54423326
+            }
+          ]
+        }
+      ],
+      "usage_cap_qty": 0,
+      "display_cap": 0,
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_until": "2026-12-31T23:59:59.999Z",
+      "additional_properties": {
+        "included_quantities": {
+          "account": 0,
+          "instance": 0
+        }
+      },
+      "scope": "DEFAULT"
+    },
+    {
+      "part_ref": "",
+      "metric_id": "part-is.windowsOS",
+      "tier_model": "Linear Tier",
+      "resource_display_name": "WINDOWS_VCPU_HOURS",
+      "charge_unit_display_name": "Windows-vCPU-Hours",
+      "charge_unit_name": "WINDOWS_VCPU_HOURS",
+      "charge_unit": "Virtual Processor Core-Hour",
+      "charge_unit_quantity": 1,
+      "amounts": [
+        {
+          "country": "USA",
+          "currency": "USD",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 0.05151
+            }
+          ]
+        },
+        {
+          "country": "EURO",
+          "currency": "EUR",
+          "prices": [
+            {
+              "quantity_tier": 1,
+              "price": 0.046906159824
+            }
+          ]
+        }
+      ],
+      "usage_cap_qty": 0,
+      "display_cap": 0,
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_until": "2026-12-31T23:59:59.999Z",
+      "additional_properties": {
+        "included_quantities": {
+          "account": 0,
+          "instance": 0
+        }
+      },
+      "scope": "DEFAULT"
+    }
+  ]
+}

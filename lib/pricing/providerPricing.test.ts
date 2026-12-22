@@ -18,6 +18,7 @@ describe('fetchAllProviders', () => {
             gpus_per_instance: 8,
           },
           'gcp.us-central1': { on_demand: 3.2, rate_basis: 'gpu_hour' },
+          'ibmcloud.us-south': { on_demand: 10.73125, spot_median: 2.682812, rate_basis: 'gpu_hour', gpus_per_instance: 8 },
         },
       }],
     })))
@@ -32,6 +33,7 @@ describe('fetchAllProviders', () => {
     expect(providers).toEqual([
       { id: 'aws.us-east-1', label: 'AWS (us-east-1)', gpus: [{ model: 'H100 80GB', price: 1 }] },
       { id: 'gcp.us-central1', label: 'GCP (us-central1)', gpus: [{ model: 'H100 80GB', price: 3.2 }] },
+      { id: 'ibmcloud.us-south', label: 'IBM Cloud (us-south)', gpus: [{ model: 'H100 80GB', price: 10.73125 }] },
     ])
   })
 })

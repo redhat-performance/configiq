@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 
 from .offers import OffersResponse, assemble_offers, load_curated_offers
 from .scrape_mode import scrape_mode
-from .scrapers.cloud_rates import scrape_all_cloud_rates
+from .scrapers.cloud_rates import OFFER_PROVIDERS, scrape_all_cloud_rates
 from .scrapers.hardware_costs import load_hardware_costs
 from .scrapers.models import (
     LITELLM_URL,
@@ -216,7 +216,7 @@ async def job_scrape_cloud_rates() -> None:
             store.mark_scrape(source_key)
         else:
             store.set_scrape_error(source_key, str(error))
-            if provider in {"aws", "azure", "gcp"}:
+            if provider in OFFER_PROVIDERS:
                 store.set_scrape_error(f"offers.{provider}", f"Collection failed ({type(error).__name__}).")
     error_count = sum(1 for e in provider_errors.values() if e is not None)
     logger.info("Stored cloud rates for %d systems (%d provider errors)",
@@ -604,7 +604,7 @@ def get_offers():
     # must not resurrect a previously superseded seed price as a fallback.
     for source in store.get_scrape_times():
         provider = source.removeprefix("offers.")
-        if source.startswith("offers.") and provider in {"aws", "azure", "coreweave", "gcp"} and provider not in snapshots:
+        if source.startswith("offers.") and provider in {"aws", "azure", "coreweave", "gcp", "ibmcloud"} and provider not in snapshots:
             errors.setdefault(source, {"message": "Collected snapshot expired."})
     return assemble_offers(store.get_curated_offers(), snapshots, errors)
 
