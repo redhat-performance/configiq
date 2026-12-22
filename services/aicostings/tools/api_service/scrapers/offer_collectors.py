@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import re
-from collections import Counter
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
@@ -85,6 +84,9 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
                                             "rate_kinds": ["on_demand", "spot"]})
 
 
+COREWEAVE_REGION = "global"
+
+
 class CoreWeavePricingParser(HTMLParser):
     """Read the published GPU rows, not desktop/mobile price duplicates.
 
@@ -95,47 +97,44 @@ class CoreWeavePricingParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.depth = 0
-        self.region = ""
-        self.region_text: list[str] | None = None
         self.row_depth: int | None = None
         self.cell_depth: int | None = None
         self.cell: list[str] = []
         self.cells: list[str] = []
-        self.rows: list[tuple[str, list[str]]] = []
+        self.rows: list[list[str]] = []
+        self.unrecognized = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == "h5":
-            self.region_text = []
         if tag != "div":
             return
         self.depth += 1
         classes = attrs.get("class", "").split()
-        if "kubernetes-gpu-pricing" in classes:
+        # A product listed in more than one CMS collection carries a combined
+        # token such as `gpu-pricing-and-kubernetes-gpu-pricing`.
+        if any(token == "kubernetes-gpu-pricing" or token.endswith("-and-kubernetes-gpu-pricing") for token in classes):
             self.row_depth = self.depth
             self.cells = []
         elif self.row_depth is not None and "table-v2-cell" in classes:
             self.cell_depth = self.depth
             self.cell = []
+        elif self.row_depth is None and "table-row-v2" in classes and any("gpu-pricing" in token for token in classes):
+            # Looks like a GPU price row but is not a recognised variant: never
+            # skip it silently, or a listed product would vanish from the snapshot.
+            self.unrecognized += 1
 
     def handle_data(self, data):
-        if self.region_text is not None:
-            self.region_text.append(data)
         if self.cell_depth is not None:
             self.cell.append(data)
 
     def handle_endtag(self, tag):
-        if tag == "h5" and self.region_text is not None:
-            label = " ".join(self.region_text).strip().upper()
-            self.region = {"REGION: NORTH AMERICA": "north-america", "REGION: EUROPE": "europe"}.get(label, "")
-            self.region_text = None
         if tag != "div":
             return
         if self.cell_depth == self.depth:
             self.cells.append(" ".join(" ".join(self.cell).split()))
             self.cell_depth = None
         if self.row_depth == self.depth:
-            self.rows.append((self.region, self.cells))
+            self.rows.append(self.cells)
             self.row_depth = None
         self.depth -= 1
 
@@ -155,22 +154,22 @@ def parse_coreweave_prices(
 ) -> list[RentalOffer]:
     parser = CoreWeavePricingParser()
     parser.feed(html)
-    if complete_page:
-        # The public page currently publishes the same product rows in two
-        # regional tables. Validate that contract before replacing the provider
-        # snapshot. Do not hardcode prices or demand that delisted GPUs remain.
-        regions = {region for region, _ in parser.rows}
-        if (not html.rstrip().lower().endswith("</html>") or regions != {"north-america", "europe"}
-                or "w-pagination-next" in html or any(len(cells) not in {8, 9} for _, cells in parser.rows)):
-            raise ValueError("CoreWeave pricing page is incomplete or its table contract changed")
-        tables = [Counter((cells[0], cells[1], cells[2]) for region, cells in parser.rows if region == name)
-                  for name in ("north-america", "europe")]
-        if tables[0] != tables[1]:
-            raise ValueError("CoreWeave regional product tables differ; completeness requires review")
+    if parser.unrecognized:
+        raise ValueError("CoreWeave GPU pricing rows use an unrecognised layout")
+    # The public page publishes one GPU table with no regional split. Validate
+    # that contract before replacing the provider snapshot. Do not hardcode
+    # prices or demand that delisted GPUs remain. A regional split returning
+    # would repeat product rows, which fails as duplicate offers.
+    if complete_page and (
+        not html.rstrip().lower().endswith("</html>") or not parser.rows
+        or "w-pagination-next" in html or any(len(cells) not in {8, 9} for cells in parser.rows)
+    ):
+        raise ValueError("CoreWeave pricing page is incomplete or its table contract changed")
     offers = []
     now = datetime.now(UTC)
-    for region, cells in parser.rows:
-        if not region or len(cells) not in {8, 9}:
+    region = COREWEAVE_REGION
+    for cells in parser.rows:
+        if len(cells) not in {8, 9}:
             raise ValueError("CoreWeave GPU pricing layout changed")
         name = cells[0]
         system = COREWEAVE_SYSTEMS.get(name)

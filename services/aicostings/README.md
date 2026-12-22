@@ -125,7 +125,7 @@ response parsing; validate with a real key before trusting their output.
 |---|---|---|
 | Azure | Retail Prices API | Implemented (no key) |
 | AWS | Price List bulk JSON (on-demand; spot deferred) | Implemented (no key) |
-| CoreWeave | Public HTML pricing page | Complete offers only; validates the reviewed two-region table layout and inference terms; changes outside these checks still require review |
+| CoreWeave | Public HTML pricing page | Complete offers only; validates the reviewed single-table layout and inference terms; changes outside these checks still require review |
 | Vast.ai | Public marketplace API (spot-style median) | Implemented (no key) |
 | RunPod | GraphQL API | Key-gated, parsing TODO |
 | Lambda Labs | Cloud API | Key-gated, parsing TODO |
@@ -168,11 +168,16 @@ these do not change `new_usd` into a server price.
   versus 80 GB, or H100 NVL versus SXM).
 - CoreWeave prices refresh from the public page. GPU identity mappings and
   topology constraints still require review; they are not inferred from price.
-  Collection requires a complete document with matching regional product rows
-  and no unhandled pagination. A truncated or inconsistent page retains the
+  The page publishes a single GPU table with no regional split, so collected
+  offers use `provider_region: coreweave.global` and replace the whole
+  provider scope, including the older `coreweave.north-america` estimates.
+  Collection requires a complete document, rows of the reviewed column count and
+  no unhandled pagination. A truncated or inconsistent page retains the
   last-good snapshot as stale rather than publishing a partial replacement.
-  Simultaneous product removal from both tables is allowed; these checks cannot
-  detect every possible provider-side omission in an otherwise valid page.
+  A product removed from the page is dropped; a regional split returning
+  repeats product rows and fails as duplicate offers until reviewed. These
+  checks cannot detect every possible provider-side omission in an otherwise
+  valid page.
 - IBM Cloud reads the public Global Catalog, which needs no API key (do not
   add `IBMCLOUD_API_KEY` to a deployment: nothing reads it). Each reviewed VPC
   GPU profile has a pricing plan with one deployment per region, and only the
@@ -189,7 +194,7 @@ these do not change `new_usd` into a server price.
   Gaudi 3, B300 and V100 profiles are excluded because the catalogue does not
   list them or the SDK has no matching system. A meter that is missing, tiered,
   non-USD, not one instance-hour, non-positive or outside its effective window
-  fails the whole collection, retaining the last complete snapshot as stale.
+  (on the price list or on a selected meter) fails the whole collection, retaining the last complete snapshot as stale.
   Price documents carry an effective window (monthly at the time of writing), so
   a refresh outside the published window fails rather than serving an expired
   price. Duplicate catalogue deployments for a region
