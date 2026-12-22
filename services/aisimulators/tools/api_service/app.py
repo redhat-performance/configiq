@@ -3,7 +3,7 @@
 
 """AISimulators REST API.
 
-Minimal service wrapping the aisimulate SDK for GPU recommendation,
+Minimal service wrapping the aisim SDK for GPU recommendation,
 single-point performance estimation, and memory estimation.
 See docs/api/openapi.yaml for the full spec.
 """
@@ -37,16 +37,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from aisimulate_core.sdk.backends.factory import get_backend
-from aisimulate_core.sdk.common import get_default_models
-from aisimulate_core.sdk.errors import (
+from aisim_core.sdk.backends.factory import get_backend
+from aisim_core.sdk.common import get_default_models
+from aisim_core.sdk.errors import (
     InsufficientMemoryError,
     KVCacheCapacityError,
     NoFeasibleConfigError,
 )
-from aisimulate_core.sdk.memory import estimate_kv_cache
-from aisimulate_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
-from aisimulate_core.sdk.utils import get_model_config_from_model_path
+from aisim_core.sdk.memory import estimate_kv_cache
+from aisim_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
+from aisim_core.sdk.utils import get_model_config_from_model_path
 
 from .blis.catalog import CatalogChip, load_catalog
 from .blis.engines import BlisEngine, cached_engines
@@ -119,13 +119,13 @@ def _installed_aisimulate_version() -> str | None:
     instead of presenting a placeholder such as "unknown" as a release.
     """
     try:
-        from aisimulate import __version__
+        from aisim import __version__
 
         if isinstance(__version__, str) and __version__.strip():
             return _with_v_prefix(__version__)
     except Exception:  # pragma: no cover - the wheel ships __version__
         logger.debug(
-            "aisimulate.__version__ unavailable; using package metadata",
+            "aisim.__version__ unavailable; using package metadata",
             exc_info=True,
         )
     from importlib.metadata import version as distribution_version
@@ -1339,14 +1339,14 @@ def _sdk_backend_id(backend: str) -> str:
 
 
 def _backend_memory_fraction(backend: str, backend_version: str | None = None) -> float:
-    from aisimulate_core.sdk.backends.factory import get_backend
+    from aisim_core.sdk.backends.factory import get_backend
 
     value = get_backend(_sdk_backend_id(backend)).get_default_free_gpu_memory_fraction(backend_version)
     return value if value is not None else _DEFAULT_GPU_MEMORY_UTILIZATION
 
 
 def _backend_memory_fraction_kind(backend: str) -> str:
-    from aisimulate_core.sdk.backends.factory import get_backend
+    from aisim_core.sdk.backends.factory import get_backend
 
     return "of_free" if get_backend(_sdk_backend_id(backend)).memory_fraction_of_free() else "of_total"
 
@@ -1502,7 +1502,7 @@ def _inclusive_tpot(ttft: float | None, tpot: float | None, osl: int) -> float |
 
 
 def _aisimulate_runner_factory():
-    from aisimulate.stack import resolve_runner_factory
+    from aisim.stack import resolve_runner_factory
 
     return resolve_runner_factory("engine")
 
@@ -1958,7 +1958,7 @@ def _aisimulate_recommendation_config(
     parallelism_override: int | None = None,
     candidate_timeout_override: int | None = None,
 ) -> Any:
-    from aisimulate.config.cli import CoreRecommendationConfig
+    from aisim.config.cli import CoreRecommendationConfig
 
     context_length = req.max_seq_len or req.isl + req.osl
     window_min_gpus, window_max_gpus = window or _effective_gpu_window(req)
@@ -2161,7 +2161,7 @@ def _validate_quant_modes(req: EstimateRequest) -> None:
     the field and the values the SDK accepts instead of letting the lookup
     fail.
     """
-    from aisimulate_core.quantization import (
+    from aisim_core.quantization import (
         GEMMQuantMode,
         KVCacheQuantMode,
         MoEQuantMode,
@@ -2188,7 +2188,7 @@ def _validate_quant_modes(req: EstimateRequest) -> None:
 def _aisimulate_prediction_config(req: EstimateRequest) -> dict[str, Any]:
     _validate_quant_modes(req)
 
-    from aisimulate.config.cli import CorePredictionConfig
+    from aisim.config.cli import CorePredictionConfig
 
     def worker(role: str) -> dict[str, Any]:
         if role == "agg":
@@ -3446,9 +3446,9 @@ def _capacity_shapes(
     each pool, so it cannot need fewer GPUs to hold weights plus KV than an
     aggregated deployment with the same worker shape.
     """
-    from aisimulate.sweeper.kv_estimate import feasible_shape_tokens
-    from aisimulate.sweeper.model_hw import resolve_model_hardware
-    from aisimulate.sweeper.parallel_enum import enumerate_parallel_configs
+    from aisim.sweeper.kv_estimate import feasible_shape_tokens
+    from aisim.sweeper.model_hw import resolve_model_hardware
+    from aisim.sweeper.parallel_enum import enumerate_parallel_configs
 
     facts = resolve_model_hardware(model_path, req.system, backend=backend)
     replica_configs = enumerate_parallel_configs(
@@ -3686,9 +3686,9 @@ def _capacity_disagg_candidates(
     estimated at batch size 1. Weights are replicated per pool, so a P/D pair is
     only offered as an option larger than the aggregated minimum.
     """
-    from aisimulate.sweeper.kv_estimate import feasible_shape_tokens
-    from aisimulate.sweeper.model_hw import resolve_model_hardware
-    from aisimulate.sweeper.parallel_enum import enumerate_disagg_configs
+    from aisim.sweeper.kv_estimate import feasible_shape_tokens
+    from aisim.sweeper.model_hw import resolve_model_hardware
+    from aisim.sweeper.parallel_enum import enumerate_disagg_configs
 
     try:
         facts = resolve_model_hardware(model_path, req.system, backend=backend)
@@ -4518,7 +4518,7 @@ def _run_capacity_recommendation(
     ``configs[0]`` remains the primary recommendation; the comparison set is
     returned separately as ``capacity_options``.
     """
-    from aisimulate.sweeper.kv_estimate import resolve_backend_version
+    from aisim.sweeper.kv_estimate import resolve_backend_version
 
     backend = _sdk_backend_id(req.backend)
     target_concurrency = int(req.target_concurrency or 0)
@@ -4705,7 +4705,7 @@ def _run_aisimulate_recommendation(
     candidate_timeout_override: int | None = None,
     effective_path: str | None = None,
 ):
-    from aisimulate.recommend import run_recommendation
+    from aisim.recommend import run_recommendation
 
     with _model_config_context(req, effective_path) as model_path:
         return run_recommendation(
@@ -4744,8 +4744,8 @@ def _run_pareto_recommendation(
 def _run_aisimulate_prediction(
     req: EstimateRequest, include: set[str], *, effective_path: str | None = None
 ):
-    from aisimulate.compiler import prediction_to_replay_spec
-    from aisimulate.sweeper.replay import ReplayOutputRequirements
+    from aisim.compiler import prediction_to_replay_spec
+    from aisim.sweeper.replay import ReplayOutputRequirements
 
     with _model_config_context(req, effective_path) as model_path:
         prediction_req = req.model_copy(update={"model_path": model_path})
@@ -5244,8 +5244,8 @@ def _engine_section_from_config(raw: dict[str, Any] | None, *, model: str) -> En
     """
     if not raw:
         return None
-    from aisimulate.compiler import prediction_to_replay_spec
-    from aisimulate.config.cli import CorePredictionConfig
+    from aisim.compiler import prediction_to_replay_spec
+    from aisim.config.cli import CorePredictionConfig
 
     try:
         config = CorePredictionConfig.model_validate(raw)
@@ -5558,7 +5558,7 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
         _RESOURCE_REFUSAL_MESSAGE.search(_exception_chain_text(e))
     ):
         raise _resource_refusal(e)
-    # aisimulate's recommendation stack uses NoViableParallelConfig when a
+    # aisim's recommendation stack uses NoViableParallelConfig when a
     # bounded GPU window is too small to hold the model. That is an expected
     # no-result response (the caller may try a larger window), not a server
     # failure. Avoid a hard import of this optimizer-internal exception so the
@@ -5617,7 +5617,7 @@ def _architecture_from_sm(sm_version: int) -> str:
 
 
 # Cache of system_id -> vendor device name, populated at startup from the
-# aisimulate SDK (via configiq.systems). aicostings loads the same map from
+# aisim SDK (via configiq.systems). aicostings loads the same map from
 # the same source so the two services never drift on GPU naming.
 # Only systems with genuine perf-data display names appear here; systems without
 # perf data are absent and get hidden from /systems (see get_systems). Startup
@@ -5767,7 +5767,7 @@ def _bundled_model_ids() -> set[str]:
     pinned. This is the SDK's own set: ``get_model_config_from_model_path`` uses
     it to choose the packaged file, so the gate cannot drift from the loader.
     """
-    from aisimulate_core.sdk.utils import DefaultHFModels
+    from aisim_core.sdk.utils import DefaultHFModels
 
     return DefaultHFModels
 
@@ -6108,7 +6108,7 @@ def get_backends(
 
 @app.on_event("startup")
 def startup_event():
-    """Load GPU display names from the aisimulate SDK at startup.
+    """Load GPU display names from the aisim SDK at startup.
 
     Systems without a loaded display name (no perf benchmark data) are excluded
     from /systems responses (see get_systems). If no display names load at all,

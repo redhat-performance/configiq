@@ -21,13 +21,13 @@ results in Valkey, and serves them via a REST API.
 | `GET,POST,DELETE /mcp/http` | The same MCP tools over streamable HTTP |
 
 The GPU system catalog and vendor display names in `/systems` come from the
-aisimulate SDK (via the shared `configiq.systems` module), so aicostings and
+aisim SDK (via the shared `configiq.systems` module), so aicostings and
 the aisimulators API never drift on which GPUs exist or how they're named.
 
 ## Quick start
 
 This service depends on the in-tree [`configiq`](../configiq-py) package (a uv
-path dependency) and on the aisimulate SDK wheels published by the Red Hat
+path dependency) and on the aisim SDK wheels published by the Red Hat
 fork. The SDK's Rust-compiled core is currently **manylinux x86_64 only**, so a
 full install (and the test suite) runs on x86-64 Linux or in the container.
 

@@ -1,13 +1,15 @@
 # AISimulators REST API
 
-A thin FastAPI wrapper over the [aisimulate](https://github.com/redhat-performance/aisimulate)
+A thin FastAPI wrapper over the [aisim](https://github.com/redhat-performance/aisim)
 SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
 here — it is installed as per-platform wheels published by the Red Hat fork's
 GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
-the `aisimulate` and `aisimulate_core` APIs used by this service.
+the `aisim` and `aisim_core` APIs used by this service (upstream still ships
+`aisimulate` and `aisimulate_core` as compatibility aliases, which this service
+does not import).
 
 ## Endpoints
 

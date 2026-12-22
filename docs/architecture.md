@@ -48,7 +48,7 @@ Next.js App Router
   |     `-- application metrics, capabilities, integration and health
   |
   `--> AISimulators REST service
-       `-- aisimulate SDK: sizing, performance, memory and deploy rendering
+       `-- aisim SDK: sizing, performance, memory and deploy rendering
 ```
 
 nginx terminates TLS on the public hosts and forwards to the Next.js container.

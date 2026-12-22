@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 store = ValkeyStore()
 
 # GPU vendor display names, keyed by system id, loaded once at startup from the
-# aisimulate SDK (the same source the aisimulators API uses) so the two
+# aisim SDK (the same source the aisimulators API uses) so the two
 # services never drift. Falls back to the system id when a name is unavailable.
 _DEVICE_DISPLAY_NAMES: dict[str, str] = {}
 
@@ -265,7 +265,7 @@ async def lifespan(app: FastAPI):
     mode = scrape_mode()
     store.connect()
 
-    # Load GPU display names from the aisimulate SDK once at startup.
+    # Load GPU display names from the aisim SDK once at startup.
     global _DEVICE_DISPLAY_NAMES
     _DEVICE_DISPLAY_NAMES = load_device_names_from_perf_data()
 

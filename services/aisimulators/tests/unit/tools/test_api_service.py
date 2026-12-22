@@ -25,7 +25,7 @@ from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from aisimulate_core.sdk.errors import InsufficientMemoryError, KVCacheCapacityError
+from aisim_core.sdk.errors import InsufficientMemoryError, KVCacheCapacityError
 from tools.api_service import app as app_module
 from tools.api_service.app import MemoryBreakdown, app
 from tools.api_service.blis import runtime as blis_runtime
@@ -35,7 +35,7 @@ client = TestClient(app)
 
 def _sdk_available() -> bool:
     try:
-        from aisimulate_core.sdk.common import SupportedSystems
+        from aisim_core.sdk.common import SupportedSystems
         return len(SupportedSystems) > 0
     except Exception:
         return False
@@ -800,7 +800,7 @@ _MOE_MODEL_CONFIG = {"architecture": "Qwen3MoeForCausalLM"}
 
 def _raw_qwen_config() -> dict[str, Any]:
     """A complete raw Hugging Face config, as a caller supplies it."""
-    from aisimulate_core.sdk.utils import get_model_config_from_model_path
+    from aisim_core.sdk.utils import get_model_config_from_model_path
 
     parsed = get_model_config_from_model_path("Qwen/Qwen3-32B")
     return json.loads(json.dumps(parsed["raw_config"]))
@@ -3020,10 +3020,10 @@ def _capacity_shape(
 
 def _stub_capacity_sdk(monkeypatch):
     """Replace the SDK modules capacity imports lazily (the stub env has no sweeper)."""
-    kv_estimate = types.ModuleType("aisimulate.sweeper.kv_estimate")
+    kv_estimate = types.ModuleType("aisim.sweeper.kv_estimate")
     kv_estimate.resolve_backend_version = lambda system, backend: "0.24.0"
-    monkeypatch.setitem(sys.modules, "aisimulate.sweeper", types.ModuleType("aisimulate.sweeper"))
-    monkeypatch.setitem(sys.modules, "aisimulate.sweeper.kv_estimate", kv_estimate)
+    monkeypatch.setitem(sys.modules, "aisim.sweeper", types.ModuleType("aisim.sweeper"))
+    monkeypatch.setitem(sys.modules, "aisim.sweeper.kv_estimate", kv_estimate)
 
 
 class TestCapacityRequestValidation:
@@ -4607,7 +4607,7 @@ def _skip_if_missing_perf_data(resp) -> None:
 
 @pytest.mark.skipif(
     not _sdk_available(),
-    reason="aisimulate SDK not installed or missing perf data",
+    reason="aisim SDK not installed or missing perf data",
 )
 class TestIntegration:
 
@@ -5209,7 +5209,7 @@ class TestEstimate:
         assert resp.status_code == 500
 
     @patch("tools.api_service.app._aisimulate_runner_factory")
-    @patch("aisimulate.compiler.prediction_to_replay_spec")
+    @patch("aisim.compiler.prediction_to_replay_spec")
     def test_model_config_is_forwarded_to_prediction(self, mock_compile, mock_factory):
         mock_report = MagicMock()
         mock_report.metrics = {
@@ -5586,7 +5586,7 @@ class TestVersionFallback:
 
 class TestModelConfigPassthrough:
 
-    @patch("aisimulate.recommend.run_recommendation")
+    @patch("aisim.recommend.run_recommendation")
     @patch("tools.api_service.app._aisimulate_runner_factory")
     def test_recommend_model_config_is_forwarded(self, mock_factory, mock_run):
         def check(config, **_kwargs):
@@ -5605,7 +5605,7 @@ class TestModelConfigPassthrough:
         resp = client.post("/memory", json=body)
         assert resp.status_code == 200
 
-    @patch("aisimulate.recommend.run_recommendation")
+    @patch("aisim.recommend.run_recommendation")
     @patch("tools.api_service.app._aisimulate_runner_factory")
     def test_empty_model_config_is_ignored(self, mock_factory, mock_run):
         def check(config, **_kwargs):
@@ -5620,7 +5620,7 @@ class TestModelConfigPassthrough:
     def test_invalid_model_config_reaches_aisimulate(self):
         body = {**VALID_RECOMMEND_BODY, "model_config": {"additionalProp1": {}}}
         request = app_module.RecommendRequest.model_validate(body)
-        with patch("aisimulate.recommend.run_recommendation", side_effect=ValueError("invalid model config")), pytest.raises(
+        with patch("aisim.recommend.run_recommendation", side_effect=ValueError("invalid model config")), pytest.raises(
             ValueError, match="invalid model config"
         ):
             app_module._run_aisimulate_recommendation(request)
@@ -5792,7 +5792,7 @@ class TestSimulatorRevision:
 
         payload = json.dumps({
             "url": (
-                "https://github.com/redhat-performance/aisimulate/releases/download/"
+                "https://github.com/redhat-performance/aisim/releases/download/"
                 "deploy-api-v0.14.0%2Ba14e97a8/"
                 "aisim-0.14.0-cp311-abi3-manylinux_2_28_x86_64.whl"
             )
@@ -5854,12 +5854,12 @@ class TestSimulatorRevision:
         assert app_module.blis_release() == "v0.21.0"
 
     def test_aisim_release_reports_the_sdk_version_with_a_v_prefix(self, monkeypatch):
-        import aisimulate
+        import aisim
 
-        monkeypatch.setattr(aisimulate, "__version__", "0.15.0")
+        monkeypatch.setattr(aisim, "__version__", "0.15.0")
         assert app_module._installed_aisimulate_version() == "v0.15.0"
 
-        monkeypatch.setattr(aisimulate, "__version__", "v0.15.0")
+        monkeypatch.setattr(aisim, "__version__", "v0.15.0")
         assert app_module._installed_aisimulate_version() == "v0.15.0"
 
 
@@ -5873,7 +5873,7 @@ def _evaluated_prediction(request):
     the caller asked for engine limits, so this double mirrors that and lets a
     test tell the requested branch from the omitted one.
     """
-    from aisimulate.compiler import prediction_to_replay_spec
+    from aisim.compiler import prediction_to_replay_spec
 
     config = app_module._aisimulate_prediction_config(request)
     result = app_module._PredictionResult({"ttft_ms": 471.378, "tpot_ms": 28.118})
