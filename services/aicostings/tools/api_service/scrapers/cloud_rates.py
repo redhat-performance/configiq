@@ -10,6 +10,7 @@ Provider GPU names are mapped to AIC system IDs via the gpu-id-mapping.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import statistics
@@ -422,14 +423,210 @@ async def scrape_scaleway(session: aiohttp.ClientSession, mapping: dict[str, str
     raise NotImplementedError("Scaleway product-catalog parsing not yet implemented")
 
 
-async def scrape_ibmcloud(session: aiohttp.ClientSession, mapping: dict[str, str]) -> list[RateRecord]:
-    """IBM Cloud GPU pricing via the Global Catalog API.
+# ── IBM Cloud (public Global Catalog pricing) ─────────────────────────────────
+#
+# Credential-free: the Global Catalog and its pricing documents are public. Each
+# GPU profile has a pricing plan whose child deployments are one per region, and
+# each deployment's pricing lists hourly meters. The whole-instance on-demand and
+# spot meters are named after the profile. Only profiles listed here are
+# collected: their GPU identity and count are reviewed, never inferred from the
+# profile name, and each collection checks them against the profile's own
+# catalogue metadata. Profiles whose accelerator has no simulated system
+# (Gaudi 3) are deliberately absent rather than approximated.
 
-    Auth is wired via IBMCLOUD_API_KEY; catalog→system parsing is UNVERIFIED.
-    Raises until implemented and tested.
+IBMCLOUD_CATALOG_URL = "https://globalcatalog.cloud.ibm.com/api/v1"
+IBMCLOUD_PROFILES = {  # profile: (catalogue gpu_model, GPUs per instance)
+    "gx3-16x80x1l4": ("L4", 1),
+    "gx3-32x160x2l4": ("L4", 2),
+    "gx3-64x320x4l4": ("L4", 4),
+    "gx3-24x120x1l40s": ("L40S", 1),
+    "gx3-48x240x2l40s": ("L40S", 2),
+    "gx3d-24x120x1a100p": ("A100", 1),
+    "gx3d-48x240x2a100p": ("A100", 2),
+    "gx3d-160x1792x8h100": ("H100", 8),
+    "gx3d-160x1792x8h200": ("H200", 8),
+}
+IBMCLOUD_HEADERS = {"User-Agent": "configiq-aicostings", "Accept": "application/json"}
+IBMCLOUD_CONCURRENCY = 6
+IBMCLOUD_ATTEMPTS = 3
+IBMCLOUD_MAX_WAIT = 30  # seconds
+
+
+async def _all_or_cancel(coroutines) -> list:
+    """Gather results, cancelling the siblings of the first failure."""
+    tasks = [asyncio.ensure_future(coroutine) for coroutine in coroutines]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+async def _ibmcloud_get(session: aiohttp.ClientSession, gate: asyncio.Semaphore, path: str) -> Any | None:
+    """GET a catalog document; None when the catalog has no such document.
+
+    Throttling and server errors are retried. A server-supplied Retry-After is
+    honoured in full: a delay above IBMCLOUD_MAX_WAIT fails the collection
+    rather than retrying early. Any other failure propagates, so a partial price
+    list is never published as complete.
     """
-    os.environ["IBMCLOUD_API_KEY"]
-    raise NotImplementedError("IBM Cloud catalog parsing not yet implemented")
+    for attempt in range(1, IBMCLOUD_ATTEMPTS + 1):
+        try:
+            async with gate, session.get(f"{IBMCLOUD_CATALOG_URL}/{path}", headers=IBMCLOUD_HEADERS,
+                                         allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                if response.status == 404:
+                    return None
+                if response.status == 200:
+                    return await response.json()
+                retry_after = response.headers.get("Retry-After", "")
+                error: Exception = RuntimeError(f"IBM Cloud catalog returned HTTP {response.status}")
+                retryable = response.status == 429 or response.status >= 500
+        except (aiohttp.ClientError, TimeoutError):
+            error, retry_after, retryable = RuntimeError("IBM Cloud catalog request failed"), "", True
+        if not retryable or attempt == IBMCLOUD_ATTEMPTS:
+            raise error
+        if retry_after.isdigit():
+            if int(retry_after) > IBMCLOUD_MAX_WAIT:
+                raise RuntimeError(f"IBM Cloud catalog asked to retry after {retry_after}s")
+            delay = float(retry_after)
+        else:
+            delay = min(2.0 ** attempt, IBMCLOUD_MAX_WAIT)
+        await asyncio.sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def _require_ibmcloud_window(profile: str, what: str, item: dict, now: datetime) -> None:
+    """Fail unless `item` carries an effective window that contains `now`."""
+    window = [item.get(key) for key in ("effective_from", "effective_until")]
+    if not all(isinstance(value, str) for value in window):
+        raise ValueError(f"IBM Cloud {what} for {profile} has no effective window")
+    if not datetime.fromisoformat(window[0]) <= now <= datetime.fromisoformat(window[1]):
+        raise ValueError(f"IBM Cloud {what} for {profile} is outside its effective window")
+
+
+def parse_ibmcloud_pricing(profile: str, pricing: dict, now: datetime) -> dict[str, float]:
+    """Whole-instance USD per hour by rate kind from one deployment's pricing.
+
+    On-demand is required. Spot is returned only when the profile has a spot
+    meter. A missing, tiered, non-USD or non-hourly meter is ambiguous and fails
+    rather than being priced, as does a price list or selected meter outside its
+    effective window.
+    """
+    if pricing.get("metrics") is None or not isinstance(pricing["metrics"], list):
+        raise ValueError(f"IBM Cloud pricing for {profile} has an unexpected shape")
+    _require_ibmcloud_window(profile, "price list", pricing, now)
+    meters = {"on_demand": f"part-is.instance-hours-{profile}", "spot": f"part-is.spot-{profile}"}
+    rates: dict[str, float] = {}
+    for kind, metric_id in meters.items():
+        matches = [metric for metric in pricing["metrics"] if metric.get("metric_id") == metric_id]
+        if not matches and kind == "spot":
+            continue
+        if len(matches) != 1:
+            raise ValueError(f"IBM Cloud pricing for {profile} has no unambiguous {kind} meter")
+        metric = matches[0]
+        _require_ibmcloud_window(profile, f"{kind} meter", metric, now)
+        usd = [amount for amount in metric.get("amounts", [])
+               if amount.get("country") == "USA" and amount.get("currency") == "USD"]
+        tiers = usd[0].get("prices", []) if len(usd) == 1 else []
+        if (metric.get("charge_unit") != "Instance-Hour" or metric.get("charge_unit_quantity") != 1
+                or len(tiers) != 1 or tiers[0].get("quantity_tier") != 1):
+            raise ValueError(f"IBM Cloud {kind} meter for {profile} is not a single USD instance-hour price")
+        price = tiers[0].get("price")
+        if isinstance(price, bool) or not isinstance(price, int | float) or price <= 0:
+            raise ValueError(f"IBM Cloud {kind} meter for {profile} has no positive price")
+        rates[kind] = float(price)
+    return rates
+
+
+async def _ibmcloud_profile_records(
+    session: aiohttp.ClientSession, gate: asyncio.Semaphore, profile: str, mapping: dict[str, str], now: datetime,
+) -> list[RateRecord]:
+    system_id = _map_gpu_name(profile, mapping)
+    if not system_id:
+        raise ValueError(f"IBM Cloud profile {profile} has no GPU system mapping")
+    model, gpus = IBMCLOUD_PROFILES[profile]
+    metadata = await _ibmcloud_get(session, gate, f"{profile}?include=metadata.other&languages=%2A")
+    if metadata is None:
+        logger.warning("IBM Cloud: %s is no longer in the catalogue; skipping", profile)
+        return []
+    try:
+        config = metadata["metadata"]["other"]["profile"]["default_config"]
+    except (KeyError, TypeError):
+        raise ValueError(f"IBM Cloud profile {profile} has no catalogue configuration") from None
+    if config.get("gpu_model") != model or config.get("gpu_count") != gpus:
+        raise ValueError(f"IBM Cloud profile {profile} no longer matches the reviewed {model} x{gpus}")
+    # A pricing plan can carry regions the profile is not offered in, so the
+    # profile's own geography decides where a price is published.
+    offered = metadata.get("geo_tags")
+    if not isinstance(offered, list) or not offered or not all(isinstance(region, str) for region in offered):
+        raise ValueError(f"IBM Cloud profile {profile} lists no regions")
+    summary = await _ibmcloud_get(session, gate, f"{profile}/pricing")
+    plan_id = ((summary or {}).get("starting_price") or {}).get("plan_id")
+    if not plan_id:
+        logger.warning("IBM Cloud: %s has no pricing plan; skipping", profile)
+        return []
+    deployments: list[dict] = []
+    while True:
+        page = await _ibmcloud_get(session, gate, f"{plan_id}/%2A?_limit=100&_offset={len(deployments)}")
+        resources = page.get("resources") if isinstance(page, dict) else None
+        if resources is None or not isinstance(resources, list):
+            raise ValueError(f"IBM Cloud plan for {profile} returned an invalid deployment page")
+        deployments.extend(resources)
+        if not resources or len(deployments) >= page.get("count", 0):
+            break
+    regions: dict[str, list[dict]] = {}
+    for deployment in deployments:
+        geo = deployment.get("geo_tags") or []
+        if (deployment.get("kind") == "deployment" and not deployment.get("disabled")
+                and len(geo) == 1 and geo[0] in offered):
+            regions.setdefault(geo[0], []).append(deployment)
+
+    async def region_records(region: str, candidates: list[dict]) -> list[RateRecord]:
+        # The catalog can hold several identically named deployments for one
+        # region. They are one price only when they agree exactly.
+        priced = []
+        for deployment in sorted(candidates, key=lambda item: item["id"]):
+            pricing = await _ibmcloud_get(session, gate, f"{deployment['id']}/pricing")
+            if pricing is not None:  # Not priced in this region, so not offered there.
+                priced.append((deployment, pricing, parse_ibmcloud_pricing(profile, pricing, now)))
+        if not priced:
+            return []
+        deployment, pricing, rates = priced[0]
+        if any(other_rates != rates for _, _, other_rates in priced):
+            raise ValueError(f"IBM Cloud plan for {profile} has conflicting prices in {region}")
+        records = []
+        for kind, hourly in rates.items():
+            per_gpu = round(hourly / gpus, 6)
+            records.append({
+                "system_id": system_id, "provider_region": f"ibmcloud.{region}",
+                "on_demand": per_gpu if kind == "on_demand" else None,
+                "spot_median": per_gpu if kind == "spot" else None,
+                "rate_basis": "gpu_hour", "gpus_per_instance": gpus,
+                "instance_name": profile, "instance_hourly_cost": hourly,
+                "source_url": f"{IBMCLOUD_CATALOG_URL}/{deployment['id']}/pricing",
+                "effective_at": pricing["effective_from"],
+                "currency": "USD", "unit": "Hrs",  # the meter unit was checked to be one instance-hour
+            })
+        return records
+
+    results = await _all_or_cancel(region_records(region, candidates) for region, candidates in regions.items())
+    return [record for records in results for record in records]
+
+
+async def scrape_ibmcloud(session: aiohttp.ClientSession, mapping: dict[str, str]) -> list[RateRecord]:
+    """IBM Cloud GPU instance prices from the public Global Catalog (no key)."""
+    gate = asyncio.Semaphore(IBMCLOUD_CONCURRENCY)
+    now = datetime.now(UTC)
+    results = await _all_or_cancel(
+        _ibmcloud_profile_records(session, gate, profile, mapping, now) for profile in IBMCLOUD_PROFILES
+    )
+    records = [record for profile_records in results for record in profile_records]
+    if not records:
+        raise RuntimeError("IBM Cloud scrape produced no rate records; the catalog schema may have changed")
+    logger.info("IBM Cloud: %d rate records across %d profile(s)", len(records), len(IBMCLOUD_PROFILES))
+    return records
 
 
 # Scraper registry. `env` is the API key required to activate the provider (None
@@ -443,7 +640,7 @@ _SCRAPERS: list[tuple[str, Any, str | None]] = [
     ("lambda", scrape_lambda, "LAMBDA_API_KEY"),
     ("gcp", scrape_gcp, "GCP_BILLING_API_KEY"),
     ("scaleway", scrape_scaleway, "SCALEWAY_SECRET_KEY"),
-    ("ibmcloud", scrape_ibmcloud, "IBMCLOUD_API_KEY"),
+    ("ibmcloud", scrape_ibmcloud, None),
 ]
 
 
@@ -498,6 +695,9 @@ def _merge_records(records: list[RateRecord]) -> dict[str, dict[str, dict[str, A
 
 ProviderResult = tuple[str, list[RateRecord] | Exception]
 
+# Providers whose raw records also publish a complete-offer snapshot.
+OFFER_PROVIDERS = frozenset({"aws", "azure", "gcp", "ibmcloud"})
+
 
 async def scrape_all_cloud_rates(
     session: aiohttp.ClientSession,
@@ -509,14 +709,12 @@ async def scrape_all_cloud_rates(
         merged: per-system, per-provider.region rate data
         errors: mapping of provider name → Exception (or None if successful)
     """
-    import asyncio
-
     mapping = load_gpu_id_mapping()
     scrapers = active_scrapers()
     async def collect(name, scraper):
         try:
             records = await scraper(session, mapping)
-            if publish_offers is not None and name in {"aws", "azure", "gcp"}:
+            if publish_offers is not None and name in OFFER_PROVIDERS:
                 publish_offers(name, records)
             return records
         except Exception as error:

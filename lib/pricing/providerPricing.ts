@@ -58,9 +58,12 @@ function parseSystems(data: unknown): AicostingsSystem[] {
   })
 }
 
+// Provider ids that are not acronyms need an explicit display name.
+const PROVIDER_NAMES: Record<string, string> = { ibmcloud: 'IBM Cloud' }
+
 function providerLabel(providerRegion: string): string {
   const [provider, ...region] = providerRegion.split('.')
-  const label = provider.toUpperCase()
+  const label = PROVIDER_NAMES[provider] ?? provider.toUpperCase()
   return region.length > 0 ? `${label} (${region.join('.')})` : label
 }
 
