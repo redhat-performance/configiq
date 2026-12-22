@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { loadAppConfig } from '@/lib/app-config';
 import { useCatalog } from '@/lib/hooks/useCatalog';
+import { isFramed } from '@/lib/embed/framed';
+import { normalizeSimulatorId, simulatorIdMigrations } from '@/lib/simulator-ids';
 
 export type InferenceBackend = 'vllm' | 'tensorrt-llm' | 'sglang';
 
@@ -54,18 +56,55 @@ const STORAGE_KEYS = {
   // on every system. Dropping it clears those stale literal pins.
   backendVersion: 'settings_backend_version_v2',
   costingsEnabled: 'settings_costings_enabled',
+  deploymentEnabled: 'settings_deployment_enabled',
+  deploymentTarget: 'settings_deployment_target',
   preferredCloudProvider: 'settings_preferred_cloud_provider',
   pricingSource: 'settings_pricing_source',
 } as const;
 
 /**
- * A version pin means something different in each simulator (an AISimulate
+ * A version pin means something different in each simulator (an AISim
  * namespace vs. a literal engine release), so it is stored per simulator.
  * On load, the default simulator migrates the legacy unsuffixed key to its
  * scoped key.
  */
 function versionStorageKey(simulator: Simulator): string {
   return `${STORAGE_KEYS.backendVersion}:${simulator || '_default'}`;
+}
+
+/**
+ * Move a version pin saved under a retired simulator id to the current one.
+ *
+ * Storage can be readable but not writable, in which case a copy throws. That
+ * must not stop the provider from hydrating: the caller still uses the pin
+ * from the returned map, and the retired key stays for the next load to retry.
+ * Only a successful copy removes it.
+ */
+function migrateRetiredVersions(): Map<string, string> {
+  const carried = new Map<string, string>();
+  for (const [retired, current] of simulatorIdMigrations()) {
+    const retiredKey = versionStorageKey(retired);
+    const retiredPin = localStorage.getItem(retiredKey);
+    if (retiredPin === null) continue;
+    const currentKey = versionStorageKey(current);
+    if (localStorage.getItem(currentKey) !== null) {
+      // The current key already holds the reader's choice; drop the stale
+      // retired copy so it cannot be migrated again later.
+      try {
+        localStorage.removeItem(retiredKey);
+      } catch {
+        // Keep it for a later attempt; it is stale, not lost.
+      }
+      continue;
+    }
+    try {
+      localStorage.setItem(currentKey, retiredPin);
+      localStorage.removeItem(retiredKey);
+    } catch {
+      carried.set(currentKey, retiredPin);
+    }
+  }
+  return carried;
 }
 
 interface SettingsState {
@@ -77,6 +116,22 @@ interface SettingsState {
   simulator: Simulator;
   backendVersion: string;
   costingsEnabled: boolean;
+  /**
+   * Show the experimental deployment-artifact controls. The REST and MCP
+   * endpoints are always available; this toggle only gates the UI.
+   */
+  deploymentEnabled: boolean;
+  /**
+   * Deployment target saved by the reader, or null to use a default. The
+   * service owns which target is its default; this is only an override.
+   */
+  deploymentTarget: string | null;
+  /**
+   * Deployment target this deployment starts framed pages on, or null. Used
+   * only while the reader has saved no target of their own; the target catalog
+   * still decides whether that id exists and is available here.
+   */
+  defaultDeploymentTarget: string | null;
   preferredCloudProvider: string | null;
   pricingSource: PricingSource;
   setDefaultModel: (v: string) => void;
@@ -91,6 +146,8 @@ interface SettingsState {
    */
   applyViewForSession: (view: SessionViewOverride) => void;
   setCostingsEnabled: (v: boolean) => void;
+  setDeploymentEnabled: (v: boolean) => void;
+  setDeploymentTarget: (v: string | null) => void;
   setPreferredCloudProvider: (v: string | null) => void;
   setPricingSource: (v: PricingSource) => void;
 }
@@ -104,6 +161,9 @@ const SettingsContext = React.createContext<SettingsState>({
   simulator: NO_SIMULATOR,
   backendVersion: '',
   costingsEnabled: false,
+  deploymentEnabled: false,
+  deploymentTarget: null,
+  defaultDeploymentTarget: null,
   preferredCloudProvider: null,
   pricingSource: 'merged',
   setDefaultModel: () => {},
@@ -114,6 +174,8 @@ const SettingsContext = React.createContext<SettingsState>({
   setBackendVersion: () => {},
   applyViewForSession: () => {},
   setCostingsEnabled: () => {},
+  setDeploymentEnabled: () => {},
+  setDeploymentTarget: () => {},
   setPreferredCloudProvider: () => {},
   setPricingSource: () => {},
 });
@@ -136,6 +198,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const backendVersion = sessionOverride?.backendVersion ?? backendVersionState;
   const inferenceBackend = sessionOverride?.backend ?? inferenceBackendState;
   const [costingsEnabled, setCostingsEnabledState] = React.useState(false);
+  const [deploymentEnabled, setDeploymentEnabledState] = React.useState(false);
+  const [deploymentTarget, setDeploymentTargetState] = React.useState<string | null>(null);
+  const [defaultDeploymentTarget, setDefaultDeploymentTargetState] = React.useState<string | null>(null);
   const [preferredCloudProvider, setPreferredCloudProviderState] = React.useState<string | null>(null);
   const [pricingSource, setPricingSourceState] = React.useState<PricingSource>(DEFAULT_PRICING_SOURCE);
 
@@ -149,6 +214,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     async function init() {
       // Load config.json first — gives us the defaults to fall back to
       const config = await loadAppConfig();
+
+      // A framed page is a plugin page, and the deployment may want it to start
+      // from different assumptions than the same site visited directly. Read at
+      // call time, because the frame — and therefore this answer — is per
+      // document, not per build. These are only defaults: a saved choice below
+      // always wins, and nothing here grants an action.
+      const embedded = isFramed(window) ? config.embeddedDefaults : null;
 
       // localStorage overrides config; null means "never saved by user" so use config default
       const savedModel = localStorage.getItem(STORAGE_KEYS.defaultModel);
@@ -166,23 +238,59 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       // The simulator id is an open string discovered from the service; keep
       // whatever was saved. An unknown or retired id surfaces the API's
       // explicit error instead of being silently replaced with another
-      // simulator here.
-      const savedSimulator = localStorage.getItem(STORAGE_KEYS.simulator);
-      setSimulatorChoiceState(savedSimulator ?? NO_SIMULATOR);
+      // simulator here. The one exception is an id this app itself renamed:
+      // reading it as the current id is a data migration, not a substitution.
+      const rawSimulator = localStorage.getItem(STORAGE_KEYS.simulator) ?? '';
+      const savedSimulator = normalizeSimulatorId(rawSimulator);
 
+      // A deployment-configured default is a suggestion, so it only applies
+      // when the catalogue offers that simulator. One this service does not
+      // list is dropped here, and the catalogue's own default applies instead —
+      // a page must never start on an id it cannot select.
+      const preferredSimulator = embedded?.simulator ?? '';
+      const profileSimulator = preferredSimulator !== ''
+        && simulators.some(entry => entry.id === preferredSimulator)
+        ? preferredSimulator
+        : '';
+      // What this profile rests on when the reader has not chosen: their saved
+      // simulator, else the configured default, else the catalogue's own.
+      const restingSimulator = savedSimulator || profileSimulator || defaultSimulator;
+      setSimulatorChoiceState(savedSimulator || profileSimulator);
+
+      // A pin saved before a simulator rename sits under the retired id,
+      // whichever simulator the profile rests on: an explicit choice, or the
+      // catalog default the retired id used to name. Move it to the current
+      // key on every load, so a profile that later switches to that simulator
+      // still finds the reader's choice. An existing current-key value wins,
+      // including an explicit empty string.
+      const carriedVersions = migrateRetiredVersions();
+
+      const activeVersionKey = versionStorageKey(restingSimulator);
       // The legacy unsuffixed key only ever held the default simulator's pin,
       // so migrate it to the simulator this profile actually resolves to.
-      const activeSimulator = savedSimulator || defaultSimulator;
       const legacyVersion = localStorage.getItem(STORAGE_KEYS.backendVersion);
-      const savedVersion = localStorage.getItem(versionStorageKey(activeSimulator)) ?? legacyVersion;
+      const savedVersion = localStorage.getItem(activeVersionKey)
+        ?? carriedVersions.get(activeVersionKey)
+        ?? legacyVersion;
       setBackendVersionState(savedVersion ?? '');
       if (legacyVersion !== null) {
-        localStorage.setItem(versionStorageKey(activeSimulator), legacyVersion);
+        localStorage.setItem(activeVersionKey, legacyVersion);
         localStorage.removeItem(STORAGE_KEYS.backendVersion);
       }
 
       const savedCostings = localStorage.getItem(STORAGE_KEYS.costingsEnabled);
       setCostingsEnabledState(savedCostings === 'true');
+
+      const savedDeployment = localStorage.getItem(STORAGE_KEYS.deploymentEnabled);
+      setDeploymentEnabledState(savedDeployment !== null
+        ? savedDeployment === 'true'
+        : embedded?.deploymentEnabled === true);
+
+      // An absent key means "no saved override"; do not persist a resolved id.
+      setDeploymentTargetState(localStorage.getItem(STORAGE_KEYS.deploymentTarget));
+      // The configured default is not a saved choice: the deploy dialogs read
+      // it as a fallback, and the target catalog has the final say.
+      setDefaultDeploymentTargetState(embedded?.deploymentTarget ?? null);
 
       setPreferredCloudProviderState(localStorage.getItem(STORAGE_KEYS.preferredCloudProvider));
 
@@ -197,7 +305,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setHydrated(true);
     }
     init();
-  }, [catalogLoading, defaultSimulator]);
+  }, [catalogLoading, defaultSimulator, simulators]);
 
   const setDefaultModel = React.useCallback((v: string) => {
     setDefaultModelState(v);
@@ -258,6 +366,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(STORAGE_KEYS.costingsEnabled, String(v));
   }, []);
 
+  const setDeploymentEnabled = React.useCallback((v: boolean) => {
+    setDeploymentEnabledState(v);
+    localStorage.setItem(STORAGE_KEYS.deploymentEnabled, String(v));
+  }, []);
+
+  const setDeploymentTarget = React.useCallback((v: string | null) => {
+    setDeploymentTargetState(v);
+    if (v) {
+      localStorage.setItem(STORAGE_KEYS.deploymentTarget, v);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.deploymentTarget);
+    }
+  }, []);
+
   const setPreferredCloudProvider = React.useCallback((v: string | null) => {
     setPreferredCloudProviderState(v);
     if (v) {
@@ -275,16 +397,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<SettingsState>(
     () => ({
       hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-      costingsEnabled, preferredCloudProvider, pricingSource,
+      costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
       setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
       applyViewForSession,
-      setCostingsEnabled, setPreferredCloudProvider, setPricingSource,
+      setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
     }),
     [hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-     costingsEnabled, preferredCloudProvider, pricingSource,
+     costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
      setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
      applyViewForSession,
-     setCostingsEnabled, setPreferredCloudProvider, setPricingSource],
+     setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],
   );
 
   return (

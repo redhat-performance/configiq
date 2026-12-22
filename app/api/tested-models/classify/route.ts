@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server'
 import { backendFamily, buildFeatureVector } from '@/lib/tested-models/feature-vector'
 import type { CanonicalClassifierInput, ClassifierStatus } from '@/lib/tested-models/types'
 import { modelStatus, readTestedModelsRegistry, type RegistryPair } from '@/lib/tested-models/registry'
+import { isDashboardAvailable } from '@/lib/tested-models/dashboard'
 import { testedModelsFilterHref, testedPairHref } from '@/lib/tested-models/links'
+import { assessSupport, unknownSupport } from '@/lib/tested-models/support'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +25,11 @@ function unavailable(reasons: string[], status: ClassifierStatus = 'validation_u
     classifier: null,
     reasons,
     dashboard_href: null,
+    dashboard_available: false,
     boundary_href: null,
+    // No verdict means no support statement: a measured-only pair, an
+    // unsupported backend, or an unavailable classifier is all `unknown`.
+    support: unknownSupport(),
     ...extra,
   })
 }
@@ -71,6 +77,7 @@ export async function POST(request: Request) {
 
   const dashboardHref = testedPairHref(pair.id)
   const boundaryHref = testedPairHref(pair.id, 'boundary')
+  const dashboardAvailable = await isDashboardAvailable(pair.id)
   const requestedBackend = backendFamily(input.effective.backend)
   const measuredBackends = pair.coverage?.backends ?? []
   if (requestedBackend !== 'unknown' && measuredBackends.length > 0 && !measuredBackends.includes(requestedBackend)) {
@@ -79,7 +86,7 @@ export async function POST(request: Request) {
         `Measurements for ${modelId} on ${systemId} cover ${measuredBackends.join(', ')}, not ${requestedBackend}. No classifier verdict is available for this backend.`,
       ],
       'no_measurements',
-      { pair_id: pair.id, dashboard_href: dashboardHref, boundary_href: boundaryHref },
+      { pair_id: pair.id, dashboard_href: dashboardHref, dashboard_available: dashboardAvailable, boundary_href: boundaryHref },
     )
   }
   if (pair.status !== 'validated') {
@@ -88,7 +95,7 @@ export async function POST(request: Request) {
         'Measurements exist for this model and GPU system, but no classifier passes the validation gate, so no verdict is shown.',
       ],
       'measured_no_envelope',
-      { pair_id: pair.id, dashboard_href: dashboardHref, boundary_href: boundaryHref },
+      { pair_id: pair.id, dashboard_href: dashboardHref, dashboard_available: dashboardAvailable, boundary_href: boundaryHref },
     )
   }
 
@@ -117,13 +124,18 @@ export async function POST(request: Request) {
       classifier: pair.classifier,
       reasons: [],
       dashboard_href: dashboardHref,
+      dashboard_available: dashboardAvailable,
       boundary_href: boundaryHref,
+      // Coverage is independent of the Triton probability: the classifier band
+      // says how confident the envelope is, support says how far the request
+      // sits from the measured data.
+      support: assessSupport(input, pair.coverage),
     })
   } catch {
     return unavailable(
       ['The validated classifier could not be evaluated. No verdict is available for this request.'],
       'validation_unavailable',
-      { pair_id: pair.id, dashboard_href: dashboardHref, boundary_href: boundaryHref },
+      { pair_id: pair.id, dashboard_href: dashboardHref, dashboard_available: dashboardAvailable, boundary_href: boundaryHref },
     )
   }
 }

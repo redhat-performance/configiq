@@ -9,13 +9,19 @@
   margin-bottom: 6px;
 }
 
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .label {
   font-size: 12px;
   font-weight: 600;
   font-family: var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--t2, #3c3f42);
+  color: var(--gc-text-2);
   line-height: 1.2;
   margin: 0;
 }
@@ -61,16 +67,16 @@
 
 /* ─── Custom option ("Use: ...") ─── */
 .customOption {
-  border-top: 1px solid #d2d2d2;
+  border-top: 1px solid var(--gc-border);
   margin-top: 4px;
   font-style: italic;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 .customOptionLabel {
   font-family: var(--mono, monospace);
   font-size: 12px;
   font-weight: 500;
-  color: #0066cc;
+  color: var(--gc-link);
   margin-right: 6px;
   font-style: normal;
 }
@@ -78,12 +84,12 @@
 /* ─── Helper text ─── */
 .helperText {
   font-size: 12px;
-  color: var(--gc-text-3, #6a6e73);
+  color: var(--gc-text-3);
   margin-top: 4px;
 }
 
 .requestLink {
-  color: var(--blue, #0066cc);
+  color: var(--gc-link);
 }
 .requestLink:hover {
   text-decoration: underline;
@@ -109,7 +115,7 @@
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--gc-text-2, #3c3f42);
+  color: var(--gc-text-2);
 }
 
 .badges {
@@ -133,18 +139,18 @@
 }
 
 .testedBadge {
-  background-color: #e8f4f8;
-  color: #0066cc;
+  background-color: var(--pf-t--global--color--brand--subtle--default);
+  color: var(--gc-link);
 }
 
 .catalogBadge {
-  background-color: #d4edda;
-  color: #155724;
+  background-color: var(--gc-success-bg);
+  color: var(--gc-success);
 }
 
 .hfBadge {
-  background-color: #fdf0d5;
-  color: #8a6d00;
+  background-color: var(--gc-warn-bg);
+  color: var(--gc-warn-text);
 }
 
 .selectedBadges {
@@ -170,8 +176,8 @@
   font-size: 11.5px;
   font-family: var(--mono, monospace);
   font-weight: 500;
-  color: var(--t2, #3c3f42);
-  background-color: #f2f2f2;
+  color: var(--gc-text-2);
+  background-color: var(--gc-bg-2);
   border-radius: 3px;
   padding: 1px 5px;
   white-space: nowrap;

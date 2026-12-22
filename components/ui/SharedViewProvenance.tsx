@@ -3,7 +3,6 @@
 import * as React from 'react';
 import { Button } from '@patternfly/react-core';
 import Link from 'next/link';
-import { simulatorDisplayLabel } from '@/lib/simulator-labels';
 
 export interface SharedViewProvenanceProps {
   /** Simulator that produced the numbers in the shared view. */
@@ -30,7 +29,7 @@ export function SharedViewProvenance({
   onUseShared,
 }: SharedViewProvenanceProps) {
   const label = (id: string) =>
-    simulatorDisplayLabel(id, simulators.find(entry => entry.id === id)?.label ?? id);
+    simulators.find(entry => entry.id === id)?.label ?? id;
 
   return (
     <div
@@ -44,7 +43,7 @@ export function SharedViewProvenance({
         marginBottom: '16px',
         border: '1px solid var(--gc-link)',
         borderRadius: '8px',
-        background: '#e7f4ff',
+        background: 'var(--pf-t--global--color--brand--subtle--default)',
         color: 'var(--gc-text)',
         fontSize: '14px',
       }}

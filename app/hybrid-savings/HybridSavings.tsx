@@ -24,13 +24,15 @@ import {
 } from '@patternfly/react-core'
 import { ComboBox } from '@/components/ModelComboBox/ModelComboBox'
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip'
+import { FieldHelp } from '@/components/ui/FieldHelp'
 import { JargonPopover } from '@/components/ui/JargonPopover'
 import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
 import { HybridCostCard } from './HybridCostCard'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
-import { useHybridSizing } from './useHybridSizing'
+import { useHybridSizing, type SizingFailure } from './useHybridSizing'
+import type { SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
 import { useSettings } from '@/contexts/SettingsContext'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
@@ -41,11 +43,13 @@ import { useSharedView } from '@/lib/deep-links/useSharedView'
 import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance'
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance'
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults'
-import { useCatalog } from '@/lib/hooks/useCatalog'
-import { simulatorDisplayLabel } from '@/lib/simulator-labels'
+import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog'
 import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers'
 import { useTestedModels } from '@/lib/hooks/useTestedModels'
 import { getAppConfig } from '@/lib/app-config'
+import { backendDisplayLabel } from '@/lib/backend-labels'
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display'
+import { presentApiError } from '@/lib/utils/api-error'
 import { DEFAULT_WORKLOAD, type WorkloadPreset } from '@/lib/workload-presets'
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets'
 import {
@@ -140,6 +144,7 @@ function collectionDate(value: string | null | undefined, fallback = 'Not suppli
 function collectionLabel(source: string): string {
   const labels: Record<string, string> = {
     'models.litellm': 'LiteLLM', 'models.openrouter': 'OpenRouter',
+    'models.curated': 'Curated',
   }
   return labels[source] ?? source
 }
@@ -272,6 +277,99 @@ function NumberField({
   )
 }
 
+/**
+ * Explain why individual GPU systems did not size, naming each system the way
+ * the catalogue does and keeping the backend diagnostics one click away.
+ */
+function SizingFailuresAlert({
+  failures,
+  gpuOptions,
+  outcome,
+  targetsNote,
+  onReviewTargets,
+  onRetry,
+}: {
+  failures: SizingFailure[]
+  gpuOptions: GpuOption[]
+  /** Set when no system produced a usable result; absent for a partial run. */
+  outcome: SizingFailureSummary | null
+  targetsNote: React.ReactNode
+  onReviewTargets: () => void
+  /** Re-runs only the systems that failed. Absent while sizing cannot start. */
+  onRetry?: () => void
+}) {
+  if (failures.length === 0 && !outcome) return null
+
+  const rows = failures.map(failure => {
+    const system = gpuSystemDisplayLabel(failure.systemId, gpuOptions)
+    return {
+      failure,
+      system,
+      presented: presentApiError(failure.code, failure.message, {
+        failureTitle: 'Sizing failed',
+        subject: {
+          model: failure.model || null,
+          backend: failure.backend ? backendDisplayLabel(failure.backend) : null,
+        },
+      }),
+    }
+  })
+  const variant = rows.some(row => row.presented.variant === 'danger') ? 'danger' : 'warning'
+
+  return (
+    <Alert
+      variant={variant}
+      isInline
+      title={outcome
+        ? 'Hardware sizing unavailable'
+        : rows.length === 1
+          ? 'One GPU system could not be sized'
+          : `${rows.length} GPU systems could not be sized`}
+      actionLinks={<>
+        {outcome?.canReviewTargets && <AlertActionLink onClick={onReviewTargets}>Review sizing targets</AlertActionLink>}
+        {onRetry && failures.length > 0 && <AlertActionLink onClick={onRetry}>
+          {failures.length === 1 ? 'Retry the failed system' : 'Retry the failed systems'}
+        </AlertActionLink>}
+      </>}
+    >
+      {outcome && <>
+        <p>{outcome.summary}</p>
+        {outcome.canReviewTargets && <p>{targetsNote}</p>}
+      </>}
+      <ul style={{ margin: '0', paddingLeft: 20, lineHeight: 1.8 }}>
+        {rows.map(row => (
+          <li key={row.failure.systemId}>
+            <strong>{row.system}</strong>: {row.presented.summary}
+          </li>
+        ))}
+      </ul>
+      <ExpandableSection toggleText="Technical details">
+        {rows.map(row => (
+          <div key={row.failure.systemId} style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--gc-text-2)', marginBottom: 4 }}>
+              {row.system}{row.failure.code ? ` · ${row.failure.code}` : ''}
+            </div>
+            <pre style={{
+              margin: 0,
+              padding: '8px 10px',
+              background: 'var(--gc-bg-2)',
+              borderRadius: 4,
+              fontFamily: 'var(--mono)',
+              fontSize: 12.5,
+              lineHeight: 1.45,
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              color: 'var(--gc-text-2)',
+            }}>
+              {row.failure.message}
+            </pre>
+          </div>
+        ))}
+      </ExpandableSection>
+    </Alert>
+  )
+}
+
 export default function HybridSavings() {
   // The catalog and saved assumptions can hydrate at different times. Hold
   // the initial card status steady until this page itself has mounted.
@@ -371,7 +469,7 @@ export default function HybridSavings() {
   const [fixedCapture, setFixedCapture] = React.useState<FixedDeploymentCapture | null>(null)
   const [fixedNotice, setFixedNotice] = React.useState<string | null>(null)
   const [calculationDetailsOpen, setCalculationDetailsOpen] = React.useState(false)
-  const { candidates, resultSimulator, isSizing, progress, sizingError, failedSystems, lastSizingSignature, runSizing: sizeConfigurations, cancel } = useHybridSizing(infrastructure, preferredCloudProvider)
+  const { candidates, resultSimulator, isSizing, cancelled, progress, sizingError, sizingFailures, failedSystems, lastSizingSignature, runSizing: sizeConfigurations, cancel } = useHybridSizing(infrastructure, preferredCloudProvider)
   const [modelConfig, setModelConfig] = React.useState<{ model: string; config: Record<string, unknown> } | null>(null)
   const [configLoading, setConfigLoading] = React.useState(false)
   const [configError, setConfigError] = React.useState<string | null>(null)
@@ -674,10 +772,14 @@ export default function HybridSavings() {
     setTargetConcurrency(preset.concurrency)
   }
 
-  const runSizing = (retry = false) => {
+  /**
+   * `retry` re-runs only the systems that failed and keeps the rest. `force`
+   * discards a cancelled run and sizes every system again.
+   */
+  const runSizing = (retry = false, force = false) => {
     // Performance inputs are unchanged: reuse the validated results instead of
     // repeating simulator requests (demand-only edits already rescaled them).
-    if (!retry && lastSizingSignature === sizingSignature && !sizingError && candidates.length > 0) {
+    if (!retry && !force && !cancelled && lastSizingSignature === sizingSignature && !sizingError && candidates.length > 0) {
       setSelectionNotice(null)
       return
     }
@@ -688,6 +790,7 @@ export default function HybridSavings() {
       pricedPaths.set(gpu.systemId, (pricedPaths.get(gpu.systemId) ?? 0) + 1)
     }
     const orderedGpus = [...gpuOptions].sort((a, b) => (pricedPaths.get(b.systemId) ?? 0) - (pricedPaths.get(a.systemId) ?? 0))
+    const retrySystems = retry ? sizingFailures.map(failure => failure.systemId) : undefined
     sizeConfigurations({
       signature: sizingSignature, model, backend: inferenceBackend, simulator, backendVersion,
       searchStrategy: support?.recommendSearch ?? 'windowed',
@@ -695,7 +798,7 @@ export default function HybridSavings() {
       targetConcurrency, prefixTokens,
       gpuOptions: orderedGpus,
       ...(modelConfig?.model === model ? { modelConfig: modelConfig.config } : {}),
-    })
+    }, retrySystems)
   }
 
   const sizingBlockedReason = !hydrated ? 'Loading sizing inputs…'
@@ -713,10 +816,6 @@ export default function HybridSavings() {
     : null
   const canCalculate = !isSizing && sizingBlockedReason === null
   const currentSizingError = isStale ? null : sizingError
-  const incompleteHardware = hasCurrentSizingRun && !isSizing && !currentSizingError && failedSystems > 0
-  const hardwareAction = canCalculate
-    ? <Button type="button" variant="secondary" size="sm" onClick={() => runSizing(true)}>Retry sizing</Button>
-    : undefined
   const hardwareUnavailable = (path: InfrastructurePath) => {
     if (!hasCurrentSizingRun) return 'Calculate to see an estimate for the current inputs.'
     if (isSizing) return `Sizing hardware… ${progress.completed} of ${progress.total} GPU systems checked.`
@@ -790,7 +889,7 @@ export default function HybridSavings() {
       <header className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>Hybrid savings</h1>
+            <h1 className="gc-page-title">Hybrid savings</h1>
             <p className={styles.subtitle}>
               Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
             </p>
@@ -828,7 +927,7 @@ export default function HybridSavings() {
         This simulator does not support the backend selected in Settings. Choose a supported backend there to calculate.
       </Alert>}
       {modelUnsupported && <Alert title="Model not supported by the selected simulator" variant="danger" isInline>
-        {model} is not in the {support ? simulatorDisplayLabel(support.id, support.label) : 'selected simulator'} model catalog, which lists every model it can price.
+        {model} is not in the {support ? support.label : 'selected simulator'} model catalog, which lists every model it can price.
         Choose a catalog model or switch simulators in Settings.
       </Alert>}
 
@@ -840,7 +939,7 @@ export default function HybridSavings() {
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
-                  helperText="Choose a model checkpoint to compare." />
+                  labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
@@ -971,34 +1070,26 @@ export default function HybridSavings() {
               </Alert>
             )}
             {isStale && !isSizing && <Alert title="Inputs changed" variant="info" isInline>Refresh the forecast so AISimulators can size the updated workload.</Alert>}
-            {currentSizingError && <Alert title="Hardware sizing unavailable" variant="warning" isInline
-              actionLinks={<>
-                {currentSizingError.canReviewTargets && <AlertActionLink
-                  onClick={() => {
-                    setWorkloadAdvancedOpen(true)
-                    document.getElementById('hybrid-workload-toggle')?.focus()
-                  }}
-                >Review sizing targets</AlertActionLink>}
-                {canCalculate && <AlertActionLink onClick={() => runSizing(true)}>Retry sizing</AlertActionLink>}
-              </>}
-            >
-              <p>{currentSizingError.summary}</p>
-              {currentSizingError.canReviewTargets && <p>
-                This run asked for a first token within {formatLatencyBound(targetTtftMs)} s and each following token within {formatter.format(targetTpotMs)} ms at {formatter.format(targetConcurrency)} concurrent {targetConcurrency === 1 ? 'request' : 'requests'}.
-                {currentSizingError.timedOutSystems > 0 && ' A timeout leaves those systems unverified; it does not rule them out.'}
-                {' '}If your workload allows it, try a longer first-token target or fewer simultaneous requests.
-              </p>}
-              <ExpandableSection toggleText="Sizing details" isIndented>
-                <ul className={styles.sizingDetails}>
-                  {currentSizingError.issues.map(({ message, systems }) => (
-                    <li key={message}><strong>{systems.join(', ')}:</strong> {message}</li>
-                  ))}
-                </ul>
-              </ExpandableSection>
-            </Alert>}
-            {incompleteHardware && <Alert title="Hardware sizing partially completed" variant="info" isInline>
-              <p>{failedSystems} of {progress.total} GPU systems did not return usable results. You can retry without changing your targets.</p>
-              {hardwareAction}
+            {(sizingFailures.length > 0 || currentSizingError) && (
+              <SizingFailuresAlert
+                failures={sizingFailures}
+                gpuOptions={allGpuOptions}
+                outcome={currentSizingError}
+                targetsNote={<>
+                  This run asked for a first token within {formatLatencyBound(targetTtftMs)} s and each following token within {formatter.format(targetTpotMs)} ms at {formatter.format(targetConcurrency)} concurrent {targetConcurrency === 1 ? 'request' : 'requests'}.
+                  {currentSizingError && currentSizingError.timedOutSystems > 0 && ' A timeout leaves those systems unverified; it does not rule them out.'}
+                  {' '}If your workload allows it, try a longer first-token target or fewer simultaneous requests.
+                </>}
+                onReviewTargets={() => {
+                  setWorkloadAdvancedOpen(true)
+                  document.getElementById('hybrid-workload-toggle')?.focus()
+                }}
+                onRetry={canCalculate && !isStale ? () => runSizing(true) : undefined}
+              />
+            )}
+            {hasCurrentSizingRun && cancelled && !isSizing && <Alert title="Sizing was cancelled" variant="info" isInline>
+              Showing the {sizedSystemCount} of {progress.total} GPU systems that finished. The comparison covers only those systems.
+              {canCalculate && <div><Button type="button" variant="secondary" size="sm" onClick={() => runSizing(false, true)}>Calculate all systems</Button></div>}
             </Alert>}
             {hasCurrentSizingRun && !isSizing && !comparison && !currentSizingError && candidates.length > 0 && !selfCacheIssue && !invalidWorkload && <Alert title="Hardware prices not available" variant="info" isInline>
               {infrastructure.isLoading ? 'Sizing is complete. Loading hardware prices…' : 'No eligible rental or purchase price was found for the sized configurations. Check Cost sources.'}

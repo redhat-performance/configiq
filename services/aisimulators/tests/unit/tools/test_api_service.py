@@ -9,12 +9,15 @@ requiring the Rust native extension or performance databases.
 
 from __future__ import annotations
 
+import itertools
+import json
 import sys
 import threading
 import time
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,8 +25,10 @@ from configiq.systems import load_device_names_from_perf_data, supported_systems
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from aisimulate_core.sdk.errors import InsufficientMemoryError, KVCacheCapacityError
 from tools.api_service import app as app_module
 from tools.api_service.app import MemoryBreakdown, app
+from tools.api_service.blis import runtime as blis_runtime
 
 client = TestClient(app)
 
@@ -118,11 +123,19 @@ class MockCandidate:
         "tpot_ms": 28.118,
         "output_throughput_tok_s": 1678.925,
         "output_throughput_tok_s_per_gpu": 839.462,
+        # A default target-concurrency request must be measurable: Little's law
+        # at 16 req/s over a 2 s end-to-end latency is the 32 users the body
+        # asks for.
+        "mean_e2e_latency_ms": 2000.0,
+        "request_throughput_rps": 16.0,
     })
     prediction_config: dict = field(default_factory=lambda: {
         "engine": {
             "model": "Qwen/Qwen3-32B", "hardware": "h200_sxm",
-            "backend": "vllm", "backend_version": "0.24.0", "mode": "aggregated",
+            # A literal the SDK still queries: the recommend path hands this
+            # to the real KV-cache estimator, which refuses a version outside
+            # the system's slots. Keep it on the current slot.
+            "backend": "vllm", "backend_version": "0.32.0", "mode": "aggregated",
             "workers": {"aggregated": {
                 "parallelism": {"tensor": 2, "pipeline": 1, "attention_data": 1, "replicas": 1},
                 "scheduler": {"max_sequences": 48},
@@ -194,6 +207,9 @@ class MockLedgerCandidate:
     status: str = "feasible"
     metrics: dict = field(default_factory=dict)
     provenance: MockLedgerProvenance = field(default_factory=MockLedgerProvenance)
+    #: The prediction config the record was measured with, when the ledger
+    #: keeps one; `include=engine` reads its limits.
+    prediction_config: dict | None = None
 
 
 @dataclass
@@ -201,7 +217,6 @@ class MockRecommendationCounts:
     evaluated: int = 2
     feasible: int = 2
     timed_out: int = 0
-    resource_limited: int = 0
 
 
 @dataclass
@@ -235,13 +250,6 @@ class MockPredictionResult:
 
 class TestRecommend:
 
-    def test_min_gpus_wall_clock_budget_defaults_to_180_seconds(self, monkeypatch):
-        monkeypatch.delenv("MIN_GPUS_SEARCH_BUDGET_S", raising=False)
-        assert app_module._min_gpus_search_budget_seconds() == 180
-
-        monkeypatch.setenv("MIN_GPUS_SEARCH_BUDGET_S", "70")
-        assert app_module._min_gpus_search_budget_seconds() == 70
-
     def test_recommendation_search_is_bounded(self, monkeypatch):
         monkeypatch.delenv("AISIMULATORS_MAX_CANDIDATE_GPUS", raising=False)
         request = app_module.RecommendRequest.model_validate(VALID_RECOMMEND_BODY)
@@ -268,44 +276,6 @@ class TestRecommend:
         assert config.engine.mode.choices == ["aggregated"]
         assert "prefill" not in config.engine.workers
         assert "decode" not in config.engine.workers
-
-    @pytest.mark.parametrize("concurrency, requests", [(1, 4), (8, 32), (100, 100)])
-    def test_closed_loop_replay_includes_requested_concurrency(self, concurrency, requests):
-        request = app_module.RecommendRequest.model_validate(
-            {**VALID_RECOMMEND_BODY, "target_concurrency": concurrency}
-        )
-        config = app_module._aisimulate_recommendation_config(request)
-
-        assert config.traffic.load.concurrency == concurrency
-        assert config.traffic.stop.requests == requests
-
-    @pytest.mark.parametrize("concurrency, requests", [(10, 32), (25, 32), (100, 100)])
-    def test_replicated_probe_preserves_exact_traffic_and_sla(self, concurrency, requests):
-        request = app_module.RecommendRequest.model_validate({
-            **VALID_RECOMMEND_BODY, "model_path": "zai-org/GLM-5.3", "isl": 45000,
-            "osl": 300, "prefix": 36000, "ttft": 3000, "tpot": 30,
-            "target_concurrency": concurrency, "backend_version": "current",
-        })
-        shape = app_module._CapacityShape(tp=8, dp=1, moe_tp=8, moe_ep=1, per_rank_tokens=65536)
-        probe = app_module._CapacityCandidate(shape, concurrency, 45300)
-        gpus = concurrency * 8
-        config = app_module._aisimulate_recommendation_config(
-            request, window=(gpus, gpus), max_trials_override=1, replicated_probe=probe,
-        )
-        raw = config.model_dump(mode="json", exclude_none=True)
-
-        assert raw["traffic"]["source"] == {
-            "type": "synthetic", "input_tokens": 45000, "output_tokens": 300, "cached_prefix_tokens": 36000,
-        }
-        assert raw["traffic"]["load"]["concurrency"] == concurrency
-        assert raw["traffic"]["stop"]["requests"] == requests
-        assert raw["evaluation"]["sla"]["ttft_ms"] == 3000
-        assert raw["evaluation"]["sla"]["itl_ms"] == 30
-        assert raw["engine"]["backend_version"] == "current"
-        assert raw["engine"]["mode"]["choices"] == ["aggregated"]
-        assert raw["engine"]["workers"]["aggregated"]["parallelism"]["preset"][0]["replicas"] == concurrency
-        assert raw["optimization"]["constraints"]["min_candidate_gpus"] == gpus
-        assert raw["optimization"]["constraints"]["max_candidate_gpus"] == gpus
 
     def test_pareto_rejects_a_serving_mode(self):
         # A Pareto sweep enumerates both deployment modes, so a mode would state
@@ -355,57 +325,35 @@ class TestRecommend:
         assert cfg["model"] == "Qwen/Qwen3-32B"
         assert cfg["system"] == "h200_sxm"
         assert cfg["backend"] == "vllm"
-        assert cfg["backend_version"] == "0.24.0"
+        assert cfg["backend_version"] == "0.32.0"
 
-    @pytest.mark.parametrize(
-        "mode, top_n, has_probe, include, available",
-        [
-            ("disagg", 2, True, "", True),
-            ("disagg", 2, True, "?include=config,memory", True),
-            ("disagg", 1, True, "", False),
-            ("disagg", 2, False, "", False),
-            ("agg", 2, True, "", False),
-        ],
-    )
-    def test_aggregated_fallback_contract(self, monkeypatch, mode, top_n, has_probe, include, available):
-        primary, probe = MockCandidate(), MockCandidate(used_gpus=4)
-        configs = {
-            id(primary): app_module.RecommendConfig(
-                mode=mode, ttft=400, tpot=20,
-                prefill_config=app_module.WorkerConfig() if mode == "disagg" else None,
-            ),
-            id(probe): app_module.RecommendConfig(
-                mode="agg", ttft=500, tpot=20, tp=2,
-                total_gpus_needed=4, num_total_gpus=2, replicas_needed=2,
-                backend_version="0.24.0",
-            ),
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_response_reports_the_concurrency_the_replay_filled(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        # Configured target 32; the mocked replay measures 16 req/s x 2 s.
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": 32,
+            "met": True,
         }
-        monkeypatch.setattr(
-            app_module, "_run_with_version_fallback",
-            lambda req, *_a, **_kw: ((make_mock_recommendation_result([primary]), None, probe if has_probe else None), "old"),
-        )
-        monkeypatch.setattr(app_module, "_aisimulate_candidate_config", lambda candidate, req: configs[id(candidate)])
-        serving = MagicMock(return_value=None)
-        memory = MagicMock(return_value=None)
-        monkeypatch.setattr(app_module, "_build_serving_config", serving)
-        monkeypatch.setattr(app_module, "_build_memory_breakdown", memory)
-        response = client.post(
-            f"/recommend{include}",
-            json={**VALID_RECOMMEND_BODY, "top_n": top_n, "inclusive_tpot": True, "backend_version": "0.24.0"},
-        )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["chosen_mode"] == mode
-        assert len(body["configs"]) == 1
-        fallback = body["aggregated_fallback"]
-        if available:
-            assert fallback["simulator"] == "aisimulate"
-            assert fallback["replicas_needed"] == 2
-            assert fallback["tpot"] == pytest.approx(app_module._inclusive_tpot(500, 20, VALID_RECOMMEND_BODY["osl"]))
-            assert "used 0.24.0" in fallback["warnings"][0]
-        else:
-            assert fallback is None
-        assert serving.call_count == memory.call_count == int(bool(include))
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_unmeasured_concurrency_is_not_reported_as_met(self, mock_recommend):
+        candidate = MockCandidate(metrics={"ttft_ms": 471.378, "tpot_ms": 28.118})
+        mock_recommend.return_value = make_mock_recommendation_result([candidate])
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["concurrency_target"] == {
+            "requested": 32,
+            "achieved": None,
+            "met": None,
+        }
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_response_derives_compatibility_metrics_from_engine_report(self, mock_recommend):
@@ -623,7 +571,7 @@ class TestRecommend:
         mock_recommend.return_value = MockRecommendationResult(selected_candidates=[])
         resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
         assert resp.status_code == 422
-        assert "No evaluated GPU configuration" in resp.json()["detail"]
+        assert "No GPU configuration" in resp.json()["detail"]
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_value_error_returns_422(self, mock_recommend):
@@ -641,6 +589,19 @@ class TestRecommend:
         assert resp.status_code == 422
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_wrapped_unsupported_combination_returns_422(self, mock_recommend):
+        # The engine runner wraps the SDK's ValueError. A combination the
+        # simulator cannot model is the caller's to fix, so it must not be
+        # reported as a service failure.
+        mock_recommend.side_effect = RuntimeError(
+            "ValueError: unsupported model/backend/GPU for KV-cache estimation: "
+            "model=Qwen/Qwen3-32B, backend=vllm, gpu_sku=h200_sxm"
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert "unsupported model/backend/GPU" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_no_viable_parallel_config_exception_returns_422(self, mock_recommend):
         class NoViableParallelConfig(Exception):
             pass
@@ -652,7 +613,60 @@ class TestRecommend:
         assert resp.status_code == 422
         # The ladder exhausts every window and reports the range it searched,
         # rather than the last window's internal optimizer message.
-        assert "No evaluated GPU configuration" in resp.json()["detail"]
+        assert "No GPU configuration" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_insufficient_memory_returns_422_with_resource_code(self, mock_recommend):
+        mock_recommend.side_effect = InsufficientMemoryError(
+            "sweep_agg: no results — model does not fit in GPU memory for any "
+            "parallel config. Try increasing --total-gpus."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "INSUFFICIENT_MEMORY"
+        assert body["gpu_retriable"] is True
+        assert "does not fit in GPU memory" in body["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_kv_cache_capacity_returns_422_with_resource_code(self, mock_recommend):
+        mock_recommend.side_effect = KVCacheCapacityError(
+            "sweep_agg: no results — requested batch_size exceeds KV cache "
+            "capacity for all configs."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "KV_CACHE_CAPACITY"
+        assert body["gpu_retriable"] is True
+        assert "KV cache capacity" in body["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_wrapped_resource_refusal_returns_422(self, mock_recommend):
+        # The supervised worker re-raises an SDK refusal as a RuntimeError
+        # whose message starts with the class name. It is still the caller's
+        # answer, not a service failure.
+        mock_recommend.side_effect = RuntimeError(
+            "InsufficientMemoryError: sweep_agg: no results — model does not "
+            "fit in GPU memory for any parallel config."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "INSUFFICIENT_MEMORY"
+        assert resp.json()["detail"].startswith("sweep_agg:")
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_resource_refusal_without_class_name_returns_422(self, mock_recommend):
+        # When every config fails, the sweep re-raises a generic RuntimeError
+        # that carries only its own sentence. The refusal must stay a 422.
+        mock_recommend.side_effect = RuntimeError(
+            "sweep_agg: no results for any parallel configuration. Selected "
+            "exception: sweep_agg: no results — model does not fit in GPU "
+            "memory for any parallel config."
+        )
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "INSUFFICIENT_MEMORY"
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_unexpected_error_returns_500(self, mock_recommend):
@@ -721,6 +735,495 @@ class TestRecommend:
         assert sweep["window_max_gpus"] == 4
         assert sweep["strict_sla"] is True
 
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_recommendation_forwards_include_memory(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{
+                "mode": "agg",
+                "total_gpus_needed": 1,
+                "memory": 70.5,
+                "memory_breakdown": {
+                    "weights_bytes": 16_000,
+                    "activations_bytes": 700,
+                    "runtime_overhead_bytes": 800,
+                    "comm_overhead_bytes": 0,
+                    "kv_cache_bytes": 58_000,
+                },
+            }],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        resp = client.post(
+            "/recommend?include=memory",
+            json={**VALID_RECOMMEND_BODY, "simulator": "blis"},
+        )
+
+        assert resp.status_code == 200
+        assert mock_blis.call_args.kwargs["include_memory"] is True
+        config = resp.json()["configs"][0]
+        assert config["memory"] == 70.5
+        assert config["memory_breakdown"]["kv_cache_bytes"] == 58_000
+
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_recommendation_keeps_memory_off_by_default(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{"mode": "agg", "total_gpus_needed": 1}],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        resp = client.post(
+            "/recommend", json={**VALID_RECOMMEND_BODY, "simulator": "blis"}
+        )
+
+        assert resp.status_code == 200
+        assert mock_blis.call_args.kwargs["include_memory"] is False
+        assert resp.json()["configs"][0].get("memory") is None
+        assert resp.json()["configs"][0].get("memory_breakdown") is None
+
+
+#: Parsed-config stand-ins the model-facts resolver classifies.
+_DENSE_MODEL_CONFIG = {"architecture": "Qwen3ForCausalLM"}
+_MOE_MODEL_CONFIG = {"architecture": "Qwen3MoeForCausalLM"}
+
+
+def _raw_qwen_config() -> dict[str, Any]:
+    """A complete raw Hugging Face config, as a caller supplies it."""
+    from aisimulate_core.sdk.utils import get_model_config_from_model_path
+
+    parsed = get_model_config_from_model_path("Qwen/Qwen3-32B")
+    return json.loads(json.dumps(parsed["raw_config"]))
+
+
+class TestModelInfoInclude:
+    """`include=model_info` reports facts captured from the evaluated config."""
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_omitted_without_the_include(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("model facts must not be resolved without the include")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["model_info"] is None
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_bundled_model_is_classified_once_and_not_relooked_up(self, mock_recommend):
+        """A second lookup returning a different config must not change the facts.
+
+        The deployment's config for a bundled model id is a packaged file, so the
+        capture describes exactly what the run evaluated. If the facts resolver
+        ran again after evaluation, this getter's second answer would replace the
+        captured one.
+        """
+        mock_recommend.return_value = make_mock_recommendation_result()
+        paths: list[str] = []
+
+        def getter(path):
+            paths.append(path)
+            return dict(_MOE_MODEL_CONFIG) if len(paths) == 1 else dict(_DENSE_MODEL_CONFIG)
+
+        with patch.object(app_module, "get_model_config_from_model_path", getter):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["model_info"] == {
+            "model": "Qwen/Qwen3-32B",
+            "available": True,
+            "is_moe": True,
+            "architecture": "Qwen3MoeForCausalLM",
+            "source": "resolved",
+            "reason": None,
+        }
+        assert paths == ["Qwen/Qwen3-32B"]
+        # The evaluation was handed the same path the facts were classified from,
+        # with the model id unchanged.
+        assert mock_recommend.call_args.args[0].model_path == "Qwen/Qwen3-32B"
+        assert mock_recommend.call_args.kwargs["effective_path"] == "Qwen/Qwen3-32B"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_supplied_config_is_evaluated_and_reported_from_one_snapshot(self, mock_recommend):
+        """Evaluation and facts read the same supplied config, never the model id."""
+        supplied = {
+            "architectures": ["Qwen3MoeForCausalLM"],
+            "num_experts": 128,
+            "num_experts_per_tok": 8,
+        }
+        looked_up: list[str] = []
+        evaluated: dict[str, Any] = {}
+        classified_from: list[str] = []
+
+        def getter(path):
+            classified_from.append(path)
+            if path == VALID_RECOMMEND_BODY["model_path"]:
+                # What a second resolution of the id would return.
+                looked_up.append(path)
+                return dict(_DENSE_MODEL_CONFIG)
+            raw = json.loads((Path(path) / "config.json").read_text())
+            raw["architecture"] = (raw.get("architectures") or [None])[0]
+            return raw
+
+        def recommend(request, **kwargs):
+            captured = kwargs.get("effective_path")
+            evaluated["path"] = captured
+            evaluated["config"] = json.loads((Path(captured) / "config.json").read_text())
+            return make_mock_recommendation_result()
+
+        mock_recommend.side_effect = recommend
+
+        with patch.object(app_module, "get_model_config_from_model_path", getter):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "model_config_data": supplied},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is True
+        assert info["is_moe"] is True
+        assert info["architecture"] == "Qwen3MoeForCausalLM"
+        assert info["source"] == "supplied-config"
+        # The simulator was handed the captured directory, holding exactly the
+        # supplied config; the facts were classified from that same directory,
+        # and the id was never resolved a second time.
+        assert evaluated["config"] == supplied
+        assert evaluated["path"] != VALID_RECOMMEND_BODY["model_path"]
+        assert classified_from == [evaluated["path"]]
+        assert looked_up == []
+
+    @patch("tools.api_service.app._blis_recommend")
+    def test_blis_reports_unavailable_because_it_prices_its_own_graph(self, mock_blis):
+        mock_blis.return_value = MagicMock(
+            configs=[{"mode": "agg", "total_gpus_needed": 1}],
+            search_summary={
+                "candidate_configurations": 1,
+                "evaluated_configurations": 1,
+                "budget_exhausted": False,
+                "effective_max_gpus": 1,
+            },
+            demand=None,
+        )
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("the request's config is not this simulator's input")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "simulator": "blis"},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert info["source"] is None
+        assert "own catalog model" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_prediction")
+    def test_predict_reports_facts_beside_the_estimate(self, mock_estimate):
+        mock_estimate.return_value = make_mock_estimate_result()
+
+        with patch.object(
+            app_module, "get_model_config_from_model_path", lambda path: dict(_DENSE_MODEL_CONFIG)
+        ):
+            resp = client.post("/predict?include=model_info", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is True
+        assert info["is_moe"] is False
+        assert info["architecture"] == "Qwen3ForCausalLM"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_id_fetched_at_evaluation_time_is_explicitly_unavailable(
+        self, mock_recommend
+    ):
+        mock_recommend.return_value = make_mock_recommendation_result()
+        body = {**VALID_RECOMMEND_BODY, "model_path": "example/unbundled-7b"}
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not run
+            raise AssertionError("an unpinned config must not be claimed")
+
+        with patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve):
+            resp = client.post("/recommend?include=model_info", json=body)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["model"] == "example/unbundled-7b"
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert info["source"] is None
+        assert "fetched at evaluation time" in info["reason"]
+        # The evaluation still ran, with the caller's id unchanged.
+        assert mock_recommend.call_args.args[0].model_path == "example/unbundled-7b"
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_an_unknown_architecture_is_unavailable_with_the_sdk_reason(
+        self, mock_recommend
+    ):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        with patch.object(
+            app_module,
+            "get_model_config_from_model_path",
+            lambda path: {"architecture": "SomeUnknownForCausalLM"},
+        ):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert "Unknown architecture" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_config_without_architecture_is_unavailable(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        with patch.object(
+            app_module, "get_model_config_from_model_path", lambda path: {"model_type": "qwen3"}
+        ):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert "states no architecture" in info["reason"]
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_a_lookup_failure_is_reported_not_assumed_dense(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        def fail(path):
+            raise ValueError("config.json could not be downloaded")
+
+        with patch.object(app_module, "get_model_config_from_model_path", fail):
+            resp = client.post("/recommend?include=model_info", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert "config.json could not be downloaded" in info["reason"]
+
+    def test_a_local_checkpoint_directory_is_not_treated_as_immutable(
+        self, tmp_path
+    ):
+        """A directory's files can change; the answer says so instead of binding."""
+        (tmp_path / "config.json").write_text(json.dumps(_MOE_MODEL_CONFIG))
+
+        def refuse_to_resolve(path):  # pragma: no cover - must not be claimed
+            raise AssertionError("a mutable local config must not be pinned")
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "get_model_config_from_model_path", refuse_to_resolve),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={**VALID_RECOMMEND_BODY, "model_path": str(tmp_path)},
+            )
+
+        assert resp.status_code == 200, resp.text
+        info = resp.json()["model_info"]
+        assert info["model"] == str(tmp_path)
+        assert info["available"] is False
+        assert info["is_moe"] is None
+        assert info["architecture"] is None
+        assert "local directory" in info["reason"]
+        assert mock_recommend.call_args.args[0].model_path == str(tmp_path)
+
+    def test_a_supplied_config_keeps_the_request_model_in_the_public_answer(self):
+        """A capture path is internal to compilation, never the reported model."""
+        supplied = _raw_qwen_config()
+        base = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        ).model_dump()
+        captured: dict[str, str] = {}
+
+        def recommend(request, **kwargs):
+            path = kwargs["effective_path"]
+            captured["path"] = path
+            raw = json.loads(json.dumps(base))
+            raw["engine"]["model"] = path
+            raw["engine"]["hardware"] = request.system
+            raw["engine"]["backend"] = request.backend
+            return make_mock_recommendation_result(
+                [MockCandidate(prediction_config=raw)]
+            )
+
+        with patch.object(
+            app_module, "_run_aisimulate_recommendation", side_effect=recommend
+        ):
+            resp = client.post(
+                "/recommend?include=engine,model_info",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert captured["path"] != "org/custom-model"
+        # The captured directory is what evaluation and compilation read; the
+        # public config and engine name the model the caller requested, as the
+        # prediction and Pareto rows do.
+        assert data["configs"][0]["model"] == "org/custom-model"
+        assert data["configs"][0]["engine"]["model"] == "org/custom-model"
+        assert data["model_info"]["source"] == "supplied-config"
+
+    def test_memory_enrichment_reads_the_captured_config_while_it_is_alive(self):
+        """Response enrichment reads the captured source, then it is removed."""
+        supplied = _raw_qwen_config()
+        reads: list[tuple[str, dict[str, Any]]] = []
+
+        def memory(path, *args, **kwargs):
+            reads.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=model_info,memory",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert reads
+        for path, config in reads:
+            assert config == supplied
+            assert not Path(path).exists()
+
+    def test_memory_enrichment_reads_a_supplied_config_without_the_include(self):
+        """Enrichment uses the supplied config, not a fresh lookup of the model id."""
+        supplied = _raw_qwen_config()
+        reads: list[tuple[str, dict[str, Any]]] = []
+        looked_up: list[str] = []
+
+        def memory(path, *args, **kwargs):
+            reads.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        def getter(path):
+            looked_up.append(path)
+            return dict(_DENSE_MODEL_CONFIG)
+
+        with (
+            patch.object(app_module, "_run_aisimulate_recommendation") as mock_recommend,
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+            patch.object(app_module, "get_model_config_from_model_path", getter),
+        ):
+            mock_recommend.return_value = make_mock_recommendation_result()
+            resp = client.post(
+                "/recommend?include=memory",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert reads
+        assert all(config == supplied for _, config in reads)
+        assert looked_up == []
+        assert all(not Path(path).exists() for path, _ in reads)
+
+    def test_predict_enrichment_reads_the_captured_config_while_it_is_alive(self):
+        """Predict keeps one capture alive through its response enrichment."""
+        supplied = _raw_qwen_config()
+        memories: list[tuple[str, dict[str, Any]]] = []
+        evaluated: dict[str, str] = {}
+
+        def estimate(req, includes, **kwargs):
+            evaluated["path"] = kwargs.get("effective_path")
+            return make_mock_estimate_result()
+
+        def memory(path, *args, **kwargs):
+            memories.append((path, json.loads((Path(path) / "config.json").read_text())))
+
+        with (
+            patch.object(app_module, "_run_aisimulate_prediction", side_effect=estimate),
+            patch.object(app_module, "_build_memory_breakdown", side_effect=memory),
+        ):
+            resp = client.post(
+                "/predict?include=model_info,memory",
+                json={
+                    **VALID_ESTIMATE_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        path = evaluated["path"]
+        assert path != "org/custom-model"
+        # Enrichment read the same directory the evaluation did, while it was
+        # still present, and the capture is gone once the answer is returned.
+        assert [p for p, _ in memories] == [path]
+        assert memories[0][1] == supplied
+        assert not Path(path).exists()
+
+    def test_the_captured_config_is_removed_after_an_evaluation_error(self):
+        supplied = _raw_qwen_config()
+        paths: list[str] = []
+        original_capture = app_module._capture_model
+
+        def capture(req, includes, simulator):
+            result = original_capture(req, includes, simulator)
+            if result is not None:
+                paths.append(result.path)
+            return result
+
+        with (
+            patch.object(app_module, "_capture_model", side_effect=capture),
+            patch.object(
+                app_module,
+                "_run_aisimulate_recommendation",
+                side_effect=RuntimeError("evaluation exploded"),
+            ),
+        ):
+            resp = client.post(
+                "/recommend?include=model_info",
+                json={
+                    **VALID_RECOMMEND_BODY,
+                    "model_path": "org/custom-model",
+                    "model_config_data": supplied,
+                },
+            )
+
+        assert resp.status_code == 500
+        assert paths
+        assert not Path(paths[0]).exists()
+
 
 # ─── throughput-demand tests ─────────────────────────────────────────────────
 
@@ -730,7 +1233,7 @@ def _demand_metrics(
     *,
     gpus: int = 2,
     e2e_ms: float = 2000.0,
-    window_s: float = 10.0,
+    window_s: float | None = None,
     completed: float | None = None,
 ) -> dict:
     """Metrics for a run that offered `offered_rps` for `window_s` seconds.
@@ -739,8 +1242,21 @@ def _demand_metrics(
     recorded throughput is `completed / (window + e2e)` while the arrival-window
     rate is `completed / window`. Deriving both from the same numbers keeps the
     fixture physically consistent with the compliance check.
+
+    The default request count is at least what a default-target demand run
+    offers, so a fixture that is not deliberately broken still satisfies the
+    completion-integrity guard.
     """
-    requests = completed if completed is not None else round(offered_rps * window_s)
+    if completed is None:
+        base_window = 10.0 if window_s is None else window_s
+        requests: float = max(
+            round(offered_rps * base_window),
+            app_module._demand_offered_requests(10.0),
+        )
+    else:
+        requests = completed
+    if window_s is None:
+        window_s = requests / offered_rps if offered_rps > 0 and requests > 0 else 10.0
     duration_ms = window_s * 1000.0 + e2e_ms
     return {
         "request_throughput_rps": requests / (duration_ms / 1000.0),
@@ -749,8 +1265,27 @@ def _demand_metrics(
         "completed_requests": requests,
         "mean_ttft_ms": 180.0,
         "mean_tpot_ms": 18.0,
-        "output_throughput_tok_s": offered_rps * 128,
+        "output_throughput_tok_s": requests * 128 / (duration_ms / 1000.0),
     }
+
+
+def test_demand_offered_requests_matches_sdk():
+    """The mirrored request count must equal the pinned SDK's own resolution.
+
+    The service owns the count because the ledger does not report it. Both
+    sides use Python's `round` on the same floats, so the mirror is exact. The
+    SDK wheel is not installed on every developer machine, so this skips there
+    rather than pretending the mirror is verified.
+    """
+    config = pytest.importorskip("aisim.sweeper.config")
+    for rate in (0.05, 0.2, 0.5, 1.0, 2.0, 7.5, 33.3):
+        workload = config.Workload(
+            request_rate=rate,
+            num_request_ratio=app_module._demand_requests_per_load_unit(),
+            isl=4096,
+            osl=512,
+        )
+        assert workload.resolved_request_count() == app_module._demand_offered_requests(rate)
 
 
 VALID_PARETO_BODY = {
@@ -1182,7 +1717,7 @@ class TestRecommendServingMode:
 
     def test_disagg_without_a_fabric_is_accepted_where_it_needs_none(self):
         request = app_module.RecommendRequest.model_validate(
-            {**VALID_RECOMMEND_BODY, "simulator": "aisimulate", "mode": "disagg"}
+            {**VALID_RECOMMEND_BODY, "simulator": "aisim", "mode": "disagg"}
         )
 
         assert request.fabric is None
@@ -1241,10 +1776,25 @@ class TestSelectDemandRecord:
         assert best == 40.0
         assert measured == 2
 
-    def test_accepts_legacy_throughput_metric_names(self):
-        # The engine runner has used both names for measured request rate. With
-        # no completion count or duration, the reported rate is used directly.
+    def test_a_rate_without_completion_evidence_is_not_a_measurement(self):
+        # The engine runner has used both names for measured request rate, but
+        # a bare rate cannot show that the replay served its own traffic. The
+        # service now requires a completion count, so this stays unmeasured
+        # rather than silently winning.
         record = MockLedgerCandidate(used_gpus=2, metrics={"requests_per_second": 12.0})
+
+        winner, met, best, measured = app_module._select_demand_record([record], 10.0)
+        assert winner is None
+        assert met is False
+        assert best is None
+        assert measured == 0
+
+    def test_reads_the_legacy_rate_when_completion_evidence_is_present(self):
+        # Both rate spellings remain readable; the completion count is what
+        # gates selection.
+        metrics = _demand_metrics(12.0, window_s=10.0)
+        metrics["requests_per_second"] = metrics.pop("request_throughput_rps")
+        record = MockLedgerCandidate(used_gpus=2, metrics=metrics)
 
         winner, met, _, _ = app_module._select_demand_record([record], 10.0)
         assert winner is record
@@ -1316,6 +1866,42 @@ class TestSelectDemandRecord:
         assert met is True
         assert measured == 1
 
+    def test_rejects_a_record_that_did_not_complete_every_request(self):
+        # The run generated the offered request count but served only 8 of
+        # them. Its rate is not a throughput measurement, so it can be neither
+        # the winner nor the best-observed fallback.
+        short = MockLedgerCandidate(
+            candidate_id="short",
+            used_gpus=1,
+            metrics=_demand_metrics(12.0, completed=8),
+        )
+        usable = MockLedgerCandidate(
+            candidate_id="usable", used_gpus=2, metrics=_demand_metrics(4.0)
+        )
+
+        winner, met, best, measured = app_module._select_demand_record(
+            [short, usable], 10.0
+        )
+
+        assert winner is usable
+        assert met is False
+        assert best == 4.0
+        assert measured == 1
+
+    def test_a_shedding_record_alone_is_not_a_measurement(self):
+        short = MockLedgerCandidate(
+            candidate_id="short",
+            used_gpus=1,
+            metrics=_demand_metrics(12.0, completed=8),
+        )
+
+        winner, met, best, measured = app_module._select_demand_record([short], 10.0)
+
+        assert winner is None
+        assert met is False
+        assert best is None
+        assert measured == 0
+
     def test_no_measured_records_returns_nothing(self):
         winner, met, best, measured = app_module._select_demand_record(
             [MockLedgerCandidate(status="infeasible", metrics={})], 10.0
@@ -1352,14 +1938,25 @@ class TestSelectDemandRecord:
 
 
 class TestDemandWindows:
-    def test_ladder_doubles_from_the_start_window_to_the_ceiling(self, monkeypatch):
+    def test_bands_are_contiguous_and_double_their_upper_bound(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "64")
         monkeypatch.delenv("DEMAND_WINDOW_START_GPUS", raising=False)
         request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
 
         assert app_module._demand_gpu_windows(request) == [
-            (1, 8), (1, 16), (1, 32), (1, 64),
+            (1, 8), (9, 16), (17, 32), (33, 64),
         ]
+
+    def test_bands_cover_the_ceiling_without_gaps_or_overlap(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "50")
+        request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
+        windows = app_module._demand_gpu_windows(request)
+
+        assert windows[0][0] == 1
+        assert windows[-1][1] == 50
+        for (_, upper), (lower, _) in itertools.pairwise(windows):
+            # No band re-samples a size an earlier band already ruled out.
+            assert lower == upper + 1
 
     def test_ceiling_below_the_start_window_yields_one_window(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "4")
@@ -1482,9 +2079,37 @@ class TestRunDemandWindows:
         assert [record.candidate_id for record in records] == ["fits"]
         assert sweep.window_min_gpus == 1
         assert sweep.window_max_gpus == 8
+        assert sweep.evaluated_gpus == [8]
         assert sweep.run_id == "run-demand"
         assert sweep.strict_sla is False
         assert sweep.evaluated == 4
+
+    def test_reports_the_ladder_floor_when_a_later_band_stops_it(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
+
+        def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
+            # The first band cannot sustain the rate; the second can.
+            gpus = 8 if window == (1, 8) else 16
+            rate = 4.0 if gpus == 8 else 12.0
+            return MockLedgerRecommendationResult(
+                candidates=[
+                    MockLedgerCandidate(
+                        candidate_id=f"g{gpus}", used_gpus=gpus, metrics=_demand_metrics(rate)
+                    )
+                ],
+                counts=MockRecommendationCounts(evaluated=1, feasible=1, timed_out=0),
+            )
+
+        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
+
+        records, sweep = app_module._run_demand_windows(self._request())
+
+        assert [record.candidate_id for record in records] == ["g8", "g16"]
+        # The floor is the ladder's floor, not the band that happened to stop
+        # it: reporting 9 would claim the ladder started at 9 GPUs.
+        assert sweep.window_min_gpus == 1
+        assert sweep.window_max_gpus == 16
+        assert sweep.evaluated_gpus == [8, 16]
 
     def test_skips_a_window_that_cannot_hold_the_model(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
@@ -1513,7 +2138,7 @@ class TestRunDemandWindows:
 
         records, sweep = app_module._run_demand_windows(self._request())
 
-        assert windows == [(1, 8), (1, 16)]
+        assert windows == [(1, 8), (9, 16)]
         assert [record.candidate_id for record in records] == ["fits"]
         assert sweep.window_max_gpus == 16
         assert sweep.evaluated == 2
@@ -1554,8 +2179,11 @@ class TestRunDemandWindows:
 
         records, sweep = app_module._run_demand_windows(self._request())
 
-        assert windows == [(1, 8), (1, 16)]
+        assert windows == [(1, 8), (9, 16)]
         assert {record.candidate_id for record in records} == {"small", "medium", "large"}
+        # Coverage is the deduped ledger, so a shape remeasured in the second
+        # band is reported once.
+        assert sweep.evaluated_gpus == [2, 4, 8]
         assert sweep.evaluated == 5
         assert sweep.feasible == 4
         assert sweep.timed_out == 1
@@ -1636,23 +2264,141 @@ class TestMinGpusTrialBudget:
         assert app_module._recommendation_trial_budget("min_gpus", 16) == (12, 3, 7)
 
 
-class TestRunMinGpusWindows:
-    @staticmethod
-    def _stub_non_probe_fit_floor(monkeypatch, floor: int | None) -> None:
-        # Model a fit floor with no eligible pure tensor-parallel shape so
-        # these tests exercise the ordinary window ladder in isolation.
-        shapes = [] if floor is None else [_capacity_shape(tp=1, dp=floor, moe_tp=1, moe_ep=floor)]
-        monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *args, **kwargs: shapes)
+class TestClosedLoopRequestSlice:
+    """The replayed request slice grows with the concurrency it must fill."""
 
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_stop_requests_cover_several_waves(self, monkeypatch):
+        monkeypatch.delenv("CLOSED_LOOP_REQUESTS_PER_LOAD_UNIT", raising=False)
+        monkeypatch.delenv("CLOSED_LOOP_MAX_REQUESTS", raising=False)
+
+        assert app_module._closed_loop_stop_requests(32) == 192
+        assert app_module._closed_loop_stop_requests(1) == 6
+
+    def test_stop_requests_grow_with_the_target(self):
+        # The old fixed ceiling of 32 requests could not fill a slot above ~30.
+        for target in (40, 64, 128, 512):
+            assert app_module._closed_loop_stop_requests(target) >= target
+
+    def test_stop_requests_are_bounded(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        assert app_module._closed_loop_stop_requests(512) == 100
+
+    def test_replay_factor_shrinks_the_trial_budget_without_erasing_it(self):
+        request = self._request(target_concurrency=64)
+        factor = app_module._closed_loop_replay_factor(request)
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 64, replay_factor=factor
+        )
+        baseline, _, _ = app_module._recommendation_trial_budget("min_gpus", 64)
+
+        assert factor > 1
+        assert trials < baseline
+        assert trials >= app_module._MIN_GPUS_MIN_TRIALS
+
+    def test_replay_factor_does_not_raise_an_explicit_trial_cap(self, monkeypatch):
+        monkeypatch.setenv("MIN_GPUS_MAX_TRIALS", "4")
+        request = self._request(target_concurrency=32)
+        factor = app_module._closed_loop_replay_factor(request)
+
+        trials, _, _ = app_module._recommendation_trial_budget(
+            "min_gpus", 16, replay_factor=factor
+        )
+
+        assert factor > 1
+        # Eight trials is a floor for a truncated budget, not a licence to
+        # exceed a budget the deployment set lower.
+        assert trials == 4
+
+
+class TestClosedLoopConcurrencyTarget:
+    """A closed-loop answer must hold the concurrency it was asked to size."""
+
+    def _request(self, **overrides):
+        return app_module.RecommendRequest.model_validate({**VALID_RECOMMEND_BODY, **overrides})
+
+    def test_open_loop_requests_have_no_closed_loop_target(self):
+        body = {**VALID_RECOMMEND_BODY, "target_concurrency": None, "target_request_rate": 10.0}
+
+        assert app_module._concurrency_target(
+            app_module.RecommendRequest.model_validate(body)
+        ) is None
+        assert app_module._concurrency_target(self._request()) == 32
+
+    def test_measured_concurrency_never_echoes_the_target(self):
+        request = self._request(target_concurrency=32)
+        metrics = {"request_throughput_rps": 2.0, "mean_e2e_latency_ms": 4000.0}
+
+        assert app_module._measured_concurrency(metrics) == 8
+        # No measurement is None, not the requested 32: an unmeasured run must
+        # not look like one that filled every slot.
+        assert app_module._recommendation_concurrency({}, request) is None
+
+    def test_allowance_covers_the_final_wave_only(self):
+        allowance = app_module._concurrency_allowance(32)
+
+        assert 1 <= allowance <= 3
+        assert app_module._meets_concurrency_target(32, 32 - allowance)
+        assert not app_module._meets_concurrency_target(32, 32 - allowance - 1)
+
+    def test_a_replay_that_cannot_fill_the_target_is_never_met(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+        target = 200
+
+        # The cap cannot generate the requested concurrency, so even a
+        # measurement at the cap is not evidence that the target was filled.
+        assert app_module._closed_loop_stop_requests(target) == 100
+        assert not app_module._meets_concurrency_target(target, 100)
+
+    def test_a_target_above_the_replay_cap_is_rejected_before_searching(self, monkeypatch):
+        monkeypatch.setenv("CLOSED_LOOP_MAX_REQUESTS", "100")
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("the search must not start for an unmeasurable target")
+
+        monkeypatch.setattr(app_module, "_discover_fit_floor", unexpected)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request(target_concurrency=200))
+
+        assert raised.value.status_code == 422
+        assert "CLOSED_LOOP_MAX_REQUESTS" in raised.value.detail
+        assert "200" in raised.value.detail
+
+    def test_only_candidates_that_filled_the_target_are_qualified(self):
+        result = types.SimpleNamespace(
+            selected_candidates=[types.SimpleNamespace(used_gpus=2, metrics={})],
+            feasible_candidates=[
+                types.SimpleNamespace(
+                    used_gpus=2,
+                    metrics={"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0},
+                ),
+                types.SimpleNamespace(
+                    used_gpus=4,
+                    metrics={"request_throughput_rps": 8.0, "mean_e2e_latency_ms": 4000.0},
+                ),
+            ],
+        )
+
+        qualified = app_module._concurrency_qualified_candidates(result, self._request())
+
+        assert [candidate.used_gpus for candidate in qualified] == [4]
+
+
+class TestRunMinGpusWindows:
     def _request(self):
         return app_module.RecommendRequest.model_validate(VALID_RECOMMEND_BODY)
 
-    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",)):
+    def _result(self, used_gpus: int, *, evaluated: int = 2, modes: tuple[str, ...] = ("agg",), metrics: dict | None = None):
         return MockLedgerRecommendationResult(
             candidates=[
                 MockLedgerCandidate(
                     candidate_id=f"g{used_gpus}-{mode}",
                     used_gpus=used_gpus,
+                    metrics=metrics or {},
                     provenance=MockLedgerProvenance(
                         topology={
                             "deployment_mode": mode,
@@ -1671,126 +2417,9 @@ class TestRunMinGpusWindows:
             provenance=MockRecommendationProvenance(run_id="run-min"),
         )
 
-    @pytest.mark.parametrize("concurrency", [10, 25, 100])
-    @pytest.mark.parametrize("small_result", ["pass", "timeout", "error", "resource_limit"])
-    def test_closed_loop_probes_outside_initial_windows_and_keeps_only_verified_results(
-        self, monkeypatch, concurrency, small_result,
-    ):
-        from aisimulate.resources import ResourceLimitError
-
-        req = self._request().model_copy(update={"target_concurrency": concurrency, "isl": 45000, "osl": 300})
-        gpus = concurrency * 8
-        clock = [0.0]
-        monkeypatch.setattr(app_module.time, "monotonic", lambda: clock[0])
-        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "1024")
-        monkeypatch.setenv("MIN_GPUS_PARALLELISM", "4")
-        monkeypatch.setenv("MIN_GPUS_CANDIDATE_TIMEOUT_S", "30")
-        shape = app_module._CapacityShape(tp=8, dp=1, moe_tp=8, moe_ep=1, per_rank_tokens=65536)
-        monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **kw: [shape])
-        windows = []
-
-        def fake(request, *, window, replicated_probe=None, **kwargs):
-            assert request is req
-            windows.append(window)
-            if replicated_probe is not None:
-                assert replicated_probe.shape == shape
-                assert replicated_probe.replicas == concurrency
-                assert kwargs["max_trials_override"] == kwargs["parallelism_override"] == 1
-                return self._result(gpus, evaluated=1)
-            assert kwargs["max_trials_override"] == 2
-            assert kwargs["parallelism_override"] == 2
-            assert kwargs["candidate_timeout_override"] == 10  # Two serial trials with retries and response headroom.
-            if small_result == "error":
-                raise RuntimeError("missing performance data for smaller deployment")
-            if small_result == "resource_limit":
-                raise ResourceLimitError("no host memory remains")
-            if small_result == "timeout":
-                clock[0] = 68
-                return MockLedgerRecommendationResult(
-                    candidates=[], counts=MockRecommendationCounts(evaluated=1, feasible=0, timed_out=1),
-                )
-            return self._result(8, modes=("agg", "disagg"))
-
-        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-        result, sweep, verified_probe = app_module._run_min_gpus_windows(req, deadline=70)
-
-        assert windows == [(gpus, gpus), (8, 16)]
-        assert result.selected_candidates[0].used_gpus == (8 if small_result == "pass" else gpus)
-        assert verified_probe.used_gpus == gpus
-        assert sweep.window_max_gpus == gpus
-        assert sweep.budget_exhausted == (small_result == "timeout")
-
-    def test_returns_verified_probe_without_refining_when_serial_waves_would_not_fit(self, monkeypatch):
-        req = self._request().model_copy(update={"target_concurrency": 10, "isl": 45000})
-        shape = _capacity_shape(tp=8, per_rank_tokens=65536)
-        clock = [0.0]
-        monkeypatch.setattr(app_module.time, "monotonic", lambda: clock[0])
-        monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **kw: [shape])
-        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "1024")
-        monkeypatch.setenv("MIN_GPUS_CANDIDATE_TIMEOUT_S", "30")
-
-        def fake(request, *, window, replicated_probe=None, **kwargs):
-            assert replicated_probe is not None, "optional refinement should not start"
-            assert window == (80, 80)
-            clock[0] = 36  # 34 s left: two trials need 30 s with retries, plus 5 s of headroom.
-            return self._result(80, evaluated=1)
-
-        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-        result, sweep, verified_probe = app_module._run_min_gpus_windows(req, deadline=70)
-
-        assert result.selected_candidates[0] is verified_probe
-        assert verified_probe.used_gpus == 80
-        assert sweep.max_trials == sweep.evaluated == 1
-        assert sweep.budget_exhausted
-
-    def test_small_worker_uses_normal_ladder_when_replicas_fit_first_two_windows(self, monkeypatch):
-        req = self._request().model_copy(update={"target_concurrency": 25})
-        monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **kw: [_capacity_shape(tp=1)])
-        windows = []
-
-        def fake(request, *, window, replicated_probe=None, **kwargs):
-            windows.append(window)
-            assert replicated_probe is None
-            assert kwargs["max_trials_override"] == 16
-            return self._result(1)
-
-        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-        result, _, _ = app_module._run_min_gpus_windows(req)
-        assert windows == [(1, 16)]
-        assert result.selected_candidates[0].used_gpus == 1
-
-    @pytest.mark.parametrize("input_tokens, expected", [(32768, None), (120600, 16)])
-    def test_long_prompt_probes_at_two_concurrent_requests(self, input_tokens, expected):
-        req = self._request().model_copy(update={"target_concurrency": 2, "isl": input_tokens, "osl": 632})
-        shape = _capacity_shape(tp=8, per_rank_tokens=150000)
-        probe = app_module._replicated_latency_probe(req, [shape], ceiling=1024, first_window_max=16)
-        assert (probe.total_gpus if probe else None) == expected
-
-    def test_failed_probe_does_not_replace_the_regular_search(self, monkeypatch):
-        req = self._request().model_copy(update={"target_concurrency": 100})
-        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "128")
-        shape = app_module._CapacityShape(tp=8, dp=1, moe_tp=8, moe_ep=1, per_rank_tokens=65536)
-        monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **kw: [shape])
-        windows = []
-
-        def fake(request, *, window, replicated_probe=None, **kwargs):
-            windows.append(window)
-            if replicated_probe is not None:
-                assert replicated_probe.replicas == 16
-                assert request.target_concurrency == 100
-                raise RuntimeError("missing performance data for probe")
-            assert kwargs["max_trials_override"] == 16
-            return self._result(8)
-
-        monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-        result, sweep, _ = app_module._run_min_gpus_windows(req)
-        assert windows == [(128, 128), (8, 16)]
-        assert result.selected_candidates[0].used_gpus == 8
-        assert sweep.feasible == 1
-
     def test_starts_with_a_wide_window_at_the_fit_floor(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         windows: list[tuple[int, int] | None] = []
 
         def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
@@ -1799,7 +2428,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert result is not None
         assert windows == [(8, 16)]
@@ -1815,7 +2444,7 @@ class TestRunMinGpusWindows:
         # together: if the config stops asking for P/D while the sweep still
         # reports it, the two disagree about what was searched.
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         configs = []
 
         def fake(request, *, window=None, **kwargs):
@@ -1826,7 +2455,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        _result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        _result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert configs
         assert configs[0].engine.mode.choices == ["aggregated", "disaggregated"]
@@ -1840,20 +2469,20 @@ class TestRunMinGpusWindows:
 
     def test_reports_both_modes_for_the_wide_ladder(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         monkeypatch.setattr(
             app_module,
             "_run_aisimulate_recommendation",
             lambda request, **kwargs: self._result(8, modes=("agg", "disagg")),
         )
 
-        _result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        _result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert sweep.modes_searched == ["agg", "disagg"]
 
     def test_does_not_report_a_mode_the_ledger_never_evaluated(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         # The window is configured for both modes, but the SDK skipped P/D for
         # it, so only the evaluated mode is reported.
         monkeypatch.setattr(
@@ -1862,13 +2491,13 @@ class TestRunMinGpusWindows:
             lambda request, **kwargs: self._result(8, modes=("agg",)),
         )
 
-        _result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        _result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert sweep.modes_searched == ["agg"]
 
     def test_reports_one_mode_for_an_aggregated_request(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         monkeypatch.setattr(
             app_module,
             "_run_aisimulate_recommendation",
@@ -1878,13 +2507,13 @@ class TestRunMinGpusWindows:
             {**VALID_RECOMMEND_BODY, "mode": "agg"}
         )
 
-        _result, sweep, _ = app_module._run_min_gpus_windows(request)
+        _result, sweep = app_module._run_min_gpus_windows(request)
 
         assert sweep.modes_searched == ["agg"]
 
     def test_passes_the_window_parallelism_with_its_trial_budget(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         captured: dict[str, int | None] = {}
 
         def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
@@ -1901,7 +2530,7 @@ class TestRunMinGpusWindows:
 
     def test_expands_past_an_infeasible_window_then_refines(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 4)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 4)
         windows: list[tuple[int, int] | None] = []
 
         class NoViableParallelConfig(Exception):
@@ -1917,7 +2546,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert result is not None
         assert windows == [(4, 16), (17, 32), (17, 17)]
@@ -1928,7 +2557,7 @@ class TestRunMinGpusWindows:
         self, monkeypatch
     ):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         windows: list[tuple[int, int] | None] = []
 
         class NoViableParallelConfig(Exception):
@@ -1945,7 +2574,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert result is not None
         assert result.selected_candidates[0].used_gpus == 16
@@ -1956,7 +2585,7 @@ class TestRunMinGpusWindows:
 
     def test_a_fitting_window_without_an_sla_candidate_still_grows(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 4)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 4)
         windows: list[tuple[int, int] | None] = []
 
         empty = MockLedgerRecommendationResult(
@@ -1972,7 +2601,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert result is not None
         # (4, 16) held the model but no SLA candidate; (17, 32) found one and
@@ -1984,21 +2613,21 @@ class TestRunMinGpusWindows:
 
     def test_a_large_floor_raises_the_reported_ceiling(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "8")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
         monkeypatch.setattr(
             app_module,
             "_run_aisimulate_recommendation",
             lambda request, *, window=None, **kwargs: self._result(8),
         )
 
-        _, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        _, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert sweep.configured_max_gpus == 8
         assert sweep.effective_max_gpus == 16
 
     def test_fit_floor_failure_uses_the_wide_one_gpu_fallback(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, None)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: None)
         windows: list[tuple[int, int] | None] = []
 
         def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
@@ -2007,7 +2636,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        result, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        result, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert result is not None
         assert windows == [(1, 16)]
@@ -2016,7 +2645,7 @@ class TestRunMinGpusWindows:
 
     def test_no_fitting_window_is_an_explicit_error(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "8")
-        self._stub_non_probe_fit_floor(monkeypatch, 4)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 4)
 
         class NoViableParallelConfig(Exception):
             pass
@@ -2034,38 +2663,28 @@ class TestRunMinGpusWindows:
         assert raised.value.status_code == 422
         assert "between 4 and 8 GPUs" in raised.value.detail
 
-    @pytest.mark.parametrize(("outcome", "status", "message"), [
-        ("host_error", 503, "simulator host reached a resource limit"),
-        ("candidate_resource_limit", 503, "simulator host reached a resource limit"),
-        ("candidate_timeout", 504, "simulator timed out on 1 candidate"),
-    ])
-    def test_incomplete_evaluation_is_not_reported_as_no_match(self, monkeypatch, outcome, status, message):
-        from aisimulate.resources import ResourceLimitError
+    def test_a_cluster_that_cannot_fill_the_target_is_an_explicit_error(self, monkeypatch):
+        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "16")
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
+        # One measured in-flight request at a target of 32: the smallest shape
+        # cannot admit the requested concurrency, and no larger one was found.
+        below_target = {"request_throughput_rps": 1.0, "mean_e2e_latency_ms": 1000.0}
 
-        monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "8")
-        self._stub_non_probe_fit_floor(monkeypatch, 4)
-
-        def fake(*args, **kwargs):
-            if outcome == "host_error":
-                raise ResourceLimitError("no host memory remains")
-            return MockLedgerRecommendationResult(
-                counts=MockRecommendationCounts(
-                    evaluated=0,
-                    feasible=0,
-                    timed_out=int(outcome == "candidate_timeout"),
-                    resource_limited=int(outcome == "candidate_resource_limit"),
-                ),
-            )
+        def fake(request, *, window=None, **kwargs):
+            return self._result(8, metrics=below_target)
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-        response = client.post("/recommend", json=VALID_RECOMMEND_BODY)
 
-        assert response.status_code == status
-        assert message in response.json()["detail"]
+        with pytest.raises(HTTPException) as raised:
+            app_module._run_min_gpus_windows(self._request())
+
+        assert raised.value.status_code == 422
+        assert "sustained 32 concurrent users" in raised.value.detail
+        assert "filled 1 in flight" in raised.value.detail
 
     def test_wall_clock_budget_sets_budget_exhausted(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 4)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 4)
         monkeypatch.setattr(app_module, "_min_gpus_search_budget_seconds", lambda: 1)
 
         def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
@@ -2084,7 +2703,7 @@ class TestRunMinGpusWindows:
 
     def test_a_spent_trial_budget_does_not_mark_the_search_exhausted(self, monkeypatch):
         monkeypatch.setenv("AISIMULATORS_MAX_CANDIDATE_GPUS", "32")
-        self._stub_non_probe_fit_floor(monkeypatch, 8)
+        monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **kw: 8)
 
         def fake(request, *, window=None, max_trials_override=None, parallelism_override=None, candidate_timeout_override=None):
             # Evaluate more trials than the window offered; this is trial
@@ -2100,7 +2719,7 @@ class TestRunMinGpusWindows:
 
         monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
-        _, sweep, _ = app_module._run_min_gpus_windows(self._request())
+        _, sweep = app_module._run_min_gpus_windows(self._request())
 
         assert sweep.budget_exhausted is False
         assert sweep.max_trials is not None
@@ -2134,8 +2753,8 @@ class TestDemandConfigFromRecord:
         assert config.moe_tp == 2
         assert config.mode == "agg"
         assert config.request_rate == 12.0
-        # Little's law: 12 req/s x 2 s mean E2E.
-        assert config.concurrency == 24
+        # The replay completed 10 req/s over its full window, with 2 s mean E2E.
+        assert config.concurrency == 20
         assert config.prefill_config is None
         assert config.decode_config is None
 
@@ -2170,6 +2789,23 @@ class TestDemandConfigFromRecord:
 
 
 class TestDemandOutcome:
+    def test_overloaded_replay_uses_its_full_window_for_concurrency(self):
+        metrics = _demand_metrics(15.889, e2e_ms=3727.36, completed=50)
+        record = MockLedgerCandidate(used_gpus=2, metrics=metrics)
+        outcome = app_module._demand_outcome(
+            record, target_rps=10.0, met=True, best_observed_rps=None, evaluated=1,
+        )
+        config = app_module._demand_config_from_record(
+            record, app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY),
+        )
+
+        assert outcome.achieved_rps == pytest.approx(15.889)
+        assert outcome.replay_completion_rps == pytest.approx(metrics["output_throughput_tok_s"] / 128)
+        assert outcome.observed_concurrency == 27.1
+        assert outcome.concurrency_basis == "estimated_in_flight"
+        assert config.concurrency == 27
+        assert config.tokens_per_second_per_user is None
+
     def test_reports_replay_derived_window_and_concurrency(self):
         record = MockLedgerCandidate(
             used_gpus=2,
@@ -2189,11 +2825,13 @@ class TestDemandOutcome:
         assert outcome.met is True
         assert outcome.best_observed_rps == 40.0
         assert outcome.evaluated_configurations == 5
-        # Little's law: 12 req/s x 2 s = 24 in flight.
-        assert outcome.observed_concurrency == 24.0
+        assert outcome.replay_window_seconds == 12.0
+        assert outcome.replay_completion_rps == 10.0
+        assert outcome.observed_concurrency == 20.0
+        assert outcome.concurrency_basis == "estimated_in_flight"
         assert outcome.window_seconds == 10.0
         assert outcome.completed_requests == 120
-        assert outcome.simulator == "aisimulate"
+        assert outcome.simulator == "aisim"
 
     def test_omits_derived_values_when_metrics_are_missing(self):
         record = MockLedgerCandidate(metrics={"request_throughput_rps": 4.0})
@@ -2209,6 +2847,8 @@ class TestDemandOutcome:
         # Falling back to the selected candidate's own rate is explicit.
         assert outcome.best_observed_rps == 4.0
         assert outcome.observed_concurrency is None
+        assert outcome.concurrency_basis is None
+        assert outcome.replay_completion_rps is None
         assert outcome.window_seconds is None
 
 
@@ -2281,10 +2921,17 @@ class TestRecommendDemandEndpoint:
         assert data["demand"]["target_rps"] == 10.0
         assert data["demand"]["achieved_rps"] == 12.0
         assert data["demand"]["evaluated_configurations"] == 2
-        assert data["demand"]["simulator"] == "aisimulate"
+        assert data["demand"]["simulator"] == "aisim"
         # The winner, not the SDK's throughput-per-GPU pick, is the response.
         assert data["configs"][0]["total_gpus_needed"] == 2
         assert data["sweep"]["strict_sla"] is False
+        # Coverage is the sizes the ledger measured, reported on the shared
+        # sweep facts.
+        assert data["sweep"]["evaluated_gpus"] == [1, 2]
+        assert data["sweep"]["window_min_gpus"] == 1
+        # A simulator that models no fabric reports none rather than inventing
+        # one.
+        assert data["configs"][0]["fabric"] is None
 
     @patch("tools.api_service.app._run_aisimulate_recommendation")
     def test_unmet_demand_returns_200_with_best_observed(self, mock_recommend):
@@ -2324,38 +2971,31 @@ class TestRecommendDemandEndpoint:
         resp = client.post("/recommend", json=body)
         assert resp.status_code == 422
 
-    @patch("tools.api_service.app._backend_memory_fraction_kind", return_value="of_total")
-    @patch("tools.api_service.app._backend_memory_fraction", return_value=0.9)
+    @patch("tools.api_service.app._build_memory_breakdown", return_value=None)
     @patch("tools.api_service.app._run_aisimulate_recommendation")
-    def test_include_config_sizes_from_measured_concurrency(self, mock_recommend, _fraction, _kind):
-        # 12 req/s at 2 s mean latency is 24 concurrent requests. A demand
-        # winner has no requested `bs`, so the config must fall back to the
-        # measured concurrency instead of a placeholder of 1.
+    def test_config_and_memory_use_evaluated_scheduler_limit(self, mock_recommend, mock_memory):
+        prediction = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY, max_num_seqs=384)
+        )
         mock_recommend.return_value = MockLedgerRecommendationResult(
-            candidates=[MockLedgerCandidate(used_gpus=2, metrics=_demand_metrics(12.0))],
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=prediction.model_dump(),
+                ),
+            ],
             counts=MockRecommendationCounts(evaluated=1),
         )
 
-        resp = client.post("/recommend?include=config", json=VALID_DEMAND_BODY)
+        resp = client.post("/recommend?include=config,memory", json=VALID_DEMAND_BODY)
 
-        assert resp.status_code == 200
-        serving = resp.json()["configs"][0]["serving_config"]
-        assert serving["max_num_seqs"] == 24
-
-    @patch("tools.api_service.app._build_memory_breakdown")
-    @patch("tools.api_service.app._run_aisimulate_recommendation")
-    def test_include_memory_sizes_from_measured_concurrency(self, mock_recommend, mock_breakdown):
-        mock_recommend.return_value = MockLedgerRecommendationResult(
-            candidates=[MockLedgerCandidate(used_gpus=2, metrics=_demand_metrics(12.0))],
-            counts=MockRecommendationCounts(evaluated=1),
-        )
-        mock_breakdown.return_value = None
-
-        resp = client.post("/recommend?include=memory", json=VALID_DEMAND_BODY)
-
-        assert resp.status_code == 200
-        # Positional args: ..., isl, osl, concurrency.
-        assert mock_breakdown.call_args.args[8] == 24
+        assert resp.status_code == 200, resp.text
+        config = resp.json()["configs"][0]
+        assert config["engine"] is None
+        assert config["concurrency"] == 20
+        assert config["bs"] == config["serving_config"]["max_num_seqs"] == 384
+        assert mock_memory.call_args.args[8] == 384
 
 
 # ─── concurrency-capacity tests ──────────────────────────────────────────────
@@ -2784,7 +3424,7 @@ class TestCapacityConfig:
         assert config.tokens_per_second_per_user == 7.5
         assert config.power_w == 2100.0
         assert config.mode == "agg"
-        assert config.simulator == "aisimulate"
+        assert config.simulator == "aisim"
 
     def test_no_simulation_leaves_performance_empty_but_sizing_intact(self):
         config = self._config(prediction=None)
@@ -2792,6 +3432,74 @@ class TestCapacityConfig:
         assert config.tokens_per_second is None
         assert config.ttft is None
         assert config.power_w is None
+
+
+class TestCapacityOptionEngine:
+    """The probe runs one worker; the option's replica count is what deploys."""
+
+    def _engine(self, mode: str = "agg"):
+        role = {
+            "replicas": {"value": 1, "source": "evaluated"},
+            "tensor_parallel_size": {"value": 2, "source": "evaluated"},
+            "pipeline_parallel_size": {"value": 1, "source": "evaluated"},
+            "data_parallel_size": {"value": 1, "source": "evaluated"},
+            "context_parallel_size": {"value": 1, "source": "evaluated"},
+            "decode_context_parallel_size": {"value": 1, "source": "evaluated"},
+            "moe_tensor_parallel_size": {"value": 1, "source": "evaluated"},
+            "moe_expert_parallel_size": {"value": 1, "source": "evaluated"},
+            "max_model_len": {"value": 4096, "source": "evaluated"},
+            "max_num_seqs": {"value": 64, "source": "evaluated"},
+            "max_num_batched_tokens": {"value": 8192, "source": "evaluated"},
+            "block_size": {"value": 64, "source": "evaluated"},
+            "gpu_memory_utilization": {"value": 0.9, "source": "evaluated"},
+            "enable_prefix_caching": {"value": True, "source": "evaluated"},
+            "enable_chunked_prefill": {"value": None, "source": "not-modeled"},
+            "kv_cache_dtype": {"value": None, "source": "backend-default"},
+            "quantization": {"value": None, "source": "backend-default"},
+        }
+        engine = {
+            "model": "Qwen/Qwen3-32B",
+            "backend": "vllm",
+            "backend_version": "0.24.0",
+            "mode": mode,
+        }
+        if mode == "agg":
+            engine["agg"] = dict(role)
+        else:
+            engine["prefill"] = dict(role)
+            engine["decode"] = dict(role)
+        return app_module.EngineSection.model_validate(engine)
+
+    def test_an_aggregate_option_reports_its_own_replicas(self):
+        engine = self._engine("agg")
+        candidate = app_module._CapacityCandidate(
+            shape=_capacity_shape(tp=2, dp=1, per_rank_tokens=100_000),
+            replicas=3,
+            context_tokens=1000,
+        )
+
+        merged = app_module._engine_with_option_replicas(engine, candidate)
+
+        assert merged.agg.replicas.value == 3
+        assert merged.agg.replicas.source == "evaluated"
+        assert merged.agg.max_num_seqs.value == 64
+        assert engine.agg.replicas.value == 1
+
+    def test_a_disaggregated_option_reports_each_pool_replicas(self):
+        engine = self._engine("disagg")
+        candidate = app_module._DisaggCapacityCandidate(
+            prefill=app_module._CapacityCandidate(
+                shape=_capacity_shape(tp=1), replicas=1, context_tokens=1000
+            ),
+            decode=app_module._CapacityCandidate(
+                shape=_capacity_shape(tp=2), replicas=4, context_tokens=1000
+            ),
+        )
+
+        merged = app_module._engine_with_option_replicas(engine, candidate)
+
+        assert merged.prefill.replicas.value == 1
+        assert merged.decode.replicas.value == 4
 
 
 class TestCapacityOptionSelection:
@@ -3351,7 +4059,7 @@ class TestRecommendCapacityEndpoint:
         data = response.json()
         assert data["capacity"]["fits"] is True
         assert data["capacity"]["capacity_sequences"] == 229
-        assert data["capacity"]["simulator"] == "aisimulate"
+        assert data["capacity"]["simulator"] == "aisim"
         assert data["configs"][0]["total_gpus_needed"] == 4
         assert data["sweep"]["algorithm"] == "enumerate"
         assert data["demand"] is None
@@ -3451,7 +4159,26 @@ class TestBackendObjectives:
         ]
         assert data["backends"][0]["capacity_options"] == {"disaggregated": True}
 
-    def test_blis_advertises_the_goals_it_implements(self):
+    def test_blis_advertises_the_goals_it_implements(self, monkeypatch):
+        # The build's own engine report is what makes a backend list exist, so
+        # this request path is exercised with the report the deployed build
+        # makes; the endpoint test in test_blis_api.py covers the report's
+        # shape in detail.
+        from tools.api_service.blis.engines import BlisEngine
+
+        monkeypatch.setattr(
+            app_module,
+            "_blis_engines",
+            lambda: (
+                BlisEngine(
+                    kind="vllm",
+                    modeled_version="0.31.0",
+                    modeled_commit=None,
+                    build_version="0.34.0+0fda86a35419",
+                    roles=("colocated", "prefill", "decode"),
+                ),
+            ),
+        )
         data = client.get("/backends?simulator=blis").json()
         assert data["objectives"] == [
             "min_gpus",
@@ -3498,7 +4225,9 @@ class TestMemory:
         mock_kv.side_effect = ValueError("unsupported model/backend/GPU for KV-cache estimation")
         resp = client.post("/memory", json=VALID_MEMORY_BODY)
         assert resp.status_code == 422
-        assert "No performance data" in resp.json()["detail"]
+        # The client-actionable diagnostic is kept rather than replaced with a
+        # generic "no performance data" sentence.
+        assert resp.json()["detail"] == "unsupported model/backend/GPU for KV-cache estimation"
 
     @patch("tools.api_service.app.estimate_kv_cache")
     def test_unexpected_error_returns_500(self, mock_kv):
@@ -3667,7 +4396,7 @@ class TestBackends:
         assert backend["default_version"] == "current"
         # The union still advertises every version; only the default namespace moved.
         assert backend["versions"] == ["0.14.0", "0.24.0", "0.26.0", "0.28.0", "0.31.0"]
-        # AISimulate's P/D search takes no fabric, so it must not ask for one.
+        # AISim's P/D search takes no fabric, so it must not ask for one.
         assert backend["disaggregation_requires_fabric"] is False
 
     def test_system_defaults_follow_each_systems_current_slot(self, monkeypatch):
@@ -3930,7 +4659,9 @@ class TestIntegration:
             "model_path": "Qwen/Qwen3-32B",
             "system": "h200_sxm",
             "backend": "vllm",
-            "backend_version": "0.24.0",
+            # The alias tracks whichever release the SDK declares current; a
+            # literal pin here would stop being queryable as the slots move.
+            "backend_version": "current",
             "tp_size": 2,
         })
         _skip_if_missing_perf_data(resp)
@@ -4002,7 +4733,9 @@ class TestIntegration:
             "model_path": "Qwen/Qwen3-32B",
             "system": "h200_sxm",
             "backend": "vllm",
-            "backend_version": "0.24.0",
+            # Same alias as /memory: the resolved literal is what the response
+            # reports, so this stays queryable as the slots move.
+            "backend_version": "current",
             "tp_size": 2,
             "batch_size": 48,
         })
@@ -4102,7 +4835,7 @@ class TestEstimate:
         # resolved default layout it sent.
         assert resp.json()["moe_tp"] == 2
         assert resp.json()["moe_ep"] == 1
-        assert resp.json()["provenance"]["simulator"] == "aisimulate"
+        assert resp.json()["provenance"]["simulator"] == "aisim"
         assert resp.json()["provenance"]["requested_model"] == VALID_ESTIMATE_BODY["model_path"]
 
     @patch("tools.api_service.app._blis_estimate")
@@ -4159,6 +4892,22 @@ class TestEstimate:
 
         assert resp.status_code == 422
         assert "Accepted versions for a100_sxm/vllm" in resp.json()["detail"]
+
+    @patch("tools.api_service.app._run_aisimulate_prediction")
+    def test_resource_refusal_is_a_client_answer_with_a_code(self, mock_estimate):
+        # A workload that cannot fit the hardware is the caller's answer, not a
+        # bare 500 that reads as a service outage.
+        mock_estimate.side_effect = InsufficientMemoryError(
+            "The model does not fit in GPU memory for any parallel config."
+        )
+
+        resp = client.post("/predict", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "INSUFFICIENT_MEMORY"
+        assert body["gpu_retriable"] is True
+        assert "does not fit in GPU memory" in body["detail"]
 
     @patch("tools.api_service.app._run_aisimulate_prediction")
     def test_unexpected_failure_is_still_a_server_error(self, mock_estimate):
@@ -4352,6 +5101,28 @@ class TestEstimate:
         assert parallel.moe_tensor == 1
         assert parallel.moe_expert == 4
 
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("gemm_quant_mode", "mxfp4"),
+            ("moe_quant_mode", "mxfp4"),
+            ("kvcache_quant_mode", "int4"),
+        ],
+    )
+    def test_prediction_config_refuses_a_quant_mode_the_sdk_does_not_name(self, field, value):
+        body = {**VALID_ESTIMATE_BODY, field: value}
+        request = app_module.EstimateRequest.model_validate(body)
+
+        with pytest.raises(HTTPException) as raised:
+            app_module._aisimulate_prediction_config(request)
+
+        assert raised.value.status_code == 422
+        detail = raised.value.detail
+        # The setting is named, with the values the SDK takes, rather than the
+        # shared KeyError branch blaming the model_config.
+        assert field in detail
+        assert "model_config" not in detail
+
     def test_prediction_config_resolves_each_disagg_pool_width(self):
         body = {
             **VALID_ESTIMATE_BODY,
@@ -4484,7 +5255,7 @@ class TestEstimate:
 # The real replay error for a model the selected data never measured. The runner
 # wraps it, so the service has to classify it by text, not by exception type.
 EMPIRICAL_GAP = (
-    "AISimulate replay failed: engine error: generalized engine worker 0 is now poisoned "
+    "AISim replay failed: engine error: generalized engine worker 0 is now poisoned "
     "because a rank may have been partially mutated: executing attention-DP rank 0: external "
     "prefill prediction failed: AIC static_ctx evidence prediction failed: "
     "EmpiricalNotImplementedError: empirical estimation not implemented: No empirical "
@@ -5054,23 +5825,350 @@ class TestSimulatorRevision:
     def test_blis_commit_follows_its_release_and_never_drifts(self, monkeypatch):
         monkeypatch.delenv("BLIS_COMMIT", raising=False)
         monkeypatch.delenv("BLIS_VERSION", raising=False)
-        assert (
-            app_module.blis_commit()
-            == "762f1605ff27cd825d6b2cb2d9e991cd4b864c91"
-        )
+        assert app_module.blis_commit() == blis_runtime.DEFAULT_BLIS_COMMIT
 
-        # An overridden release without its commit must report no revision
-        # rather than the default release's commit.
-        monkeypatch.setenv("BLIS_VERSION", "0.16.0")
+        # An overridden version without its commit must report no revision
+        # rather than the default build's commit.
+        monkeypatch.setenv("BLIS_VERSION", "0.20.0")
         assert app_module.blis_commit() is None
 
-        # The default release resolves its commit even when the build sets only
+        # The default build resolves its commit even when the image sets only
         # BLIS_VERSION, as the Containerfile does.
-        monkeypatch.setenv("BLIS_VERSION", "0.15.0")
-        assert (
-            app_module.blis_commit()
-            == "762f1605ff27cd825d6b2cb2d9e991cd4b864c91"
-        )
+        monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
+        assert app_module.blis_commit() == blis_runtime.DEFAULT_BLIS_COMMIT
 
         monkeypatch.setenv("BLIS_COMMIT", "abc1234")
         assert app_module.blis_commit() == "abc1234"
+
+    def test_blis_release_reports_the_upstream_release_with_a_v_prefix(self, monkeypatch):
+        monkeypatch.delenv("BLIS_VERSION", raising=False)
+
+        assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
+
+        # The image states the release it was published from.
+        monkeypatch.setenv("BLIS_VERSION", blis_runtime.DEFAULT_BLIS_VERSION)
+        assert app_module.blis_release() == blis_runtime.DEFAULT_BLIS_RELEASE
+
+        # Another image's release is reported as that image states it.
+        monkeypatch.setenv("BLIS_VERSION", "0.21.0")
+        assert app_module.blis_release() == "v0.21.0"
+
+    def test_aisim_release_reports_the_sdk_version_with_a_v_prefix(self, monkeypatch):
+        import aisimulate
+
+        monkeypatch.setattr(aisimulate, "__version__", "0.15.0")
+        assert app_module._installed_aisimulate_version() == "v0.15.0"
+
+        monkeypatch.setattr(aisimulate, "__version__", "v0.15.0")
+        assert app_module._installed_aisimulate_version() == "v0.15.0"
+
+
+# ─── engine limits (include=engine) ──────────────────────────────────────────
+
+
+def _evaluated_prediction(request):
+    """A prediction that carries the spec it compiled, as a real run does.
+
+    ``_run_aisimulate_prediction`` attaches ``spec``/``spec_config`` only when
+    the caller asked for engine limits, so this double mirrors that and lets a
+    test tell the requested branch from the omitted one.
+    """
+    from aisimulate.compiler import prediction_to_replay_spec
+
+    config = app_module._aisimulate_prediction_config(request)
+    result = app_module._PredictionResult({"ttft_ms": 471.378, "tpot_ms": 28.118})
+    result.spec = prediction_to_replay_spec(config)
+    result.spec_config = config
+    return result
+
+
+class TestEngineLimits:
+    def test_predict_reports_the_limits_the_run_compiled(self, monkeypatch):
+        monkeypatch.setattr(
+            app_module,
+            "_run_aisimulate_prediction",
+            lambda req, include: (
+                _evaluated_prediction(req)
+                if "engine" in include
+                else make_mock_estimate_result()
+            ),
+        )
+
+        resp = client.post("/predict?include=engine", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 200
+        engine = resp.json()["engine"]
+        assert engine["mode"] == "agg"
+        assert engine["backend"] == "vllm"
+        # Read back from the compiled spec: TP from the request, the scheduler
+        # limits and block size from what the simulator resolved.
+        assert engine["agg"]["tensor_parallel_size"] == {"value": 2, "source": "evaluated"}
+        assert engine["agg"]["replicas"] == {"value": 1, "source": "evaluated"}
+        assert engine["agg"]["max_model_len"]["value"] == 5000
+        assert engine["agg"]["max_num_seqs"]["value"] == 128
+        assert engine["agg"]["max_num_batched_tokens"]["value"] == 8192
+        assert engine["agg"]["block_size"]["value"] == 64
+        assert engine["agg"]["enable_prefix_caching"]["value"] is True
+        assert engine["prefill"] is None
+        assert engine["decode"] is None
+
+    def test_predict_omits_the_section_unless_asked(self, monkeypatch):
+        monkeypatch.setattr(
+            app_module, "_run_aisimulate_prediction", lambda req, include: make_mock_estimate_result()
+        )
+
+        resp = client.post("/predict", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["engine"] is None
+
+    def test_a_stand_in_prediction_never_invents_limits(self, monkeypatch):
+        # No compiled spec means no evaluated limits: an unavailable run or a
+        # double must report nothing rather than a reconstructed default.
+        monkeypatch.setattr(
+            app_module, "_run_aisimulate_prediction", lambda req, include: make_mock_estimate_result()
+        )
+
+        resp = client.post("/predict?include=engine", json=VALID_ESTIMATE_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["engine"] is None
+
+    def test_a_disaggregated_run_reports_both_pools(self, monkeypatch):
+        monkeypatch.setattr(
+            app_module,
+            "_run_aisimulate_prediction",
+            lambda req, include: (
+                _evaluated_prediction(req) if "engine" in include else make_mock_estimate_result()
+            ),
+        )
+        body = {
+            **VALID_ESTIMATE_BODY,
+            "mode": "disagg",
+            "prefill_tp_size": 1,
+            "prefill_num_workers": 2,
+            "decode_tp_size": 2,
+            "decode_num_workers": 3,
+        }
+
+        resp = client.post("/predict?include=engine", json=body)
+
+        assert resp.status_code == 200, resp.text
+        engine = resp.json()["engine"]
+        assert engine["mode"] == "disagg"
+        assert engine["agg"] is None
+        assert engine["prefill"]["tensor_parallel_size"]["value"] == 1
+        assert engine["prefill"]["replicas"]["value"] == 2
+        assert engine["decode"]["tensor_parallel_size"]["value"] == 2
+        assert engine["decode"]["replicas"]["value"] == 3
+
+
+class TestEngineFromConfig:
+    def test_a_saved_config_is_compiled_for_its_limits(self):
+        request = app_module.EstimateRequest(**{**VALID_ESTIMATE_BODY, "backend_version": "0.24.0"})
+        config = app_module._aisimulate_prediction_config(request)
+
+        engine = app_module._engine_section_from_config(
+            config.model_dump(), model=VALID_ESTIMATE_BODY["model_path"]
+        )
+
+        assert engine is not None
+        assert engine.mode == "agg"
+        assert engine.backend_version == "0.24.0"
+        assert engine.model == VALID_ESTIMATE_BODY["model_path"]
+        assert engine.agg.max_model_len.value == 5000
+
+    def test_a_config_the_sdk_cannot_compile_yields_no_section(self):
+        assert app_module._engine_section_from_config({"engine": "not-a-mapping"}, model="m") is None
+        assert app_module._engine_section_from_config({}, model="m") is None
+        assert app_module._engine_section_from_config(None, model="m") is None
+
+    def test_a_prediction_without_a_compiled_spec_reports_nothing(self):
+        assert app_module._prediction_engine(make_mock_estimate_result(), model="m") is None
+
+    def test_a_prediction_with_a_compiled_spec_reports_it(self):
+        request = app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        prediction = _evaluated_prediction(request)
+
+        engine = app_module._prediction_engine(prediction, model=VALID_ESTIMATE_BODY["model_path"])
+
+        assert engine is not None
+        assert engine.agg.tensor_parallel_size.value == 2
+
+
+class TestRecordEngineLimits:
+    def _record(self, *, prediction_config):
+        return MockLedgerCandidate(
+            used_gpus=4,
+            metrics=_demand_metrics(12.0),
+            provenance=MockLedgerProvenance(
+                topology={
+                    "deployment_mode": "agg",
+                    "tp": 4,
+                    "pp": 1,
+                    "attention_dp": 1,
+                    "replicas": 1,
+                }
+            ),
+            prediction_config=prediction_config,
+        )
+
+    def test_include_engine_reads_the_limits_the_record_was_measured_with(self):
+        saved = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        )
+        request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
+
+        config = app_module._demand_config_from_record(
+            self._record(prediction_config=saved.model_dump()), request, include={"engine"}
+        )
+
+        assert config.engine is not None
+        assert config.engine.agg.tensor_parallel_size.value == 2
+        assert config.engine.agg.max_num_seqs.value == 128
+
+    def test_a_record_without_a_prediction_config_reports_no_engine(self):
+        request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
+
+        config = app_module._demand_config_from_record(
+            self._record(prediction_config=None), request, include={"engine"}
+        )
+
+        assert config.engine is None
+
+    def test_the_section_is_absent_when_engine_was_not_requested(self):
+        saved = app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        )
+        request = app_module.RecommendRequest.model_validate(VALID_DEMAND_BODY)
+
+        config = app_module._demand_config_from_record(
+            self._record(prediction_config=saved.model_dump()), request, include=set()
+        )
+
+        assert config.engine is None
+
+
+class TestRecommendEngineIncludeEndpoints:
+    """`include=engine` reaches every objective, not only the capacity path."""
+
+    def _saved_config(self):
+        return app_module._aisimulate_prediction_config(
+            app_module.EstimateRequest(**VALID_ESTIMATE_BODY)
+        ).model_dump()
+
+    def _record(self, *, used_gpus: int, prediction_config):
+        """One ledger record with the attributes the Pareto row reads."""
+        return types.SimpleNamespace(
+            candidate_id=f"candidate-{used_gpus:06d}",
+            status="feasible",
+            reason_category=None,
+            used_gpus=used_gpus,
+            metrics={},
+            objectives=None,
+            provenance=types.SimpleNamespace(
+                topology={"deployment_mode": "agg"}, performance_data=[]
+            ),
+            prediction_config=prediction_config,
+        )
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_min_gpus_reports_the_candidate_limits(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result(
+            [MockCandidate(prediction_config=self._saved_config())]
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        engine = resp.json()["configs"][0]["engine"]
+        assert engine is not None
+        assert engine["model"] == VALID_RECOMMEND_BODY["model_path"]
+        assert engine["mode"] == "agg"
+        assert engine["agg"]["tensor_parallel_size"]["value"] == 2
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_min_gpus_omits_engine_without_the_flag(self, mock_recommend):
+        mock_recommend.return_value = make_mock_recommendation_result()
+
+        resp = client.post("/recommend", json=VALID_RECOMMEND_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["configs"][0]["engine"] is None
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_demand_winner_reports_the_limits_it_was_measured_with(self, mock_recommend):
+        mock_recommend.return_value = MockLedgerRecommendationResult(
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=self._saved_config(),
+                )
+            ],
+            counts=MockRecommendationCounts(evaluated=1),
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_DEMAND_BODY)
+
+        assert resp.status_code == 200, resp.text
+        config = resp.json()["configs"][0]
+        assert config["bs"] == config["engine"]["agg"]["max_num_seqs"]["value"] == 128
+
+    @patch("tools.api_service.app._run_aisimulate_recommendation")
+    def test_demand_winner_without_a_config_reports_no_engine(self, mock_recommend):
+        mock_recommend.return_value = MockLedgerRecommendationResult(
+            candidates=[
+                MockLedgerCandidate(
+                    used_gpus=2,
+                    metrics=_demand_metrics(12.0),
+                    prediction_config=None,
+                )
+            ],
+            counts=MockRecommendationCounts(evaluated=1),
+        )
+
+        resp = client.post("/recommend?include=config,memory,engine", json=VALID_DEMAND_BODY)
+
+        assert resp.status_code == 200
+        config = resp.json()["configs"][0]
+        assert config["engine"] is None
+        assert config["serving_config"] is None
+        assert config["memory_breakdown"] is None
+        assert config["bs"] is None
+
+    @patch("tools.api_service.app._run_pareto_recommendation")
+    def test_pareto_candidates_each_report_their_own_limits(self, mock_run):
+        first = self._record(used_gpus=2, prediction_config=self._saved_config())
+        second = self._record(
+            used_gpus=4,
+            prediction_config=app_module._aisimulate_prediction_config(
+                app_module.EstimateRequest(**{**VALID_ESTIMATE_BODY, "tp_size": 4})
+            ).model_dump(),
+        )
+        mock_run.return_value = (
+            MockParetoResult(candidates=[first, second], selected_candidates=[first]),
+            (1, 16),
+        )
+
+        resp = client.post("/recommend?include=engine", json=VALID_PARETO_BODY)
+
+        assert resp.status_code == 200, resp.text
+        engines = [candidate["engine"] for candidate in resp.json()["candidates"]]
+        assert engines[0] is not None and engines[1] is not None
+        assert engines[0]["agg"]["tensor_parallel_size"]["value"] == 2
+        assert engines[1]["agg"]["tensor_parallel_size"]["value"] == 4
+
+    @patch("tools.api_service.app._run_pareto_recommendation")
+    def test_pareto_omits_engine_without_the_flag(self, mock_run):
+        mock_run.return_value = (
+            MockParetoResult(candidates=[self._record(used_gpus=2, prediction_config=None)]),
+            (1, 16),
+        )
+
+        resp = client.post("/recommend", json=VALID_PARETO_BODY)
+
+        assert resp.status_code == 200
+        assert all(
+            candidate["engine"] is None for candidate in resp.json()["candidates"]
+        )

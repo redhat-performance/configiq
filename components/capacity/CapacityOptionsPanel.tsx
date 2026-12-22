@@ -34,12 +34,12 @@ const ROLE_LABELS: Record<CapacityOptionRole, string> = {
   shortfall: 'Best effort',
 };
 
-const C_MINIMUM = '#0066cc';
+const C_MINIMUM = 'var(--gc-link)';
 const C_SAME = '#009596';
 const C_LARGER = '#5752d1';
 const C_DISAGG = '#a18fff';
-const C_SHORTFALL = '#c58c00';
-const C_SELECTED = '#f0ab00';
+const C_SHORTFALL = 'var(--gc-warn-text)';
+const C_SELECTED = 'var(--gc-warn)';
 
 function optionColor(role: CapacityOptionRole): string {
   switch (role) {
@@ -121,7 +121,7 @@ function topologyLabel(result: RecommendResult, capacityMode: 'agg' | 'disagg'):
   return `${rec.replicasNeeded}× ${agg}`;
 }
 
-function useContainerWidth(): [React.RefObject<HTMLDivElement>, number] {
+function useContainerWidth(): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = React.useRef<HTMLDivElement>(null);
   const [width, setWidth] = React.useState(640);
   React.useEffect(() => {
@@ -143,6 +143,12 @@ interface ChartPoint {
   option: RecommendCapacityOption;
   name: string;
 }
+
+// The comparison curve plots a subset of the same points as the scatter.
+// Excluding it from voronoi resolution keeps each hover to one point, so the
+// tooltip lists the point label once instead of once per data component at
+// that coordinate.
+const CAPACITY_CURVE_NAME = 'capacity-curve';
 
 function LegendDot({ color, label }: { color: string; label: string }) {
   return (
@@ -213,6 +219,7 @@ function CapacityChart({ options, selectedOptionId, onSelect }: CapacityChartPro
         containerComponent={
           <ChartVoronoiContainer
             labels={({ datum }) => (datum as ChartPoint).name ?? ''}
+            voronoiBlacklist={[CAPACITY_CURVE_NAME]}
             constrainToVisibleArea
           />
         }
@@ -224,9 +231,9 @@ function CapacityChart({ options, selectedOptionId, onSelect }: CapacityChartPro
         <ChartAxis
           label="TTFT (ms, lower is better)"
           style={{
-            axisLabel: { fontSize: 12, padding: 38, fill: '#3c3f42' },
-            tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
-            grid: { stroke: '#f0f0f0' },
+            axisLabel: { fontSize: 12, padding: 38, fill: 'var(--gc-text-2)' },
+            tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
+            grid: { stroke: 'var(--gc-bg-2)' },
           }}
         />
         <ChartAxis
@@ -234,13 +241,14 @@ function CapacityChart({ options, selectedOptionId, onSelect }: CapacityChartPro
           label="Throughput per GPU (tok/s/GPU)"
           tickFormat={(t: number) => fmtThousands(t)}
           style={{
-            axisLabel: { fontSize: 12, padding: 62, fill: '#3c3f42' },
-            tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
-            grid: { stroke: '#f0f0f0' },
+            axisLabel: { fontSize: 12, padding: 62, fill: 'var(--gc-text-2)' },
+            tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
+            grid: { stroke: 'var(--gc-bg-2)' },
           }}
         />
         {efficient.length > 1 && (
           <ChartLine
+            name={CAPACITY_CURVE_NAME}
             data={efficient}
             interpolation="stepAfter"
             style={{ data: { stroke: C_MINIMUM, strokeWidth: 2, opacity: 0.3 } }}
@@ -257,7 +265,7 @@ function CapacityChart({ options, selectedOptionId, onSelect }: CapacityChartPro
                 selectedOptionId === args.datum?.option.optionId
                   ? C_SELECTED
                   : optionColor(args.datum?.option.role ?? 'larger'),
-              stroke: '#fff',
+              stroke: 'var(--gc-bg)',
               strokeWidth: 2,
             },
           }}

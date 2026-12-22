@@ -100,6 +100,27 @@ it('isolates models-only caching and keeps the existing full-data default for ot
   expect(view.state.gpuCloudRates.size).toBe(0)
 })
 
+it('reads only infrastructure prices for a systems-only consumer', async () => {
+  const view = await harness(true, 'merged', 'systems')
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/models'))).toBe(false)
+  expect(view.state.models).toEqual([])
+  expect(view.state.gpuCloudRates.size).toBe(1)
+  expect(view.state.gpuHardwareCosts.size).toBe(1)
+  // The catalogue is complete for this scope, so a healthy read is cached.
+  await act(async () => vi.advanceTimersByTimeAsync(60_000))
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('ignores hosted-model health for systems-only pricing', async () => {
+  reply = url => url.includes('/health') ? Response.json({ status: 'ok', version: 'test', sources: {
+    'models.litellm': { last_success: null, last_error: null, stale: true },
+  } }) : healthyResponse(url)
+  await harness(true, 'merged', 'systems')
+  await act(async () => vi.advanceTimersByTimeAsync(60_000))
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
 it('deduplicates simultaneous consumers of the same pricing scope', async () => {
   const { useCostings } = await import('./useCostings')
   function Consumer() { useCostings(true); return null }
@@ -189,6 +210,24 @@ it('never renders full-scope infrastructure in a models-only consumer', async ()
   view.renders.length = 0
   await view.render(true, 'merged', 'models')
   expect(view.renders.every(data => data.gpuCloudRates.size === 0 && data.gpuHardwareCosts.size === 0)).toBe(true)
+})
+
+it('reports the proxy reason instead of a bare status code', async () => {
+  const view = await harness(true, 'openrouter', 'models')
+  reply = () => Response.json(
+    {
+      status: 'failed',
+      error: {
+        code: 'COSTINGS_UNCONFIGURED',
+        message: 'This deployment has no pricing service configured (AICOSTINGS_GATEWAY_URL is unset).',
+      },
+    },
+    { status: 503 },
+  )
+
+  await view.render(true, 'merged', 'models')
+
+  expect(view.state.error).toContain('AICOSTINGS_GATEWAY_URL')
 })
 
 it('preserves last-good values during refresh failures and automatically recovers', async () => {

@@ -1,10 +1,11 @@
 // Single source of truth for the AISimulators request timeout.
 //
-// Leave headroom above the simulator's 180s min-GPU search budget for the
-// response. The deployment's reverse proxy must wait longer than this timeout.
+// The default must stay below nginx's webapp proxy_read_timeout (120s; see
+// configiq-deploy/deploy.sh) so a slow request surfaces the app's
+// AISIM_TIMEOUT rather than a bare nginx 504.
 
 /** Default AISimulators timeout (seconds) when the env var is unset. */
-export const DEFAULT_GATEWAY_TIMEOUT_SECONDS = 210
+export const DEFAULT_GATEWAY_TIMEOUT_SECONDS = 90
 
 /**
  * Resolve the configured AISimulators timeout in seconds, honoring the

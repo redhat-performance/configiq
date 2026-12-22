@@ -1,0 +1,132 @@
+# Which release train this cluster follows.
+#
+#   dev      track main and the moving `dev` image tag; the lab's channel.
+#   release  track the newest vX.Y.Z tag, never a branch; production's channel.
+#   manual    upgrade only when a Job is started from the CronJob; for an
+#             air-gapped install, with the chart supplied by the operator.
+#
+# The CronJob runs with a ServiceAccount that may change the site release in
+# this namespace only. It never gets cluster-wide access.
+channel: manual
+
+# The Helm release to upgrade, in the namespace this chart is installed in.
+releaseName: configiq
+
+# The ConfigMap, in this namespace, holding the values file passed to
+# `helm upgrade`. Required: the updater never reuses the values stored in the
+# release, because a key the chart added since then would silently stay unset.
+valuesConfigMap: ""
+valuesKey: values.yaml
+
+# The Dashboard community plugin. A cluster that has the plugin installed
+# should not need a second switch to keep it current, so the updater manages
+# `releaseName` whenever that release exists in this namespace, and does
+# nothing when it does not. There is no marker to set and nothing to enable:
+# the values it upgrades with are the ones the release already stores, read
+# once per run, so the first run cannot replace an install.
+plugin:
+  # The Helm release to upgrade, in the namespace this chart is installed in.
+  releaseName: configiq-plugin
+  # Optional: the ConfigMap, in this namespace, that holds the plugin chart's
+  # values. When empty — the default — the values are read from the release.
+  # Point this at a file when the values should live in version control; it is
+  # separate from the site's because the plugin chart takes `siteUrl` and
+  # `registration`.
+  valuesConfigMap: ""
+  valuesKey: values.yaml
+  # The bundle repository whose `dev` tag the dev channel follows.
+  imageRepository: ghcr.io/redhat-performance/configiq-plugin
+  # manual channel only: the plugin chart the operator supplies, as a path or
+  # an `oci://` reference. An OCI reference also needs `chartVersion`.
+  chartRef: ""
+  chartVersion: ""
+  # Where the Dashboard runs. A new bundle is served after the Dashboard
+  # restarts, which the updater cannot do from its namespace, so it prints the
+  # command with this namespace.
+  dashboardNamespace: redhat-ods-applications
+
+# Override the channel's schedule. dev polls every five minutes, release
+# hourly, and manual is suspended whatever this says.
+schedule: ""
+
+# Suspend the schedule without uninstalling. The manual channel is always
+# suspended: it runs only when a Job is created from the CronJob.
+suspend: false
+
+# Where the chart comes from for dev and release. manual uses chartRef instead.
+git:
+  repository: https://github.com/redhat-performance/configiq
+  branch: main
+
+# manual channel only: a chart directory or .tgz path, or an oci:// reference.
+# An air-gapped install mounts the mirrored chart (for example at /chart) and
+# sets chartRef to that path. An oci:// reference also needs chartVersion.
+chartRef: ""
+chartVersion: ""
+
+# How long `helm upgrade --wait` may take before the release is rolled back.
+# `--atomic` uses the same budget again for the rollback.
+timeout: 10m
+
+# How long the Job may run before Kubernetes kills it. Each release a run
+# upgrades may spend `timeout` waiting and the same again on its atomic
+# rollback, so the deadline must cover twice `timeout` per release — the site,
+# and the plugin when that release exists — plus the time the pod needs to
+# start and fetch. Killing Helm mid-rollback leaves a release pending.
+activeDeadlineSeconds: 3600
+
+# What the dev channel follows. Each entry's `dev` tag must report the commit
+# being installed as its `org.opencontainers.image.revision` label, and the
+# upgrade pins every digest, so a poll during a build is a no-op and a merge
+# moves all of them together. `valuesKey` is where deploy/chart takes the
+# image. These are the images this repository builds for that chart; Valkey
+# comes from registry.redhat.io and does not move with a commit. Drop an entry
+# when the install disables that component, or its image would hold the channel
+# back.
+dev:
+  images:
+    - repository: ghcr.io/redhat-performance/configiq
+      valuesKey: image
+    - repository: ghcr.io/redhat-performance/aisimulators
+      valuesKey: aisimulators.image
+    - repository: ghcr.io/redhat-performance/aicostings
+      valuesKey: aicostings.image
+
+image:
+  repository: ghcr.io/redhat-performance/configiq-fleet
+  # Defaults to the chart's appVersion; pin a digest for bit-for-bit upgrades.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  # Defaults to the chart's fullname.
+  name: ""
+  annotations: {}
+
+# Create the Role and RoleBinding that let the ServiceAccount manage the site
+# release. Set false when the cluster already provides an equivalent binding.
+rbac:
+  create: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Any further environment variable for the updater, as a list of {name, value}.
+extraEnv: []
+
+# Any further volumes and mounts, for a `manual` chart that is not readable from
+# the values ConfigMap — a mirrored chart on an image or a CSI volume, for
+# example. The updater reads `chartRef`, so mount it where that path points.
+extraVolumes: []
+extraVolumeMounts: []

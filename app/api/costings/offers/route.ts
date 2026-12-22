@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server'
 import { recordErrorCode } from '@/lib/otel-metrics'
+import { costingsAvailability, costingsGatewayUrl } from '@/lib/api/optional-services'
 
 /** Additive proxy: no browser credentials, no legacy systems-response changes. */
 export async function GET() {
-  const base = process.env.AICOSTINGS_GATEWAY_URL || 'https://aicostings.dev'
+  const base = costingsGatewayUrl()
+  if (!base) {
+    recordErrorCode('/api/costings/offers', 'OFFERS_UNCONFIGURED', 503)
+    return NextResponse.json(
+      { error: { code: 'OFFERS_UNCONFIGURED', message: costingsAvailability().reason } },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
   const timeout = Number.parseInt(process.env.AICOSTINGS_TIMEOUT_SECONDS || '', 10) || 30
   try {
     const response = await fetch(`${base}/offers`, {

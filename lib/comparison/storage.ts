@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  COMPARISON_READABLE_VERSIONS,
   COMPARISON_SCHEMA_VERSION,
   COMPARISON_STORAGE_KEY,
   MAX_COMPARISON_BYTES,
@@ -8,6 +9,7 @@ import {
   emptyComparisonDocument,
   type ComparisonDocument,
   type ComparisonEntry,
+  type ComparisonFigures,
 } from './types'
 
 const nullableNumber = z.number().finite().nullable()
@@ -29,7 +31,97 @@ const goalSchema = z.object({
   targetConcurrency: nullableNumber,
 })
 
-const entrySchema = z.object({
+const engineFieldSchema = z.object({
+  value: z.union([z.boolean(), z.number().finite(), z.string(), z.null()]),
+  source: z.enum(['evaluated', 'requested', 'backend-default', 'not-modeled']),
+})
+
+const engineRoleSchema = z.object({
+  replicas: engineFieldSchema,
+  tensor_parallel_size: engineFieldSchema,
+  pipeline_parallel_size: engineFieldSchema,
+  data_parallel_size: engineFieldSchema,
+  context_parallel_size: engineFieldSchema,
+  decode_context_parallel_size: engineFieldSchema,
+  moe_tensor_parallel_size: engineFieldSchema,
+  moe_expert_parallel_size: engineFieldSchema,
+  max_model_len: engineFieldSchema,
+  max_num_seqs: engineFieldSchema,
+  max_num_batched_tokens: engineFieldSchema,
+  block_size: engineFieldSchema,
+  gpu_memory_utilization: engineFieldSchema,
+  enable_prefix_caching: engineFieldSchema,
+  enable_chunked_prefill: engineFieldSchema,
+  kv_cache_dtype: engineFieldSchema,
+  quantization: engineFieldSchema,
+  // Absent from a snapshot saved before these were reported. Defaulting, rather
+  // than requiring them, keeps that snapshot renderable: an empty list and an
+  // empty map say "the caller added nothing", which is what it recorded.
+  extra_args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+})
+
+const engineRouterSchema = z.object({
+  policy: z.string().min(1),
+  path: z.string().min(1),
+  sha256: z.string().min(1),
+  version: z.string().nullable(),
+})
+
+const engineSectionSchema = z.object({
+  model: z.string().min(1),
+  backend: z.string().min(1),
+  backend_version: z.string().nullable(),
+  mode: z.enum(['agg', 'disagg']),
+  agg: engineRoleSchema.nullable(),
+  prefill: engineRoleSchema.nullable(),
+  decode: engineRoleSchema.nullable(),
+  // Also absent from an older snapshot, for the same reason.
+  router: engineRouterSchema.nullable().default(null),
+})
+
+const deploymentSchema = z.object({
+  engine: engineSectionSchema,
+  modelConfigData: z.record(z.string(), z.unknown()).nullable(),
+})
+
+const modelInfoSchema = z.object({
+  model: z.string().min(1),
+  available: z.boolean(),
+  isMoe: z.boolean().nullable(),
+  architecture: z.string().nullable(),
+  source: z.enum(['resolved', 'supplied-config']).nullable(),
+  reason: z.string().nullable(),
+})
+
+const topologySchema = z.object({
+  tp: positiveInt.nullable(),
+  pp: positiveInt.nullable(),
+  replicas: positiveInt.nullable(),
+  prefill: phaseSchema.nullable(),
+  decode: phaseSchema.nullable(),
+})
+
+const figuresSchema = z.object({
+  gpus: positiveNumber,
+  ttftMs: nullableNumber,
+  tpotMs: nullableNumber,
+  requestLatencyMs: nullableNumber,
+  tokensPerSecond: nullableNumber,
+  tokensPerSecondPerGpu: nullableNumber,
+  tokensPerSecondPerUser: nullableNumber,
+  weightMemoryGb: nullableNumber,
+  kvCachePerRequestMb: nullableNumber,
+  kvCacheUsedGb: nullableNumber,
+  totalVramGb: nullableNumber,
+  cloudMonthlyUsd: nullableNumber,
+  cloudFiveYearUsd: nullableNumber,
+  selfHostedMonthlyUsd: nullableNumber,
+  selfHostedFiveYearUsd: nullableNumber,
+})
+
+/** Fields every saved entry carries, whichever page produced it. */
+const sharedEntryFields = {
   id: z.string().min(1),
   savedAt: z.string().min(1),
   name: z.string().min(1),
@@ -41,40 +133,52 @@ const entrySchema = z.object({
   engineVersion: z.string().nullable(),
   backend: z.string().nullable(),
   backendVersion: z.string().nullable(),
+  topology: topologySchema,
+  figures: figuresSchema,
+  // Absent from a snapshot saved before the facts include existed; null when
+  // the run requested none or reported them unavailable.
+  modelInfo: modelInfoSchema.nullable().optional(),
+  deployment: deploymentSchema.nullable().optional(),
+}
+
+const resultEntrySchema = z.object({
+  kind: z.literal('result'),
+  ...sharedEntryFields,
   goal: goalSchema.nullable().optional(),
+  demandReplay: z.object({
+    meanInFlight: z.number().nonnegative(),
+    basis: z.enum(['engine_in_flight', 'estimated_in_flight']),
+  }).nullable().optional(),
   mode: z.enum(['agg', 'disagg']),
   workload: z.object({
     isl: positiveInt,
     osl: positiveInt,
-    concurrency: positiveInt,
+    concurrency: positiveInt.nullable(),
     weightPrecision: z.string().min(1),
     kvPrecision: z.string().min(1),
   }),
-  topology: z.object({
-    tp: positiveInt.nullable(),
-    pp: positiveInt.nullable(),
-    replicas: positiveInt.nullable(),
-    prefill: phaseSchema.nullable(),
-    decode: phaseSchema.nullable(),
-  }),
-  figures: z.object({
-    gpus: positiveNumber,
-    ttftMs: nullableNumber,
-    tpotMs: nullableNumber,
-    requestLatencyMs: nullableNumber,
-    tokensPerSecond: nullableNumber,
-    tokensPerSecondPerGpu: nullableNumber,
-    tokensPerSecondPerUser: nullableNumber,
-    weightMemoryGb: nullableNumber,
-    kvCachePerRequestMb: nullableNumber,
-    kvCacheUsedGb: nullableNumber,
-    totalVramGb: nullableNumber,
-    cloudMonthlyUsd: nullableNumber,
-    cloudFiveYearUsd: nullableNumber,
-    selfHostedMonthlyUsd: nullableNumber,
-    selfHostedFiveYearUsd: nullableNumber,
+})
+
+/**
+ * A sweep row keeps the workload the sweep was submitted for. Its resident
+ * concurrency is not reported, so the schema requires the explicit null instead
+ * of accepting a borrowed target.
+ */
+const candidateEntrySchema = z.object({
+  kind: z.literal('candidate'),
+  ...sharedEntryFields,
+  candidateId: z.string().min(1),
+  mode: z.string().min(1).nullable(),
+  workload: z.object({
+    isl: positiveInt,
+    osl: positiveInt,
+    concurrency: z.null(),
+    weightPrecision: z.string().min(1),
+    kvPrecision: z.string().min(1),
   }),
 })
+
+const entrySchema = z.discriminatedUnion('kind', [resultEntrySchema, candidateEntrySchema])
 
 const documentSchema = z.object({
   schemaVersion: z.literal(COMPARISON_SCHEMA_VERSION),
@@ -111,6 +215,29 @@ function issueMessage(error: z.ZodError): string {
 }
 
 /**
+ * Read a version 1 document into the current shape.
+ *
+ * Version 1 had one entry kind, so every entry becomes a result entry. The
+ * fields themselves are unchanged; only the discriminator and the document
+ * version are added. Validation still runs afterwards, so a malformed legacy
+ * entry is reported rather than trusted because it is old.
+ */
+function upgradeVersionOne(value: Record<string, unknown>): Record<string, unknown> {
+  // A missing, null, or non-array container is not an empty comparison. Leave
+  // the document untouched so validation rejects it; upgrading it to `[]` would
+  // let an import replace the saved set with nothing.
+  if (!Array.isArray(value.entries)) return value
+  return {
+    schemaVersion: COMPARISON_SCHEMA_VERSION,
+    entries: value.entries.map(entry => {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry
+      const record = entry as Record<string, unknown>
+      return 'kind' in record ? record : { ...record, kind: 'result' }
+    }),
+  }
+}
+
+/**
  * Validate a document as a whole, including the bounds an entry may occupy.
  *
  * Import and storage both go through this, so a file cannot introduce an entry
@@ -123,18 +250,33 @@ export function parseComparisonDocument(value: unknown): ParseResult {
   }
 
   const version = (value as { schemaVersion?: unknown }).schemaVersion
-  if (version !== COMPARISON_SCHEMA_VERSION) {
+  if (!COMPARISON_READABLE_VERSIONS.some(readable => readable === version)) {
     return {
       ok: false,
       problem: typeof version === 'number'
-        ? `Unsupported comparison version ${version}; this build reads version ${COMPARISON_SCHEMA_VERSION}.`
-        : `The comparison set does not declare schema version ${COMPARISON_SCHEMA_VERSION}.`,
+        ? `Unsupported comparison version ${version}; this build reads versions ${COMPARISON_READABLE_VERSIONS.join(', ')}.`
+        : `The comparison set does not declare a comparison schema version.`,
     }
   }
 
-  const parsed = documentSchema.safeParse(value)
+  const record = value as Record<string, unknown>
+  const upgraded = version === 1
+    ? upgradeVersionOne(record)
+    : { ...record, schemaVersion: COMPARISON_SCHEMA_VERSION }
+  const parsed = documentSchema.safeParse(upgraded)
   if (!parsed.success) {
     return { ok: false, problem: `The comparison set is not valid: ${issueMessage(parsed.error)}` }
+  }
+
+  for (const entry of parsed.data.entries) {
+    if (entry.kind !== 'result' || entry.goal?.kind !== 'throughput') continue
+    entry.workload.concurrency = null
+    entry.figures.kvCachePerRequestMb = null
+    // Old demand snapshots stored the aggregate throughput divided by users.
+    if (entry.demandReplay === undefined) {
+      entry.figures.tokensPerSecondPerUser = null
+      entry.demandReplay = null
+    }
   }
 
   if (parsed.data.entries.length > MAX_COMPARISON_ENTRIES) {
@@ -232,12 +374,24 @@ export function writeComparison(document: ComparisonDocument): ComparisonWrite {
 
 /**
  * Identity of a snapshot: the view it came from, the simulator and engine that
- * produced it, and the figures themselves. Saving the same result again moves
- * it to the front instead of adding a duplicate; a different figure is a
- * different result and stays a second entry.
+ * produced it, and the measured figures themselves. Saving the same result
+ * again moves it to the front instead of adding a duplicate; a different figure
+ * is a different result and stays a second entry.
+ *
+ * Cost figures are left out: a run saved with costings off and the same run
+ * opened later with price data filled in are one result, not two.
  */
 export function snapshotKey(entry: ComparisonEntry): string {
-  return JSON.stringify([entry.link, entry.simulator, entry.engineVersion, entry.figures])
+  const measured: Partial<ComparisonFigures> = { ...entry.figures }
+  delete measured.cloudMonthlyUsd
+  delete measured.cloudFiveYearUsd
+  delete measured.selfHostedMonthlyUsd
+  delete measured.selfHostedFiveYearUsd
+  // A sweep can measure several configurations through one link and one
+  // simulator, so the candidate identifier is part of a candidate's identity.
+  return entry.kind === 'candidate'
+    ? JSON.stringify(['candidate', entry.link, entry.simulator, entry.candidateId, measured])
+    : JSON.stringify(['result', entry.link, entry.simulator, entry.engineVersion, measured, entry.demandReplay ?? null])
 }
 
 /** Add a snapshot, or refresh the existing one with the same identity. */

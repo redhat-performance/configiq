@@ -1,4 +1,4 @@
-import { COMPARISON_METRICS } from './metrics'
+import { COMPARISON_METRICS, sourceLabel } from './metrics'
 import type { ComparisonDocument, ComparisonEntry } from './types'
 
 /**
@@ -11,6 +11,11 @@ import type { ComparisonDocument, ComparisonEntry } from './types'
 
 /** Identity columns that precede the metrics. */
 const IDENTITY_ROWS: readonly { label: string; value: (entry: ComparisonEntry) => string }[] = [
+  { label: 'Source', value: sourceLabel },
+  {
+    label: 'Candidate',
+    value: entry => (entry.kind === 'candidate' ? entry.candidateId : ''),
+  },
   { label: 'Saved at', value: entry => entry.savedAt },
   { label: 'Link', value: entry => entry.link },
 ]

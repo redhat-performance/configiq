@@ -28,7 +28,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/hooks/useCostings', () => ({ useCostings: vi.fn() }))
 vi.mock('@/lib/hooks/useInfrastructureOffers', () => ({ useInfrastructureOffers: vi.fn() }))
-vi.mock('@/lib/api/recommend-stream', () => ({ readRecommendStream: vi.fn() }))
+vi.mock('@/lib/api/recommend-stream', () => ({
+  readRecommendStream: vi.fn(),
+  RecommendStreamError: class RecommendStreamError extends Error {},
+}))
 vi.mock('@/lib/huggingface/fetch-config', () => ({ fetchModelConfig: vi.fn() }))
 vi.mock('@/lib/app-config', () => ({ getAppConfig: () => appConfig }))
 vi.mock('next/dynamic', () => ({ default: () => (props: { points?: unknown; samples?: unknown; path?: unknown; currentCapacityUsedPct?: unknown; hostedModelLabel?: string; infrastructureModelLabel?: string }) => (
@@ -63,7 +66,7 @@ const models = ['first', 'second', 'third', 'fourth'].map((provider, index) => (
   context_window: null, updated_at: null,
 }))
 const sizing = {
-  status: 'completed', simulator: 'aisimulate', recommendation: { gpusPerReplica: 1, replicasNeeded: 1 },
+  status: 'completed', simulator: 'aisim', recommendation: { gpusPerReplica: 1, replicasNeeded: 1 },
   throughput: { tokensPerSecond: 1000 }, performance: { ttftLatencyMs: 100, tpotMs: 20 },
 } as RecommendResponse
 beforeEach(async () => {
@@ -86,15 +89,16 @@ beforeEach(async () => {
     gpuOptions: [{ systemId: 'l40s', label: 'NVIDIA L40S', tdpWatts: 350 } as GpuOption],
     modelOptions: ['Qwen/Qwen3-8B', 'unpriced/model'],
     modelSpecs: new Map(), backendOptions: [], networkOptions: [], simulatorSupport: {}, objectives: [], timeoutSeconds: 180,
-    simulators: [{ id: 'aisimulate', label: 'AISimulate', description: null, version: null, revision: null, default: true }],
+    simulators: [{ id: 'aisim', label: 'AISim', description: null, version: null, revision: null, default: true }],
     isLoading: false, error: null,
   })
   vi.mocked(useSettings).mockReturnValue({
     hydrated: true, defaultModel: 'Qwen/Qwen3-8B', defaultSystem: 'l40s',
-    hfToken: '', backendVersion: '', inferenceBackend: 'vllm', simulator: 'aisimulate',
+    hfToken: '', backendVersion: '', inferenceBackend: 'vllm', simulator: 'aisim',
     costingsEnabled: true, preferredCloudProvider: null, pricingSource: 'merged',
+    deploymentEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null,
     setDefaultModel: vi.fn(), setDefaultSystem: vi.fn(), setHfToken: vi.fn(), setInferenceBackend: vi.fn(), setSimulator: vi.fn(),
-    setBackendVersion: vi.fn(), setCostingsEnabled: vi.fn(), setPreferredCloudProvider: vi.fn(),
+    setBackendVersion: vi.fn(), setCostingsEnabled: vi.fn(), setDeploymentEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
     applyViewForSession: vi.fn(),
   })
@@ -323,7 +327,7 @@ describe('Hybrid page composition', () => {
     const catalog = vi.mocked(useCatalog)()
     vi.mocked(useCatalog).mockReturnValue({ ...catalog,
       simulators: [
-        { id: 'aisimulate', label: 'AISimulate', description: null, version: null, revision: null, default: true },
+        { id: 'aisim', label: 'AISim', description: null, version: null, revision: null, default: true },
         { id: 'blis', label: 'BLIS', description: null, version: BLIS_FIXTURE_VERSION, revision: null, default: false },
       ],
       simulatorSupport: { blis: {
@@ -342,7 +346,7 @@ describe('Hybrid page composition', () => {
     await render(); await click('Calculate')
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({ simulator: 'blis', backend_version: '0.11.0', system: 'l40s', search_strategy: 'single' })
     expect(host.querySelector('[aria-label="Cost comparison"]')!.textContent).toContain('BLIS')
-    vi.mocked(useSettings).mockReturnValue({ ...vi.mocked(useSettings)(), simulator: 'aisimulate', backendVersion: '' })
+    vi.mocked(useSettings).mockReturnValue({ ...vi.mocked(useSettings)(), simulator: 'aisim', backendVersion: '' })
     await render()
     expect(host.textContent).toContain('Inputs changed')
     expect(host.querySelector('#hybrid-rented-configuration')).toBeNull()
@@ -767,7 +771,7 @@ describe('Hybrid page composition', () => {
       ],
       modelOptions: ['Qwen/Qwen3-8B', 'unpriced/model'],
       modelSpecs: new Map(), backendOptions: [], networkOptions: [], simulatorSupport: {}, objectives: [], timeoutSeconds: 180,
-      simulators: [{ id: 'aisimulate', label: 'AISimulate', description: null, version: null, revision: null, default: true }],
+      simulators: [{ id: 'aisim', label: 'AISim', description: null, version: null, revision: null, default: true }],
       isLoading: false, error: null,
     })
     vi.mocked(useInfrastructureOffers).mockReturnValue({
@@ -1029,7 +1033,9 @@ describe('Hybrid page composition', () => {
     await act(async () => root.render(<CostAssumptionsProvider><HybridSavingsPage /></CostAssumptionsProvider>))
     const section = host.querySelector<HTMLElement>('.pf-v6-c-page__main-section')!
     expect(section).not.toBeNull()
-    expect(section.style.backgroundColor).toBe('#f5f5f5')
+    // The canvas comes from the page container; sections stay transparent so a
+    // page cannot repaint it with a different shade.
+    expect(section.style.backgroundColor).toBe('')
     expect(section.style.padding).toBe('0px')
     const heading = section.querySelector('h1')!
     expect(heading.textContent).toBe('Hybrid savings')
@@ -1341,8 +1347,8 @@ describe('Hybrid page composition', () => {
     vi.mocked(readRecommendStream).mockResolvedValue({ status: 'failed', requestId: 'bad', error: { code: 'NO_FIT', message: 'No fit' } })
     await render(); await click('Calculate')
     expect(host.textContent).toContain('Hardware sizing unavailable')
-    await click('Sizing details')
-    expect(host.textContent).toContain('No fit')
+    expect(host.textContent).toContain('NVIDIA L40S')
+    expect(host.textContent).toContain('No configuration with vLLM meets this workload for Qwen/Qwen3-8B.')
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(1)
     expect(host.querySelector('#hybrid-rented-configuration')).toBeNull()
   })
@@ -1373,16 +1379,17 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector('#hybrid-owned-configuration')).toBeNull()
     expect(comparison()!.textContent).toContain('Sizing hardware… 1 of 2 GPU systems checked.')
     await act(async () => completePurchase({ status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' } }))
-    expect(host.textContent).toContain('Hardware sizing partially completed')
+    expect(host.textContent).toContain('One GPU system could not be sized')
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(2)
-    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Retry sizing')).toHaveLength(1)
-    await click('Retry sizing')
+    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Retry the failed system')).toHaveLength(1)
+    await click('Retry the failed system')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(3)
-    expect(host.textContent).not.toContain('Hardware sizing partially completed')
+    expect(host.textContent).not.toContain('One GPU system could not be sized')
     const requests = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
-    expect(requests.slice(2)).toEqual(requests.slice(0, 2))
+    expect(requests).toHaveLength(3)
+    expect(requests[2]).toEqual(requests[1])
   })
 
   it('can retry a partial run with unchanged inputs even when both hardware cards have prices', async () => {
@@ -1397,12 +1404,12 @@ describe('Hybrid page composition', () => {
     await render(); await click('Calculate')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
-    expect(host.textContent).toContain('1 of 2 GPU systems did not return usable results')
+    expect(host.textContent).toContain('One GPU system could not be sized')
     const initial = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
     expect(initial).toHaveLength(2)
-    await click('Retry sizing')
-    expect(vi.mocked(fetch).mock.calls.slice(2).map(([, init]) => init!.body)).toEqual(initial)
-    expect(host.textContent).not.toContain('Hardware sizing partially completed')
+    await click('Retry the failed system')
+    expect(vi.mocked(fetch).mock.calls.slice(2).map(([, init]) => init!.body)).toEqual([initial[1]])
+    expect(host.textContent).not.toContain('One GPU system could not be sized')
   })
 
   it('explains why sizing cannot start when the catalog has no matching hardware', async () => {
@@ -1426,7 +1433,7 @@ describe('Hybrid page composition', () => {
 
   it('clears a timed-out result on retry and fills both hardware cards without changing targets', async () => {
     const message = 'The recommendation search reached its time budget after 2 GPU window(s) (up to 32 GPUs) without a feasible configuration.'
-    vi.mocked(readRecommendStream).mockResolvedValueOnce({ status: 'failed', requestId: 'budget', error: { code: 'AISIM_NO_CONFIGURATION', message } })
+    vi.mocked(readRecommendStream).mockResolvedValueOnce({ status: 'failed', requestId: 'budget', error: { code: 'AISIM_TIMEOUT', message } })
     await render()
     await click('RAG / Search')
     await editNumber('hybrid-tpot', '30.5')
@@ -1434,7 +1441,7 @@ describe('Hybrid page composition', () => {
     expect(host.textContent).toContain('The search timed out on 1 of 1 GPU systems.')
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(1)
     expect(host.textContent).toContain('No hardware configuration was verified for this workload.')
-    await click('Retry sizing')
+    await click('Retry the failed system')
     const requests = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(init!.body as string))
     expect(requests).toEqual([requests[0], requests[0]])
     expect(requests[0]).toMatchObject({ tpot: 30.5 })
@@ -1445,14 +1452,13 @@ describe('Hybrid page composition', () => {
 
   it('explains an unverified latency target and opens its settings without silently changing the workload', async () => {
     const message = 'The recommendation search reached its time budget without a feasible configuration.'
-    vi.mocked(readRecommendStream).mockResolvedValueOnce({ status: 'failed', requestId: 'budget', error: { code: 'AISIM_NO_CONFIGURATION', message } })
+    vi.mocked(readRecommendStream).mockResolvedValueOnce({ status: 'failed', requestId: 'budget', error: { code: 'AISIM_TIMEOUT', message } })
     await render()
     await editNumber('hybrid-concurrency', '100')
     await click('Calculate')
     expect(host.textContent).toContain('a first token within 1 s and each following token within 30 ms at 100 concurrent requests')
     expect(host.textContent).toContain('A timeout leaves those systems unverified; it does not rule them out.')
-    await click('Sizing details')
-    expect(host.querySelector('[class*="sizingDetails"] li strong')?.textContent).toContain('L40S')
+    expect(host.textContent).toContain('NVIDIA L40S')
     await click('Review sizing targets')
     expect(host.querySelector('#hybrid-workload-toggle')?.getAttribute('aria-expanded')).toBe('true')
     expect(host.querySelector<HTMLInputElement>('#hybrid-ttft')?.value).toBe('1000')
@@ -1467,6 +1473,20 @@ describe('Hybrid page composition', () => {
     await render(); await click('Calculate')
     expect(host.textContent).toContain('The sizing service did not return a usable configuration.')
     expect(host.textContent).not.toContain('Review sizing targets')
+  })
+
+  it('keeps the failed run model in the alert after the form is edited', async () => {
+    vi.mocked(readRecommendStream).mockResolvedValue({ status: 'failed', requestId: 'bad', error: { code: 'NO_FIT', message: 'No fit' } })
+    await render(); await click('Calculate')
+    const input = host.querySelector<HTMLInputElement>('#hybrid-model')!
+    await act(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'unpriced/model')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(host.textContent).toContain('for Qwen/Qwen3-8B')
+    expect(host.textContent).not.toContain('for unpriced/model')
   })
 
   it('hides stale results, preserves a valid manual choice and resets an ineligible one', async () => {

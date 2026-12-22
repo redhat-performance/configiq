@@ -8,8 +8,6 @@ export default function Page() {
     <PageSection
       padding={{ default: 'noPadding' }}
       style={{
-        backgroundColor: 'var(--gc-bg-2, #f5f5f5)',
-        minHeight: '100vh',
         padding: 0,
       }}
     >

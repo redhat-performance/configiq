@@ -13,23 +13,26 @@ import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle
 import DollarSignIcon from '@patternfly/react-icons/dist/esm/icons/dollar-sign-icon';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
 import { WarningPanel } from '@/components/ui/WarningPanel';
+import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
+import { backendDisplayLabel } from '@/lib/backend-labels';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
 
 import styles from './Sizing.module.css';
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config';
 import { useRecommend, type RecommendObjective, type RecommendParams, type SizingGoal } from '@/contexts/RecommendContext';
-import type { RecommendSweepMeta } from '@/lib/api/recommend';
 import { isMoeConfig, type PhaseConfig } from '@/lib/api/recommend';
+import { recommendCoverageLine } from './coverage';
 import { FrontierPanel } from '@/components/frontier/FrontierPanel';
 import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel';
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
-import { simulatorDisplayLabel } from '@/lib/simulator-labels';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -37,15 +40,25 @@ import { ModelInput } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
-import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
+import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
 import { resolveSearchFabric, submittedInputsMatch } from './inputs-match';
+import { actionGateBlockedReason, resolveDeployTarget } from '@/lib/pareto/deploy-target';
+import { candidateSaveBlock, resolveSaveTarget } from '@/lib/pareto/save-target';
+import { isSizingProjection } from '@/lib/pareto/recommendation';
 import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/lib/model-status';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
+import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton, DeploymentDialog } from '@/components/deploy/ClusterDeployButton';
+import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
+import { useEmbed } from '@/contexts/EmbedContext';
+import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
+import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
+import type { ComparisonEntry } from '@/lib/comparison/types';
 import { TourButton } from '@/components/help/TourButton';
 import { FABRIC_NONE } from '@/lib/deep-links/common';
 import { recommendLink, type RecommendLinkValues } from '@/lib/deep-links/pages';
@@ -55,10 +68,16 @@ import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance';
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { Term } from '@/app/predict/performanceHelpers';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { AMORT_MONTHS_5YR, HOURS_PER_MONTH, formatLatencyBound } from '@/lib/utils/format';
 
 /** Offered rate a demand run starts from; the UI labels it as the default. */
 const DEFAULT_DEMAND_RATE = 10;
+// The demand fabric control's third state: leave the field unset so the
+// simulator's documented default resolves it. FormSelect needs a string, so the
+// "untouched" null state gets a sentinel distinct from a real fabric name and
+// from the "None" sentinel the link contract uses.
+const FABRIC_SIMULATOR_DEFAULT = '__simulator_default__';
 
 /**
  * The link's own starting points. A field left at one of these is omitted from
@@ -216,69 +235,19 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
   return Math.round(val * factor) / factor;
 }
 
-// ─── Friendly error messages ────────────────────────────────────────────────
-
-function friendlyErrorTitle(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT': return 'Request timed out';
-    case 'AISIM_NO_CONFIGURATION': return 'No valid configuration found';
-    case 'AISIM_UNAVAILABLE': return 'Sizing service unavailable';
-    case 'AISIM_NOT_CONFIGURED': return 'Service not configured';
-    case 'AISIM_INVALID_RESPONSE': return 'Unexpected response';
-    case 'SIMULATOR_MISMATCH': return 'Simulator mismatch';
-    case 'INVALID_REQUEST': return 'Invalid input';
-    case 'NETWORK_ERROR': return 'Connection error';
-    default: return 'Something went wrong';
-  }
-}
-
-function friendlyErrorMessage(code: string | null, raw: string): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'The AISimulators service took too long to respond. This can happen with complex configurations.';
-    case 'AISIM_NO_CONFIGURATION':
-      return raw || 'No valid GPU configuration found for this model and hardware combination.';
-    case 'SIMULATOR_MISMATCH':
-      return raw;
-    case 'AISIM_UNAVAILABLE':
-      return 'The AISimulators service is temporarily unreachable. This is usually a transient issue.';
-    case 'AISIM_NOT_CONFIGURED':
-      return 'The AISimulators service URL is not configured.';
-    case 'AISIM_INVALID_RESPONSE':
-      return 'The sizing engine returned an unexpected response format.';
-    case 'INVALID_REQUEST':
-      return 'Some input values are missing or invalid. Please check your model name and parameters.';
-    case 'NETWORK_ERROR':
-      return 'Could not reach a REST API service or it took too long to respond.';
-    default:
-      return raw;
-  }
-}
-
-function friendlyErrorHint(code: string | null): string {
-  switch (code) {
-    case 'AISIM_TIMEOUT':
-      return 'Try again, or try a smaller model or simpler configuration.';
-    case 'AISIM_NO_CONFIGURATION':
-      return 'Try a different GPU system or adjust the requested configuration.';
-    case 'SIMULATOR_MISMATCH':
-      return 'The server did not confirm the requested simulator. The application will not substitute another simulator.';
-    case 'AISIM_UNAVAILABLE':
-      return 'Wait a moment and try again.';
-    case 'NETWORK_ERROR':
-      return 'Check your connection and try again.';
-    case 'INVALID_REQUEST':
-      return 'Make sure the model name is a valid Hugging Face ID (e.g. meta-llama/Llama-3.1-70B-Instruct).';
-    default:
-      return 'If this persists, try a different model or GPU combination.';
-  }
-}
-
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Sizing() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  // Framed, one Deploy control creates the resource; standalone, the same
+  // position holds the artifact download. They never render together.
+  const { canDeploy } = useEmbed();
+  // A framed deployment follows the dashboard's capability reply; a standalone
+  // one follows the experimental setting. Every deployment action on the page
+  // uses this one value so the header, the rows and the dialogs cannot disagree.
+  const deployEnabled = canDeploy || deploymentEnabled;
   const costings = useCostings(costingsEnabled, pricingSource);
+  const capabilities = useCapabilities();
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support.
@@ -382,6 +351,11 @@ export default function Sizing() {
 
   // GPU sizer (persistent across navigation)
   const { params, runMode, isLoading, result: primaryResult, error, errorCode, elapsed, debugRequest, debugResponse, debugStatus, debugDuration, frontier, startSizing, startPareto, reset } = useRecommend();
+  // One line for what the run searched: the search summary and the sweep report
+  // overlapping facts, so compose them once instead of printing both.
+  const coverageLine = primaryResult
+    ? recommendCoverageLine({ searchSummary: primaryResult.searchSummary, sweep: primaryResult.sweep })
+    : null;
   // Three sizing goals share one Calculate flow. `demand` asks how many GPUs
   // sustain an arrival rate; `latency` enforces the TTFT/TPOT (or E2E) SLA;
   // `capacity` asks how many GPUs hold N sequences at full context. Both
@@ -397,12 +371,16 @@ export default function Sizing() {
   const availableObjectives = support?.objectives ?? catalogObjectives;
   const capacitySupported = availableObjectives.includes('concurrency_capacity');
   const paretoSupported = availableObjectives.includes('pareto');
-  // Demand and capacity both report a GPU count without a latency SLA, and
-  // neither searches a topology the page can choose: demand's answer is the
-  // deployment that sustains the rate, and capacity reports aggregated
-  // configurations plus disaggregated comparison options. The page therefore
-  // leaves the topology to the service for both goals.
-  const aggregateOnlyGoal = isDemand || isCapacity;
+  // Demand and capacity both report a GPU count without a latency SLA. Demand
+  // can still search a topology: the fabric control below has three states
+  // (simulator default, none, a named fabric). Capacity reports aggregated
+  // configurations plus disaggregated comparison options and never searches a
+  // topology, so only capacity is aggregate-only.
+  const noLatencySlaGoal = isDemand || isCapacity;
+  // Demand's three-state control reads its raw selection: null is untouched
+  // (omit the field), '' is an explicit "None", and a name is the topology.
+  // The latency goals show the resolved default in their control instead.
+  const fabricSelectionInput = isDemand ? networkFabric : selectedNetworkFabric;
   // The mode the user or a shared link pinned, or null while nothing has pinned
   // one. A null choice is the page's default: it submits no mode, so the
   // service resolves the deployment and the page reports what it resolved.
@@ -412,11 +390,14 @@ export default function Sizing() {
   // so a catalog that offers none leaves nothing to search. Both inputs are
   // capability, never a simulator ID.
   const disaggCapable = disaggSupported
-    && !aggregateOnlyGoal
+    && !noLatencySlaGoal
     && (!fabricRequired || availableNetworks.length > 0);
   // The explicit "None" fabric is an aggregate-only request, so it leaves no P/D
   // topology either.
   const disaggSelectable = disaggCapable && (!fabricRequired || selectedNetworkFabric !== '');
+  // Demand chooses a topology directly through the fabric control rather than
+  // through a serving-mode pin. Capacity has no topology choice.
+  const fabricChoiceAvailable = fabricRequired && (isDemand ? disaggSupported : disaggCapable);
   // Clamp submission; never overwrite the choice. An explicit mode therefore
   // survives a goal or simulator change and applies again as soon as the form
   // can honour it. A pinned prefill/decode mode the form cannot honour falls
@@ -452,6 +433,16 @@ export default function Sizing() {
   // option is promoted; every other view keeps the primary recommendation so
   // the search summary and provenance still describe what was submitted.
   const [selectedCapacityOptionId, setSelectedCapacityOptionId] = React.useState<string | null>(null);
+  // The Pareto row whose engine the artifact dialog is open for. One dialog
+  // serves every row, so a table of dozens of candidates does not mount dozens.
+  const [deployCandidate, setDeployCandidate] = React.useState<Candidate | null>(null);
+  // The row the frontier panel selects. The header actions act on it, so the
+  // page-level control always names the configuration the table shows.
+  const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null);
+  // A sweep that leaves `ready` invalidates the row it was opened from.
+  React.useEffect(() => {
+    if (frontier.status !== 'ready') setDeployCandidate(null);
+  }, [frontier.status]);
   React.useEffect(() => {
     setSelectedCapacityOptionId(null);
   }, [primaryResult]);
@@ -470,9 +461,17 @@ export default function Sizing() {
   const resultDemandRate = params?.target_request_rate ?? demandRate;
   const resultRequestLatency = params?.request_latency ?? null;
   const resultTtft = params?.ttft ?? ttft;
-  const resultDemandOutputTokPerSecond = resultIsDemand
-    ? resultDemandRate * (params?.osl ?? osl)
-    : 0;
+  const demand = result?.demand;
+  const perRequestThroughput = result?.throughput.tokensPerSecondPerUser;
+  const demandConcurrency = demand?.concurrencyBasis ? demand.observedConcurrency : null;
+  const demandConcurrencyLabel = demandConcurrency == null
+    ? 'Replay concurrency'
+    : demand?.concurrencyBasis === 'engine_in_flight'
+      ? 'Mean in flight at the engine'
+      : 'Estimated mean requests in flight';
+  const demandConcurrencySummary = demandConcurrency == null
+    ? 'replay concurrency unavailable'
+    : `${demandConcurrency.toFixed(1)} ${demand?.concurrencyBasis === 'engine_in_flight' ? 'in flight at the engine on average' : 'estimated in flight on average'}`;
   const [debugOpen, setDebugOpen] = React.useState(false);
   const [inputsDirty, setInputsDirty] = React.useState(false);
 
@@ -664,6 +663,16 @@ export default function Sizing() {
 
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
 
+  // The failure explains the request that was submitted, not whatever the form
+  // holds after the user edits it. Spell the submitted values for display, and
+  // resolve the GPU against the full catalog so a catalog switch cannot replace
+  // its name with a raw id.
+  const errorSubject = React.useMemo(() => ({
+    model: params?.model_path ?? null,
+    system: params?.system ? gpuSystemDisplayLabel(params.system, allCatalogGpus) : null,
+    backend: params?.backend ? backendDisplayLabel(params.backend) : null,
+  }), [params, allCatalogGpus]);
+
   React.useEffect(() => {
     if (!gpuReady || selectableGpus.length === 0) return;
     if (!selectableGpus.some(gpu => gpu.systemId === gpuSystem)) {
@@ -702,7 +711,7 @@ export default function Sizing() {
         model_id: params.model_path,
         system_id: params.system,
         backend: params.backend ?? inferenceBackend,
-        backend_version: params.backend_version ?? null,
+        backend_version: params.backend_version ?? result.engineVersion ?? null,
         isl: params.isl,
         osl: params.osl,
         max_seq_len: params.max_seq_len ?? null,
@@ -874,9 +883,9 @@ export default function Sizing() {
       read: () => {
         const submitted = resolveSearchFabric(
           fabricRequired,
-          aggregateOnlyGoal,
+          goal,
           disaggSupported,
-          selectedNetworkFabric,
+          fabricSelectionInput,
           servingMode,
         );
         if (submitted === undefined) return undefined;
@@ -884,10 +893,14 @@ export default function Sizing() {
       },
       write: (value, values) => {
         setNetworkFabric(value === FABRIC_NONE ? '' : value);
-        // A named fabric is the topology a pre-mode link described, and "None"
-        // was that link's aggregate-only request. Applied in field order, so a
-        // fabric write settles an inferred pool-length mode.
-        if (values.servingMode == null) {
+        // A named fabric is the topology a pre-mode latency link described, and
+        // "None" was that link's aggregate-only request. Demand's fabric
+        // control *is* its topology choice, so a demand link must not pin a
+        // serving mode. Read the goal from the link itself: this write runs
+        // once, before the goal it applies is visible to the render closure.
+        // Demand is the link default, so an omitted goal is a demand link.
+        const linkGoal = values.goal ?? RECOMMEND_LINK_DEFAULTS.goal;
+        if (linkGoal !== 'demand' && values.servingMode == null) {
           setServingModeChoice(value === FABRIC_NONE ? 'agg' : 'disagg');
         }
       },
@@ -980,15 +993,15 @@ export default function Sizing() {
       decodeMaxSeqLen: disaggregatedView ? decodeMaxSeqLen : null,
       effectiveFabric: resolveSearchFabric(
         fabricRequired,
-        aggregateOnlyGoal,
+        goal,
         disaggSupported,
-        selectedNetworkFabric,
+        fabricSelectionInput,
         servingMode,
       ),
       servingMode,
     });
     if (!matches) setInputsDirty(true);
-  }, [hydrated, modelFromSettingsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, aggregateOnlyGoal, fabricRequired, disaggSupported, selectedNetworkFabric]);
+  }, [hydrated, modelFromSettingsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, goal, fabricRequired, disaggSupported, fabricSelectionInput]);
 
   const sizingObjective: RecommendObjective = isCapacity
     ? 'concurrency_capacity'
@@ -1002,9 +1015,9 @@ export default function Sizing() {
   const buildRecommendParams = ({ pareto = false }: { pareto?: boolean } = {}): RecommendParams => {
     const fabric = resolveSearchFabric(
       fabricRequired,
-      aggregateOnlyGoal,
+      goal,
       disaggSupported,
-      selectedNetworkFabric,
+      fabricSelectionInput,
       servingMode,
     );
     return {
@@ -1012,7 +1025,7 @@ export default function Sizing() {
       system: gpuSystem,
       isl,
       osl,
-      sla_mode: aggregateOnlyGoal ? 'none' : 'enforce',
+      sla_mode: noLatencySlaGoal ? 'none' : 'enforce',
       objective: sizingObjective,
       ...(isCapacity
         ? { target_concurrency: targetConcurrency }
@@ -1042,12 +1055,13 @@ export default function Sizing() {
       // fabric; null asks for aggregate candidates only; a name is the topology
       // the search should model.
       ...(fabric === undefined ? {} : { fabric }),
-      // The selected serving mode, for a goal that can act on it. Demand and
-      // capacity report the deployment they sized, so a mode here would state a
-      // narrowing the response does not honour. A sweep rejects the field, so
-      // it omits the mode and reports the deployments it covered. An unpinned
-      // view sends nothing, leaving the deployment to the service.
-      ...(pareto || aggregateOnlyGoal || servingMode == null ? {} : { mode: servingMode }),
+      // The selected serving mode, for a goal that can act on it. Demand
+      // chooses a topology through the fabric instead, and capacity reports the
+      // deployments it sized, so a mode here would state a narrowing the
+      // response does not honour. A sweep rejects the field, so it omits the
+      // mode and reports the deployments it covered. An unpinned view sends
+      // nothing, leaving the deployment to the service.
+      ...(pareto || noLatencySlaGoal || servingMode == null ? {} : { mode: servingMode }),
     };
   };
 
@@ -1070,6 +1084,14 @@ export default function Sizing() {
   const e2eLatencyMs = useCountUp(result?.performance.requestLatencyMs ?? 0, 750, 0);
   const tpsVal = useCountUp(result?.throughput.tokensPerSecond ?? 0, 750, 0);
   const memVal = useCountUp(result?.memory.value ?? 0, 750, 1);
+  // `performance.concurrency` falls back to 0 when the simulator measured
+  // none; the response's concurrency block keeps "not measured" distinct.
+  const measuredConcurrency = result
+    ? (result.concurrencyTarget ? result.concurrencyTarget.achieved : result.performance.concurrency)
+    : null;
+  const concurrencySummary = resultIsDemand
+    ? demandConcurrencySummary
+    : measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured';
 
   const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
   const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
@@ -1088,49 +1110,132 @@ export default function Sizing() {
   // caching does not shrink that, so it is not subtracted.
   const capacityContextTokens = maxSeqLen ?? isl + osl;
 
-  // A saved comparison is a result snapshot, so offer it only while the
-  // displayed result still matches the request that produced it. A sweep's
-  // frontier is many results, so it is not saved as one.
-  const comparisonDisabledReason =
-    runMode === 'pareto'
-      ? 'A Pareto sweep is not a single result; run Calculate to save one.'
-      : isLoading
-        ? 'A calculation is running; save when it finishes.'
-        : result == null || params == null
-          ? 'Run a calculation first; there is no result to save.'
-          : inputsDirty
-            ? 'The inputs changed after this result; recalculate so the saved snapshot matches them.'
-            : null;
+  const sweepCandidateRows = frontier.status === 'ready' ? frontier.candidates : [];
+  const gate = { isLoading, inputsDirty, params };
+  const saveBlockedReason = actionGateBlockedReason(gate, 'save');
+  const deployBlockedReason = actionGateBlockedReason(gate, 'deploy');
 
-  const buildComparisonEntry = () => {
-    if (result == null || params == null || isLoading || inputsDirty || runMode === 'pareto') return null;
-    const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const cloudRate = resolveCloudRate(costings.gpuCloudRates.get(params.system), preferredCloudProvider);
-    const hardwareCost = costings.gpuHardwareCosts.get(params.system)?.new_usd ?? null;
+  // Save and deploy describe the same configuration, so both follow the
+  // frontier table's selection. A projected row saves the sizing result; a row
+  // the sweep measured saves that candidate.
+  const save = resolveSaveTarget({
+    runMode,
+    isLoading,
+    inputsDirty,
+    params,
+    result,
+    candidates: sweepCandidateRows,
+    selectedCandidateId,
+  });
+
+  // A deployment is rendered from evaluated limits. A sweep has no single
+  // result, so the header follows the selected frontier row and names it; a
+  // plain sizing answer renders its own result.
+  const deploy = resolveDeployTarget({
+    runMode,
+    isLoading,
+    inputsDirty,
+    params,
+    result,
+    candidates: sweepCandidateRows,
+    selectedCandidateId,
+  });
+
+  /**
+   * The link for the run being saved.
+   *
+   * The link normally reads simulator, backend, and topology from the current
+   * settings. Those can move after a run without touching the form, so every
+   * saved link names the values that produced the snapshot. A sweep resolves
+   * the deployment itself and reports no mode, so a saved sweep link drops the
+   * form's mode pin together with the fabric and pool lengths that only exist
+   * for a pinned disaggregated view; otherwise replaying it would show a
+   * topology the run never reported.
+   */
+  const savedRunLink = (
+    simulatorName: string | null | undefined,
+    backendName?: string | null,
+  ): string => {
     // The submitted backend is a string; a link only names a backend its
     // contract knows. An unrecognized one leaves the field out rather than
     // claiming the current setting produced this run.
-    const runBackend = recommendLink.fields.backend.safeParse(params.backend ?? inferenceBackend);
+    const runBackend = recommendLink.fields.backend.safeParse(
+      backendName ?? params?.backend ?? inferenceBackend,
+    );
+    const pinnedMode = params?.mode != null;
+    return shared.build({
+      simulator: simulatorName || undefined,
+      backend: runBackend.success ? runBackend.data : undefined,
+      backendVersion: params?.backend_version ?? undefined,
+      ...(pinnedMode
+        ? {}
+        : {
+            servingMode: undefined,
+            fabric: undefined,
+            prefillMaxSeqLen: undefined,
+            decodeMaxSeqLen: undefined,
+          }),
+    });
+  };
+
+  const pricingFor = (systemId: string) => ({
+    cloudRate: resolveCloudRate(costings.gpuCloudRates.get(systemId), preferredCloudProvider)?.rate ?? null,
+    hardwareCostUsd: costings.gpuHardwareCosts.get(systemId)?.new_usd ?? null,
+  });
+
+  const buildResultEntry = (): ComparisonEntry | null => {
+    if (result == null || params == null || isLoading || inputsDirty) return null;
+    const systemOption = selectableGpus.find(option => option.systemId === params.system);
+    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     return buildRecommendEntry({
-      // The link reads simulator and backend from current settings, which can
-      // move after a run without touching the form. Describe the run that
-      // produced the result, so replaying the saved link does not name a
-      // different simulator or engine than the snapshot.
-      link: shared.build({
-        simulator: result.simulator || undefined,
-        backend: runBackend.success ? runBackend.data : undefined,
-        backendVersion: params.backend_version ?? undefined,
-      }),
+      link: savedRunLink(result.simulator),
       model: params.model_path,
       system: params.system,
       systemLabel: systemOption?.label ?? params.system,
       backend: params.backend ?? inferenceBackend,
       backendVersion: params.backend_version ?? null,
       goal: sizingGoalFrom(params),
-      cloudRatePerHour: cloudRate?.rate ?? null,
-      hardwareCostUsd: hardwareCost,
+      cloudRatePerHour: cloudRate,
+      hardwareCostUsd,
       result,
+      modelInfo: result.modelInfo ?? null,
+      deploymentModelConfigData: params.model_config ?? null,
     });
+  };
+
+  const buildCandidateSnapshot = (candidate: Candidate): ComparisonEntry | null => {
+    if (params == null || isLoading || inputsDirty) return null;
+    if (candidateSaveBlock(candidate) != null) return null;
+    const gpus = candidate.used_gpus;
+    if (gpus == null) return null;
+    const systemOption = selectableGpus.find(option => option.systemId === params.system);
+    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
+    const runBackend = candidate.engine?.backend ?? params.backend ?? inferenceBackend;
+    return buildCandidateEntry({
+      link: savedRunLink(candidate.simulator, runBackend),
+      model: params.model_path,
+      system: params.system,
+      systemLabel: systemOption?.label ?? params.system,
+      backend: runBackend,
+      backendVersion: params.backend_version ?? null,
+      workload: { isl: params.isl, osl: params.osl },
+      gpus,
+      cloudRatePerHour: cloudRate,
+      hardwareCostUsd,
+      candidate,
+      modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
+      deploymentModelConfigData: params.model_config ?? null,
+    });
+  };
+
+  /** One builder per row, used by both the table control and the header. */
+  const buildEntryFor = (candidate: Candidate): ComparisonEntry | null =>
+    isSizingProjection(candidate) ? buildResultEntry() : buildCandidateSnapshot(candidate);
+
+  const buildSavedEntry = (): ComparisonEntry | null => {
+    if (save.kind === 'candidate' && save.candidate != null) return buildCandidateSnapshot(save.candidate);
+    if (save.kind === 'result') return buildResultEntry();
+    return null;
   };
 
   return (
@@ -1139,16 +1244,39 @@ export default function Sizing() {
       <div className={styles.header}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
           <div>
-            <h1 className={styles.pageTitle}>Recommend sizing</h1>
+            <h1 className="gc-page-title">Recommend sizing</h1>
             <p className={styles.subtitle}>
               Start with just a model name — we fill the rest, then let you tune every assumption.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
             <SaveToComparisonButton
-              buildEntry={buildComparisonEntry}
-              disabledReason={comparisonDisabledReason}
+              buildEntry={buildSavedEntry}
+              disabledReason={save.disabledReason}
+              accessibleName={save.accessibleName ?? undefined}
             />
+            {canDeploy
+              ? <ClusterDeployButton
+                engine={deploy.target?.engine ?? null}
+                system={deploy.target?.system ?? ''}
+                isl={deploy.target?.isl ?? 0}
+                osl={deploy.target?.osl ?? 0}
+                concurrency={deploy.target?.concurrency ?? null}
+                disabledReason={deploy.disabledReason}
+                modelConfigData={deploy.target?.modelConfigData ?? null}
+                accessibleName={deploy.target?.accessibleName ?? undefined}
+              />
+              : deploymentEnabled && <DeployArtifactButton
+                engine={deploy.target?.engine ?? null}
+                system={deploy.target?.system ?? ''}
+                isl={deploy.target?.isl ?? 0}
+                osl={deploy.target?.osl ?? 0}
+                concurrency={deploy.target?.concurrency ?? null}
+                modelConfigData={deploy.target?.modelConfigData ?? null}
+                disabledReason={deploy.disabledReason}
+                accessibleName={deploy.target?.accessibleName ?? undefined}
+              />
+            }
             <CopyLinkButton getUrl={shared.build} />
             <TourButton />
           </div>
@@ -1187,30 +1315,91 @@ export default function Sizing() {
         </div>
 
         {simulatorUnavailable && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
-            The capabilities for <strong>{support ? simulatorDisplayLabel(support.id, support.label) : 'the selected simulator'}</strong> could not be read,
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
+            The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
             so it cannot size workloads. Choose another simulator in Settings.
           </div>
         )}
 
         {modelUnsupported && (
-          <div style={{ marginTop: 12, fontSize: 13, color: '#a30000' }}>
-            <strong>{model}</strong> is not in the {support ? simulatorDisplayLabel(support.id, support.label) : 'selected simulator'} model catalog,
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
+            <strong>{model}</strong> is not in the {support ? support.label : 'selected simulator'} model catalog,
             which lists every model that simulator can price. Choose a catalog model or switch simulators in Settings.
           </div>
         )}
 
-        {fabricRequired && disaggCapable && (
+        {fabricChoiceAvailable && (
           <div style={{ marginTop: 14, maxWidth: 360 }}>
-            {servingMode == null ? (
+            {isDemand ? (
+              <>
+                <div className={styles.fieldLabel}>
+                  <label htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                  <FieldHelp
+                    label="Inter-node fabric"
+                    body={
+                      <>
+                        The interconnect used between disaggregated prefill and decode pools; it sets the
+                        bandwidth and latency for moving KV cache. Simulator default uses{' '}
+                        {defaultNetworkFabric || 'the fabric named by the simulator'}. None keeps the search
+                        aggregated only. A named fabric searches aggregated and disaggregated candidates over
+                        that fabric.
+                      </>
+                    }
+                  />
+                </div>
+                <FormSelect
+                  id="recommend-network-fabric"
+                  // The control carries the request's three meanings directly:
+                  // untouched omits the field, "None" sends null, a name sends
+                  // that fabric. It never writes the serving-mode choice.
+                  value={
+                    networkFabric === null
+                      ? FABRIC_SIMULATOR_DEFAULT
+                      : networkFabric === ''
+                        ? FABRIC_NONE
+                        : networkFabric
+                  }
+                  isDisabled={availableNetworks.length === 0}
+                  onChange={(_, value) => {
+                    setNetworkFabric(
+                      value === FABRIC_SIMULATOR_DEFAULT
+                        ? null
+                        : value === FABRIC_NONE
+                          ? ''
+                          : value,
+                    );
+                    markInputsDirty();
+                  }}
+                >
+                  <FormSelectOption
+                    value={FABRIC_SIMULATOR_DEFAULT}
+                    label={`Simulator default${defaultNetworkFabric ? ` (${defaultNetworkFabric})` : ''}`}
+                  />
+                  <FormSelectOption value={FABRIC_NONE} label="None (aggregate candidates only)" />
+                  {availableNetworks.map(network => (
+                    <FormSelectOption key={network} value={network} label={network} />
+                  ))}
+                </FormSelect>
+              </>
+            ) : servingMode == null ? (
               // An unpinned mode sends no fabric, so naming one here would
               // decide the deployment the page just left to the service.
-              <div style={{ fontSize: 13, color: '#3c3f42' }}>
+              <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                 The service chooses the fabric.
               </div>
             ) : (
               <>
-                <label className={styles.fieldLabel} htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                <div className={styles.fieldLabel}>
+                  <label htmlFor="recommend-network-fabric">Inter-node fabric</label>
+                  <FieldHelp
+                    label="Inter-node fabric"
+                    body={
+                      disaggregatedView
+                        ? `The interconnect used between prefill and decode pools. ${defaultNetworkFabric || 'The simulator default'} is the default fabric; choosing another searches aggregated and P/D candidates over that fabric, while None keeps the search aggregated.`
+                        : 'No fabric is sent; the search is aggregated only.'
+                    }
+                  />
+                </div>
                 <FormSelect
                   id="recommend-network-fabric"
                   // Show what the request will submit. An aggregated mode sends an
@@ -1218,7 +1407,6 @@ export default function Sizing() {
                   // displaying the remembered name would claim a topology the
                   // request does not use.
                   value={disaggregatedView ? selectedNetworkFabric : ''}
-                  aria-label="Inter-node fabric"
                   isDisabled={availableNetworks.length === 0}
                   onChange={(_, value) => {
                     setNetworkFabric(value);
@@ -1234,13 +1422,6 @@ export default function Sizing() {
                     <FormSelectOption key={network} value={network} label={network} />
                   ))}
                 </FormSelect>
-                <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                  {disaggregatedView
-                    ? networkFabric === null && defaultNetworkFabric
-                      ? `${defaultNetworkFabric} is the simulator default; choose another fabric or None.`
-                      : 'Aggregated and P/D candidates are searched.'
-                    : 'No fabric is sent; the search is aggregated only.'}
-                </div>
               </>
             )}
           </div>
@@ -1278,12 +1459,12 @@ export default function Sizing() {
           </Button>
         </div>
         {invalidPrefix && (
-          <div style={{ fontSize: 13, color: '#c9190b', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-danger)', marginTop: 6, textAlign: 'right' }}>
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
         {paretoDisabledReason && (
-          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 6, textAlign: 'right' }}>
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>
         )}
@@ -1301,7 +1482,7 @@ export default function Sizing() {
 
       {hydrated && (
         <div data-tour="workload-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Workload:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Workload:</span>
           <Button className="gc-preset-button" variant={activePreset === DEFAULT_WORKLOAD.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === DEFAULT_WORKLOAD.key} onClick={resetToDefaults}>Default</Button>
           {getAppConfig().workloadPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activePreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activePreset === p.key} onClick={() => applyPreset(p)}>
@@ -1314,7 +1495,7 @@ export default function Sizing() {
       {/* ---------- concurrency presets ---------- */}
       {!isDemand && hydrated && getAppConfig().concurrencyPresets.length > 0 && (
         <div data-tour="concurrency-presets" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>Concurrency:</span>
+          <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>Concurrency:</span>
           {getAppConfig().concurrencyPresets.map(p => (
             <Button key={p.key} className="gc-preset-button" variant={activeConcurrencyPreset === p.key ? 'secondary' : 'tertiary'} size="sm" aria-pressed={activeConcurrencyPreset === p.key} onClick={() => applyConcurrencyPreset(p)}>
               {p.label}
@@ -1368,9 +1549,6 @@ export default function Sizing() {
         ) : isDemand ? (
           <>
             Based on your configuration — ISL: {isl}, OSL: {osl}, Demand: {demandRate} req/s
-            {demandRate === DEFAULT_DEMAND_RATE && (
-              <span style={{ color: 'var(--t2)' }}> (default — adjust)</span>
-            )}
             {' '}(≈ {Math.round(demandOutputTokPerSecond).toLocaleString()} output tok/s at OSL {osl}), no latency target.
           </>
         ) : requestLatency != null ? (
@@ -1384,7 +1562,7 @@ export default function Sizing() {
             {prefix > 0 ? `, prefix ${prefix.toLocaleString()} tokens` : ''}, Maximum TPOT: {tpot} ms, {targetConcurrency} concurrent {targetConcurrency === 1 ? 'user' : 'users'}.
           </>
         )}
-        {!aggregateOnlyGoal && (
+        {!noLatencySlaGoal && (
           <>
             {' '}Serving mode: {describeServingMode(statedServingMode)}.
           </>
@@ -1399,10 +1577,10 @@ export default function Sizing() {
         <div className={`${styles.card}`} style={{ marginBottom: 16 }}>
           <div className={styles.cardBody}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#3c3f42', whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gc-text-2)', whiteSpace: 'nowrap' }}>
                 Serving mode: <Term k="servingMode" />
               </span>
-              {!aggregateOnlyGoal && (
+              {!noLatencySlaGoal && (
                 <span role="group" aria-label="Serving mode" style={{ display: 'contents' }}>
                   <Button
                     className="gc-preset-button"
@@ -1427,17 +1605,17 @@ export default function Sizing() {
                   </Button>
                 </span>
               )}
-              {!aggregateOnlyGoal && disaggregatedView && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>Separate prefill and decode inputs.</span>
+              {!noLatencySlaGoal && disaggregatedView && (
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>Separate prefill and decode inputs.</span>
               )}
-              {!aggregateOnlyGoal && pinnedViewServedDifferently && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+              {!noLatencySlaGoal && pinnedViewServedDifferently && (
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   The last run returned
                   {reportedServingMode === 'agg' ? ' an aggregated' : ' a disaggregated'} recommendation instead.
                 </span>
               )}
-              {!aggregateOnlyGoal && !disaggSelectable && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+              {!noLatencySlaGoal && !disaggSelectable && (
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {!disaggSupported
                     ? `The selected simulator does not model prefill/decode disaggregation for ${modeledBackendLabel || 'the selected backend'}.`
                     : availableNetworks.length === 0
@@ -1445,13 +1623,13 @@ export default function Sizing() {
                       : 'Choose a network fabric first.'}
                 </span>
               )}
-              {aggregateOnlyGoal && (
-                <span style={{ fontSize: 13, fontWeight: 400, color: '#3c3f42' }}>
+              {noLatencySlaGoal && (
+                <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--gc-text-2)' }}>
                   {isCapacity
                     ? capacityOffersDisagg
                       ? 'Capacity sizing reports aggregated and disaggregated options; it does not search one serving mode.'
                       : 'Capacity sizing reports the aggregated deployments that hold the target; it does not search one serving mode.'
-                    : 'Demand sizing reports the deployment that sustains the arrival rate; it does not take a serving mode.'}
+                    : 'Demand sizing reports the deployment that sustains the arrival rate; choose a fabric to search aggregated and P/D candidates, or None to keep it aggregated.'}
                 </span>
               )}
             </div>
@@ -1479,35 +1657,32 @@ export default function Sizing() {
               <div>
                 <label className={styles.fieldLabel}>
                   {isCapacity
-                    ? <>Concurrent sequences <Term k="concurrent" /></>
+                    ? <>Concurrent sequences <Term k="concurrentSequences" /></>
                     : isDemand
-                      ? 'Demand (req/s)'
+                      ? <>Demand (req/s) <FieldHelp
+                          label="Demand (req/s)"
+                          body={`The request arrival rate the deployment must sustain. The default is ${DEFAULT_DEMAND_RATE} req/s; raise it for peak traffic or lower it for a smaller baseline. Demand sizing finds the fewest GPUs that meet this rate without applying a latency target.`}
+                        /></>
                       : <>Max TTFT (ms) <Term k="ttft" /></>}
                 </label>
                 {isCapacity ? (
-                  <>
-                    <input
-                      type="number"
-                      className={invalidConcurrency ? styles.paramInputInvalid : styles.paramInput}
-                      value={concurrencyInput}
-                      onChange={e => handleConcurrencyChange(e.target.value)}
-                      min={1}
-                    />
-                    <div className={styles.helperText}>Sequences held at full context at the same time.</div>
-                  </>
+                  <input
+                    type="number"
+                    className={invalidConcurrency ? styles.paramInputInvalid : styles.paramInput}
+                    value={concurrencyInput}
+                    onChange={e => handleConcurrencyChange(e.target.value)}
+                    min={1}
+                  />
                 ) : isDemand ? (
-                  <>
-                    <input
-                      type="number"
-                      className={invalidDemandRate ? styles.paramInputInvalid : styles.paramInput}
-                      value={demandRateInput}
-                      onChange={e => handleDemandRateChange(e.target.value)}
-                      min={0.1}
-                      step={0.1}
-                      placeholder="10"
-                    />
-                    <div className={styles.helperText}>Default 10 req/s — adjust for your workload.</div>
-                  </>
+                  <input
+                    type="number"
+                    className={invalidDemandRate ? styles.paramInputInvalid : styles.paramInput}
+                    value={demandRateInput}
+                    onChange={e => handleDemandRateChange(e.target.value)}
+                    min={0.1}
+                    step={0.1}
+                    placeholder="10"
+                  />
                 ) : (
                   <input
                     type="number"
@@ -1534,7 +1709,7 @@ export default function Sizing() {
                   <div
                     id="recommend-shared-prefix-error"
                     className={styles.helperText}
-                    style={{ color: '#c9190b' }}
+                    style={{ color: 'var(--gc-danger)' }}
                   >
                     Shared prefix cannot exceed the input length or context limit.
                   </div>
@@ -1545,54 +1720,66 @@ export default function Sizing() {
             {isCapacity ? (
               <div className={styles.paramGrid} style={{ marginTop: 12, gridTemplateColumns: 'repeat(3, 1fr)' }}>
                 <div>
-                  <div className={styles.fieldLabel}>Context per sequence</div>
+                  <div className={styles.fieldLabel}>
+                    Context per sequence
+                    <FieldHelp
+                      label="Context per sequence"
+                      body={`Each sequence reserves ${maxSeqLen != null ? 'the max sequence length' : 'the peak prompt plus output length (ISL + OSL)'}${prefix > 0 ? `, including the requested shared prefix of ${prefix.toLocaleString()} tokens` : ', with no shared prefix'}.`}
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {capacityContextTokens.toLocaleString()} tokens
                   </div>
-                  <div className={styles.helperText}>
-                    {maxSeqLen != null ? 'Max sequence length' : 'ISL + OSL peak'}
-                    {prefix > 0
-                      ? ` · requested shared prefix ${prefix.toLocaleString()} tokens`
-                      : ' · no shared prefix'}
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Sequences to hold</div>
+                  <div className={styles.fieldLabel}>
+                    Sequences to hold
+                    <FieldHelp
+                      label="Sequences to hold"
+                      body="The number of concurrent sequences capacity sizing must keep resident. Model weights plus KV cache must hold all of them at once; this is a memory constraint, not a traffic rate."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {targetConcurrency.toLocaleString()}
                   </div>
-                  <div className={styles.helperText}>
-                    Weights plus KV cache must hold all of them concurrently.
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Latency targets</div>
+                  <div className={styles.fieldLabel}>
+                    Latency targets
+                    <FieldHelp
+                      label="Latency targets"
+                      body="Concurrency capacity sizes for memory residency only. Resulting latency and throughput are reported, not used as a pass/fail target."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     Not applied
-                  </div>
-                  <div className={styles.helperText}>
-                    Concurrency capacity sizes for memory residency only. Resulting latency and throughput are reported, not gated.
                   </div>
                 </div>
               </div>
             ) : isDemand ? (
               <div className={styles.paramGrid} style={{ marginTop: 12, gridTemplateColumns: 'repeat(2, 1fr)' }}>
                 <div>
-                  <div className={styles.fieldLabel}>Derived output throughput</div>
+                  <div className={styles.fieldLabel}>
+                    Derived output throughput
+                    <FieldHelp
+                      label="Derived output throughput"
+                      body={`The output token rate implied by demand: ${demandRate} req/s × ${osl} output tokens per request = ${Math.round(demandOutputTokPerSecond).toLocaleString()} tok/s.`}
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     {Math.round(demandOutputTokPerSecond).toLocaleString()} tok/s
                   </div>
-                  <div className={styles.helperText}>
-                    {demandRate} req/s × {osl} output tokens per request
-                  </div>
                 </div>
                 <div>
-                  <div className={styles.fieldLabel}>Latency targets</div>
+                  <div className={styles.fieldLabel}>
+                    Latency targets
+                    <FieldHelp
+                      label="Latency targets"
+                      body="Throughput demand mode sizes for the arrival rate only. Switch to Latency SLO to enforce TTFT, TPOT, or end-to-end targets."
+                    />
+                  </div>
                   <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                     Not applied
-                  </div>
-                  <div className={styles.helperText}>
-                    Throughput demand mode sizes for the arrival rate only. Switch to Latency SLO to enforce TTFT, TPOT, or end-to-end targets.
                   </div>
                 </div>
               </div>
@@ -1709,13 +1896,13 @@ export default function Sizing() {
 
       {/* ─── Error ─── */}
       {error && (
-        <div className={styles.errorWrap}>
-          <div className={styles.errorTitle}>
-            <ExclamationTriangleIcon /> {friendlyErrorTitle(errorCode)}
-          </div>
-          <div className={styles.errorMsg}>{friendlyErrorMessage(errorCode, error)}</div>
-          <div className={styles.errorHint}>{friendlyErrorHint(errorCode)}</div>
-        </div>
+        <ApiErrorAlert
+          code={errorCode}
+          message={error}
+          failureTitle="Sizing failed"
+          subject={errorSubject}
+          testId="recommend-error"
+        />
       )}
 
       <TestedPerformanceFeedback
@@ -1723,31 +1910,17 @@ export default function Sizing() {
         isLoading={classifierLoading}
         modelId={params?.model_path ?? model}
         systemId={params?.system ?? gpuSystem}
+        predictionInput={classifierInput}
+        predictionThroughput={result?.capacity?.performanceAvailable === false ? null : (result?.throughput.tokensPerSecond ?? null)}
         headerRight={result ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
-            <SimulatorBadge simulator={result.simulator} />
-            <span style={{ fontSize: 13, color: '#3c3f42' }}>Sizing recommendation</span>
-          </div>
+          <ResultProvenance simulator={result.simulator} label="Sizing recommendation" />
         ) : undefined}
+        notice={result && !result.memoryAvailable
+          ? 'Memory estimates are unavailable for this result; the memory tile is hidden.'
+          : undefined}
       >
-        {primaryResult && (primaryResult.searchSummary || primaryResult.sweep?.windowMinGpus != null || !primaryResult.memoryAvailable) && (
-          <div style={{ fontSize: 13, color: '#3c3f42' }}>
-            {primaryResult.searchSummary && (
-              <span>
-                Search: {primaryResult.searchSummary.strategy.replaceAll('_', ' ')} · {primaryResult.simulator} · tested {primaryResult.searchSummary.evaluated_configurations ?? primaryResult.searchSummary.evaluated_gpus.length} configurations across {primaryResult.searchSummary.evaluated_gpus.join(', ') || 'none'} GPUs · ceiling {primaryResult.searchSummary.effective_max_gpus} (configured {primaryResult.searchSummary.configured_max_gpus}, hardware {primaryResult.searchSummary.hardware_max_gpus}) · {primaryResult.searchSummary.time_budget_seconds}s{primaryResult.searchSummary.budget_exhausted ? ' time budget reached' : ''}.
-              </span>
-            )}
-            {primaryResult.sweep?.windowMinGpus != null && primaryResult.sweep.windowMaxGpus != null && (
-              <div style={{ marginTop: primaryResult.searchSummary ? 4 : 0 }}>
-                {sweepCoverageLabel(primaryResult.sweep)}
-              </div>
-            )}
-            {!primaryResult.memoryAvailable && (
-              <div style={{ marginTop: primaryResult.searchSummary || primaryResult.sweep?.windowMinGpus != null ? 4 : 0 }}>
-                This simulator does not provide memory estimates; the memory tile is hidden.
-              </div>
-            )}
-          </div>
+        {primaryResult && coverageLine && (
+          <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>{coverageLine}</div>
         )}
       </TestedPerformanceFeedback>
 
@@ -1771,13 +1944,13 @@ export default function Sizing() {
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
-                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${result.performance.concurrency} concurrent users`
+                      ? `${result.recommendation.replicasNeeded} ${result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} × ${result.recommendation.gpusPerReplica} GPUs/replica · ${concurrencySummary}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                       : `${parallelLabel(result.recommendation)} · ${
                           resultIsDemand
-                            ? `${result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'} observed concurrent`
+                            ? demandConcurrencySummary
                             : resultIsCapacity
                               ? `${result.capacity?.capacitySequences ?? result.performance.concurrency} sequences fit · ${result.capacity?.targetConcurrency ?? result.performance.concurrency} requested`
-                              : `${result.performance.concurrency} concurrent users`
+                              : `${concurrencySummary}${result.concurrencyTarget ? ` · target ${result.concurrencyTarget.requested}` : ''}`
                         }`}
                   </span>
                 </>
@@ -1805,7 +1978,10 @@ export default function Sizing() {
                           .map(p => p.workers * p.gpusPerWorker)
                           .join(' + '))} = {result.recommendation.gpusPerReplica}
                       </span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · {result.concurrencyTarget.achieved != null ? <>measured <span className={styles.em}>{result.concurrencyTarget.achieved}</span></> : 'concurrency not measured'}</>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -1822,7 +1998,10 @@ export default function Sizing() {
                       {result.recommendation.moeTensorParallelSize != null && result.recommendation.moeTensorParallelSize > 1 &&
                         <>expert tensor parallel (ETP) = <span className={styles.em}>{result.recommendation.moeTensorParallelSize}</span><br /></>}
                       gpus/worker = <span className={styles.em}>{result.recommendation.gpusPerReplica}</span><br />
-                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span>
+                      total = <span className={styles.em}>{result.recommendation.gpusPerReplica} × {result.recommendation.replicasNeeded} {result.recommendation.replicasNeeded === 1 ? 'replica' : 'replicas'} = {result.recommendation.gpusNeeded} GPUs</span><br />
+                      {result.concurrencyTarget && (
+                        <>concurrency target = <span className={styles.em}>{result.concurrencyTarget.requested}</span> · {result.concurrencyTarget.achieved != null ? <>measured <span className={styles.em}>{result.concurrencyTarget.achieved}</span></> : 'concurrency not measured'}</>
+                      )}
                     </div>
                   </>
                 )
@@ -1887,7 +2066,7 @@ export default function Sizing() {
               <FlipTile
                 front={
                   <>
-                    <span className={styles.tileLabel}><TachometerAltIcon /> Demand</span>
+                    <span className={styles.tileLabel}><TachometerAltIcon /> Demand sizing estimate</span>
                     <span className={styles.tileValue}>
                       {result.demand?.achievedRps != null
                         ? result.demand.achievedRps.toFixed(1)
@@ -1897,15 +2076,14 @@ export default function Sizing() {
                       {result.demand?.met === false ? (
                         <>
                           <Label color="orange" isCompact icon={<ExclamationTriangleIcon />}>
-                            below target
+                            estimate below target
                           </Label>
-                          <span> · target {result.demand?.targetRps ?? resultDemandRate} req/s</span>
+                          {result.sweep?.budgetExhausted && <span> · search incomplete</span>}
                         </>
                       ) : result.demand?.met ? (
-                        <Label color="green" isCompact icon={<CheckCircleIcon />}>meets target</Label>
-                      ) : (
-                        <span>target {resultDemandRate} req/s</span>
-                      )}
+                        <Label color="green" isCompact icon={<CheckCircleIcon />}>estimate meets target</Label>
+                      ) : null}
+                      <span>{demand && ' · '}target {demand?.targetRps ?? resultDemandRate} req/s</span>
                     </span>
                   </>
                 }
@@ -1914,23 +2092,30 @@ export default function Sizing() {
                     <div className={styles.backTitle}>Throughput demand</div>
                     <div className={styles.formula}>
                       target: <span className={styles.em}>{result.demand?.targetRps ?? resultDemandRate} req/s</span><br />
-                      sustained: <span className={styles.em}>
+                      sizing estimate: <span className={styles.em}>
                         {result.demand?.achievedRps != null ? `${result.demand.achievedRps.toFixed(2)} req/s` : 'not measured'}
                       </span><br />
-                      best observed: <span className={styles.em}>
+                      best sizing estimate: <span className={styles.em}>
                         {result.demand?.bestObservedRps != null ? `${result.demand.bestObservedRps.toFixed(2)} req/s` : '—'}
                       </span><br />
-                      observed concurrency: <span className={styles.em}>
-                        {result.demand?.observedConcurrency != null ? result.demand.observedConcurrency.toFixed(1) : '—'}
+                      completed requests: <span className={styles.em}>
+                        {demand?.completedRequests ?? 'unavailable'}
                       </span><br />
-                      arrival window: <span className={styles.em}>
+                      sizing window: <span className={styles.em}>
                         {result.demand?.windowSeconds != null ? `${result.demand.windowSeconds.toFixed(2)} s` : '—'}
                       </span>
                     </div>
                     <p className={styles.formulaNote}>
-                      Sustained rate excludes the final response drain, so it is directly comparable to
-                      the offered rate.
+                      The sizing estimate can use a shorter window that subtracts mean request latency.
+                      Full replay throughput includes completions after arrivals stop.
                     </p>
+                    {result.demand?.met === false && result.sweep?.budgetExhausted && (
+                      <p className={styles.formulaNote}>
+                        The search stopped at its time budget before it finished the GPU ladder, so
+                        this is the best rate among the configurations that were evaluated, not a
+                        proven ceiling. Raise the GPU ceiling or lower the target rate and run again.
+                      </p>
+                    )}
                   </>
                 }
               />
@@ -1998,14 +2183,14 @@ export default function Sizing() {
             <FlipTile
               front={
                 <>
-                  <span className={styles.tileLabel}><TachometerAltIcon /> Throughput</span>
+                  <span className={styles.tileLabel}><TachometerAltIcon /> {resultIsDemand ? 'Replay output throughput' : 'Throughput'}</span>
                   <span className={styles.tileValue} data-testid="recommend-throughput">
                     {tpsVal}<span className={styles.tileUnit}>tok/s</span>
                   </span>
                   <span className={styles.tileSub}>
                     {resultIsDemand
-                      ? `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ≈ ${Math.round(resultDemandOutputTokPerSecond).toLocaleString()} demanded tok/s`
-                      : `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ${result.throughput.tokensPerSecondPerUser.toFixed(2)}/user`}
+                      ? `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU · ${demand?.replayCompletionRps != null ? `${demand.replayCompletionRps.toFixed(2)} completed req/s` : 'replay completion rate unavailable'}`
+                      : `${result.throughput.tokensPerSecondPerGpu.toFixed(1)}/GPU${perRequestThroughput == null ? '' : ` · ${perRequestThroughput.toFixed(2)}/user`}`}
                   </span>
                 </>
               }
@@ -2015,8 +2200,25 @@ export default function Sizing() {
                   <div className={styles.formula}>
                     total: <span className={styles.em}>{result.throughput.tokensPerSecond.toFixed(1)} tok/s</span><br />
                     per GPU: <span className={styles.em}>{result.throughput.tokensPerSecondPerGpu.toFixed(1)} tok/s</span><br />
-                    per user: <span className={styles.em}>{result.throughput.tokensPerSecondPerUser.toFixed(2)} tok/s</span><br />
-                    concurrency: <span className={styles.em}>{result.performance.concurrency}</span>
+                    {resultIsDemand ? (
+                      <>
+                        replay window through final completion: <span className={styles.em}>
+                          {demand?.replayWindowSeconds != null ? `${demand.replayWindowSeconds.toFixed(2)} s` : 'unavailable'}
+                        </span><br />
+                        decode speed per request: <span className={styles.em}>
+                          {perRequestThroughput != null
+                            ? `${perRequestThroughput.toFixed(2)} tok/s`
+                            : 'unavailable'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        per user: <span className={styles.em}>{perRequestThroughput == null
+                          ? 'unavailable'
+                          : `${perRequestThroughput.toFixed(2)} tok/s`}</span><br />
+                        concurrency: <span className={styles.em}>{result.performance.concurrency}</span>
+                      </>
+                    )}
                   </div>
                 </>
               }
@@ -2072,8 +2274,9 @@ export default function Sizing() {
               }
             />}
 
-            {/* Est. monthly cost — only when costings is enabled and a rate is available */}
-            {costingsEnabled && monthlyCost != null && pricePerHour != null && (
+            {/* Est. monthly cost — only when costings is enabled, the deployment
+                has a pricing service, and a rate is available */}
+            {costingsEnabled && capabilities.costings.available && monthlyCost != null && pricePerHour != null && (
               <FlipTile
                 front={
                   <>
@@ -2105,6 +2308,7 @@ export default function Sizing() {
             <div className={styles.phaseSection}>
               <div className={styles.phaseHeading}>
                 Disaggregated pools <span>per replica — {result.recommendation.gpusPerReplica} GPUs</span>
+                {result.fabric && <span> · {result.fabric}</span>}
               </div>
               <div className={styles.phaseGrid}>
                 {result.phases.prefill && <PhaseTile name="Prefill" icon={<MicrochipIcon />} phase={result.phases.prefill} />}
@@ -2114,8 +2318,16 @@ export default function Sizing() {
             </div>
           )}
 
-          {costingsEnabled && monthlyCost == null && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: '#54585c' }}>
+          {costingsEnabled && !capabilities.costings.available && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Cost estimates are unavailable here.{' '}
+              {capabilities.costings.reason
+                ?? 'This deployment has no pricing service configured.'}
+            </div>
+          )}
+
+          {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-3)' }}>
               <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
               pick a provider on the Cost sources page or choose a GPU with published rates
               to see the estimated monthly cost.
@@ -2137,7 +2349,7 @@ export default function Sizing() {
                 <AccordionContent>
                   <div className={styles.cardBody}>
                     {resultIsCapacity && !result.capacity?.performanceAvailable ? (
-                      <div style={{ fontSize: 13, color: '#3c3f42' }}>
+                      <div style={{ fontSize: 13, color: 'var(--gc-text-2)' }}>
                         Performance simulation was unavailable for this configuration
                         {result.capacity?.performanceUnavailableReason
                           ? `: ${result.capacity.performanceUnavailableReason}`
@@ -2150,25 +2362,27 @@ export default function Sizing() {
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {(result.performance.requestLatencyMs / 1000).toFixed(1)}s
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             End-to-end for {osl} output tokens
                           </div>
                         </div>
                         <div>
-                          <div className={styles.fieldLabel}>Concurrency</div>
+                          <div className={styles.fieldLabel}>{resultIsDemand ? demandConcurrencyLabel : 'Concurrency'}</div>
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
-                            {result.performance.concurrency}
+                            {resultIsDemand ? demandConcurrency?.toFixed(1) ?? 'Unavailable' : result.performance.concurrency}
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
-                            Concurrent users supported
-                          </div>
+                          {!resultIsDemand && (
+                            <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
+                              Concurrent users supported
+                            </div>
+                          )}
                         </div>
                         <div>
                           <div className={styles.fieldLabel}>TPOT</div>
                           <div style={{ fontFamily: 'var(--mono)', fontSize: 20, fontWeight: 700 }}>
                             {result.performance.tpotMs.toFixed(1)} ms
                           </div>
-                          <div style={{ fontSize: 13, color: '#3c3f42', marginTop: 4 }}>
+                          <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 4 }}>
                             Time per output token
                           </div>
                         </div>
@@ -2187,7 +2401,7 @@ export default function Sizing() {
             <div className={styles.warningsList}>
               {result.warnings.map((w, i) => (
                 <div key={i} className={styles.warningItem}>
-                  <ExclamationTriangleIcon style={{ color: '#f0ab00', flexShrink: 0, marginTop: 1 }} />
+                  <ExclamationTriangleIcon style={{ color: 'var(--gc-warn)', flexShrink: 0, marginTop: 1 }} />
                   <span>{w.message}</span>
                 </div>
               ))}
@@ -2219,8 +2433,47 @@ export default function Sizing() {
           onRetry={handlePareto}
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
+          deployEnabled={deployEnabled}
+          onDeploy={setDeployCandidate}
+          buildEntryFor={buildEntryFor}
+          deployBlockedReason={deployBlockedReason}
+          saveBlockedReason={saveBlockedReason}
+          onSelectionChange={setSelectedCandidateId}
         />
       )}
+
+      {/* A projected row was measured at the sizing target; a sweep row was
+          measured at a load the sweep chose, so it is not claimed here. This
+          mirrors the header action's resolution for the same row. */}
+      {deployEnabled && (canDeploy
+        ? deployCandidate?.engine != null && (
+          <DeploymentDialog
+            engine={deployCandidate.engine}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
+            modelConfigData={params?.model_config ?? null}
+            disabledReason={deployBlockedReason}
+            onClose={() => setDeployCandidate(null)}
+          />
+        )
+        : (
+          <DeployArtifactDialog
+            isOpen={deployCandidate != null}
+            onClose={() => setDeployCandidate(null)}
+            engine={deployCandidate?.engine ?? null}
+            system={params?.system ?? ''}
+            isl={params?.isl ?? 0}
+            osl={params?.osl ?? 0}
+            concurrency={deployCandidate != null && isSizingProjection(deployCandidate)
+              ? params?.target_concurrency ?? null
+              : null}
+            modelConfigData={params?.model_config ?? null}
+          />
+        ))}
 
       {/* ─── Debug panel ─── */}
       <DebugPanel
@@ -2233,21 +2486,4 @@ export default function Sizing() {
       />
     </div>
   );
-}
-
-function sweepCoverageLabel(sweep: RecommendSweepMeta): string {
-  const min = sweep.windowMinGpus ?? 1
-  const max = sweep.windowMaxGpus ?? min
-  const range = min === max ? `${min} GPU${min === 1 ? '' : 's'}` : `${min}–${max} GPUs`
-  const evaluated = sweep.evaluated ?? 0
-  const budget = sweep.budgetExhausted ? ' · time budget reached' : ''
-  // Report the deployments the run actually covered. The form's deployment
-  // view is an input, not a promise: a search can recommend an aggregated
-  // deployment after also evaluating P/D, or stop before reaching it.
-  const modes = sweep.modesSearched?.length
-    ? ` · searched ${sweep.modesSearched
-        .map(mode => (mode === 'disagg' ? 'disaggregated' : 'aggregated'))
-        .join(' and ')}`
-    : ''
-  return `Searched ${range} · ${evaluated} configuration${evaluated === 1 ? '' : 's'} evaluated${budget}${modes}`
 }

@@ -8,13 +8,25 @@
 
 import { NextResponse } from 'next/server'
 import { recordErrorCode } from '@/lib/otel-metrics'
+import { costingsAvailability, costingsGatewayUrl } from '@/lib/api/optional-services'
 
 const DEFAULT_TIMEOUT_SECONDS = 30
 
 export async function GET() {
-  // Dev default mirrors app/api/gpus/route.ts so local dev works without the
-  // gateway env set; production sets AICOSTINGS_GATEWAY_URL per host.
-  const baseUrl = process.env.AICOSTINGS_GATEWAY_URL || 'https://aicostings.dev'
+  // No default host: a deployment without a pricing service says so instead of
+  // reaching for the public one, which an air-gapped install cannot reach and
+  // would otherwise wait on until the timeout. Production sets this per host.
+  const baseUrl = costingsGatewayUrl()
+  if (!baseUrl) {
+    recordErrorCode('/api/costings/health', 'COSTINGS_UNCONFIGURED', 503)
+    return NextResponse.json(
+      {
+        status: 'failed',
+        error: { code: 'COSTINGS_UNCONFIGURED', message: costingsAvailability().reason },
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } },
+    )
+  }
   const timeoutSeconds =
     parseInt(process.env.AICOSTINGS_TIMEOUT_SECONDS || '', 10) || DEFAULT_TIMEOUT_SECONDS
 

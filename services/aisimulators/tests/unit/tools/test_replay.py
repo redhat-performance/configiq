@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from tools.api_service import app as app_module
 from tools.api_service.blis import service as blis_service
-from tools.api_service.blis.manifest import ModelResolution
+from tools.api_service.blis.catalog import ModelResolution
 from tools.api_service.blis.runtime import BlisRuntime
 from tools.api_service.blis.scenario import ScenarioRequest
 from tools.api_service.replay import (
@@ -112,21 +112,17 @@ def test_the_script_requires_the_runtime_paths_its_commands_use():
             "run",
             "--scenarios",
             "/tmp/x",
-            "--catalog",
-            "/opt/blis/catalog",
-            "--registry",
-            "/opt/blis/registry",
         ],
         files={"scenario.yaml": "kind: Scenario\n"},
         binary="/opt/blis/bin/blis",
-        catalog="/opt/blis/catalog",
-        registry="/opt/blis/registry",
         scenario_directory="/tmp/x",
     )
 
     assert '"$BLIS_BINARY"' in invocation.command
-    assert '"$BLIS_CATALOG"' in invocation.command
-    assert '"$BLIS_REGISTRY"' in invocation.command
+    # BLIS reads its catalog and coefficient registry from the binary itself,
+    # so a record asks for no data path.
+    assert "BLIS_CATALOG" not in invocation.command
+    assert '"$BLIS_REGISTRY"' not in invocation.command
     assert "--scenarios ." in invocation.command
     assert "/tmp/x" not in invocation.command
 
@@ -137,9 +133,9 @@ def test_the_script_requires_the_runtime_paths_its_commands_use():
 def _recorder(**overrides) -> ReplayRecorder:
     values = {
         "endpoint": "/predict",
-        "simulator": "aisimulate",
+        "simulator": "aisim",
         "execution": "in_process",
-        "versions": {"aisimulate": "0.14.0"},
+        "versions": {"aisim": "0.14.0"},
         "model_path": "Qwen/Qwen3-32B",
     }
     values.update(overrides)
@@ -177,7 +173,7 @@ def test_duplicate_labels_get_distinct_ids():
 
 
 def test_build_reports_the_versions_it_was_run_with():
-    recorder = _recorder(versions={"aisimulate": "0.14.0", "blis": None})
+    recorder = _recorder(versions={"aisim": "0.14.0", "blis": None})
     recorder.prediction({"engine": {}}, label="Prediction")
 
     record = recorder.build()
@@ -185,7 +181,7 @@ def test_build_reports_the_versions_it_was_run_with():
     assert record is not None
     assert record.versions["blis"] is None
     # Only the non-null pins belong in the script header.
-    assert "aisimulate: 0.14.0" in record.script
+    assert "aisim: 0.14.0" in record.script
     assert "blis:" not in record.script
 
 
@@ -244,11 +240,11 @@ def test_a_primary_command_over_the_cap_is_not_returned(monkeypatch):
 
 def _scenario(**overrides) -> ScenarioRequest:
     values = {
+        "engine_kind": "vllm",
         "model": ModelResolution(catalog_name="qwen3-32b", hf_repo="Qwen/Qwen3-32B"),
         "hardware": "h100",
         "system": "h100_sxm",
         "gpus_per_node": 8,
-        "engine_version": "0.31.0",
         "tp": 2,
         "pp": 1,
         "dp": 1,
@@ -264,11 +260,7 @@ def _scenario(**overrides) -> ScenarioRequest:
 
 
 def test_blis_scenario_files_are_captured_before_the_temp_directory_goes(monkeypatch):
-    runtime = BlisRuntime(
-        binary="/opt/blis/bin/blis",
-        catalog="/opt/blis/catalog",
-        registry="/opt/blis/registry",
-    )
+    runtime = BlisRuntime(binary="/opt/blis/bin/blis")
     resolved = SimpleNamespace(runtime=runtime)
     recorder = _recorder(
         endpoint="/recommend",
@@ -305,11 +297,7 @@ def test_blis_scenario_files_are_captured_before_the_temp_directory_goes(monkeyp
 
 
 def test_nothing_is_captured_without_a_recorder(monkeypatch):
-    runtime = BlisRuntime(
-        binary="/opt/blis/bin/blis",
-        catalog="/opt/blis/catalog",
-        registry="/opt/blis/registry",
-    )
+    runtime = BlisRuntime(binary="/opt/blis/bin/blis")
     calls: list[str] = []
 
     def fake_run(runtime, request, *, timeout_seconds):
@@ -383,9 +371,9 @@ def test_predict_returns_the_record_inline_only_when_debug_was_requested(
     # The record travels in the response: with more than one worker process
     # there is no guarantee a later fetch reaches the worker that made it.
     assert debug["endpoint"] == "/predict"
-    assert debug["simulator"] == "aisimulate"
+    assert debug["simulator"] == "aisim"
     assert debug["execution"] == "in_process"
-    assert "aisimulate" in debug["versions"]
+    assert "aisim" in debug["versions"]
     assert [invocation["label"] for invocation in debug["invocations"]] == ["Prediction"]
     assert debug["invocations"][0]["files"][0]["path"].endswith(".yaml")
     assert debug["script"].startswith("#!/usr/bin/env bash")
@@ -422,7 +410,7 @@ def test_memory_returns_the_snippet_inline(client, monkeypatch):
 def test_a_record_reports_the_size_it_adds_to_a_response():
     record = ReplayRecord(
         endpoint="/predict",
-        simulator="aisimulate",
+        simulator="aisim",
         execution="in_process",
         created_at=1000.0,
         invocations=[
@@ -602,8 +590,7 @@ def test_a_skipped_min_gpu_window_leaves_no_command(monkeypatch):
         )
 
     monkeypatch.setattr(app_module, "_max_candidate_gpus", lambda: 32)
-    shape = app_module._CapacityShape(tp=1, dp=1, moe_tp=1, moe_ep=1, per_rank_tokens=65536)
-    monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **k: [shape])
+    monkeypatch.setattr(app_module, "_discover_fit_floor", lambda *a, **k: 1)
     monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
 
     with capture_into(recorder):
@@ -611,44 +598,3 @@ def test_a_skipped_min_gpu_window_leaves_no_command(monkeypatch):
 
     record = recorder.build()
     assert [invocation.label for invocation in record.invocations] == ["GPU window 17-32"]
-
-
-@pytest.mark.parametrize("failure", ["probe", "refinement", "resource_limit"])
-def test_min_gpu_replay_keeps_only_the_successful_attempt_after_a_suppressed_error(monkeypatch, failure):
-    from aisimulate.resources import ResourceLimitError
-
-    recorder = _recorder(endpoint="/recommend")
-    req = app_module.RecommendRequest(
-        model_path="Qwen/Qwen3-32B", system="h200_sxm", backend="vllm",
-        objective="min_gpus", sla_mode="enforce", target_concurrency=10,
-        isl=45000, osl=300, ttft=3000, tpot=30,
-    )
-    shape = app_module._CapacityShape(tp=8, dp=1, moe_tp=8, moe_ep=1, per_rank_tokens=65536)
-    monkeypatch.setattr(app_module, "_max_candidate_gpus", lambda: 128)
-    monkeypatch.setattr(app_module, "_discover_fit_shapes", lambda *a, **k: [shape])
-    monkeypatch.setattr(app_module.time, "monotonic", lambda: 0.0)
-    monkeypatch.setenv("MIN_GPUS_CANDIDATE_TIMEOUT_S", "30")
-    attempts = []
-
-    def fake(req, *, window, replicated_probe=None, **kwargs):
-        label = "Replicated probe" if replicated_probe else "Ordinary GPU window"
-        attempts.append(label)
-        recorder.prediction({"engine": {"window": list(window)}}, label=label)
-        if replicated_probe and failure == "probe" or not replicated_probe and failure == "refinement":
-            raise RuntimeError("missing performance data")
-        if not replicated_probe and failure == "resource_limit":
-            raise ResourceLimitError("not enough host memory")
-        return SimpleNamespace(
-            candidates=[], counts=None, provenance=None,
-            selected_candidates=[SimpleNamespace(used_gpus=80 if replicated_probe else 8)],
-        )
-
-    monkeypatch.setattr(app_module, "_run_aisimulate_recommendation", fake)
-
-    with capture_into(recorder):
-        result, _, _ = app_module._run_min_gpus_windows(req, deadline=90)
-
-    assert attempts == ["Replicated probe", "Ordinary GPU window"]
-    winning_label = "Ordinary GPU window" if failure == "probe" else "Replicated probe"
-    assert result.selected_candidates[0].used_gpus == (8 if failure == "probe" else 80)
-    assert [item.label for item in recorder.build().invocations] == [winning_label]

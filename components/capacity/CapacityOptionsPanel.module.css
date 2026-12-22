@@ -22,7 +22,7 @@
 
 .subtitle {
   font-size: 13px;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .bodyGrid {
@@ -45,9 +45,9 @@
 .emptyChart {
   margin: 0;
   padding: 24px;
-  border: 1px dashed #d2d2d2;
+  border: 1px dashed var(--gc-border);
   font-size: 13px;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .legend {
@@ -56,7 +56,7 @@
   gap: 8px 16px;
   margin-top: 8px;
   font-size: 11.5px;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .legendItem {
@@ -75,8 +75,8 @@
 }
 
 .legendSelected {
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 1px #3c3f42;
+  border: 2px solid var(--gc-bg);
+  box-shadow: 0 0 0 1px var(--gc-text-2);
 }
 
 .detailHeading {
@@ -105,13 +105,13 @@
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .detail dd {
   margin: 0;
   font-size: 13px;
-  color: #151515;
+  color: var(--gc-text);
   overflow-wrap: anywhere;
 }
 
@@ -123,7 +123,7 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
-  color: #151515;
+  color: var(--gc-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -132,7 +132,7 @@
   padding: 0 0 8px;
   text-align: left;
   font-size: 12.5px;
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .table th {
@@ -143,14 +143,14 @@
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #3c3f42;
-  border-bottom: 1px solid #d2d2d2;
+  color: var(--gc-text-2);
+  border-bottom: 1px solid var(--gc-border);
   white-space: nowrap;
 }
 
 .table td {
   padding: 9px 10px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--gc-border);
   vertical-align: top;
 }
 
@@ -159,15 +159,15 @@
 }
 
 .table tbody tr:hover {
-  background: #f5f8fb;
+  background: var(--pf-t--global--color--brand--subtle--default);
 }
 
 .rowSelected {
-  background: #e7f1fa;
+  background: var(--pf-t--global--color--brand--subtle--default);
 }
 
 .rowSelected:hover {
-  background: #e7f1fa;
+  background: var(--pf-t--global--color--brand--subtle--default);
 }
 
 .numeric {
@@ -184,7 +184,7 @@
   background: none;
   font: inherit;
   font-weight: 600;
-  color: #0066cc;
+  color: var(--gc-link);
   cursor: pointer;
   text-align: left;
 }
@@ -194,7 +194,7 @@
 }
 
 .rowButton:focus-visible {
-  outline: 2px solid #0066cc;
+  outline: 2px solid var(--gc-link);
   outline-offset: 2px;
 }
 
@@ -204,13 +204,13 @@
 
 .okIcon {
   margin-left: 5px;
-  color: #3e8635;
+  color: var(--gc-success);
   vertical-align: -1px;
 }
 
 .warnIcon {
   margin-left: 5px;
-  color: #c58c00;
+  color: var(--gc-warn-text);
   vertical-align: -1px;
 }
 

@@ -1,9 +1,10 @@
+import type { ModelInfo } from '../api/model-info'
 import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
-  ComparisonEntry,
   ComparisonFigures,
+  ComparisonResultEntry,
   ComparisonTopology,
   ComparisonWorkload,
 } from './types'
@@ -18,7 +19,8 @@ export interface PredictEntryInput {
   backend: string | null
   backendVersion: string | null
   /** Workload the result was calculated with. */
-  workload: Omit<ComparisonWorkload, 'weightPrecision' | 'kvPrecision'> & {
+  workload: Omit<ComparisonWorkload, 'concurrency' | 'weightPrecision' | 'kvPrecision'> & {
+    concurrency: number
     weightPrecision: string
     kvPrecision: string
   }
@@ -27,6 +29,10 @@ export interface PredictEntryInput {
   cloudRatePerHour: number | null
   hardwareCostUsd: number | null
   result: InferenceConfigResult
+  /** Architecture facts this run reported, when it asked for them. */
+  modelInfo?: ModelInfo | null
+  /** The model's config.json when the evaluation supplied one. */
+  deploymentModelConfigData?: Record<string, unknown> | null
   /** Overrides for tests; the page uses the current time and a fresh id. */
   now?: Date
   id?: string
@@ -80,9 +86,11 @@ export function buildPredictEntry({
   cloudRatePerHour,
   hardwareCostUsd,
   result,
+  modelInfo = null,
+  deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
-}: PredictEntryInput): ComparisonEntry {
+}: PredictEntryInput): ComparisonResultEntry {
   const performance = result.performance ?? null
   const memory = result.memory_available ? result.memory_analysis : null
   const concurrency = workload.concurrency
@@ -108,6 +116,7 @@ export function buildPredictEntry({
   const modelName = model.split('/').filter(Boolean).pop() ?? model
 
   return {
+    kind: 'result',
     id,
     savedAt: now.toISOString(),
     name: `${modelName} · ${systemLabel}`,
@@ -123,5 +132,9 @@ export function buildPredictEntry({
     workload,
     topology: topologyFor(result),
     figures,
+    modelInfo,
+    deployment: result.engine
+      ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }
+      : null,
   }
 }

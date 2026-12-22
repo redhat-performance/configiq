@@ -95,12 +95,22 @@ def load_curated_offers(path: Path = CATALOGUE_PATH) -> OffersResponse:
     return data
 
 
-def assemble_offers(curated: dict | None, snapshots: dict[str, dict], errors: dict) -> OffersResponse:
+def assemble_offers(
+    curated: dict | None,
+    snapshots: dict[str, dict],
+    errors: dict,
+    *,
+    provider_reason: str | None = None,
+) -> OffersResponse:
     """Join independent provider snapshots without disguising a failed refresh.
 
     A successful collector owns its declared scope. Removed offers in that scope
     cannot reappear from the old curated catalogue. Failed collectors retain
     their last-good snapshot, marked stale, for the store's bounded retention.
+
+    `provider_reason` explains why a provider has no snapshot in a deployment
+    that cannot collect one at all, so the reply does not suggest a credential
+    that would change nothing.
     """
     result = OffersResponse.model_validate(curated) if curated else OffersResponse()
     result.sources["curated"] = CollectionStatus(
@@ -113,12 +123,17 @@ def assemble_offers(curated: dict | None, snapshots: dict[str, dict], errors: di
         snapshot = snapshots.get(provider)
         if not snapshot:
             failed = f"offers.{provider}" in errors
-            result.sources[provider] = CollectionStatus(
-                state="unconfigured" if provider == "gcp" and not failed else "unavailable",
-                message="Collection failed or the retained snapshot expired; no automatic prices available." if failed
-                else "API key required for automatic collection." if provider == "gcp"
-                else "No collected offers available; any catalogue estimates are labelled curated.",
-            )
+            if provider_reason and not failed:
+                result.sources[provider] = CollectionStatus(
+                    state="unavailable", message=provider_reason,
+                )
+            else:
+                result.sources[provider] = CollectionStatus(
+                    state="unconfigured" if provider == "gcp" and not failed else "unavailable",
+                    message="Collection failed or the retained snapshot expired; no automatic prices available." if failed
+                    else "API key required for automatic collection." if provider == "gcp"
+                    else "No collected offers available; any catalogue estimates are labelled curated.",
+                )
             # Once automatic collection has failed, do not present a curated
             # price as if it were a replacement successful live response.
             if f"offers.{provider}" in errors:

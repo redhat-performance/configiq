@@ -2,13 +2,16 @@
 
 import * as React from 'react'
 import type { RecommendResult } from '@/lib/api/recommend'
-import { readRecommendStream } from '@/lib/api/recommend-stream'
+import { RecommendStreamError, readRecommendStream } from '@/lib/api/recommend-stream'
 import type { GpuOption } from '@/lib/hooks/useCatalog'
 import type { InfrastructureCandidate } from '@/lib/hybrid-savings/calc'
 import { resolveRentedCloudOffers, type RentedCloudOffer } from '@/lib/hybrid-savings/cloud-offer-catalog'
 import { resolveCompatibleServerPurchaseConfigurations, type ServerPurchaseConfiguration } from '@/lib/hybrid-savings/purchase-catalog'
 import type { InfrastructureOffers } from '@/lib/api/infrastructure-offers'
 import { buildHybridSizingRequest, type HybridSizingIntent } from '@/lib/hybrid-savings/sizing-request'
+import { summarizeSizingFailures, type SizingFailure, type SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
+
+export type { SizingFailure } from '@/lib/hybrid-savings/sizing-failures'
 
 function candidateFromResult(
   result: RecommendResult,
@@ -73,26 +76,7 @@ interface SizedSystem {
   targetConcurrency: number
 }
 
-interface SizingIssue {
-  message: string
-  systems: string[]
-}
-
-interface SizingFailure {
-  summary: string
-  issues: SizingIssue[]
-  timedOutSystems: number
-  canReviewTargets: boolean
-}
-
-const DEFAULT_PARALLEL_SEARCHES = 4
-
-function sizingParallelism(): number {
-  const configured = Number(process.env.NEXT_PUBLIC_HYBRID_SIZING_PARALLELISM)
-  return Number.isInteger(configured) && configured >= 1 && configured <= DEFAULT_PARALLEL_SEARCHES
-    ? configured
-    : DEFAULT_PARALLEL_SEARCHES
-}
+const PARALLEL_SEARCHES = 4
 
 function hasValidRecommendation(result: RecommendResult, input: SizingInput): boolean {
   return result.simulator === input.simulator &&
@@ -104,82 +88,88 @@ function meetsTargets(result: RecommendResult, input: SizingInput): boolean {
   return result.performance.ttftLatencyMs <= input.targetTtftMs && result.performance.tpotMs <= input.targetTpotMs
 }
 
-/** Bound parallel searches without changing the request sent to each GPU system. */
+/**
+ * Concurrent live searches. Only the current, uncancelled run may publish
+ * results, and a system that passed is published as soon as it finishes so a
+ * slow system never holds back priced results.
+ */
 export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProvider: string | null) {
   const [sized, setSized] = React.useState<SizedSystem[]>([])
+  const sizedRef = React.useRef<SizedSystem[]>([])
   // Pricing can refresh without re-running simulation or mixing model results.
   const candidates = React.useMemo(() => sized.flatMap(({ result, gpu, targetConcurrency }) => {
     const cloud = resolveRentedCloudOffers(offers.rented, gpu.systemId, preferredCloudProvider)
     const purchases = resolveCompatibleServerPurchaseConfigurations(offers.purchased, gpu.systemId, result.recommendation.gpusPerReplica)
-    const fallback = result.aggregatedFallback
-    const fallbackPurchases = fallback
-      ? resolveCompatibleServerPurchaseConfigurations(offers.purchased, gpu.systemId, fallback.recommendation.gpusPerReplica)
-      : []
     const priced = [...cloud.map(offer => candidateFromResult(result, gpu, offer, null, targetConcurrency)),
-      ...purchases.map(server => candidateFromResult(result, gpu, null, server, targetConcurrency)),
-      ...(fallback ? fallbackPurchases.filter(server => !purchases.some(primary => primary.id === server.id))
-        .map(server => candidateFromResult(fallback, gpu, null, server, targetConcurrency)) : [])]
+      ...purchases.map(server => candidateFromResult(result, gpu, null, server, targetConcurrency))]
     return priced.length ? priced : [candidateFromResult(result, gpu, null, null, targetConcurrency)]
   }), [sized, offers.rented, offers.purchased, preferredCloudProvider])
   const [isSizing, setIsSizing] = React.useState(false)
+  const [cancelled, setCancelled] = React.useState(false)
   const [progress, setProgress] = React.useState({ completed: 0, total: 0 })
-  const [sizingError, setSizingError] = React.useState<SizingFailure | null>(null)
-  const [failedSystems, setFailedSystems] = React.useState(0)
+  const [sizingError, setSizingError] = React.useState<SizingFailureSummary | null>(null)
+  const [sizingFailures, setSizingFailures] = React.useState<SizingFailure[]>([])
+  const failuresRef = React.useRef<SizingFailure[]>([])
   const [lastSizingSignature, setLastSizingSignature] = React.useState<string | null>(null)
   const abortRef = React.useRef<AbortController | null>(null)
   const runIdRef = React.useRef(0)
+
+  const publish = React.useCallback((next: SizedSystem[]) => {
+    sizedRef.current = next
+    setSized(next)
+  }, [])
 
   React.useEffect(() => () => {
     runIdRef.current += 1
     abortRef.current?.abort()
   }, [])
 
+  // Cancelling keeps every system that already passed, and says the run is
+  // incomplete, so the comparison never reads as covering the whole catalog.
   const cancel = React.useCallback(() => {
     runIdRef.current += 1
     abortRef.current?.abort()
-    setLastSizingSignature(null)
-    setSized([])
-    setSizingError(null)
-    setFailedSystems(0)
+    setCancelled(true)
     setIsSizing(false)
   }, [])
 
-  const runSizing = async (input: SizingInput) => {
+  /**
+   * Size the given systems. `onlySystemIds` re-runs just those systems and
+   * keeps the results and failures of every other system from this signature.
+   */
+  const runSizing = async (input: SizingInput, onlySystemIds?: readonly string[]) => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     const runId = ++runIdRef.current
     const current = () => !controller.signal.aborted && runIdRef.current === runId
-    const results: SizedSystem[] = []
-    const reasons = new Map<string, string[]>()
-    const fail = (gpu: GpuOption, reason: string, code?: string) => {
-      failures += 1
-      // Some gateways still report bounded search exhaustion as a 422 with
-      // a message rather than a distinct code. It is not a demonstrated SLA miss.
-      if (code === 'AISIM_TIMEOUT' || /\b(search reached its time budget|search budget exhausted)\b/i.test(reason)) {
-        timeLimited += 1
-      } else if (code === 'AISIM_NO_CONFIGURATION' || code === 'SLA_MISS') {
-        noMatch += 1
-      }
-      const systems = reasons.get(reason) ?? []
-      systems.push(gpu.label)
-      reasons.set(reason, systems)
+    const retained = onlySystemIds
+    const targets = retained ? input.gpuOptions.filter(gpu => retained.includes(gpu.systemId)) : input.gpuOptions
+    const results: SizedSystem[] = retained
+      ? sizedRef.current.filter(entry => !retained.includes(entry.gpu.systemId))
+      : []
+    const failures: SizingFailure[] = retained
+      ? failuresRef.current.filter(failure => !retained.includes(failure.systemId))
+      : []
+    const fail = (gpu: GpuOption, message: string, code: string | null) => {
+      failures.push({ systemId: gpu.systemId, code, message, model: input.model, backend: input.backend })
+      failuresRef.current = failures
+      if (current()) setSizingFailures([...failures])
     }
-    let failures = 0
-    let timeLimited = 0
-    let noMatch = 0
     let nextIndex = 0
 
     setIsSizing(true)
+    setCancelled(false)
     setSizingError(null)
-    setSized([])
+    publish(results)
     setLastSizingSignature(input.signature)
-    setFailedSystems(0)
-    setProgress({ completed: 0, total: input.gpuOptions.length })
+    failuresRef.current = failures
+    setSizingFailures([...failures])
+    setProgress({ completed: 0, total: targets.length })
 
     const worker = async () => {
-      while (nextIndex < input.gpuOptions.length && current()) {
-        const gpu = input.gpuOptions[nextIndex++]
+      while (nextIndex < targets.length && current()) {
+        const gpu = targets[nextIndex++]
         try {
           const response = await fetch('/api/recommend', {
             method: 'POST',
@@ -193,48 +183,51 @@ export function useHybridSizing(offers: InfrastructureOffers, preferredCloudProv
             fail(gpu, data.error.message, data.error.code)
             continue
           }
+          if (data.simulator !== input.simulator) {
+            fail(gpu, 'The response did not confirm the requested simulator.', 'SIMULATOR_MISMATCH')
+            continue
+          }
           if (!hasValidRecommendation(data, input)) {
-            fail(gpu, 'The recommendation returned invalid performance data or a different simulator.')
+            fail(gpu, 'The response did not include usable sizing or performance values.', 'AISIM_INVALID_RESPONSE')
             continue
           }
           if (!meetsTargets(data, input)) {
-            fail(gpu, 'The returned configuration misses the selected latency targets.', 'SLA_MISS')
+            fail(gpu, 'No configuration met the requested latency targets.', 'AISIM_NO_CONFIGURATION')
             continue
           }
-          const fallback = data.aggregatedFallback
-          const aggregatedFallback = data.mode === 'disagg' && fallback?.mode === 'agg' &&
-            hasValidRecommendation(fallback, input) && meetsTargets(fallback, input) ? fallback : undefined
-          results.push({ result: { ...data, aggregatedFallback }, gpu, targetConcurrency: input.targetConcurrency })
-          // Publish verified options as searches finish. A slow system must
-          // not hold back priced results from systems that already passed.
-          setSized([...results])
+          results.push({ result: data, gpu, targetConcurrency: input.targetConcurrency })
+          publish([...results])
         } catch (error) {
           if (!current()) return
-          fail(gpu, error instanceof Error ? error.message : 'Simulator request failed.')
+          fail(gpu, error instanceof Error ? error.message : String(error), error instanceof RecommendStreamError ? error.code : null)
         } finally {
           if (current()) setProgress(previous => ({ ...previous, completed: previous.completed + 1 }))
         }
       }
     }
 
-    await Promise.all(Array.from({ length: Math.min(sizingParallelism(), input.gpuOptions.length) }, worker))
+    await Promise.all(Array.from({ length: Math.min(PARALLEL_SEARCHES, targets.length) }, worker))
     if (!current()) return
-    setSized(results)
-    setFailedSystems(failures)
+    publish(results)
     setLastSizingSignature(input.signature)
     setIsSizing(false)
     if (results.length === 0) {
-      const issues = [...reasons.entries()].sort((a, b) => b[1].length - a[1].length)
-        .map(([message, systems]) => ({ message, systems: systems.sort() }))
-      const summary = timeLimited > 0
-        ? `The search timed out on ${timeLimited} of ${input.gpuOptions.length} GPU systems. No configuration was verified for the selected targets.`
-        : failures > 0 && noMatch === failures
-          ? 'The search did not find a configuration that met the selected targets.'
-          : 'The sizing service did not return a usable configuration. See details or retry.'
-      setSizingError({ summary, issues, timedOutSystems: timeLimited, canReviewTargets: timeLimited + noMatch > 0 })
+      setSizingError(summarizeSizingFailures(failures, input.gpuOptions.length))
     }
   }
 
   const resultSimulator = sized[0]?.result.simulator ?? null
-  return { candidates, resultSimulator, isSizing, progress, sizingError, failedSystems, lastSizingSignature, runSizing, cancel }
+  return {
+    candidates,
+    resultSimulator,
+    isSizing,
+    cancelled,
+    progress,
+    sizingError,
+    sizingFailures,
+    failedSystems: sizingFailures.length,
+    lastSizingSignature,
+    runSizing,
+    cancel,
+  }
 }

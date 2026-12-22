@@ -1,6 +1,14 @@
 import type { RecommendRequest } from './schemas'
+import { parseEngineSection, type EngineSection } from './engine'
+import { parseModelInfo, type ModelInfo } from './model-info'
 import { gatewayTimeoutSeconds } from './timeout'
-import type { Candidate, CandidateViews, FrontierSweep } from '../types/pareto'
+import { classifyUpstreamStatus } from './upstream-errors'
+import type {
+  Candidate,
+  CandidateViews,
+  DecisionFrontReport,
+  FrontierSweep,
+} from '../types/pareto'
 import { isRecord, parseFrontierBody } from '../pareto/parse'
 import { parseDebugRecord, type DebugRecord } from '../debug/types'
 
@@ -52,12 +60,28 @@ export interface RecommendDemandOutcome {
   achievedRps: number | null
   met: boolean
   observedConcurrency: number | null
+  concurrencyBasis: 'engine_in_flight' | 'estimated_in_flight' | null
   windowSeconds: number | null
+  replayWindowSeconds: number | null
+  replayCompletionRps: number | null
   completedRequests: number | null
   evaluatedConfigurations: number | null
   bestObservedRps: number | null
   /** Simulator that produced the measured outcome, as reported by the API. */
   simulator: string
+}
+
+/**
+ * Whether a closed-loop answer filled the concurrency it was asked to size.
+ * `achieved` is the mean in-flight count the winning replay measured, so a
+ * configuration that queued most of the target is visible instead of being
+ * reported as the requested number. `met` is null when the simulator reported
+ * no measurement, which is "could not verify", not a shortfall.
+ */
+export interface RecommendConcurrencyTarget {
+  requested: number
+  achieved: number | null
+  met: boolean | null
 }
 
 /**
@@ -128,6 +152,12 @@ export interface RecommendSweepMeta {
   strictSla: boolean | null
   windowMinGpus: number | null
   windowMaxGpus: number | null
+  /**
+   * GPU sizes the search actually evaluated, ascending, as the API reported
+   * them. Null when no candidate was evaluated: coverage, not a capability
+   * claim, and a budget-truncated search is visible here.
+   */
+  evaluatedGpus: number[] | null
   /** Deployment's configured candidate ceiling. */
   configuredMaxGpus: number | null
   /** Ceiling the search actually used; may exceed the configured value. */
@@ -151,12 +181,21 @@ export interface RecommendResult {
   demand?: RecommendDemandOutcome
   /** Residency outcome of a concurrency-capacity run (capacity objective only). */
   capacity?: RecommendCapacityOutcome
+  /**
+   * Whether the winning closed-loop configuration filled the requested
+   * concurrency, when the API measured it.
+   */
+  concurrencyTarget?: RecommendConcurrencyTarget
   /** Ranked alternatives for a capacity run; `configs[0]` is also rank 1. */
   capacityOptions?: RecommendCapacityOption[]
-  /** Verified aggregate topology retained alongside a disaggregated minimum. */
-  aggregatedFallback?: RecommendResult
   /** Run-control facts for the sweep that produced the candidates. */
   sweep?: RecommendSweepMeta
+  /**
+   * Inter-node fabric a disaggregated result was simulated over, as resolved
+   * by the service. Null for an aggregate result or a simulator that models no
+   * fabric.
+   */
+  fabric: string | null
   /** Serving mode the recommender chose. Disagg splits prefill/decode pools. */
   mode: ServingMode
   recommendation: {
@@ -190,7 +229,7 @@ export interface RecommendResult {
   throughput: {
     tokensPerSecond: number
     tokensPerSecondPerGpu: number
-    tokensPerSecondPerUser: number
+    tokensPerSecondPerUser: number | null
   }
   memory: {
     /** Worst-case peak memory usage per GPU (GB). Checked against one GPU's HBM. */
@@ -208,6 +247,17 @@ export interface RecommendResult {
    * Null means the response did not say; callers must not infer one.
    */
   engineVersion: string | null
+  /**
+   * The exact engine limits the chosen configuration was evaluated with, when
+   * the API reported them. Null means the run stated none, so a deployment
+   * cannot be rendered from this result.
+   */
+  engine?: EngineSection | null
+  /**
+   * Architecture facts the run resolved from its model config, when the API
+   * returned `include=model_info`. Null means the run did not ask for them.
+   */
+  modelInfo?: ModelInfo | null
   /**
    * Quantization the chosen configuration resolved, when it reported one.
    * Null names an unreported mode, not a default.
@@ -358,7 +408,7 @@ export function baseRequestPayload(request: RecommendRequest): Record<string, un
 
 export async function callRecommend(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<RecommendResponse> {
   const requestId = generateRequestId()
   const startTime = performance.now()
@@ -398,7 +448,8 @@ export async function callRecommend(
     // optional include flag; the sizing result renders that value directly.
     // `debug` adds the commands and input files that reproduce the answer, so
     // the Debug panel can show them beside the request and response.
-    const recommendUrl = `${baseUrl}/recommend?include=memory,debug`
+    const include = ['memory', 'engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    const recommendUrl = `${baseUrl}/recommend?include=${include.join(',')}`
     response = await fetch(recommendUrl, {
       method: 'POST',
       headers: {
@@ -433,15 +484,12 @@ export async function callRecommend(
     // the service now maps this condition to 422 as well.
     const noViableWindow = detail.includes('NoViableParallelConfig') ||
       detail.includes('no deployment_mode has a viable parallel config')
-    const code = response.status === 504
-      ? 'AISIM_TIMEOUT'
-      : noViableWindow
-        ? 'AISIM_NO_CONFIGURATION'
-      : response.status >= 500
-        ? 'AISIM_UNAVAILABLE'
-        : response.status === 422
-          ? validationError ? 'INVALID_REQUEST' : 'AISIM_NO_CONFIGURATION'
-          : 'AISIM_UNAVAILABLE'
+    const code = noViableWindow
+      ? 'AISIM_NO_CONFIGURATION'
+      : classifyUpstreamStatus(response.status, detail, {
+          validation: validationError,
+          code: parsedDetail?.code ?? undefined,
+        })
     return makeError(requestId, code, detail)
   }
 
@@ -540,13 +588,20 @@ function parseRecommendPayload(
   const demandRaw = rawData.demand && typeof rawData.demand === 'object'
     ? rawData.demand as Record<string, unknown>
     : null
+  const perRequestThroughput = request.objective === 'throughput_demand'
+    ? demandRaw?.decode_tokens_per_second_per_request
+    : best.tokens_per_second_per_user
   const demand: RecommendDemandOutcome | undefined = demandRaw
     ? {
         targetRps: typeof demandRaw.target_rps === 'number' ? demandRaw.target_rps : 0,
         achievedRps: typeof demandRaw.achieved_rps === 'number' ? demandRaw.achieved_rps : null,
         met: demandRaw.met === true,
         observedConcurrency: typeof demandRaw.observed_concurrency === 'number' ? demandRaw.observed_concurrency : null,
+        concurrencyBasis: demandRaw.concurrency_basis === 'engine_in_flight' ||
+          demandRaw.concurrency_basis === 'estimated_in_flight' ? demandRaw.concurrency_basis : null,
         windowSeconds: typeof demandRaw.window_seconds === 'number' ? demandRaw.window_seconds : null,
+        replayWindowSeconds: typeof demandRaw.replay_window_seconds === 'number' ? demandRaw.replay_window_seconds : null,
+        replayCompletionRps: typeof demandRaw.replay_completion_rps === 'number' ? demandRaw.replay_completion_rps : null,
         completedRequests: typeof demandRaw.completed_requests === 'number' ? demandRaw.completed_requests : null,
         evaluatedConfigurations: typeof demandRaw.evaluated_configurations === 'number'
           ? demandRaw.evaluated_configurations
@@ -555,6 +610,16 @@ function parseRecommendPayload(
         simulator: typeof demandRaw.simulator === 'string' && demandRaw.simulator.length > 0
           ? demandRaw.simulator
           : simulator,
+      }
+    : undefined
+  const concurrencyTargetRaw = rawData.concurrency_target && typeof rawData.concurrency_target === 'object'
+    ? rawData.concurrency_target as Record<string, unknown>
+    : null
+  const concurrencyTarget: RecommendConcurrencyTarget | undefined = concurrencyTargetRaw
+    ? {
+        requested: typeof concurrencyTargetRaw.requested === 'number' ? concurrencyTargetRaw.requested : 0,
+        achieved: typeof concurrencyTargetRaw.achieved === 'number' ? concurrencyTargetRaw.achieved : null,
+        met: typeof concurrencyTargetRaw.met === 'boolean' ? concurrencyTargetRaw.met : null,
       }
     : undefined
   const capacityRaw = rawData.capacity && typeof rawData.capacity === 'object'
@@ -611,6 +676,9 @@ function parseRecommendPayload(
         strictSla: typeof sweepRaw.strict_sla === 'boolean' ? sweepRaw.strict_sla : null,
         windowMinGpus: typeof sweepRaw.window_min_gpus === 'number' ? sweepRaw.window_min_gpus : null,
         windowMaxGpus: typeof sweepRaw.window_max_gpus === 'number' ? sweepRaw.window_max_gpus : null,
+        evaluatedGpus: Array.isArray(sweepRaw.evaluated_gpus)
+          ? sweepRaw.evaluated_gpus.filter((gpu): gpu is number => typeof gpu === 'number')
+          : null,
         configuredMaxGpus: typeof sweepRaw.configured_max_gpus === 'number' ? sweepRaw.configured_max_gpus : null,
         effectiveMaxGpus: typeof sweepRaw.effective_max_gpus === 'number' ? sweepRaw.effective_max_gpus : null,
         modesSearched: Array.isArray(sweepRaw.modes_searched)
@@ -719,6 +787,7 @@ function parseRecommendPayload(
     weights: reportedText(best.gemm),
     kvCache: reportedText(best.kvcache),
   }
+  const fabric = reportedText(best.fabric)
 
   const isCapacityObjective = request.objective === 'concurrency_capacity'
   const requiredValues = [
@@ -756,18 +825,15 @@ function parseRecommendPayload(
       'AISimulators did not return a configuration that satisfies the requested latency targets.',
     )
   }
-
-  let aggregatedFallback: RecommendResult | undefined
-  const rawFallback = rawData.aggregated_fallback
-  if (mode === 'disagg' && !isCapacityObjective && rawFallback && typeof rawFallback === 'object') {
-    const config = rawFallback as Record<string, unknown>
-    if (config.mode === 'agg' && (config.simulator == null || config.simulator === simulator) &&
-        config.prefill_config == null && config.decode_config == null) {
-      const fallback = parseRecommendPayload({
-        configs: [config], chosen_mode: 'agg', simulator,
-      }, request, requestId, startTime, false)
-      if (fallback.status === 'completed') aggregatedFallback = fallback
-    }
+  // The service rejects a closed-loop request whose winning replay could not
+  // fill the target. If a response still says so, refuse to present it as a
+  // sizing answer instead of labelling an undersized cluster as the target.
+  if (concurrencyTarget?.met === false) {
+    return makeError(
+      requestId,
+      'AISIM_NO_CONFIGURATION',
+      `AISimulators returned ${concurrencyTarget.achieved ?? 'no'} concurrent users for a target of ${concurrencyTarget.requested}; no configuration sustained the requested concurrency.`,
+    )
   }
 
   return {
@@ -776,12 +842,13 @@ function parseRecommendPayload(
     simulator,
     searchSummary,
     demand,
+    concurrencyTarget,
     capacity,
     capacityOptions: includeCapacityOptions
       ? parseCapacityOptions(rawData, request, requestId, startTime)
       : undefined,
-    ...(aggregatedFallback ? { aggregatedFallback } : {}),
     sweep,
+    fabric,
     debug: parseDebugRecord(rawData.debug),
     mode,
     recommendation: {
@@ -807,7 +874,8 @@ function parseRecommendPayload(
     throughput: {
       tokensPerSecond: clusterTokensPerSecond,
       tokensPerSecondPerGpu: (best.tokens_per_second_per_gpu as number) ?? 0,
-      tokensPerSecondPerUser: (best.tokens_per_second_per_user as number) ?? 0,
+      tokensPerSecondPerUser: typeof perRequestThroughput === 'number' &&
+        Number.isFinite(perRequestThroughput) ? perRequestThroughput : null,
     },
     memory: {
       value: memoryGb,
@@ -816,6 +884,8 @@ function parseRecommendPayload(
     },
     memoryAvailable,
     engineVersion,
+    engine: parseEngineSection(best.engine),
+    modelInfo: parseModelInfo(rawData.model_info),
     precision,
     metadata: {
       modelPath: request.model_path,
@@ -899,8 +969,12 @@ export interface ParetoResult {
   candidates: Candidate[]
   views: CandidateViews | null
   sweep: FrontierSweep | null
+  /** The decision stage's prediction, when the service reported one. */
+  front: DecisionFrontReport | null
   /** Commands and input files that reproduce the sweep, when the API sent them. */
   debug?: DebugRecord | null
+  /** Architecture facts resolved for the swept model, when requested. */
+  modelInfo?: ModelInfo | null
 }
 
 export interface ParetoErrorResponse {
@@ -917,7 +991,7 @@ export type ParetoResponse = ParetoResult | ParetoErrorResponse
  */
 export async function callPareto(
   request: RecommendRequest,
-  options: { timeoutSeconds?: number; signal?: AbortSignal } = {},
+  options: { timeoutSeconds?: number; signal?: AbortSignal; includeModelInfo?: boolean } = {},
 ): Promise<ParetoResponse> {
   // Whether a simulator can sweep a frontier is its own capability. The caller
   // gates the action on the catalog's `objectives`; an unsupported request is
@@ -963,7 +1037,8 @@ export async function callPareto(
   }
   let response: Response
   try {
-    response = await fetch(`${baseUrl}/recommend?include=debug`, {
+    const include = ['engine', 'debug', ...(options.includeModelInfo ? ['model_info'] : [])]
+    response = await fetch(`${baseUrl}/recommend?include=${include.join(',')}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ ...basePayload, objective: 'pareto' }),
@@ -999,15 +1074,10 @@ export async function callPareto(
         ? body.error.message
         : `Pareto sweep failed (${response.status})`)
     const validationError = parsedDetail?.validation === true
-    const code = response.status === 429
-      ? 'AISIM_BUSY'
-      : response.status === 504
-        ? 'AISIM_TIMEOUT'
-        : response.status === 422
-          ? validationError ? 'INVALID_REQUEST' : 'AISIM_NO_CONFIGURATION'
-          : response.status >= 500
-            ? 'AISIM_UNAVAILABLE'
-            : 'INVALID_REQUEST'
+    const code = classifyUpstreamStatus(response.status, detail, {
+      validation: validationError,
+      code: parsedDetail?.code ?? undefined,
+    })
     return { status: 'failed', error: { code, message: detail } }
   }
 
@@ -1037,7 +1107,9 @@ export async function callPareto(
     candidates: parsed.candidates,
     views: parsed.views,
     sweep: parsed.sweep,
+    front: parsed.front,
     debug: parsed.debug,
+    modelInfo: parsed.modelInfo,
   }
 }
 
@@ -1061,11 +1133,33 @@ function makeError(requestId: string, code: string, message: string): RecommendE
  * the request we built was malformed rather than the workload infeasible — the
  * two must not collapse into the same "no configuration" state.
  */
-function parseErrorDetail(body: unknown): { message: string; validation: boolean } | null {
+function parseErrorDetail(body: unknown): {
+  message: string
+  validation: boolean
+  code: string | null
+} | null {
   if (!isRecord(body)) return null
+  // A ConfigIQ gateway normalizes failures as { error: { code, message } };
+  // the AISimulators service itself sends FastAPI's { detail } and adds a
+  // top-level `code` when it classified the condition. Read all three so a
+  // forwarded response keeps both the explanation and the code.
+  if (isRecord(body.error)) {
+    const message = body.error.message
+    if (typeof message === 'string' && message.length > 0) {
+      return {
+        message,
+        validation: false,
+        code: typeof body.error.code === 'string' ? body.error.code : null,
+      }
+    }
+  }
   const raw = body.detail
   if (typeof raw === 'string' && raw.length > 0) {
-    return { message: raw, validation: false }
+    return {
+      message: raw,
+      validation: false,
+      code: typeof body.code === 'string' ? body.code : null,
+    }
   }
   if (Array.isArray(raw)) {
     const parts = raw
@@ -1082,6 +1176,7 @@ function parseErrorDetail(body: unknown): { message: string; validation: boolean
     return {
       message: parts.length > 0 ? parts.join('; ') : 'Request validation failed',
       validation: true,
+      code: null,
     }
   }
   return null

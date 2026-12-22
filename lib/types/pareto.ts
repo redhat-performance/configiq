@@ -2,7 +2,8 @@
 // AISimulators REST API. Values are copied from the aisimulate SDK record; the
 // browser must not synthesize topology or performance data.
 
-import type { DebugRecord } from '../debug/types'
+import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 
 export type CandidateStatus =
   | 'feasible'
@@ -79,6 +80,11 @@ export interface Candidate {
   provenance_sources: string[]
   simulator: SimulatorId
   /**
+   * Limits this candidate was evaluated with, when the service requested them.
+   * Absent or null means a deployment cannot be rendered from this row.
+   */
+  engine?: EngineSection | null
+  /**
    * Set on the row that represents this run's sizing recommendation. The row is
    * either the sweep candidate with the same deployment or a row projected from
    * the sizing result, so it is never listed twice.
@@ -89,6 +95,98 @@ export interface Candidate {
 export interface CandidateViews {
   pareto_front: string[]
   top_n: string[]
+}
+
+/** How the decision stage treated one candidate. */
+export type DecisionFrontBasis = 'simulated' | 'estimated' | 'not_simulated'
+
+/** One predicted front's placement and ranking score for a candidate. */
+export interface DecisionFrontMembership {
+  answered: boolean
+  /** The artifact's fallback placed this point; the simulator did not. */
+  estimated: boolean
+  on_front: boolean
+  /**
+   * A ranking score within one report, not a probability. It is comparable
+   * only with the other points of the same report.
+   */
+  front_score: number
+}
+
+export interface DecisionFrontPoint {
+  name: string
+  basis: DecisionFrontBasis
+  /** Why the simulator's figures were not used, for an estimated point. */
+  estimated_because: string | null
+  /** Why the point is on no front, when the stage excluded it. */
+  excluded: string | null
+  /** Fronts the stage reported, keyed by front name (XI, XT, IT, XIT). */
+  fronts: Record<string, DecisionFrontMembership>
+}
+
+export interface DecisionFrontCoverage {
+  bound: number | null
+  training_pairs: number
+  pairs: number
+  certified: number
+  coverage: number
+  dominance_pairs: number
+  certified_dominance: number
+}
+
+export interface DecisionFrontCertification {
+  available: boolean
+  alpha: number | null
+  fronts: Record<string, DecisionFrontCoverage>
+}
+
+export interface DecisionFrontArtifact {
+  dir: string | null
+  training_data_hash: string | null
+  writer_commit: string | null
+  role_counts: Record<string, number>
+  features: number | null
+}
+
+/**
+ * One dimension along which a case's points differ. `class` is the stage's
+ * training-support classification: `a` varied in training, `b` not varied but
+ * carried by the simulator's upstream model, `c` neither, so verdicts resting
+ * on it are extrapolated.
+ */
+export interface DecisionFrontDimension {
+  name: string
+  class: 'a' | 'b' | 'c'
+  note: string | null
+}
+
+/**
+ * A simulator's decision-stage prediction over a sweep's own Results.
+ *
+ * This is separate from `CandidateViews.pareto_front`, which is the measured
+ * frontier. When the build or the artifact cannot answer, `available` is false
+ * and `reason` says why; no prediction is substituted.
+ */
+export interface DecisionFrontReport {
+  available: boolean
+  reason: string | null
+  epsilon: number | null
+  points: DecisionFrontPoint[]
+  certification: DecisionFrontCertification | null
+  artifact: DecisionFrontArtifact | null
+  /**
+   * True when the points differ along a dimension neither varied in training
+   * nor carried by the simulator's upstream model; the verdicts resting on it
+   * are extrapolated, not trained.
+   */
+  extrapolated: boolean
+  /** The differing dimensions and each one's training-support class. */
+  dimensions: DecisionFrontDimension[]
+  /**
+   * `simulator` when `points` is the simulator's own front and ordering rather
+   * than the fitted stage's. Null otherwise.
+   */
+  front_basis: 'simulator' | null
 }
 
 /** Run-control facts from the sweep that produced a frontier. */
@@ -119,10 +217,13 @@ export type FrontierState =
       views: CandidateViews | null
       sweep: FrontierSweep | null
       /**
-       * Commands and input files the sweep recorded, including one invocation
-       * per evaluated candidate. Null when the service returned none.
+       * The decision stage's prediction, when the response carried one. Null
+       * means the service reported no decision-stage data; it does not mean
+       * the measured frontier is unaffected.
        */
-      replay: DebugRecord | null
+      front: DecisionFrontReport | null
+      /** Architecture facts resolved for the swept model, when requested. */
+      modelInfo?: ModelInfo | null
     }
   | { status: 'unavailable'; reason: string }
   | { status: 'error'; message: string }

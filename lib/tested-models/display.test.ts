@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { GpuOption, ModelSpec } from '@/lib/hooks/useCatalog'
 import {
   gpuOptionsForSystems,
+  gpuSystemDisplayLabel,
   gpuSystemLabel,
   gpuSystemSpecs,
   modelFacetChips,
@@ -38,6 +39,11 @@ describe('GPU labels', () => {
     expect(gpuSystemLabel('h200_sxm', GPUS)).toBe('NVIDIA H200')
     expect(gpuSystemLabel('mi355x', GPUS)).toBe('AMD Instinct MI355X')
     expect(gpuSystemLabel('custom_gpu', GPUS)).toBe('custom_gpu')
+  })
+
+  it('adds catalog memory when identifying an exact GPU SKU', () => {
+    expect(gpuSystemDisplayLabel('h200_sxm', GPUS)).toBe('NVIDIA H200 — 141 GB')
+    expect(gpuSystemDisplayLabel('mi355x', GPUS)).toBe('AMD Instinct MI355X')
   })
 
   it('builds catalog options for registry systems without inventing specs', () => {

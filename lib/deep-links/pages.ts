@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import {
-  INFERENCE_BACKENDS,
   MAX_ID_LENGTH,
   MAX_SEQUENCE_LENGTH,
   PROVENANCE_FIELDS,
   SERVING_MODES,
   defineLink,
-  withBackendProvenance,
   withProvenance,
   modelPath,
   nonNegativeInt,
@@ -16,6 +14,12 @@ import {
   text,
   type LinkValues,
 } from './common';
+import {
+  SCORECARD_METRICS,
+  SCORECARD_RELEASE_MATCH,
+  SCORECARD_SOURCE_FILTERS,
+  SCORECARD_STATISTICS,
+} from '@/lib/scorecard/types';
 
 /**
  * Deep-link contracts for the remaining pages.
@@ -71,19 +75,19 @@ export const MEMORY_FRACTION_KINDS = ['of_total', 'of_free'] as const;
 export type MemoryFractionKind = (typeof MEMORY_FRACTION_KINDS)[number];
 
 /**
- * The KV cache calculator has no simulator choice, so its link carries the
- * backend but never a simulator: adding one would imply a choice the page does
- * not offer. The backend pair is provenance read from settings and applied
- * for the session, not a pair of controls the page edits.
+ * The KV cache calculator reads the simulator, backend, and version from
+ * settings rather than owning a control for them. A shared view still records
+ * all three: memory estimates differ by simulator, so a link must say which one
+ * produced its numbers. `useLinkProvenance` applies the trio to the session and
+ * offers the simulator switch, never to saved settings.
  */
-export const kvCacheLink = withBackendProvenance(defineLink('/kv-cache', {
+export const kvCacheLink = withProvenance(defineLink('/kv-cache', {
   model: modelPath,
   system: systemId,
-  // Provenance, applied for the session rather than edited here. The backend
-  // is the same closed set the other tools accept, so a link always names a
-  // value this build can hand to settings.
-  backend: z.enum(INFERENCE_BACKENDS),
-  backendVersion: text(MAX_ID_LENGTH),
+  // Provenance, applied for the session rather than edited here. The backend,
+  // version, and simulator are the same closed sets the other tools accept, so
+  // a link always names values this build can hand to settings.
+  ...PROVENANCE_FIELDS,
   maxNumTokens: positiveInt(MAX_SEQUENCE_LENGTH),
   maxBatchSize: positiveInt(1_000_000),
   tp: positiveInt(1024),
@@ -148,8 +152,28 @@ export const validationCompareLink = withProvenance(defineLink('/validation/comp
   ...PROVENANCE_FIELDS,
 }));
 
+/**
+ * The simulator scorecard has no inputs of its own: it presents a published
+ * artifact, and every control it offers narrows that artifact. The link
+ * therefore carries only the view selections, never a request shape, and a
+ * recipient sees the same slice of the same snapshot their deployment holds.
+ */
+export const scorecardLink = defineLink('/validation/scorecard', {
+  metric: z.enum(SCORECARD_METRICS),
+  statistic: z.enum(SCORECARD_STATISTICS),
+  releaseMatch: z.enum(SCORECARD_RELEASE_MATCH),
+  source: z.enum(SCORECARD_SOURCE_FILTERS),
+  model: text(200),
+  gpu: text(64),
+  workload: text(64),
+  // The artifact decides which pairs exist, so this is an opaque key
+  // (`aisim|blis`), not a pair of ids the link has to interpret.
+  pair: text(MAX_ID_LENGTH),
+});
+
 export type RecommendLinkValues = LinkValues<typeof recommendLink.fields>;
 export type KvCacheLinkValues = LinkValues<typeof kvCacheLink.fields>;
 export type GpuExplorerLinkValues = LinkValues<typeof gpuExplorerLink.fields>;
 export type HybridSavingsLinkValues = LinkValues<typeof hybridSavingsLink.fields>;
 export type ValidationCompareLinkValues = LinkValues<typeof validationCompareLink.fields>;
+export type ScorecardLinkValues = LinkValues<typeof scorecardLink.fields>;

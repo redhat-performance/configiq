@@ -13,6 +13,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -43,6 +44,27 @@ function walk(node, visit) {
   if (Array.isArray(node.children)) {
     for (const child of node.children) walk(child, visit);
   }
+}
+
+/**
+ * Open external links outside the page.
+ *
+ * These pages are also served inside a dashboard iframe. A destination that
+ * refuses framing — GitHub does — turns an in-frame navigation into a blank
+ * page, so the repository guides get a named target and the docs page stays
+ * where it is. Site paths are unaffected: they are rewritten to `/docs/...`
+ * and stay in the frame on purpose.
+ */
+export function externalLinksNewTab() {
+  return (tree) => {
+    walk(tree, (node) => {
+      if (node.type !== 'element' || node.tagName !== 'a') return;
+      const href = node.properties?.href;
+      if (typeof href !== 'string' || !/^https?:\/\//i.test(href)) return;
+      node.properties.target = '_blank';
+      node.properties.rel = ['noopener', 'noreferrer'];
+    });
+  };
 }
 
 function rewriteLinks(tree, section, fileToSlug, errors) {
@@ -77,14 +99,25 @@ function rewriteLinks(tree, section, fileToSlug, errors) {
   });
 }
 
-function decodeEntities(value) {
-  return value
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+const HTML_ENTITIES = new Map([
+  ['&amp;', '&'],
+  ['&lt;', '<'],
+  ['&gt;', '>'],
+  ['&quot;', '"'],
+  ['&#39;', "'"],
+  ['&nbsp;', ' '],
+]);
+
+/**
+ * Decode the entities `rehype-stringify` emits in a single pass. Decoding
+ * `&amp;` first and then the others would unescape the same text twice: an
+ * authored `&amp;lt;` would come out as `<` instead of the literal `&lt;`.
+ */
+export function decodeEntities(value) {
+  return value.replace(
+    /&(?:amp|lt|gt|quot|#39|nbsp);/g,
+    (entity) => HTML_ENTITIES.get(entity) ?? entity,
+  );
 }
 
 function htmlToText(html) {
@@ -218,6 +251,7 @@ async function main() {
       .use(remarkGfm)
       .use(() => (tree) => rewriteLinks(tree, section, fileToSlug, errors))
       .use(remarkRehype)
+      .use(externalLinksNewTab)
       .use(rehypeSlug)
       .use(rehypeStringify);
 
@@ -301,7 +335,9 @@ ${sections.map((section, position) => `  '${section.slug}': doc${position},`).jo
   );
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

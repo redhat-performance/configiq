@@ -1,13 +1,52 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RecommendResult } from '../api/recommend'
+import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 import { buildRecommendEntry, sizingGoalFrom } from './recommend-entry'
+import { sizingGoalLabel, workloadLabel } from './metrics'
+
+/** An evaluated engine section, as `include=engine` reports one. */
+function processedEngine(): EngineSection {
+  const evaluated = (value: boolean | number | string) => ({ value, source: 'evaluated' as const })
+  return {
+    model: 'meta-llama/Llama-3.1-70B',
+    backend: 'vllm',
+    backend_version: '0.9.2',
+    mode: 'agg',
+    agg: {
+      replicas: evaluated(1),
+      tensor_parallel_size: evaluated(4),
+      pipeline_parallel_size: evaluated(1),
+      data_parallel_size: evaluated(1),
+      context_parallel_size: evaluated(1),
+      decode_context_parallel_size: evaluated(1),
+      moe_tensor_parallel_size: evaluated(4),
+      moe_expert_parallel_size: evaluated(1),
+      max_model_len: evaluated(4096),
+      max_num_seqs: evaluated(64),
+      max_num_batched_tokens: evaluated(8192),
+      block_size: evaluated(64),
+      gpu_memory_utilization: evaluated(0.9),
+      enable_prefix_caching: { value: null, source: 'not-modeled' },
+      enable_chunked_prefill: evaluated(true),
+      kv_cache_dtype: evaluated('fp8_e5m2'),
+      quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
+    },
+    prefill: null,
+    decode: null,
+    router: null,
+  }
+}
 
 function result(overrides: Partial<RecommendResult> = {}): RecommendResult {
   return {
     requestId: 'rec-1',
     status: 'completed',
     simulator: 'aisimulate',
+    fabric: null,
     mode: 'agg',
     recommendation: {
       gpusNeeded: 4,
@@ -125,6 +164,37 @@ describe('buildRecommendEntry', () => {
     expect(entry.figures.cloudMonthlyUsd).toBeNull()
   })
 
+  it('saves demand as a rate and reports replay concurrency without deriving per-request KV cache', () => {
+    const entry = buildRecommendEntry({
+      ...base,
+      goal: { ...base.goal, kind: 'throughput', targetRequestRate: 10 },
+      result: result({
+        demand: {
+          targetRps: 10,
+          achievedRps: 18.2,
+          met: true,
+          observedConcurrency: 42.1,
+          concurrencyBasis: 'estimated_in_flight',
+          windowSeconds: 2.75,
+          replayWindowSeconds: 17.31,
+          replayCompletionRps: 2.89,
+          completedRequests: 50,
+          evaluatedConfigurations: 1,
+          bestObservedRps: 18.2,
+          simulator: 'aisimulate',
+        },
+        throughput: { tokensPerSecond: 369.76, tokensPerSecondPerGpu: 92.44, tokensPerSecondPerUser: null },
+      }),
+    })
+
+    expect(sizingGoalLabel(entry)).toBe('10.0 req/s')
+    expect(workloadLabel(entry)).toBe('ISL 2048 · OSL 128 · 42.1 mean in flight (estimated)')
+    expect(entry.workload.concurrency).toBeNull()
+    expect(entry.figures.kvCacheUsedGb).toBe(16)
+    expect(entry.figures.kvCachePerRequestMb).toBeNull()
+    expect(entry.figures.tokensPerSecondPerUser).toBeNull()
+  })
+
   it('leaves latency and throughput unavailable when a capacity run skipped the simulation', () => {
     const entry = buildRecommendEntry({
       ...base,
@@ -201,6 +271,38 @@ describe('buildRecommendEntry', () => {
       prefill: { tp: 4, pp: 1, workers: 2 },
       decode: { tp: 8, pp: 1, workers: 4 },
     })
+  })
+
+  it('carries the evaluated limits so the snapshot can render an artifact later', () => {
+    const engine = processedEngine()
+    const modelConfigData = { hidden_size: 8192, num_hidden_layers: 80 }
+    const entry = buildRecommendEntry({
+      ...base,
+      result: result({ engine }),
+      deploymentModelConfigData: modelConfigData,
+    })
+
+    expect(entry.deployment).toEqual({ engine, modelConfigData })
+  })
+
+  it('records no deployment when the recommendation reported no engine limits', () => {
+    const entry = buildRecommendEntry({ ...base, result: result({ engine: null }) })
+
+    expect(entry.deployment).toBeNull()
+  })
+
+  it('records the run\'s own architecture facts when it reported them', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: true,
+      isMoe: false,
+      architecture: 'LlamaForCausalLM',
+      source: 'resolved',
+      reason: null,
+    }
+    const entry = buildRecommendEntry({ ...base, result: result(), modelInfo })
+
+    expect(entry.modelInfo).toEqual(modelInfo)
   })
 
   it('says a precision was not reported rather than assuming a default', () => {

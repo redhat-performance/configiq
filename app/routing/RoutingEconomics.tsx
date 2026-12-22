@@ -134,7 +134,7 @@ export default function RoutingEconomics() {
     <div className={styles.page}>
       {/* Header */}
       <div className={styles.header}>
-        <h1 className={styles.pageTitle}>Routing economics</h1>
+        <h1 className="gc-page-title">Routing economics</h1>
         <p className={styles.subtitle}>
           Compare frontier API costs vs self-hosted open models across traffic tiers
         </p>
@@ -339,7 +339,7 @@ export default function RoutingEconomics() {
                   min={0} max={100} value={tier.pct}
                   onChange={e => handlePctChange(tier.id, parseInt(e.target.value))}
                   style={{
-                    background: `linear-gradient(to right, ${config.color} ${tier.pct}%, var(--gc-bg-3, #e0e0e0) ${tier.pct}%)`,
+                    background: `linear-gradient(to right, ${config.color} ${tier.pct}%, var(--gc-bg-3, var(--gc-border)) ${tier.pct}%)`,
                   }}
                 />
                 <span className={styles.tierSliderLabel}>{tier.pct}%</span>

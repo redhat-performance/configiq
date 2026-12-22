@@ -1,3 +1,45 @@
+/* The dashboard puts the product mark immediately left of the page title, so
+   the title and its description sit in a copy block beside it. */
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.copy {
+  min-width: 0;
+}
+
+/* The console sets a product mark beside the title of its own pages. The
+   standalone site already carries the logo in its masthead, so this copy is
+   shown only inside a frame. `data-framed` is set before the first paint, so
+   the mark neither flashes nor needs a client-side branch. */
+.logo {
+  display: none;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  /* Centre the mark on the title's line box: 8px title margin + half the
+     36px line, less half the 40px mark. */
+  margin-top: 6px;
+}
+
+:global(html[data-framed]) .logo {
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .header {
+    gap: 10px;
+  }
+
+  .logo {
+    width: 36px;
+    height: 36px;
+    margin-top: 8px;
+  }
+}
+
 /* The PatternFly definition list defaults its question column to 12ch, which
    wraps every question onto two or three lines. Size the column to the longest
    question so all three read on one line without hardcoding a width that goes

@@ -33,7 +33,7 @@ how you reproduce a specific engine release.
 Tools do not offer their own backend or version picker. They read the pair from
 Settings and report it read-only next to the values they do own, with a link
 back to this section. That keeps one effective pair across the app instead of
-per-page copies that could disagree — and it avoids saving an AISimulate
+per-page copies that could disagree — and it avoids saving an AISim
 version pin under another simulator, where the key would mean something else.
 
 A shared link still records the backend pair that produced its numbers. Opening
@@ -47,6 +47,26 @@ Every result carries a badge naming the simulator that produced it. The badge is
 read from the response, not inferred from your settings, because the service is
 the only place that decides which simulator ran. Treat it as provenance: two
 results with the same inputs and different badges are not expected to match.
+
+## Deployment artifacts
+
+**Deployment artifacts** is an experimental switch. When it is on, a completed
+standalone result offers **Deploy artifact**, which downloads the bundle the
+AISimulators deployment service renders from that result.
+
+The service, not the browser, decides what the bundle contains. It renders from
+the evaluated engine section and the deployment target's pins; a target that
+cannot express the evaluated limits refuses with a reason instead of mapping
+them approximately. The target list comes from `GET /deploy/targets`, and an
+unavailable target says why rather than disappearing.
+
+Inside a dashboard, the control is **Deploy**: it reviews and creates the serving
+resource through the dashboard's own Kubernetes proxy, as you, after a pinned
+handshake. That control does not depend on this switch. The dialog still offers
+**Download files**, so a framed reader can apply the same bundle themselves.
+
+See [Using ConfigIQ in a dashboard](dashboard-plugin.md) for the framed flow and
+the [REST API](api.md#deployment-artifacts) for the request the service accepts.
 
 ## Sharing a view
 

@@ -9,20 +9,23 @@ import { readRecommendStream } from '@/lib/api/recommend-stream'
 import { useHybridSizing } from './useHybridSizing'
 import { TEST_OFFERS } from '@/lib/hybrid-savings/__fixtures__/offers'
 
-vi.mock('@/lib/api/recommend-stream', () => ({ readRecommendStream: vi.fn() }))
+vi.mock('@/lib/api/recommend-stream', () => ({
+  readRecommendStream: vi.fn(),
+  RecommendStreamError: class RecommendStreamError extends Error {},
+}))
 
 function gpu(systemId: string): GpuOption {
   return { systemId, label: systemId, vendor: null, architecture: null, vramGb: null,
     bandwidthTbps: null, tflopsBf16: null, tdpWatts: 400, gpusPerNode: null }
 }
 const result = {
-  status: 'completed', simulator: 'aisimulate',
+  status: 'completed', simulator: 'aisim',
   recommendation: { gpusPerReplica: 1, replicasNeeded: 1 },
   throughput: { tokensPerSecond: 1000 },
   performance: { ttftLatencyMs: 100, tpotMs: 20 },
 } as RecommendResponse
 const input = {
-  signature: 'first', model: 'Qwen/Qwen3-8B', backend: 'vllm', simulator: 'aisimulate' as const, backendVersion: '',
+  signature: 'first', model: 'Qwen/Qwen3-8B', backend: 'vllm', simulator: 'aisim' as const, backendVersion: '',
   averageInputTokens: 2048, averageOutputTokens: 512, targetTtftMs: 5000, targetTpotMs: 60,
   targetConcurrency: 32, prefixTokens: 0,
   preferredCloudProvider: null, gpuOptions: [gpu('l40s')],
@@ -57,23 +60,31 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 describe('Hybrid live sizing orchestration', () => {
   it.each([
-    { throughput: { tokensPerSecond: NaN } }, { throughput: { tokensPerSecond: 0 } },
-    { recommendation: { gpusPerReplica: 1.5, replicasNeeded: 1 } },
-    { recommendation: { gpusPerReplica: 1, replicasNeeded: 0 } },
-    { performance: { ttftLatencyMs: Infinity, tpotMs: 20 } },
-    { performance: { ttftLatencyMs: 5001, tpotMs: 20 } },
-    { performance: { ttftLatencyMs: 100, tpotMs: 61 } },
-  ])('does not price incomplete results or missed latency targets: %j', async invalid => {
+    { invalid: { throughput: { tokensPerSecond: NaN } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { throughput: { tokensPerSecond: 0 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { recommendation: { gpusPerReplica: 1.5, replicasNeeded: 1 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { recommendation: { gpusPerReplica: 1, replicasNeeded: 0 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { performance: { ttftLatencyMs: Infinity, tpotMs: 20 } }, code: 'AISIM_INVALID_RESPONSE' },
+    { invalid: { performance: { ttftLatencyMs: 5001, tpotMs: 20 } }, code: 'AISIM_NO_CONFIGURATION' },
+    { invalid: { performance: { ttftLatencyMs: 100, tpotMs: 61 } }, code: 'AISIM_NO_CONFIGURATION' },
+  ])('does not price incomplete results or missed latency targets: %j', async ({ invalid, code }) => {
     vi.mocked(readRecommendStream).mockResolvedValue({ ...result, ...invalid } as RecommendResponse)
     await act(async () => hook.runSizing(input))
     expect(hook.candidates).toEqual([])
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures[0]).toMatchObject({
+      systemId: 'l40s',
+      code,
+      model: input.model,
+      backend: input.backend,
+    })
     expect(hook.sizingError).not.toBeNull()
   })
   it('forwards simulator/version and rejects results from a different simulator', async () => {
     await act(async () => hook.runSizing({ ...input, simulator: 'blis', backendVersion: '0.11.0' }))
     expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toMatchObject({ simulator: 'blis', backend_version: '0.11.0' })
     expect(hook.candidates).toEqual([])
+    expect(hook.sizingFailures[0]).toMatchObject({ code: 'SIMULATOR_MISMATCH' })
     expect(hook.sizingError).not.toBeNull()
     vi.mocked(readRecommendStream).mockResolvedValue({ ...result, simulator: 'blis' } as RecommendResponse)
     await act(async () => hook.runSizing({ ...input, simulator: 'blis', backendVersion: '0.11.0' }))
@@ -104,6 +115,7 @@ describe('Hybrid live sizing orchestration', () => {
     expect(hook.candidates).toHaveLength(1)
     expect(hook.candidates[0]).toMatchObject({ systemId: 'unpriced', cloudHourlyCostPerInstance: null, purchasePricePerReplica: null })
     expect(hook.failedSystems).toBe(1)
+    expect(hook.sizingFailures).toEqual([{ systemId: 'bad', code: 'NO_FIT', message: 'No fit', model: input.model, backend: input.backend }])
     expect(hook.progress).toEqual({ completed: 2, total: 2 })
     expect(hook.sizingError).toBeNull()
   })
@@ -127,30 +139,7 @@ describe('Hybrid live sizing orchestration', () => {
     expect(hook.candidates.some(candidate => candidate.cloudHourlyCostPerInstance !== null)).toBe(true)
   })
 
-  it.each([true, false])('prices a compatible verified aggregate purchase fallback (passes: %s)', async passes => {
-    vi.mocked(readRecommendStream).mockResolvedValue({
-      ...result,
-      mode: 'disagg',
-      recommendation: { gpusPerReplica: 40, replicasNeeded: 1 },
-      aggregatedFallback: {
-        ...result,
-        mode: 'agg',
-        recommendation: { gpusPerReplica: 8, replicasNeeded: 25 },
-        performance: { ttftLatencyMs: passes ? 2500 : 5500, tpotMs: 20 },
-      },
-    } as RecommendResponse)
-    await act(async () => hook.runSizing(input))
-    const purchases = hook.candidates.filter(candidate => candidate.purchasePricePerReplica !== null)
-    if (passes) {
-      expect(purchases).toMatchObject([{ gpusPerReplica: 8, replicasNeeded: 25, referenceMode: 'agg' }])
-    } else {
-      expect(purchases).toEqual([])
-    }
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([undefined, '0', '1.5', '5'])('uses four outstanding requests by default or for an invalid limit (%s)', async limit => {
-    vi.stubEnv('NEXT_PUBLIC_HYBRID_SIZING_PARALLELISM', limit)
+  it('keeps four searches outstanding', async () => {
     const pending = Array.from({ length: 6 }, deferred)
     fetchMock.mockImplementation(() => pending[fetchMock.mock.calls.length - 1].promise)
     let run!: Promise<void>
@@ -162,33 +151,6 @@ describe('Hybrid live sizing orchestration', () => {
     expect(hook.progress.completed).toBe(6)
   })
 
-  it('can search one system at a time without changing the 100-concurrent workload', async () => {
-    vi.stubEnv('NEXT_PUBLIC_HYBRID_SIZING_PARALLELISM', '1')
-    const first = deferred()
-    const second = deferred()
-    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    let run!: Promise<void>
-    await act(async () => {
-      run = hook.runSizing({
-        ...input, model: 'zai-org/GLM-5.3', averageInputTokens: 45000, averageOutputTokens: 300,
-        targetConcurrency: 100, targetTtftMs: 3000, targetTpotMs: 30, prefixTokens: 36000,
-        gpuOptions: [gpu('gb200'), gpu('b200_sxm')],
-      })
-    })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    await act(async () => first.resolve(new Response()))
-    expect(hook.progress).toEqual({ completed: 1, total: 2 })
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init!.body as string))).toMatchObject(
-      ['gb200', 'b200_sxm'].map(system => ({
-        system, isl: 45000, osl: 300, target_concurrency: 100, ttft: 3000, tpot: 30, prefix: 36000,
-      })),
-    )
-    await act(async () => { second.resolve(new Response()); await run })
-    expect(hook.progress).toEqual({ completed: 2, total: 2 })
-    expect(hook.failedSystems).toBe(0)
-  })
-
   it('cancels active requests and never publishes late completions', async () => {
     const pending = deferred()
     fetchMock.mockReturnValue(pending.promise)
@@ -198,10 +160,52 @@ describe('Hybrid live sizing orchestration', () => {
     await act(async () => hook.cancel())
     expect(signal.aborted).toBe(true)
     expect(hook.isSizing).toBe(false)
+    expect(hook.cancelled).toBe(true)
     await act(async () => { pending.resolve(new Response()); await run })
     expect(hook.candidates).toEqual([])
-    expect(hook.lastSizingSignature).toBeNull()
     expect(hook.progress.completed).toBe(0)
+  })
+
+  it('keeps the systems that finished when a run is cancelled and says it is incomplete', async () => {
+    const slow = deferred()
+    fetchMock.mockResolvedValueOnce(new Response()).mockReturnValueOnce(slow.promise)
+    let run!: Promise<void>
+    await act(async () => { run = hook.runSizing({ ...input, gpuOptions: [gpu('l40s'), gpu('slow')] }) })
+    expect(hook.candidates.some(candidate => candidate.systemId === 'l40s')).toBe(true)
+    await act(async () => hook.cancel())
+    await act(async () => { slow.resolve(new Response()); await run })
+    expect(hook.cancelled).toBe(true)
+    expect(hook.lastSizingSignature).toBe(input.signature)
+    expect(hook.candidates.every(candidate => candidate.systemId === 'l40s')).toBe(true)
+    expect(hook.progress).toEqual({ completed: 1, total: 2 })
+    await act(async () => hook.runSizing(input))
+    expect(hook.cancelled).toBe(false)
+  })
+
+  it('retries only the failed systems and keeps the others', async () => {
+    vi.mocked(readRecommendStream).mockResolvedValueOnce(result).mockResolvedValueOnce({
+      status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' },
+    })
+    const both = { ...input, gpuOptions: [gpu('l40s'), gpu('flaky')] }
+    await act(async () => hook.runSizing(both))
+    expect(hook.sizingFailures.map(failure => failure.systemId)).toEqual(['flaky'])
+    expect(hook.sizingError).toBeNull()
+    fetchMock.mockClear()
+    vi.mocked(readRecommendStream).mockResolvedValueOnce(result)
+    await act(async () => hook.runSizing(both, ['flaky']))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).system).toBe('flaky')
+    expect(hook.sizingFailures).toEqual([])
+    expect(hook.progress).toEqual({ completed: 1, total: 1 })
+    expect(new Set(hook.candidates.map(candidate => candidate.systemId))).toEqual(new Set(['l40s', 'flaky']))
+  })
+
+  it('classifies a run with no usable system by the failures\' error codes', async () => {
+    vi.mocked(readRecommendStream).mockResolvedValue({
+      status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' },
+    })
+    await act(async () => hook.runSizing(input))
+    expect(hook.sizingError).toMatchObject({ timedOutSystems: 1, canReviewTargets: true })
   })
 
   it('supersedes an old run without mixing models or progress', async () => {
@@ -219,8 +223,9 @@ describe('Hybrid live sizing orchestration', () => {
     fetchMock.mockRejectedValue(new Error('offline'))
     await act(async () => hook.runSizing(input))
     expect(hook.failedSystems).toBe(1)
-    expect(hook.sizingError?.issues).toEqual([{ message: 'offline', systems: ['l40s'] }])
+    expect(hook.sizingFailures).toEqual([{ systemId: 'l40s', code: null, message: 'offline', model: input.model, backend: input.backend }])
     expect(hook.sizingError?.canReviewTargets).toBe(false)
+    expect(hook.sizingError?.summary).toContain('did not return a usable configuration')
     expect(hook.isSizing).toBe(false)
     const pending = deferred()
     fetchMock.mockReturnValue(pending.promise)

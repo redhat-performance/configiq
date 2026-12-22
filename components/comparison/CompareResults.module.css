@@ -9,9 +9,7 @@
   --display: var(--gc-font-display, "Red Hat Display", system-ui, sans-serif);
   --sans: var(--gc-font-sans, "Red Hat Text", system-ui, sans-serif);
   --mono: var(--gc-font-mono, "Red Hat Mono", ui-monospace, monospace);
-  min-height: 100vh;
   padding: 24px;
-  background: var(--bg2);
   color: var(--t);
   font-family: var(--sans);
 }
@@ -20,11 +18,6 @@
   margin-bottom: 18px;
 }
 
-.pageTitle {
-  margin: 0 0 6px;
-  font: 500 26px/1.2 var(--display);
-  color: var(--t);
-}
 
 .subtitle {
   margin: 0;
@@ -54,8 +47,8 @@
 }
 
 .emptyAction {
-  background: var(--blue);
-  border: 1px solid var(--blue);
+  background: var(--gc-link-fill);
+  border: 1px solid var(--gc-link-fill);
   color: #fff;
 }
 
@@ -77,14 +70,6 @@
   outline-offset: 2px;
 }
 
-.capacity {
-  font: 500 11.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--t2);
-  white-space: nowrap;
-}
-
 .fileInput {
   position: absolute;
   width: 1px;
@@ -100,7 +85,7 @@
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--gc-bg);
 }
 
 .table {
@@ -121,7 +106,7 @@
 .table th,
 .table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #eeeeee;
+  border-bottom: 1px solid var(--gc-border);
   text-align: right;
   vertical-align: top;
   white-space: nowrap;
@@ -135,7 +120,7 @@
   min-width: 190px;
   text-align: left;
   white-space: normal;
-  border-left: 1px solid #eeeeee;
+  border-left: 1px solid var(--gc-border);
 }
 
 .entryHead {
@@ -163,22 +148,62 @@
 .entryActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
   margin-top: 6px;
 }
 
+/* The three per-result actions sit together at the end of the row, away from
+   the baseline choice that belongs to the column as a whole. */
+.entryIcons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* Two classes on purpose: PatternFly's base button stylesheet loads after this
+   module in a production build and sets the same padding, size, and radius at
+   one class of specificity. Repeating the class wins the cascade without
+   reaching for `!important`. See SaveToComparisonButton. */
+.entryIcons .iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+/* Removing a result is the destructive action at the end of the row, so it is a
+   solid danger button like Clear all. The extra space keeps it from reading as
+   a third neutral action beside Details and Deploy. */
+.entryIcons .dangerAction {
+  margin-inline-start: 8px;
+}
+
 .section {
-  border-top: 2px solid #c7c7c7;
+  border-top: 2px solid var(--gc-border-strong);
+}
+
+.sectionRow th,
+.sectionRow td {
+  background: var(--gc-bg-3);
 }
 
 .sectionRow th {
   text-align: left;
-  background: #e8e8e8;
   color: var(--t2);
   font: 500 11.5px var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.sectionRow td {
+  text-align: right;
 }
 
 .metricLabel {
@@ -206,8 +231,7 @@
 }
 
 .baselineTag {
-  display: block;
-  margin-top: 2px;
+  display: inline;
   font: 500 11.5px var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;

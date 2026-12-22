@@ -26,7 +26,6 @@
   color: var(--t);
   font-size: 15px;
   line-height: 1.5;
-  max-width: 1920px;
   padding: 24px 32px 64px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -35,13 +34,6 @@
 
 /* ---------- header ---------- */
 .header { margin-bottom: 20px; }
-.pageTitle {
-  font-family: var(--display);
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  margin: 8px 0 4px;
-}
 .subtitle { font-size: 15px; color: var(--t2); margin: 0; }
 
 /* ---------- input chips ---------- */
@@ -57,8 +49,8 @@
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 20px;
   cursor: pointer;
   font-size: 14px;
@@ -97,8 +89,8 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
   padding: 16px 20px;
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 6px;
   margin-bottom: 16px;
 }
@@ -114,13 +106,13 @@
 .chipInput {
   width: 100%;
   height: 38px;
-  border: 1px solid #b8bbbe;
+  border: 1px solid var(--line2);
   border-radius: 4px;
   padding: 6px 10px;
   font-size: 14px;
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  background: #ffffff;
+  background: var(--bg);
   color: var(--t);
 }
 .chipInput:focus { border-color: var(--blue); outline: none; }
@@ -153,8 +145,8 @@
 
 /* Simple card tile — NO 3D transforms, just conditional render */
 .tileCard {
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 20px;
   cursor: pointer;
@@ -253,13 +245,13 @@
 .backSelect, .backInput {
   width: 100%;
   height: 32px;
-  border: 1px solid #b8bbbe;
+  border: 1px solid var(--line2);
   border-radius: 4px;
   padding: 4px 8px;
   font-size: 13px;
   font-family: var(--sans);
-  color: #151515;
-  background: #ffffff;
+  color: var(--t);
+  background: var(--bg);
 }
 .backSelect:focus, .backInput:focus {
   border-color: var(--blue);
@@ -292,7 +284,7 @@
   height: 6px;
   appearance: none;
   -webkit-appearance: none;
-  background: #e0e0e0;
+  background: var(--bg3);
   border-radius: 3px;
   outline: none;
 }
@@ -304,7 +296,7 @@
   border-radius: 50%;
   background: var(--blue);
   cursor: pointer;
-  border: 2px solid #fff;
+  border: 2px solid var(--bg);
   box-shadow: 0 1px 3px rgba(0,0,0,0.2);
 }
 
@@ -318,17 +310,20 @@
 @media (max-width: 800px) { .heroMetrics { grid-template-columns: 1fr; } }
 
 .heroCard {
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 20px;
   display: flex;
   flex-direction: column;
 }
 .heroDark {
-  background: #151515;
-  border-color: #151515;
-  color: #fff;
+  /* The hero is the inverse of the page, so it re-points the text ladder
+     instead of borrowing the page's. */
+  --t3: var(--gc-hero-text-3);
+  background: var(--gc-hero-bg);
+  border-color: var(--gc-hero-border);
+  color: var(--gc-hero-text);
 }
 .heroLabel {
   font-family: var(--mono);
@@ -339,7 +334,7 @@
   color: var(--t2);
   margin-bottom: 12px;
 }
-.heroDark .heroLabel { color: rgba(255,255,255,0.7); }
+.heroDark .heroLabel { color: var(--gc-hero-text-2); }
 .heroValue {
   font-family: var(--display);
   font-weight: 700;
@@ -348,13 +343,14 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.heroDark .heroValue { color: #fff; }
+.heroDark .heroValue { color: var(--gc-hero-text); }
 .heroSub {
   font-size: 14px;
   color: var(--t2);
   margin-top: 8px;
 }
-.heroDark .heroSub { color: rgba(255,255,255,0.65); }
+.heroDark .heroSub { color: var(--gc-hero-text-2); }
+.heroDark .heroSavingsPct { color: var(--gc-hero-text); }
 .heroSavingsPct {
   display: inline-block;
   margin-top: 8px;
@@ -382,8 +378,8 @@
 
 /* ---------- chart ---------- */
 .chartWrap {
-  background: #ffffff;
-  border: 1px solid #d2d2d2;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 20px;
   margin-bottom: 24px;
@@ -447,18 +443,18 @@
   color: var(--t2);
   text-align: left;
   padding: 10px 12px;
-  border-bottom: 2px solid #d2d2d2;
+  border-bottom: 2px solid var(--line);
 }
 .compareTable td {
   padding: 10px 12px;
-  border-bottom: 1px solid #d2d2d2;
+  border-bottom: 1px solid var(--line);
   color: var(--t);
   font-variant-numeric: tabular-nums;
 }
 .compareTable tr:last-child td { border-bottom: none; }
 .totalRow td {
   font-weight: 700;
-  border-top: 2px solid #d2d2d2;
+  border-top: 2px solid var(--line);
   padding-top: 12px;
 }
 .tierDot {
@@ -479,11 +475,11 @@
   border-radius: 4px;
 }
 .typeFrontier {
-  color: #b8390e;
+  color: var(--gc-c-orange);
   background: rgba(184, 57, 14, 0.12);
 }
 .typeSelfHosted {
-  color: #3e8635;
+  color: var(--gc-success);
   background: rgba(62, 134, 53, 0.12);
 }
 

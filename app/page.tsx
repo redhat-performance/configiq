@@ -1,7 +1,6 @@
 "use client";
 import {
   PageSection,
-  Title,
   Content,
   Grid,
   GridItem,
@@ -11,7 +10,6 @@ import {
   Button,
 } from "@patternfly/react-core";
 import {
-  MigrationIcon,
   ChartBarIcon,
   SlidersHIcon,
   CalculatorIcon,
@@ -21,29 +19,33 @@ import {
 } from "@patternfly/react-icons";
 import Link from "next/link";
 import { useSettings } from "@/contexts/SettingsContext";
+import { useCapabilities } from "@/lib/hooks/useCapabilities";
+import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import styles from "./page.module.css";
 
-const tools = [
+interface ToolCard {
+  title: string;
+  description: string;
+  href: string;
+  icon: React.ReactNode;
+  /**
+   * Whether the page reads prices from a pricing service.
+   *
+   * Such a page is only offered when this deployment has one: without it the
+   * comparison opens empty, and there is nothing here that could evaluate the
+   * workload instead. The capability reply carries the reason, and Settings
+   * shows it.
+   */
+  requiresPricing?: boolean;
+}
+
+const tools: ToolCard[] = [
   {
     title: "Recommend sizing",
     description:
       "Find the optimal GPU configuration for a workload target using the AISimulators engine.",
     href: "/recommend",
     icon: <SlidersHIcon />,
-  },
-  {
-    title: "KV cache calculator",
-    description:
-      "Calculate KV cache memory requirements for any model on supported GPU systems.",
-    href: "/kv-cache",
-    icon: <CalculatorIcon />,
-  },
-  {
-    title: "GPU explorer",
-    description:
-      "Compare GPUs across memory, throughput, and architecture generation.",
-    href: "/gpu-explorer",
-    icon: <ChartBarIcon />,
   },
   {
     title: "Predict performance",
@@ -53,22 +55,30 @@ const tools = [
     icon: <BoltIcon />,
   },
   {
+    title: "KV cache calculator",
+    description:
+      "Calculate KV cache memory requirements for any model on supported GPU systems.",
+    href: "/kv-cache",
+    icon: <CalculatorIcon />,
+  },
+  {
     title: "Hybrid savings",
     description:
       "Model cost savings between cloud, on-premise, and hybrid GPU deployment strategies.",
     href: "/hybrid-savings",
-    icon: <MigrationIcon />,
+    icon: <HybridSavingsIcon />,
+    requiresPricing: true,
+  },
+  {
+    title: "GPU explorer",
+    description:
+      "Compare GPUs across memory, throughput, and architecture generation.",
+    href: "/gpu-explorer",
+    icon: <ChartBarIcon />,
   },
 ];
 
 const costingsTools = [
-  {
-    title: "Routing economics",
-    description:
-      "Analyze request routing between model tiers to optimize cost vs quality tradeoffs.",
-    href: "/routing",
-    icon: <RouteIcon />,
-  },
   {
     title: "Cluster cost",
     description:
@@ -76,30 +86,56 @@ const costingsTools = [
     href: "/cluster-cost",
     icon: <CubesIcon />,
   },
+  {
+    title: "Routing economics",
+    description:
+      "Analyze request routing between model tiers to optimize cost vs quality tradeoffs.",
+    href: "/routing",
+    icon: <RouteIcon />,
+  },
 ];
 
 export default function HomePage() {
   const { costingsEnabled } = useSettings();
-  const visibleTools = costingsEnabled ? [...tools, ...costingsTools] : tools;
+  const capabilities = useCapabilities();
+  // An unanswered probe counts as available, so a deployment whose capabilities
+  // could not be read keeps its links; only a stated absence removes one.
+  const pricedTools = tools.filter(
+    (tool) => capabilities.costings.available || tool.requiresPricing !== true,
+  );
+  const visibleTools = costingsEnabled ? [...pricedTools, ...costingsTools] : pricedTools;
 
   return (
     <>
       <PageSection>
-        <div>
-          <Title headingLevel="h1" size="2xl">
-            ConfigIQ
-          </Title>
-          <Content>
-            <Content component="p">
-              LLM inference sizing, GPU comparison, and cost modeling for
-              engineers and infrastructure teams.
+        <div className={styles.header}>
+          {/* The dashboard sets a product mark beside the page title. The
+              standalone site already carries the logo in its masthead, so this
+              copy appears only while the document is framed. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            className={styles.logo}
+            data-testid="overview-logo"
+            src="/config-iq-logo.svg"
+            alt=""
+            aria-hidden="true"
+            width={40}
+            height={40}
+          />
+          <div className={styles.copy}>
+            <h1 className="gc-page-title">ConfigIQ</h1>
+            <Content>
+              <Content component="p">
+                LLM inference sizing, GPU comparison, and cost modeling for
+                engineers and infrastructure teams.
+              </Content>
+              <Content component="small" style={{ fontStyle: "italic" }}>
+                A free community service, provided as-is without warranty. All
+                results are best-effort estimates for planning, not guarantees of
+                real-world performance.
+              </Content>
             </Content>
-            <Content component="small" style={{ fontStyle: "italic" }}>
-              A free community service, provided as-is without warranty. All
-              results are best-effort estimates for planning, not guarantees of
-              real-world performance.
-            </Content>
-          </Content>
+          </div>
         </div>
       </PageSection>
 

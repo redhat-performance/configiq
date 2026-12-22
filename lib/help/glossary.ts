@@ -88,6 +88,16 @@ const ENTRIES = {
     body: 'How many requests are being processed at the same instant — not total daily traffic. Derived from requests/day, the peak multiplier, and how long each request runs. This sets the batch size the GPUs must hold in memory at once.',
     tags: ['concurrency', 'batch', 'traffic'],
   },
+  concurrentSequences: {
+    title: 'Concurrent sequences',
+    body: 'How many sequences the deployment must hold in memory at the same time. In concurrency capacity sizing, each sequence is reserved at its full context, so model weights plus KV cache must hold all of them together. Latency and throughput are reported, not used as a pass/fail target.',
+    tags: ['concurrency', 'capacity', 'batch', 'memory'],
+  },
+  concurrentUsers: {
+    title: 'Concurrent users',
+    body: 'How many users send requests at the same time. Each user occupies one in-flight request slot, so this is also the batch size the engine processes at once. Total simulated requests = concurrent users × requests per user.',
+    tags: ['concurrency', 'users', 'batch', 'traffic'],
+  },
   maxNumSeqs: {
     title: 'max_num_seqs',
     body: 'The vLLM scheduler limit on how many sequences run in a batch together. If concurrent requests exceed it, requests queue and latency rises.',
@@ -160,7 +170,7 @@ const ENTRIES = {
   },
   requestsPerUser: {
     title: 'Requests per user',
-    body: 'How many requests each concurrent user sends during the run. Total simulated requests are concurrent users × this value, and requests after the first can reuse the shared prefix when one is set. Leave it empty to simulate a single request in total — not one per user.',
+    body: 'How many requests each concurrent user sends during the run. Total simulated requests are concurrent users × this value, and requests after the first can reuse the shared prefix when one is set. The default is 1 request per user. Leave it empty to simulate a single request in total — not one per user; concurrency then does not change the simulated load.',
     tags: ['requests', 'per user', 'reuse', 'load unit'],
   },
   prefixCache: {
@@ -190,7 +200,7 @@ const ENTRIES = {
   },
   moeQuantization: {
     title: 'MoE quantization mode',
-    body: 'Quantization strategy for Mixture-of-Experts models. W4A16 MXFP4 = 4-bit weights, 16-bit activations (best quality, H100+). W4A8 = 4-bit weights, 8-bit activations (~2× faster on B200, lower quality). CUTLASS = H100-optimized kernel. TRT-LLM = B200 TensorRT-LLM variant.',
+    body: 'Quantization strategy for Mixture-of-Experts models. Auto uses the scheme the model reports. W4A16 MXFP4 = 4-bit weights, 16-bit activations (best quality, H100+). W4A8 = 4-bit weights, 8-bit activations (~2× faster on B200, lower quality). CUTLASS = H100-optimized kernel. TRT-LLM = B200 TensorRT-LLM variant.',
     tags: ['mixture of experts', 'quantization'],
   },
   moeExpertParallel: {
@@ -205,7 +215,7 @@ const ENTRIES = {
   },
   gpuUtil: {
     title: 'GPU memory utilization',
-    body: 'Fraction of each GPU\'s memory available to the backend for weights and KV cache. AISim maps this generic value to the selected backend and uses a backend-specific default when left on auto.',
+    body: 'Fraction of each GPU\'s memory available to the backend for weights and KV cache. The selected simulator maps this generic value to the selected backend and uses a backend-specific default when left on auto.',
     tags: ['memory', 'vram'],
   },
   selfHosted: {
@@ -245,7 +255,7 @@ const ENTRIES = {
   },
   servingMode: {
     title: 'Serving mode · aggregated vs disaggregated',
-    body: 'Aggregated serves prompt processing (prefill) and token generation (decode) on the same GPUs. Disaggregated runs them in separate pools so each can be sized for its own bottleneck, at the cost of moving KV cache between them. Disaggregated needs a network fabric and is only supported by some simulators.',
+    body: 'Aggregated serves prompt processing (prefill) and token generation (decode) on the same GPUs. Disaggregated runs them in separate pools so each can be sized for its own bottleneck, at the cost of moving KV cache between them. Disaggregated needs a network fabric; the catalog reports whether the selected simulator models it.',
     tags: ['agg', 'disagg', 'prefill', 'decode', 'p/d'],
   },
   fabric: {

@@ -17,15 +17,27 @@ import {
   Toolbar,
   ToolbarContent,
   ToolbarItem,
+  Tooltip,
 } from '@patternfly/react-core';
 import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import FileExportIcon from '@patternfly/react-icons/dist/esm/icons/file-export-icon';
 import FileImportIcon from '@patternfly/react-icons/dist/esm/icons/file-import-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 import TimesIcon from '@patternfly/react-icons/dist/esm/icons/times-icon';
 import TrashIcon from '@patternfly/react-icons/dist/esm/icons/trash-icon';
 import Link from 'next/link';
 
+import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
+import { useEmbed } from '@/contexts/EmbedContext';
+import { useSettings } from '@/contexts/SettingsContext';
 import { comparisonCsv } from '@/lib/comparison/csv';
+import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
+import {
+  backfillComparisonCosts,
+  mergeCostFigures,
+  type ComparisonCostSources,
+} from '@/lib/comparison/backfill';
 import {
   COMPARISON_SECTIONS,
   formatMetric,
@@ -40,9 +52,9 @@ import {
   importComparison,
   loadComparison,
   removeComparisonEntry,
+  writeComparison,
 } from '@/lib/comparison/storage';
 import {
-  MAX_COMPARISON_ENTRIES,
   emptyComparisonDocument,
   type ComparisonDocument,
   type ComparisonEntry,
@@ -57,6 +69,11 @@ type Notice =
 interface CompareResultsProps {
   /** Overrides for tests; the page reads the browser's own set. */
   load?: () => ReturnType<typeof loadComparison>;
+  /**
+   * Prices that can complete a saved result whose cost figures were missing,
+   * or null when no catalogue has loaded yet.
+   */
+  costSources?: ComparisonCostSources | null;
 }
 
 function timestamp(date: string): string {
@@ -120,9 +137,22 @@ interface EntryColumnProps {
   onBaseline: (id: string) => void;
   onDetails: (entry: ComparisonEntry) => void;
   onRemove: (entry: ComparisonEntry) => void;
+  /** Whether deployment artifacts are enabled in Settings. */
+  deploymentEnabled: boolean;
+  /** Why the deploy action is unavailable for this entry, or null. */
+  deployDisabledReason: string | null;
 }
 
-function EntryColumn({ entry, isBaseline, onBaseline, onDetails, onRemove }: EntryColumnProps) {
+function EntryColumn({
+  entry,
+  isBaseline,
+  onBaseline,
+  onDetails,
+  onRemove,
+  deploymentEnabled,
+  deployDisabledReason,
+}: EntryColumnProps) {
+  const { canDeploy } = useEmbed();
   return (
     <th scope="col" className={styles.entryCell}>
       <div className={styles.entryHead}>
@@ -143,28 +173,68 @@ function EntryColumn({ entry, isBaseline, onBaseline, onDetails, onRemove }: Ent
             isChecked={isBaseline}
             onChange={() => onBaseline(entry.id)}
           />
-          <Button variant="link" size="sm" onClick={() => onDetails(entry)}>
-            Details
-          </Button>
-          <Button
-            variant="plain"
-            size="sm"
-            aria-label={`Remove ${entry.name} from the comparison`}
-            onClick={() => onRemove(entry)}
-            icon={<TrashIcon />}
-          />
+          {/* Icon-only actions: every control names its column in its
+              accessible name, because the column heading is a sibling of the
+              button rather than its label. */}
+          <div className={styles.entryIcons} role="group" aria-label={`Actions for ${entry.name}`}>
+            <Tooltip content="Details">
+              <Button
+                variant="control"
+                size="sm"
+                className={styles.iconButton}
+                icon={<InfoCircleIcon />}
+                aria-label={`Details for ${entry.name}`}
+                onClick={() => onDetails(entry)}
+              />
+            </Tooltip>
+            {canDeploy
+              ? <ClusterDeployButton
+                iconOnly
+                accessibleName={entry.name}
+                engine={entry.deployment?.engine ?? null}
+                system={entry.system}
+                isl={entry.workload.isl ?? 0}
+                osl={entry.workload.osl ?? 0}
+                concurrency={entry.workload.concurrency ?? null}
+                modelConfigData={entry.deployment?.modelConfigData ?? null}
+                disabledReason={deployDisabledReason}
+              />
+              : deploymentEnabled && <DeployArtifactButton
+                iconOnly
+                accessibleName={entry.name}
+                engine={entry.deployment?.engine ?? null}
+                system={entry.system}
+                isl={entry.workload.isl ?? 0}
+                osl={entry.workload.osl ?? 0}
+                concurrency={entry.workload.concurrency ?? null}
+                modelConfigData={entry.deployment?.modelConfigData ?? null}
+                disabledReason={deployDisabledReason}
+              />
+            }
+            <Tooltip content="Remove from comparison">
+              <Button
+                variant="danger"
+                size="sm"
+                className={`${styles.iconButton} ${styles.dangerAction}`}
+                icon={<TrashIcon />}
+                aria-label={`Remove ${entry.name} from the comparison`}
+                onClick={() => onRemove(entry)}
+              />
+            </Tooltip>
+          </div>
         </div>
       </div>
     </th>
   );
 }
 
-export function CompareResults({ load = loadComparison }: CompareResultsProps) {
+export function CompareResults({ load = loadComparison, costSources = null }: CompareResultsProps) {
+  const { deploymentEnabled } = useSettings();
   const [document, setDocument] = React.useState<ComparisonDocument>(emptyComparisonDocument);
   const [loaded, setLoaded] = React.useState(false);
   const [baselineId, setBaselineId] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<Notice>(null);
-  const [details, setDetails] = React.useState<ComparisonEntry | null>(null);
+  const [detailsId, setDetailsId] = React.useState<string | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
 
@@ -177,12 +247,49 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
     }
   }, [load]);
 
+  // A saved result keeps the cost figures its page could see. Completing a
+  // missing one here means an old or costings-off snapshot still shows a price,
+  // and the table and an export of it agree because both read this document.
+  React.useEffect(() => {
+    if (!loaded || costSources == null) return;
+    const backfilled = backfillComparisonCosts(document, costSources);
+    if (backfilled.filled === 0) return;
+
+    // Another tab may have saved or removed a result since this page loaded.
+    // Read the set that is in storage now and copy only the completed figures
+    // onto it, so this write neither restores what was removed nor drops what
+    // was added.
+    const current = load();
+    if (current.problem != null) {
+      setDocument(backfilled.document);
+      setNotice({
+        kind: 'danger',
+        message: `Cost figures are shown but could not be saved: ${current.problem}`,
+      });
+      return;
+    }
+
+    const merged = mergeCostFigures(current.document, backfilled.document);
+    setDocument(merged);
+    const written = writeComparison(merged);
+    if (!written.ok) {
+      setNotice({
+        kind: 'danger',
+        message: `Cost figures are shown but could not be saved: ${written.problem}`,
+      });
+    }
+  }, [loaded, costSources, document, load]);
+
   const entries = document.entries;
   const baseline = entries.find(entry => entry.id === baselineId) ?? null;
+  // The modal reads the same document as the table, so a figure completed
+  // while it is open updates there too.
+  const details = entries.find(entry => entry.id === detailsId) ?? null;
 
   const replaceDocument = (next: ComparisonDocument) => {
     setDocument(next);
     if (!next.entries.some(entry => entry.id === baselineId)) setBaselineId(null);
+    if (!next.entries.some(entry => entry.id === detailsId)) setDetailsId(null);
   };
 
   const handleExportCsv = () => {
@@ -258,11 +365,6 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
   const toolbar = (
     <Toolbar id="comparison-toolbar" ouiaId="ComparisonToolbar">
       <ToolbarContent>
-        <ToolbarItem>
-          <span className={styles.capacity}>
-            {entries.length} of {MAX_COMPARISON_ENTRIES} results
-          </span>
-        </ToolbarItem>
         {baseline != null && (
           <ToolbarItem>
             <Button variant="link" onClick={() => setBaselineId(null)}>
@@ -308,7 +410,7 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
   const detailsModal = details != null && (
     <Modal
       isOpen
-      onClose={() => setDetails(null)}
+      onClose={() => setDetailsId(null)}
       variant="medium"
       aria-labelledby="comparison-details-title"
     >
@@ -331,7 +433,7 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
       </ModalBody>
       <ModalFooter>
         <Link href={details.link}>Open the view behind this result</Link>
-        <Button variant="link" onClick={() => setDetails(null)}>
+        <Button variant="link" onClick={() => setDetailsId(null)}>
           Close
         </Button>
       </ModalFooter>
@@ -373,7 +475,7 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
     <div className={styles.page}>
       <div className={styles.header}>
         <div>
-          <h1 className={styles.pageTitle}>Compare results</h1>
+          <h1 className="gc-page-title">Saved results</h1>
           <p className={styles.subtitle}>
             Results you saved from a result page, side by side. The set lives in this
             browser only and is never sent to a ConfigIQ service.
@@ -394,7 +496,7 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
       {entries.length === 0 ? (
         <EmptyState className={styles.empty} titleText="No results saved yet" headingLevel="h2">
           <EmptyStateBody>
-            Open a result page and choose <strong>Save for comparison</strong> to keep its
+            Open a result page and choose <strong>Save result</strong> to keep its
             figures here. Saved results can be shown side by side, exported, and imported
             again later.
           </EmptyStateBody>
@@ -428,8 +530,10 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
                       entry={entry}
                       isBaseline={entry.id === baselineId}
                       onBaseline={setBaselineId}
-                      onDetails={setDetails}
+                      onDetails={entry => setDetailsId(entry.id)}
                       onRemove={handleRemove}
+                      deploymentEnabled={deploymentEnabled}
+                      deployDisabledReason={comparisonDeployDisabledReason(entry)}
                     />
                   ))}
                 </tr>
@@ -437,9 +541,19 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
               {COMPARISON_SECTIONS.map(section => (
                 <tbody key={section.id} className={styles.section}>
                   <tr className={styles.sectionRow}>
-                    <th scope="colgroup" colSpan={entries.length + 1}>
+                    <th scope="rowgroup">
                       {section.label}
                     </th>
+                    {/* The baseline sits above the column it belongs to, once
+                        per section, so it does not add a line to every metric
+                        row. Empty cells keep the section band full width. */}
+                    {entries.map(entry => (
+                      <td key={entry.id}>
+                        {entry.id === baselineId ? (
+                          <span className={styles.baselineTag}>baseline</span>
+                        ) : null}
+                      </td>
+                    ))}
                   </tr>
                   {metricsFor(section.id).map(metric => (
                     <tr key={metric.id}>
@@ -456,7 +570,6 @@ export function CompareResults({ load = loadComparison }: CompareResultsProps) {
                             className={metric.kind === 'number' ? styles.numeric : styles.text}
                           >
                             <span className={styles.value}>{formatMetric(metric, value)}</span>
-                            {isBaseline && <span className={styles.baselineTag}>baseline</span>}
                             {delta != null && <span className={styles.delta}>{delta}</span>}
                           </td>
                         );

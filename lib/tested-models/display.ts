@@ -18,6 +18,16 @@ export function gpuSystemLabel(systemId: string, gpuOptions: GpuOption[]): strin
   return option?.label ?? FALLBACK_GPU_LABELS[systemId] ?? systemId
 }
 
+/**
+ * A catalog label that also names the memory, for text that identifies the
+ * exact GPU SKU a request used. Matches the selected value in GpuSystemInput.
+ */
+export function gpuSystemDisplayLabel(systemId: string, gpuOptions: GpuOption[]): string {
+  const label = gpuSystemLabel(systemId, gpuOptions)
+  const option = gpuOptions.find(gpu => gpu.systemId === systemId)
+  return option?.vramGb ? `${label} — ${option.vramGb} GB` : label
+}
+
 /** Catalog options for exactly these systems, preserving the caller's order. */
 export function gpuOptionsForSystems(systemIds: string[], gpuOptions: GpuOption[]): GpuOption[] {
   return systemIds.map(systemId => {

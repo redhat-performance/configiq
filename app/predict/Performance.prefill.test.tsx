@@ -21,6 +21,9 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: vi.fn(),
 }));
 
+const embed = vi.hoisted(() => ({ canDeploy: false }));
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => embed }));
+
 // The tour button needs the app shell's provider; these tests render the page
 // in isolation, so the button is not part of what they exercise.
 vi.mock('@/components/help/TourButton', () => ({
@@ -57,7 +60,7 @@ vi.mock('@/lib/hooks/useCatalog', () => {
     backendOptions: [],
     networkOptions: ['ib-400g'],
     simulators: [
-      { id: 'aisimulate', label: 'AISimulate', version: null, default: true },
+      { id: 'aisim', label: 'AISim', version: null, default: true },
       { id: 'blis', label: 'BLIS', version: BLIS_FIXTURE_VERSION, default: false },
     ],
     simulatorSupport: {
@@ -139,7 +142,7 @@ vi.mock('@/lib/hooks/useCostings', async (importOriginal) => {
 vi.mock('@/lib/api/estimate-adapter', () => ({
   fetchEstimateAsInferenceResult: vi.fn(),
   buildPredictRequestBody: (input: Record<string, unknown>) => input,
-  isMoeConfig: () => false,
+  isMoeConfig: vi.fn(() => false),
   EstimateError: class EstimateError extends Error {},
 }));
 
@@ -180,13 +183,33 @@ vi.mock('./performanceHelpers', () => ({
 }));
 vi.mock('@/components/ProductTour', () => ({ ProductTour: () => null }));
 vi.mock('@/components/GpuChipLoader/GpuChipLoader', () => ({ GpuChipLoader: () => null }));
+
+// The deploy controls are exercised through their props here; the manifest
+// mapping has its own tests. Capturing the latest props lets the regression
+// assert which model config the page bound to the displayed result.
+const deployProps = vi.hoisted(() => ({
+  cluster: null as Record<string, unknown> | null,
+  artifact: null as Record<string, unknown> | null,
+}));
+vi.mock('@/components/deploy/ClusterDeployButton', () => ({
+  ClusterDeployButton: (props: Record<string, unknown>) => {
+    deployProps.cluster = props;
+    return null;
+  },
+}));
+vi.mock('@/components/deploy/DeployArtifactButton', () => ({
+  DeployArtifactButton: (props: Record<string, unknown>) => {
+    deployProps.artifact = props;
+    return null;
+  },
+}));
 vi.mock('@/components/ui/InfoStrip', () => ({
   InfoStrip: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   InfoStripAction: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
 }));
 
 import Performance from './Performance';
-import { fetchEstimateAsInferenceResult } from '@/lib/api/estimate-adapter';
+import { fetchEstimateAsInferenceResult, isMoeConfig } from '@/lib/api/estimate-adapter';
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config';
 import { useSettings } from '@/contexts/SettingsContext';
 
@@ -196,7 +219,7 @@ const writeText = vi.fn(async (_url: string) => undefined);
 
 const makeSettings = (
   costingsEnabled: boolean,
-  simulator: 'aisimulate' | 'blis' = 'aisimulate',
+  simulator: 'aisim' | 'blis' = 'aisim',
 ): ReturnType<typeof useSettings> => ({
   hydrated: true,
   defaultModel: 'settings/default-model',
@@ -206,6 +229,9 @@ const makeSettings = (
   simulator,
   backendVersion: 'latest',
   costingsEnabled,
+  deploymentEnabled: false,
+  deploymentTarget: null,
+  defaultDeploymentTarget: null,
   preferredCloudProvider: 'aws.us-east-1',
   pricingSource: 'aicostings',
   setDefaultModel: vi.fn(),
@@ -215,12 +241,14 @@ const makeSettings = (
   setSimulator: vi.fn(),
   setBackendVersion: vi.fn(),
   setCostingsEnabled: vi.fn(),
+  setDeploymentEnabled: vi.fn(),
+  setDeploymentTarget: vi.fn(),
   setPreferredCloudProvider: vi.fn(),
   setPricingSource: vi.fn(),
   applyViewForSession: vi.fn(),
 });
 const estimateResult: InferenceConfigResult = {
-  simulator: 'aisimulate',
+  simulator: 'aisim',
   memory_available: true,
   memory_analysis: {
     weight_gb: 14,
@@ -272,6 +300,7 @@ const estimateResult: InferenceConfigResult = {
 
 beforeEach(() => {
   vi.mocked(useSettings).mockReturnValue(makeSettings(false));
+  embed.canDeploy = false;
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(navigator, 'clipboard', {
@@ -291,12 +320,15 @@ beforeEach(() => {
   })));
   vi.mocked(fetchEstimateAsInferenceResult).mockClear();
   vi.mocked(fetchEstimateAsInferenceResult).mockResolvedValue(estimateResult);
+  vi.mocked(isMoeConfig).mockReturnValue(false);
   vi.mocked(fetchModelConfig).mockReset();
   vi.mocked(fetchModelConfig).mockResolvedValue({
     success: true,
     config: { hidden_size: 4096 },
     source: 'huggingface',
   });
+  deployProps.cluster = null;
+  deployProps.artifact = null;
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -388,7 +420,7 @@ describe('performance page widget handoff', () => {
     expect(container.textContent).toContain('24.0 ms');
     expect(container.querySelector('[data-term="requestLatency"]')).not.toBeNull();
     expect(container.querySelector('[data-term="ttft"]')).not.toBeNull();
-    expect(container.querySelector('[data-term="concurrent"]')).not.toBeNull();
+    expect(container.querySelector('[data-term="concurrentUsers"]')).not.toBeNull();
     expect(container.querySelector('[data-term="tpot"]')).not.toBeNull();
   });
 
@@ -634,13 +666,13 @@ describe('performance page disagg link fields', () => {
     vi.mocked(useSettings).mockReturnValue(blisSettings);
 
     const { gpu } = await mountAt(
-      `?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&simulator=aisimulate&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
+      `?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&simulator=aisim&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
     );
     // BLIS's catalog has no h100, so the page settles on the system it offers.
     expect(gpu?.value).toBe('h200_sxm');
 
     const useShared = Array.from(container.querySelectorAll('button')).find(button =>
-      // The banner uses the display label, which shortens AISimulate.
+      // The banner uses the display label, which shortens AISim.
       /Use AISim for this view/.test(button.textContent ?? ''),
     );
     expect(useShared).toBeDefined();
@@ -649,14 +681,14 @@ describe('performance page disagg link fields', () => {
       useShared?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(blisSettings.applyViewForSession).toHaveBeenCalledWith({
-      simulator: 'aisimulate',
+      simulator: 'aisim',
       backend: 'vllm',
       backendVersion: BLIS_FIXTURE_VERSION,
     });
 
     // Accepting widens the catalog. The linked system must come back rather
     // than staying on the fallback the previous simulator forced.
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
     await act(async () => {
       root.render(<Performance />);
       await Promise.resolve();
@@ -674,7 +706,7 @@ describe('performance page disagg link fields', () => {
 
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&maxNumSeqs=64' +
-      `&simulator=aisimulate&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
+      `&simulator=aisim&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
     );
 
     const useShared = Array.from(container.querySelectorAll('button')).find(button =>
@@ -685,7 +717,7 @@ describe('performance page disagg link fields', () => {
       useShared?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
     await act(async () => {
       root.render(<Performance />);
       await Promise.resolve();
@@ -712,7 +744,7 @@ describe('performance page disagg link fields', () => {
 
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm' +
-      `&simulator=aisimulate&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
+      `&simulator=aisim&backend=vllm&backendVersion=${BLIS_FIXTURE_VERSION}`,
     );
 
     // A result gives the manual override a context limit to start from.
@@ -757,7 +789,7 @@ describe('performance page disagg link fields', () => {
       useShared?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
     await act(async () => {
       root.render(<Performance />);
       await Promise.resolve();
@@ -825,7 +857,7 @@ describe('performance page remembered model', () => {
 
 describe('performance page link provenance', () => {
   it('offers a shared simulator instead of switching to it silently', async () => {
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
     const settings = vi.mocked(useSettings)();
 
     await mountAt(
@@ -854,7 +886,7 @@ describe('performance page link provenance', () => {
   });
 
   it('applies a second shared link without remounting the page', async () => {
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
 
     await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
     const second = await mountAt('?v=1&model=settings%2Fdefault-model&system=h200_sxm');
@@ -864,10 +896,10 @@ describe('performance page link provenance', () => {
   });
 
   it('applies backend and version silently when the simulator matches', async () => {
-    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisimulate'));
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false, 'aisim'));
     const settings = vi.mocked(useSettings)();
 
-    await mountAt('?v=1&system=h100_sxm&simulator=aisimulate&backend=sglang&backendVersion=0.4.0');
+    await mountAt('?v=1&system=h100_sxm&simulator=aisim&backend=sglang&backendVersion=0.4.0');
 
     expect(settings.applyViewForSession).toHaveBeenCalledWith({
       backend: 'sglang',
@@ -940,8 +972,62 @@ describe('performance page parameter defaults', () => {
     expect(pressed).toContain('Interactive chat');
   });
 
-  it('omits the per-user request count by default', async () => {
-    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+  it('sends one request per user by default', async () => {
+    await mountAt('');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    // One user sending one request is the same single request the API's
+    // omission default produced, but now the field states it explicitly so
+    // raising concurrency adds load instead of silently repeating one request.
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0])
+      .toMatchObject({ batch_size: 1, requests_per_load_unit: 1 });
+  });
+
+  it('multiplies concurrent users into the simulated request count', async () => {
+    await mountAt('');
+
+    await act(async () => {
+      const users = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent users"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(users, '8');
+      users.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    // The strip above the panel states the load the run will exercise, so a
+    // reader can tell that eight users now means eight requests.
+    expect(container.textContent).toContain('8 concurrent users, 8 simulated requests');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0])
+      .toMatchObject({ batch_size: 8, requests_per_load_unit: 1 });
+  });
+
+  it('reads a link that omits the request count as a single cold request', async () => {
+    // Links written before the per-user control omit it and meant one request
+    // in total. Keeping that meaning is why the page always states the count in
+    // the links it now writes.
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&concurrency=8');
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Requests per user"]')?.value)
+      .toBe('');
+    expect(container.textContent).toContain('8 concurrent users, 1 simulated request');
 
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
@@ -1125,5 +1211,157 @@ describe('performance page parameter defaults', () => {
     const servingToggle = container.querySelector('#acc-serving');
     expect(servingToggle?.textContent).toContain('Serving policy');
     expect(servingToggle?.textContent).toContain('context limit');
+  });
+});
+
+async function calculate() {
+  await act(async () => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent === 'Calculate')
+      ?.click();
+  });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  });
+  return vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0];
+}
+
+describe('performance page deployment snapshot', () => {
+  it('binds deployment model config to the evaluated request, not later edits', async () => {
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    const firstConfig = { hidden_size: 4096, num_hidden_layers: 4 };
+    const secondConfig = { hidden_size: 8192, num_hidden_layers: 8 };
+    vi.mocked(fetchModelConfig).mockImplementation(async (model) => ({
+      success: true,
+      config: model === 'custom/first' ? firstConfig : secondConfig,
+      source: 'huggingface',
+    }));
+    let resolveEstimate!: (value: InferenceConfigResult) => void;
+    const pendingEstimate = new Promise<InferenceConfigResult>((resolve) => {
+      resolveEstimate = resolve;
+    });
+    vi.mocked(fetchEstimateAsInferenceResult).mockReturnValue(pendingEstimate);
+
+    await mountAt('?model=custom%2Ffirst&system=h100_sxm');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    expect(container.querySelector<HTMLInputElement>('#predict-performance-model')?.value).toBe('custom/first');
+    expect(vi.mocked(fetchModelConfig)).toHaveBeenCalledWith('custom/first', '');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === 'Calculate')
+        ?.click();
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    expect(vi.mocked(fetchEstimateAsInferenceResult)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchEstimateAsInferenceResult).mock.calls[0][0]).toMatchObject({
+      model_path: 'custom/first',
+      hf_model_config: firstConfig,
+    });
+
+    // Change the form while the request is still running. This is the same
+    // kind of edit that used to leak a newer config into the deployment.
+    await act(async () => {
+      const modelInput = container.querySelector<HTMLInputElement>('#predict-performance-model');
+      if (!modelInput) throw new Error('model input not found');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        ?.set?.call(modelInput, 'custom/second');
+      modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    expect(vi.mocked(fetchModelConfig)).toHaveBeenLastCalledWith('custom/second', '');
+
+    await act(async () => { resolveEstimate(estimateResult); await Promise.resolve(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    // The result was produced from custom/first, so its deploy action must
+    // carry that request's config rather than the form's current config.
+    expect(deployProps.artifact?.modelConfigData).toEqual(firstConfig);
+    // The page offers one of the two actions, never both: standalone has no
+    // cluster to create into, so the download is the one it renders.
+    expect(deployProps.cluster).toBeNull();
+  });
+
+  it('offers the cluster action instead of the download when a dashboard frames the page', async () => {
+    embed.canDeploy = true;
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    expect(deployProps.cluster).not.toBeNull();
+    expect(deployProps.artifact).toBeNull();
+  });
+
+  it('keeps the framed Deploy action independent of the artifact setting', async () => {
+    embed.canDeploy = true;
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    // The console's capability reply is what allows a deployment; the
+    // experimental artifact toggle controls the standalone download only.
+    expect(deployProps.cluster).not.toBeNull();
+    expect(deployProps.artifact).toBeNull();
+  });
+
+  it('offers no deployment action standalone when the artifact setting is off', async () => {
+    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+    await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+    await calculate();
+
+    expect(deployProps.cluster).toBeNull();
+    expect(deployProps.artifact).toBeNull();
+  });
+});
+
+describe('performance page MoE quantisation', () => {
+  it('sends no MoE scheme while the panel is on the model default', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
+
+    const input = await calculate();
+
+    // The simulator resolves the scheme the model itself reports. A scheme the
+    // reader never pinned must not be presented to the API as their choice.
+    expect(input.moe_quant_mode).toBeUndefined();
+  });
+
+  it('sends the MoE scheme a shared link pins', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt(
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=w4a16_mxfp4',
+    );
+
+    const input = await calculate();
+
+    expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('keeps the meaning an older link gave an omitted MoE choice', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
+
+    const input = await calculate();
+
+    // Links written before the panel offered Auto left the field out and
+    // described the scheme it started on then, so omission must not silently
+    // become the new default.
+    expect(input.moe_quant_mode).toBe('w4a16_mxfp4');
+  });
+
+  it('states the MoE choice in a link, so a recipient does not reuse an old default', async () => {
+    vi.mocked(isMoeConfig).mockReturnValue(true);
+    await mountAt('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm&moePrecision=auto');
+
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find(button => button.textContent === 'Copy link')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const copied = new URL(String(writeText.mock.calls[0]?.[0] ?? ''));
+    expect(copied.searchParams.get('moePrecision')).toBe('auto');
   });
 });

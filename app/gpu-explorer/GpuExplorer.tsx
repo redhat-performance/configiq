@@ -225,7 +225,7 @@ export default function GpuExplorerPage() {
           }}
         >
           <div>
-            <h1 className={styles.pageTitle}>GPU explorer</h1>
+            <h1 className="gc-page-title">GPU explorer</h1>
             <p className={styles.subtitle}>LLM inference planning — compare GPU generations by memory, bandwidth, and cost efficiency</p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
@@ -247,7 +247,7 @@ export default function GpuExplorerPage() {
             <Flex direction={{ default: 'column' }} spaceItems={{ default: 'spaceItemsMd' }}>
               {/* Presets */}
               <FlexItem data-tour="presets">
-                <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6a6e73', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
+                <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--gc-text-3)', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
                   Preset:
                 </Text>
                 <ToggleGroup>
@@ -261,7 +261,7 @@ export default function GpuExplorerPage() {
               <FlexItem data-tour="vendor">
                 <Flex spaceItems={{ default: 'spaceItemsLg' }}>
                   <FlexItem>
-                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6a6e73', fontSize: '14px' }}>
+                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--gc-text-3)', fontSize: '14px' }}>
                       Vendor:
                     </Text>
                   </FlexItem>
@@ -290,7 +290,7 @@ export default function GpuExplorerPage() {
               <FlexItem data-tour="axes">
                 <Flex direction={{ default: 'row' }} spaceItems={{ default: 'spaceItemsLg' }}>
                   <FlexItem flex={{ default: 'flex_1' }}>
-                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6a6e73', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
+                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--gc-text-3)', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
                       X Axis:
                     </Text>
                     <ToggleGroup>
@@ -302,7 +302,7 @@ export default function GpuExplorerPage() {
                   </FlexItem>
 
                   <FlexItem flex={{ default: 'flex_1' }}>
-                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6a6e73', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
+                    <Text component="p" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--gc-text-3)', marginBottom: '8px', display: 'block', fontSize: '14px' }}>
                       Y Axis:
                     </Text>
                     <ToggleGroup>
@@ -318,13 +318,13 @@ export default function GpuExplorerPage() {
               {/* Chart */}
               <FlexItem style={{ marginTop: '24px' }} data-tour="chart">
                 {!mounted || isLoading ? (
-                  <div style={{ padding: '60px', textAlign: 'center', background: '#f5f5f5', borderRadius: '8px' }}>
-                    <Text component="p" style={{ color: '#6a6e73' }}>Loading GPU catalog…</Text>
+                  <div style={{ padding: '60px', textAlign: 'center', background: 'var(--gc-bg-2)', borderRadius: '8px' }}>
+                    <Text component="p" style={{ color: 'var(--gc-text-3)' }}>Loading GPU catalog…</Text>
                   </div>
                 ) : allData.length === 0 ? (
-                  <div style={{ padding: '60px', textAlign: 'center', background: '#f5f5f5', borderRadius: '8px' }}>
-                    <Text component="h3" style={{ color: '#6a6e73', marginBottom: '8px' }}>No data available</Text>
-                    <Text component="p" style={{ color: '#6a6e73', fontSize: '14px' }}>Try selecting a different vendor filter</Text>
+                  <div style={{ padding: '60px', textAlign: 'center', background: 'var(--gc-bg-2)', borderRadius: '8px' }}>
+                    <Text component="h3" style={{ color: 'var(--gc-text-3)', marginBottom: '8px' }}>No data available</Text>
+                    <Text component="p" style={{ color: 'var(--gc-text-3)', fontSize: '14px' }}>Try selecting a different vendor filter</Text>
                   </div>
                 ) : (
                   <div style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
@@ -343,22 +343,22 @@ export default function GpuExplorerPage() {
               <FlexItem data-tour="legend">
                 <Card isCompact>
                   <CardBody>
-                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: '#3c3f42', fontSize: '13px', lineHeight: '1.6' }}>
+                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: 'var(--gc-text-2)', fontSize: '13px', lineHeight: '1.6' }}>
                       💡 <strong>Top-right = high VRAM and throughput.</strong> These GPUs handle larger models and longer contexts.
                     </Text>
-                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: '#3c3f42', fontSize: '13px', lineHeight: '1.6' }}>
+                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: 'var(--gc-text-2)', fontSize: '13px', lineHeight: '1.6' }}>
                       <strong>Bubble size</strong> represents {hasHardwareCosts
                         ? 'throughput index per $1k of hardware cost (a relative cost-efficiency metric)'
                         : 'BF16 TFLOPs'}.
                     </Text>
-                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: '#3c3f42', fontSize: '13px', lineHeight: '1.6' }}>
+                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: 'var(--gc-text-2)', fontSize: '13px', lineHeight: '1.6' }}>
                       <strong>Throughput Index</strong> is a planning metric derived from memory bandwidth, VRAM, and architecture generation.
                       It enables relative GPU comparison — not exact model throughput.
                     </Text>
-                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: '#3c3f42', fontSize: '13px', lineHeight: '1.6' }}>
+                    <Text component="p" style={{ display: 'block', marginBottom: '8px', color: 'var(--gc-text-2)', fontSize: '13px', lineHeight: '1.6' }}>
                       <strong>Inference performance</strong> depends on model architecture (GQA vs MHA), sequence length, batching, and inference backend (vLLM, TensorRT-LLM, etc.).
                     </Text>
-                    <Text component="p" style={{ display: 'block', color: '#6a6e73', fontSize: '13px', lineHeight: '1.6' }}>
+                    <Text component="p" style={{ display: 'block', color: 'var(--gc-text-3)', fontSize: '13px', lineHeight: '1.6' }}>
                       {hasHardwareCosts
                         ? <><strong>Hardware cost</strong> axes and cost efficiency use live data from the costings API. Choose a pricing source on the Cost sources page.</>
                         : <><strong>Hardware cost and cost efficiency</strong> axes appear when the costings API reports hardware costs for the GPUs shown.</>}

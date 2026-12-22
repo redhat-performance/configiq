@@ -16,6 +16,7 @@ function result(overrides: Partial<RecommendResult> = {}): RecommendResult {
     requestId: 'size_test',
     status: 'completed',
     simulator: 'aisimulate',
+    fabric: null,
     mode: 'agg',
     recommendation: {
       gpusNeeded: 4,
@@ -106,6 +107,22 @@ describe('candidateForRecommendation', () => {
       tpot_ms: 24,
       request_latency_ms: 12_000,
     })
+  })
+
+  it('carries the engine limits the sizing result reported', () => {
+    const engine = {
+      model: 'org/model',
+      backend: 'vllm',
+      backend_version: '0.14.0',
+      mode: 'agg' as const,
+      agg: null,
+      prefill: null,
+      decode: null,
+      router: null,
+    }
+    const recommended = candidateForRecommendation(result({ engine }))
+
+    expect(recommended.engine).toEqual(engine)
   })
 
   it('does not plot a point when the service reported no throughput', () => {

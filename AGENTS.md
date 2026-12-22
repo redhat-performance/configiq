@@ -38,6 +38,11 @@ performance predictions, memory estimates, and capability catalogs.
   - API architecture and type system
   - Current integration status and roadmap
 
+- **[docs/community-plugin.md](docs/community-plugin.md)** - Dashboard embedding map
+  - How the site, plugin, protocol and charts fit together
+  - Install order, capability gates and troubleshooting
+  - Links to the browser contract, chart references and prerequisites
+
 **Critical**: Follow DESIGN_SYSTEM.md for UI work and ARCHITECTURE_DETAILED.md for understanding how components interact.
 
 ## Project structure
@@ -60,8 +65,10 @@ app/                    # Next.js App Router pages
     gpus/               # GET — GPU catalog from AISimulators
     catalog/            # GET — combined systems/models/backends/network-fabrics catalog
     estimate/           # POST — compatibility alias for predict
-    hf-config/          # GET — Hugging Face model config lookup
+    hf-config/          # GET — model config lookup against the configured hub
+    capabilities/       # GET — which optional services this deployment configured
     health/             # GET — health check
+    version/            # GET — build version and commit for e2e preflight
     costings/           # Proxies for the aicostings pricing service
     metrics/             # GET — application metrics
 components/
@@ -77,6 +84,14 @@ lib/
                         # fetches from the browser
   utils/
     format.ts           # Number/unit formatting helpers
+plugin/                 # Dashboard community plugin. Module Federation remote
+                        # + Helm chart (plugin/chart) that serves and registers
+                        # it. May import only shared/.
+shared/embed-protocol/  # The channel, schemas and origin rule both sides of the
+                        # iframe validate with
+deploy/chart/           # Site chart: the Next.js site, its Route, the
+                        # AISimulators service it sizes against and the pricing
+                        # service it costs against with its Valkey store
 docs/                   # Architecture docs and ADRs
 public/                 # Static assets
 services/               # Backend Python microservices (FastAPI), built as
@@ -84,13 +99,13 @@ services/               # Backend Python microservices (FastAPI), built as
   configiq-py/          # Shared Python library (import name: configiq):
                         # GPU systems catalog, OpenTelemetry + MCP wiring.
                         # Consumed by the services below as a uv path dependency.
-  aisimulators/        # FastAPI boundary for AISimulate and BLIS simulator APIs
+  aisimulators/        # FastAPI boundary for AISim and BLIS simulator APIs
   aicostings/           # GPU + LLM pricing API (scrapes providers into Valkey)
 ```
 
 The `services/` tree is Python (FastAPI + uv), separate from the Next.js
 frontend at the repo root. AISimulators wraps the aisimulate SDK for
-AISimulate calculations and runs the pinned BLIS runtime for BLIS calculations.
+AISim calculations and runs the pinned BLIS runtime for BLIS calculations.
 See each service's `README.md` for details.
 
 ## Critical rules
@@ -116,13 +131,20 @@ See each service's `README.md` for details.
 
 6. **Follow the design system** — see [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for typography, colors, spacing, components, and patterns. Don't invent new styles or components without checking the design system first.
 
+7. **Field explanations live in "?" popovers** — put defaults, ranges, formulas,
+   and computed-basis text in `FieldHelp` (or `Term` for glossary vocabulary)
+   beside the label, not in a persistent paragraph under the control. Keep
+   errors, empty/unavailable states, loading status, disabled reasons, and
+   section-level methodology notes visible. See
+   [docs/decisions/2026-12-03-field-help-popovers.md](docs/decisions/2026-12-03-field-help-popovers.md).
+
 ## Multi-simulator contracts
 
 ConfigIQ can use more than one simulator. Keep simulator identity separate from
 the serving engine being modeled:
 
 - **`simulator`** identifies the implementation producing an estimate or
-  recommendation (currently AISimulate or BLIS).
+  recommendation (currently AISim or BLIS).
 - **`backend`** identifies the serving runtime being modeled (for example,
   vLLM, SGLang, or TensorRT-LLM). Do not use `backend` to mean simulator, and
   keep the public request field named `simulator`.
@@ -137,8 +159,8 @@ Keep API and UI contracts simulator-neutral wherever the concept is shared:
 - When a capability is available from only some simulators, say so explicitly
   in the API description and response. Include the actual `simulator` in
   results; do not make clients infer which implementation supplied optional
-  fields. For example, `/memory` is currently AISimulate-provided and
-  `/networks` currently lists fabrics used by BLIS.
+  fields. Read the current matrix from each service's README rather than
+  assuming which simulator provides which endpoint.
 - A requested simulator must either produce a result from that simulator or
   return an explicit unsupported/error response. Never silently substitute a
   different simulator. Clients should validate response provenance when a
@@ -150,7 +172,7 @@ Keep API and UI contracts simulator-neutral wherever the concept is shared:
   named, shown in the UI, overrideable, and have documented null/omission
   semantics. Do not infer a P/D transfer bandwidth from a GPU's
   `inter_node_bw` unless the selected simulator's contract explicitly does so.
-  In particular, AISimulate omitting `engine.kv_transfer` means no modeled P/D
+  In particular, AISim omitting `engine.kv_transfer` means no modeled P/D
   transfer delay; it does not imply a RoCE or InfiniBand default.
 
 For UI and integration work:
@@ -174,6 +196,44 @@ backend selection, optional-field availability, and unsupported requests with
 no fallback. Treat the service-specific documentation as the source of the
 current capability matrix rather than assuming all simulators support the same
 features.
+
+## Dashboard embedding
+
+The public site stays anonymous and standalone. A deployment becomes embedded
+only by listing dashboard origins in `CONFIGIQ_EMBED_ORIGINS` (server runtime,
+comma-separated exact HTTPS origins; empty or unset means standalone).
+`/api/integration` serves that list and the browser validates it with the same
+schema.
+
+- Deployment controls appear only after a validated capability reply from the
+  framing dashboard. No reply, an unreadable `/api/integration`, or a top-level
+  visit means no controls — never disabled placeholders.
+- The page pins the origin that answered. Do not trust a referrer, query string
+  or `window.parent` alone, and never send a deployment operation before a pin
+  exists.
+- The channel grants no cluster access. The plugin executes operations with the
+  signed-in user's credentials through the dashboard's own `/api/k8s` proxy and
+  re-checks authorization at review, submit and status.
+- The iframe carries no credential. Do not add tokens, kubeconfigs or service
+  accounts to the message protocol or to `/api/integration`.
+- Both sides validate with `shared/embed-protocol/`. The site never imports
+  `plugin/`; a protocol change must break both in one `tsc` run.
+- The dashboard owns the navigation. `plugin/src/tools.ts` is one row per tool
+  and `extensions.ts` derives its entry and route from that row; do not add a
+  plugin header, menu or breadcrumb that duplicates the console's. The framed
+  site hides its own chrome before the first paint (`data-framed`) and gives it
+  back (`data-standalone-chrome`) when the console offers no entries —
+  presentation only, never authority.
+- A cross-tool link moves the console, not the frame, and only for a path the
+  console offered after the capability reply (`navigation:offer`). Everything
+  else stays inside the frame. Never widen the capability reply itself — it is
+  validated strictly by sites that are already deployed. See
+  [docs/decisions/2026-12-15-plugin-native-navigation.md](docs/decisions/2026-12-15-plugin-native-navigation.md).
+- A framed page may start from the deployment's `embeddedDefaults` in
+  `public/config.json` instead of the site defaults. Those are defaults only: a
+  saved preference wins, the simulator and target catalogs decide whether a
+  configured value exists, and the block grants no capability. Never move a
+  capability flag into it.
 
 ## Generic frontend requirement
 
@@ -199,7 +259,7 @@ Rules:
   service README/OpenAPI, not in frontend conditionals.
 - Keep that rule in comments and tests too. Do not write a note that names a
   simulator and states what it accepts, needs, or rejects (for example
-  `// AISimulate rejects fabric` or `// BLIS needs a fabric for P/D`): those
+  `// AISim rejects fabric` or `// BLIS needs a fabric for P/D`): those
   facts change between releases and belong in the service documentation.
   Describe the capability instead (`// the catalog reports whether P/D needs a
   fabric`), and mount the fixture that declares the capability rather than
@@ -210,16 +270,16 @@ Rules:
   service tests. Keep frontend tests focused on forwarding intent and rendering
   the response.
 
-Worked example: MoE/FFN width defaults. AISimulate validates
+Worked example: MoE/FFN width defaults. AISim validates
 `tp * attention_dp * cp == moe_tp * moe_ep` even for dense variants of
 MoE-capable families such as dense Gemma 4. The frontend used to derive
-`moe_ep_size=1, moe_tp_size=tp` for AISimulate but not BLIS, and had to
+`moe_ep_size=1, moe_tp_size=tp` for AISim but not BLIS, and had to
 special-case each disaggregated pool. That was simulator logic in the browser.
 The correct split is:
 
 - The adapter forwards `moe_tp_size` / `moe_ep_size` only when the user set
   them.
-- The AISimulators service resolves the omitted pair per worker for AISimulate,
+- The AISimulators service resolves the omitted pair per worker for AISim,
   including each disaggregated pool, and reports the resolved values
   (`moe_tp` / `moe_ep`, or `prefill_config` / `decode_config`).
 - The UI renders the values it was told, instead of reconstructing the default.
@@ -259,13 +319,40 @@ npm run dev        # Start dev server on localhost:3000
 npm run build      # Production build
 npm run lint       # ESLint
 npm run type-check # TypeScript check without build
+npm run test:e2e:embedded # Build, then serve the site inside a real dashboard origin
 ```
+
+### Plugin releases
+
+The plugin ships from its own tag, not with the site: a push to `main` that
+touches `plugin/**` only rebuilds the moving `dev` image and publishes no chart,
+so a dashboard install keeps its old bundle until `plugin-v*` is tagged. A
+release bumps `plugin/package.json` and `plugin/chart/Chart.yaml` `appVersion`
+together, bumps the chart `version`, merges to `main`, then tags the merge
+commit `plugin-v<chart version>`. The workflow checks both pairs before it
+promotes the image and publishes the chart. Full steps and the tag/`pullPolicy`
+pitfalls are in
+[docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md#plugin-and-chart-releases).
 
 ### Commits
 
 Every commit must carry a `Signed-off-by:` trailer matching the committer
 identity. Use `git commit -s` (or `git commit --amend -s` to fix an existing
 commit).
+
+### Adopted upstream commits
+
+The dashboard plugin was adopted from Thameem Abbas's fork and merged, not
+reimplemented. Pull from it with a merge so the upstream SHAs survive:
+
+```bash
+git fetch thameem
+git merge --signoff --no-ff thameem/feat/rhoai-mode
+```
+
+Never rebase or cherry-pick those commits: rewriting their SHAs makes the next
+pull replay the same work as new commits. See
+[docs/contributing-guide.md](docs/contributing-guide.md#adopted-upstream-work).
 
 ### Pull request descriptions
 
@@ -308,7 +395,7 @@ captions. Never put a number, value, or explanation in a gray lighter than #5458
 Fonts: Red Hat Display (headings + big numbers), Red Hat Text (body),
 Red Hat Mono (numbers, code, eyebrow labels).
 
-- Page title:        26px / Display / 500
+- Page title:        30px / Display / 700  (use `.gc-page-title`)
 - Card title:        16px / Display / 600
 - Big metric number: 32px / Display / 700
 - Scenario value:    26px / Display / 700

@@ -27,6 +27,10 @@ const CACHE_TTL_MS = 5 * 60 * 1000
 /** Explicit refreshes are ignored until the cache is at least this old. */
 const MIN_REFRESH_INTERVAL_MS = 30 * 1000
 const INFERENCEX_DATASET_ID = 'redhat-performance/configiq-inferencex-comparison'
+
+/** Dataset identifiers, for provenance surfaces that must name the source. */
+export const BENCHMARK_DATASET_ID = DATASET_ID
+export const INFERENCEX_COMPARISON_DATASET_ID = INFERENCEX_DATASET_ID
 const INFERENCEX_FILE_URL = `https://huggingface.co/datasets/${INFERENCEX_DATASET_ID}/resolve/main/inferencex-8k1k.json`
 
 /** External links are rendered in anchors, so only https URLs are accepted. */
@@ -130,6 +134,22 @@ const CONFIGURATION_FIELDS = [
   'prefix_count',
   'max_seq_len',
   'max_num_seqs',
+  'max_num_batched_tokens',
+  'pp',
+  'dp',
+  'ep',
+  'cp',
+  'moe_tp_size',
+  'moe_ep_size',
+  'moe_num_experts',
+  'moe_top_k',
+  'enable_expert_parallel',
+  'runtime_args',
+  'env_vars',
+  'guidellm_version',
+  'vllm_rocm_use_aiter',
+  'vllm_rocm_use_aiter_moe',
+  'vllm_rocm_use_aiter_moe_situv2',
   'gpu_memory_utilization',
   'chunked_prefill_enabled',
   'spec_decoding',
@@ -150,6 +170,13 @@ interface ParquetFile {
 
 interface ParquetFileList {
   parquet_files: ParquetFile[]
+}
+
+/** One entry from the Hub's repository tree listing. */
+interface HubTreeEntry {
+  type?: string
+  path?: string
+  size?: number
 }
 
 interface HubMetadata {
@@ -199,7 +226,7 @@ export function benchmarkFilterValues(rows: DatasetRow[], key: BenchmarkFilterKe
   return values
 }
 
-function configurationForRow(row: DatasetRow): DatasetConfiguration {
+export function configurationForRow(row: DatasetRow): DatasetConfiguration {
   return Object.fromEntries(CONFIGURATION_FIELDS.map(field => {
     if (field === 'measurement_source') return [field, row.benchmark_source === 'inferencex' ? 'InferenceX' : 'Red Hat']
     if (field === 'benchmark_version') return [field, row.benchmark_source === 'inferencex' ? null : normalizeValue(row.version)]
@@ -209,7 +236,8 @@ function configurationForRow(row: DatasetRow): DatasetConfiguration {
   })) as DatasetConfiguration
 }
 
-function configurationKey(values: DatasetConfiguration): string {
+/** Stable key for one measured runtime configuration. */
+export function configurationKey(values: DatasetConfiguration): string {
   return JSON.stringify(values)
 }
 
@@ -228,6 +256,24 @@ function configurationLabel(values: DatasetConfiguration): string {
   if (values.prefix_count) labels.push(`${values.prefix_count} prefixes`)
   if (values.max_seq_len) labels.push(`max sequence ${values.max_seq_len}`)
   if (values.max_num_seqs) labels.push(`max sequences ${values.max_num_seqs}`)
+  if (values.max_num_batched_tokens) labels.push(`max batched tokens ${values.max_num_batched_tokens}`)
+  if (values.pp) labels.push(`PP ${values.pp}`)
+  if (values.dp) labels.push(`DP ${values.dp}`)
+  if (values.ep) labels.push(`EP ${values.ep}`)
+  if (values.cp) labels.push(`CP ${values.cp}`)
+  if (values.tp_prefill) labels.push(`prefill TP ${values.tp_prefill}`)
+  if (values.tp_decode) labels.push(`decode TP ${values.tp_decode}`)
+  if (values.moe_tp_size) labels.push(`MoE TP ${values.moe_tp_size}`)
+  if (values.moe_ep_size) labels.push(`MoE EP ${values.moe_ep_size}`)
+  if (values.moe_num_experts) labels.push(`${values.moe_num_experts} MoE experts`)
+  if (values.moe_top_k) labels.push(`MoE top k ${values.moe_top_k}`)
+  if (values.enable_expert_parallel) labels.push(`expert parallel ${values.enable_expert_parallel}`)
+  if (values.runtime_args && values.runtime_args !== '{}') labels.push(`runtime args ${values.runtime_args}`)
+  if (values.env_vars && values.env_vars !== '{}') labels.push(`environment ${values.env_vars}`)
+  if (values.guidellm_version) labels.push(`GuideLLM ${values.guidellm_version}`)
+  if (values.vllm_rocm_use_aiter) labels.push(`ROCm AITER ${values.vllm_rocm_use_aiter}`)
+  if (values.vllm_rocm_use_aiter_moe) labels.push(`ROCm AITER MoE ${values.vllm_rocm_use_aiter_moe}`)
+  if (values.vllm_rocm_use_aiter_moe_situv2) labels.push(`ROCm AITER MoE SITU v2 ${values.vllm_rocm_use_aiter_moe_situv2}`)
   if (values.gpu_memory_utilization) labels.push(`GPU memory ${values.gpu_memory_utilization}`)
   if (values.chunked_prefill_enabled) labels.push(`chunked prefill ${values.chunked_prefill_enabled}`)
   if (values.spec_decoding) labels.push(`speculative decoding ${values.spec_decoding}`)
@@ -299,12 +345,51 @@ async function fetchParquetFile(file: ParquetFile, refresh: boolean): Promise<Da
   }
 }
 
+/**
+ * The Parquet files that make up the dataset.
+ *
+ * The dataset viewer's listing endpoint is the natural source, but it is a
+ * shared service that answers "busier than usual" (HTTP 500) under load. The
+ * repository tree is the same data from the Hub itself, so a viewer outage
+ * degrades this to a slower read instead of a failed one.
+ */
+async function listParquetFiles(refresh: boolean): Promise<ParquetFile[]> {
+  try {
+    const listing = await fetchJson<ParquetFileList>(
+      `${VIEWER_API}/parquet?dataset=${encodeURIComponent(DATASET_ID)}`,
+      'Hugging Face Parquet listing',
+      refresh,
+    )
+    if (Array.isArray(listing.parquet_files) && listing.parquet_files.length > 0) {
+      return listing.parquet_files
+    }
+  } catch {
+    // Fall through to the Hub tree below.
+  }
+
+  const tree = await fetchJson<HubTreeEntry[]>(
+    `https://huggingface.co/api/datasets/${DATASET_ID}/tree/main?recursive=true`,
+    'Hugging Face dataset tree',
+    refresh,
+  )
+  const files = (Array.isArray(tree) ? tree : [])
+    .filter(entry => entry.type === 'file' && typeof entry.path === 'string' && entry.path.endsWith('.parquet'))
+    .map(entry => ({
+      url: `https://huggingface.co/datasets/${DATASET_ID}/resolve/main/${entry.path}`,
+      filename: entry.path as string,
+      size: typeof entry.size === 'number' ? entry.size : 0,
+    }))
+  if (files.length === 0) {
+    throw new Error('Hugging Face did not list any Parquet files for this dataset')
+  }
+  return files
+}
+
 async function loadDataset(refresh: boolean): Promise<DatasetCache> {
-  const [filesResponse, metadata] = await Promise.all([
-    fetchJson<ParquetFileList>(`${VIEWER_API}/parquet?dataset=${encodeURIComponent(DATASET_ID)}`, 'Hugging Face Parquet listing', refresh),
+  const [files, metadata] = await Promise.all([
+    listParquetFiles(refresh),
     fetchJson<HubMetadata>(`https://huggingface.co/api/datasets/${DATASET_ID}`, 'Hugging Face dataset metadata', refresh),
   ])
-  const files = filesResponse.parquet_files
   if (!Array.isArray(files) || files.length === 0) {
     throw new Error('Hugging Face did not list any Parquet files for this dataset')
   }
@@ -359,6 +444,11 @@ export async function getBenchmarkDataset(refresh = false): Promise<DatasetCache
   }
 }
 
+/** A missing turn_index is a whole-run summary (including older HF revisions). */
+export function isSummaryBenchmarkRow(row: DatasetRow): boolean {
+  return row.turn_index == null || String(row.turn_index).trim() === ''
+}
+
 export function parseBenchmarkFilters(searchParams: URLSearchParams): BenchmarkFilters {
   return Object.fromEntries(
     BENCHMARK_FILTER_KEYS.map(key => [key, searchParams.get(key) ?? '']),
@@ -380,6 +470,8 @@ export function filterRows(rows: DatasetRow[], filters: Partial<BenchmarkFilters
 
 export function getFilterOptions(rows: DatasetRow[], filters: BenchmarkFilters): Record<BenchmarkFilterKey, string[]> {
   return Object.fromEntries(BENCHMARK_FILTER_KEYS.map(key => {
+    // Each workload selector leaves its own value open and narrows from every
+    // other selected dimension, so the controls cascade across measured rows.
     const matchingRows = filterRows(rows, { ...filters, [key]: '' })
     return [key, benchmarkFilterValues(matchingRows, key)]
   })) as Record<BenchmarkFilterKey, string[]>

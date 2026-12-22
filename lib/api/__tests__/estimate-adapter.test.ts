@@ -17,13 +17,13 @@ const VALID_INPUT: EstimateAdapterInput = {
   batch_size: 32,
   tp_size: 1,
   backend: 'vllm',
-  simulator: 'aisimulate',
+  simulator: 'aisim',
   gpu_memory_utilization: 0.9,
 }
 
 const VALID_RESPONSE = {
   status: 'success',
-  simulator: 'aisimulate',
+  simulator: 'aisim',
   memory_breakdown: {
     weights_bytes: 16_000_000_000,
     kv_cache_bytes: 4_000_000_000,
@@ -594,14 +594,14 @@ describe('fetchEstimateAsInferenceResult - request body construction', () => {
     ).toHaveProperty('requests_per_load_unit', 4)
   })
 
-  it('includes include=config,memory in query params', async () => {
+  it('asks for the serving config, memory, and engine limits', async () => {
     const mockFetch = mockFetchOk(VALID_RESPONSE)
     vi.stubGlobal('fetch', mockFetch)
 
     await fetchEstimateAsInferenceResult(VALID_INPUT)
 
     const url = mockFetch.mock.calls[0][0] as string
-    expect(url).toContain('include=config,memory')
+    expect(url).toContain('include=config,memory,engine')
   })
 })
 
@@ -630,6 +630,22 @@ describe('fetchEstimateAsInferenceResult - response handling', () => {
     await expect(fetchEstimateAsInferenceResult(VALID_INPUT)).rejects.toThrow(
       expect.objectContaining({
         code: 'INVALID_REQUEST',
+      })
+    )
+  })
+
+  it('does not invent a no-configuration cause for a failed response with no code', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({ detail: 'upstream exploded' }),
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    await expect(fetchEstimateAsInferenceResult(VALID_INPUT)).rejects.toThrow(
+      expect.objectContaining({
+        code: 'AISIM_INVALID_RESPONSE',
+        message: 'upstream exploded',
       })
     )
   })
@@ -714,10 +730,58 @@ describe('fetchEstimateAsInferenceResult - response handling', () => {
     expect(result.performance?.tpot_ms).toBe(20)
     // request_latency_ms = ttft + tpot * osl = 100 + 20 * 128 = 2660
     expect(result.performance?.request_latency_ms).toBe(2660)
-    // throughput_tokens_per_sec = (osl * 1000) / request_latency_ms = (128 * 1000) / 2660 ≈ 48.1
-    expect(result.performance?.throughput_tokens_per_sec).toBeGreaterThan(0)
-    // concurrency = floor(max_num_seqs) = floor(32) from serving_config
+    // No aggregate rate was reported, so the fallback is one request's rate.
+    // The request omitted `requests_per_load_unit`, which makes `/predict`
+    // simulate a single request regardless of the batch width.
+    expect(result.performance?.throughput_tokens_per_sec).toBeCloseTo(48.12, 1)
+    expect(result.warnings.some(warning => warning.includes('Throughput was not reported'))).toBe(true)
+    expect(result.warnings.some(warning => warning.includes('at 1 concurrent request across 1 wave'))).toBe(true)
+    // concurrency is the submitted batch the prediction is compared at
     expect(result.performance?.concurrency).toBe(32)
+  })
+
+  it('derives throughput from the requests the simulator ran, not the batch width', async () => {
+    const mockFetch = mockFetchOk({
+      ...VALID_RESPONSE,
+      serving_config: { ...VALID_RESPONSE.serving_config, max_num_seqs: 64 },
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const result = await fetchEstimateAsInferenceResult({ ...VALID_INPUT, batch_size: 16 })
+
+    // Omitting the request count still simulates one request, so the serving
+    // cap and the submitted batch do not inflate the derived rate.
+    expect(result.performance?.throughput_tokens_per_sec).toBeCloseTo(48.12, 1)
+    expect(result.performance?.concurrency).toBe(16)
+    expect(result.warnings.some(warning => warning.includes('at 1 concurrent request across 1 wave'))).toBe(true)
+  })
+
+  it('scales a derived throughput by the concurrent requests, not the total', async () => {
+    const mockFetch = mockFetchOk(VALID_RESPONSE)
+    vi.stubGlobal('fetch', mockFetch)
+
+    const result = await fetchEstimateAsInferenceResult({
+      ...VALID_INPUT,
+      batch_size: 16,
+      requests_per_load_unit: 4,
+    })
+
+    // max(1, round(16 × 4)) = 64 requests run as four waves of 16, so the
+    // aggregate rate is 16 requests in flight, not all 64 requests.
+    expect(result.performance?.throughput_tokens_per_sec).toBeCloseTo(769.9, 1)
+    expect(result.warnings.some(warning => warning.includes('at 16 concurrent requests across 4 waves'))).toBe(true)
+  })
+
+  it('treats an omitted TTFT or TPOT as missing timing', async () => {
+    const withoutTtft: Record<string, unknown> = { ...VALID_RESPONSE }
+    delete withoutTtft.ttft
+    const mockFetch = mockFetchOk(withoutTtft)
+    vi.stubGlobal('fetch', mockFetch)
+
+    const result = await fetchEstimateAsInferenceResult(VALID_INPUT)
+
+    expect(result.performance?.throughput_tokens_per_sec).toBe(0)
+    expect(result.warnings.some(warning => warning.includes('performance prediction unavailable'))).toBe(true)
   })
 
   it('keeps aggregate and per-user throughput distinct', async () => {
@@ -732,6 +796,7 @@ describe('fetchEstimateAsInferenceResult - response handling', () => {
 
     expect(result.performance?.throughput_tokens_per_sec).toBe(1000)
     expect(result.performance?.throughput_tokens_per_sec_per_user).toBe(31.25)
+    expect(result.warnings.some(warning => warning.includes('Throughput was not reported'))).toBe(false)
   })
 
   it('leaves per-user throughput null when the simulator omits it', async () => {
@@ -758,8 +823,80 @@ describe('fetchEstimateAsInferenceResult - response handling', () => {
     expect(result.performance?.throughput_tokens_per_sec).toBe(0) // Can't divide by zero
   })
 
-  it('returns debug info when captureDebug is true', async () => {
-    const mockFetch = mockFetchOk(VALID_RESPONSE)
+  it('does not split a headline memory figure into weights it cannot see', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...VALID_RESPONSE,
+      memory_breakdown: null,
+      memory: 72,
+    }))
+
+    const result = await fetchEstimateAsInferenceResult(VALID_INPUT)
+
+    // A total with no breakdown says nothing about weights, so it is reported
+    // as unavailable rather than half of the total.
+    expect(result.memory_available).toBe(true)
+    expect(result.memory_analysis.weight_gb).toBe(0)
+    expect(result.memory_analysis.kv_cache_used_gb).toBe(0)
+    expect(result.memory_analysis.kv_cache_budget_gb).toBeNull()
+  })
+
+  it('reports the KV size the simulator stated as the budget, not one derived from device memory', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(VALID_RESPONSE))
+
+    const result = await fetchEstimateAsInferenceResult({ ...VALID_INPUT, vram_gb: 141 })
+
+    expect(result.memory_analysis.kv_cache_used_gb).toBeCloseTo(4_000_000_000 / 1_073_741_824)
+    expect(result.memory_analysis.kv_cache_budget_gb).toBeCloseTo(4_000_000_000 / 1_073_741_824)
+  })
+
+  it('takes the usable figure from the budget the simulator sized the pool against', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...VALID_RESPONSE,
+      simulator: 'blis',
+      serving_config: {
+        tensor_parallel_size: 2,
+        max_num_seqs: 32,
+        gpu_memory_utilization: null,
+      },
+      memory_pools: [{
+        role: 'colocated',
+        budget_bytes: 80 * 1_073_741_824,
+      }],
+    }))
+
+    const result = await fetchEstimateAsInferenceResult({
+      ...VALID_INPUT,
+      simulator: 'blis',
+      gpu_memory_utilization: undefined,
+      tp_size: 2,
+      vram_gb: 141,
+    })
+
+    // The pool's own budget needs no fraction or device size from the client,
+    // and it is what the pool's memory was sized against.
+    expect(result.memory_analysis.usable_hbm_per_gpu).toBeCloseTo(80)
+    // The simulator reports these per GPU; dividing again would understate them.
+    expect(result.memory_analysis.weight_gb_per_gpu).toBeCloseTo(16_000_000_000 / 1_073_741_824)
+  })
+
+  it('leaves a setting the run did not state null instead of inventing a default', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...VALID_RESPONSE,
+      serving_config: {
+        tensor_parallel_size: 1,
+        max_model_len: 2176,
+        max_num_seqs: 32,
+        gpu_memory_utilization: 0.9,
+      },
+    }))
+
+    const result = await fetchEstimateAsInferenceResult(VALID_INPUT)
+
+    expect(result.vllm_config.max_num_batched_tokens).toBeNull()
+    expect(result.vllm_config.quantization).toBeNull()
+  })
+
+  it('returns debug info when captureDebug is true', async () => {    const mockFetch = mockFetchOk(VALID_RESPONSE)
     vi.stubGlobal('fetch', mockFetch)
 
     const result = await fetchEstimateAsInferenceResult(VALID_INPUT, true)

@@ -91,7 +91,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         onChange={(_event, value) => updateConfig("tiltSmooth", value / 100)}
                         isDisabled={!config.tiltEnabled}
                       />
-                      <Content component="small" style={{ color: "#6a6e73" }}>
+                      <Content component="small" style={{ color: "var(--gc-text-3)" }}>
                         Lower = smoother but slower
                       </Content>
                     </FormGroup>
@@ -127,7 +127,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         style={{
                           width: "100%",
                           height: "36px",
-                          border: "1px solid #d2d2d2",
+                          border: "1px solid var(--gc-border)",
                           borderRadius: "3px",
                           cursor: config.glowEnabled ? "pointer" : "not-allowed",
                         }}
@@ -204,7 +204,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         onChange={(_event, value) => updateConfig("iridescenceHueShift", value)}
                         isDisabled={!config.iridescenceEnabled}
                       />
-                      <Content component="small" style={{ color: "#6a6e73" }}>
+                      <Content component="small" style={{ color: "var(--gc-text-3)" }}>
                         Controls color range of rainbow effect
                       </Content>
                     </FormGroup>
@@ -240,7 +240,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         style={{
                           width: "100%",
                           height: "36px",
-                          border: "1px solid #d2d2d2",
+                          border: "1px solid var(--gc-border)",
                           borderRadius: "3px",
                           cursor: config.specularEnabled ? "pointer" : "not-allowed",
                         }}
@@ -317,7 +317,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         onChange={(_event, value) => updateConfig("noiseScale", value / 10)}
                         isDisabled={!config.noiseEnabled}
                       />
-                      <Content component="small" style={{ color: "#6a6e73" }}>
+                      <Content component="small" style={{ color: "var(--gc-text-3)" }}>
                         Higher = finer grain
                       </Content>
                     </FormGroup>
@@ -353,7 +353,7 @@ export function EffectTweaksPanel({ config, onChange }: EffectTweaksPanelProps) 
                         style={{
                           width: "100%",
                           height: "36px",
-                          border: "1px solid #d2d2d2",
+                          border: "1px solid var(--gc-border)",
                           borderRadius: "3px",
                           cursor: config.borderGlowEnabled ? "pointer" : "not-allowed",
                         }}

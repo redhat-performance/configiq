@@ -4,6 +4,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecommendParams } from '@/contexts/RecommendContext';
+import type { RecommendResult } from '@/lib/api/recommend';
+import type { EngineSection } from '@/lib/api/engine';
+import type { Candidate, FrontierState } from '@/lib/types/pareto';
 
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current window search rather than the app router.
@@ -18,14 +21,17 @@ const startPareto = vi.hoisted(() => vi.fn());
 const recommendState = vi.hoisted(() => ({
   isLoading: false,
   runMode: null as null | 'sizing' | 'pareto',
+  params: null as Record<string, unknown> | null,
+  result: null as RecommendResult | null,
+  frontier: { status: 'idle' } as FrontierState,
 }));
 
 vi.mock('@/contexts/RecommendContext', () => ({
   useRecommend: () => ({
-    params: null,
+    params: recommendState.params,
     runMode: recommendState.runMode,
     isLoading: recommendState.isLoading,
-    result: null,
+    result: recommendState.result,
     error: null,
     errorCode: null,
     elapsed: 0,
@@ -33,7 +39,7 @@ vi.mock('@/contexts/RecommendContext', () => ({
     debugResponse: null,
     debugStatus: null,
     debugDuration: null,
-    frontier: { status: 'idle' },
+    frontier: recommendState.frontier,
     startSizing,
     startPareto,
     reset: vi.fn(),
@@ -41,11 +47,12 @@ vi.mock('@/contexts/RecommendContext', () => ({
 }));
 
 const settings = vi.hoisted(() => ({
-  simulator: 'aisimulate',
+  simulator: 'aisim',
+  deploymentEnabled: false,
   applyViewForSession: vi.fn((view: { simulator?: string }) => {
     // Model the production replacement: an override without a simulator falls
     // back to the saved profile.
-    settings.simulator = view.simulator ?? 'aisimulate';
+    settings.simulator = view.simulator ?? 'aisim';
   }),
 }));
 
@@ -59,6 +66,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     backendVersion: '0.9.0',
     simulator: settings.simulator,
     costingsEnabled: false,
+    deploymentEnabled: settings.deploymentEnabled,
     pricingSource: 'merged',
     preferredCloudProvider: null,
     setDefaultSystem: vi.fn(),
@@ -68,14 +76,14 @@ vi.mock('@/contexts/SettingsContext', () => ({
 }));
 
 const versionSupport = vi.hoisted(() => ({
-  aisimulate: {} as Record<string, { disaggregated: boolean }>,
+  aisim: {} as Record<string, { disaggregated: boolean }>,
   blis: {} as Record<string, { disaggregated: boolean }>,
 }));
 
 // A simulator's fabric capability is catalog data, so the fixture keeps it in
 // one place: the default shape claims no fabric, and the fabric-specific tests
 // opt into the capability they exercise.
-const aisimulateFabric = vi.hoisted(() => ({
+const aisimFabric = vi.hoisted(() => ({
   required: false,
   networks: [] as string[],
   defaultNetwork: null as string | null,
@@ -99,10 +107,10 @@ vi.mock('@/lib/hooks/useCatalog', () => {
     disaggregationRequiresFabric: true,
     capacityOptions: { disaggregated: capacityCapability.disaggregated },
   };
-  const aisimulateBackend = {
+  const aisimBackend = {
     ...backend,
-    disaggregationRequiresFabric: aisimulateFabric.required,
-    versionSupport: versionSupport.aisimulate,
+    disaggregationRequiresFabric: aisimFabric.required,
+    versionSupport: versionSupport.aisim,
   };
   const blisBackend = { ...backend, versionSupport: versionSupport.blis };
   const catalog = {
@@ -113,24 +121,24 @@ vi.mock('@/lib/hooks/useCatalog', () => {
     ],
     modelSpecs: new Map(),
     networkOptions: ['ib-400g'],
-    backendOptions: [aisimulateBackend],
+    backendOptions: [aisimBackend],
     simulators: [
-      { id: 'aisimulate', label: 'AISimulate', version: null, default: true },
+      { id: 'aisim', label: 'AISim', version: null, default: true },
       { id: 'blis', label: 'BLIS', version: 'test-blis', default: false },
     ],
     simulatorSupport: {
-      aisimulate: {
-        id: 'aisimulate',
-        label: 'AISimulate',
+      aisim: {
+        id: 'aisim',
+        label: 'AISim',
         version: null,
         recommendSearch: 'single',
         modelsExhaustive: true,
         modelSpecs: new Map(),
-        networks: aisimulateFabric.networks,
-        defaultNetwork: aisimulateFabric.defaultNetwork,
+        networks: aisimFabric.networks,
+        defaultNetwork: aisimFabric.defaultNetwork,
         models: ['Qwen/Qwen2.5-7B-Instruct'],
         systems: ['h200_sxm'],
-        backends: [aisimulateBackend],
+        backends: [aisimBackend],
         objectives: ['min_gpus', 'throughput_demand', 'concurrency_capacity', 'pareto'],
       },
       // The second catalog prices the linked system that the default one does
@@ -225,13 +233,82 @@ vi.mock('@/components/help/TourButton', () => ({ TourButton: () => null }));
 // and storage behaviour are tested with the component.
 const saveControl = vi.hoisted(() => ({
   disabledReason: null as string | null,
+  accessibleName: undefined as string | undefined,
+  buildEntry: null as null | (() => { kind: string; link: string } | null),
 }));
 vi.mock('@/components/comparison/SaveToComparisonButton', () => ({
-  SaveToComparisonButton: (props: { disabledReason: string | null }) => {
+  SaveToComparisonButton: (props: {
+    disabledReason: string | null;
+    accessibleName?: string;
+    buildEntry: () => { kind: string; link: string } | null;
+  }) => {
     saveControl.disabledReason = props.disabledReason;
+    saveControl.accessibleName = props.accessibleName;
+    saveControl.buildEntry = props.buildEntry;
     return null;
   },
 }));
+
+// The header action is a page-level control; the dialog it opens has its own
+// tests. Capture the props the page resolves for it.
+const deployControl = vi.hoisted(() => ({
+  engine: null as EngineSection | null,
+  accessibleName: undefined as string | undefined,
+  disabledReason: null as string | null,
+}));
+vi.mock('@/components/deploy/DeployArtifactButton', () => ({
+  DeployArtifactButton: (props: {
+    engine: EngineSection | null;
+    accessibleName?: string;
+    disabledReason: string | null;
+  }) => {
+    deployControl.engine = props.engine;
+    deployControl.accessibleName = props.accessibleName;
+    deployControl.disabledReason = props.disabledReason;
+    return null;
+  },
+}));
+
+// The framing dashboard is what allows a cluster deployment. Capture the
+// candidate dialog's props so the suite can check the page mounts it from the
+// same value that shows the header action.
+const embed = vi.hoisted(() => ({ canDeploy: false }));
+vi.mock('@/contexts/EmbedContext', () => ({
+  useEmbed: () => ({ canDeploy: embed.canDeploy }),
+}));
+
+const candidateDialog = vi.hoisted(() => ({
+  engine: null as EngineSection | null,
+  concurrency: null as number | null,
+}));
+vi.mock('@/components/deploy/ClusterDeployButton', () => ({
+  ClusterDeployButton: () => null,
+  DeploymentDialog: (props: { engine: EngineSection | null; concurrency?: number | null }) => {
+    candidateDialog.engine = props.engine;
+    candidateDialog.concurrency = props.concurrency ?? null;
+    return null;
+  },
+}));
+
+// The panel owns candidate selection; this suite checks that the page wires
+// that selection into its header actions.
+vi.mock('@/components/frontier/FrontierPanel', async () => {
+  const React = await import('react');
+  return {
+    FrontierPanel: ({ state, onSelectionChange, onDeploy }: {
+      state: { status: string; candidates?: Array<{ candidate_id: string; engine?: EngineSection | null }> };
+      onSelectionChange?: (candidateId: string | null) => void;
+      onDeploy?: (candidate: unknown) => void;
+    }) => {
+      const row = state.status === 'ready' ? state.candidates?.[0] ?? null : null;
+      React.useEffect(() => {
+        onSelectionChange?.(row?.candidate_id ?? null);
+        if (row) onDeploy?.(row);
+      }, [row, onDeploy, onSelectionChange]);
+      return null;
+    },
+  };
+});
 
 const { default: Sizing } = await import('./Sizing');
 
@@ -243,17 +320,29 @@ beforeEach(() => {
     .IS_REACT_ACT_ENVIRONMENT = true;
   startSizing.mockClear();
   startPareto.mockClear();
-  for (const support of [versionSupport.aisimulate, versionSupport.blis]) {
+  for (const support of [versionSupport.aisim, versionSupport.blis]) {
     for (const version of Object.keys(support)) delete support[version];
   }
   recommendState.isLoading = false;
   recommendState.runMode = null;
+  recommendState.params = null;
+  recommendState.result = null;
+  recommendState.frontier = { status: 'idle' };
   saveControl.disabledReason = null;
-  aisimulateFabric.required = false;
-  aisimulateFabric.networks = [];
-  aisimulateFabric.defaultNetwork = null;
+  saveControl.accessibleName = undefined;
+  saveControl.buildEntry = null;
+  deployControl.engine = null;
+  deployControl.accessibleName = undefined;
+  deployControl.disabledReason = null;
+  embed.canDeploy = false;
+  candidateDialog.engine = null;
+  candidateDialog.concurrency = null;
+  settings.deploymentEnabled = false;
+  aisimFabric.required = false;
+  aisimFabric.networks = [];
+  aisimFabric.defaultNetwork = null;
   capacityCapability.disaggregated = false;
-  settings.simulator = 'aisimulate';
+  settings.simulator = 'aisim';
   settings.applyViewForSession.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: true,
@@ -324,6 +413,120 @@ async function pareto(): Promise<RecommendParams> {
   return calls[calls.length - 1][0] as RecommendParams;
 }
 
+const ENGINE: EngineSection = {
+  model: 'Qwen/Qwen2.5-7B-Instruct',
+  backend: 'vllm',
+  backend_version: '0.9.0',
+  mode: 'agg',
+  agg: null,
+  prefill: null,
+  decode: null,
+  router: null,
+};
+
+function resultFixture(): RecommendResult {
+  return {
+    requestId: 'rec-1',
+    status: 'completed',
+    simulator: 'aisim',
+    fabric: null,
+    mode: 'agg',
+    recommendation: {
+      gpusNeeded: 1,
+      gpusPerReplica: 1,
+      totalGpus: 1,
+      replicasNeeded: 1,
+      tensorParallelSize: 1,
+      pipelineParallelSize: 1,
+      dataParallelSize: 1,
+      contextParallelSize: 1,
+      moeTensorParallelSize: null,
+      moeExpertParallelSize: null,
+      batchSize: 32,
+    },
+    phases: { prefill: null, decode: null, encode: null },
+    performance: { ttftLatencyMs: 180, tpotMs: 22, requestLatencyMs: 3000, concurrency: 32 },
+    throughput: { tokensPerSecond: 900, tokensPerSecondPerGpu: 900, tokensPerSecondPerUser: 28 },
+    memory: {
+      value: 30,
+      unit: 'GB',
+      breakdown: { weightsGb: 15, kvCacheGb: 13, overheadGb: 2 },
+    },
+    memoryAvailable: true,
+    engineVersion: '0.9.0',
+    engine: ENGINE,
+    precision: { weights: 'bf16', kvCache: 'bf16' },
+    metadata: {
+      modelPath: 'Qwen/Qwen2.5-7B-Instruct',
+      system: 'h200_sxm',
+      inputTokens: 512,
+      outputTokens: 128,
+      targetTtftMs: 500,
+      durationMs: 12,
+    },
+    warnings: [],
+  };
+}
+
+function readyFrontier(): FrontierState {
+  const row: Candidate = {
+    candidate_id: 'candidate-000001',
+    status: 'feasible',
+    reason_category: null,
+    mode: 'agg',
+    topology: { deployment_mode: 'agg', tp: 1, pp: 1, attention_dp: 1, replicas: 1 },
+    used_gpus: 1,
+    metrics: { mean_ttft_ms: 180, mean_tpot_ms: 22 },
+    objectives: { throughput_per_user: 28, throughput_per_gpu: 900 },
+    transfer_delay_modeled: false,
+    provenance_sources: ['sdk'],
+    simulator: 'aisim',
+    engine: ENGINE,
+  };
+  return {
+    status: 'ready',
+    candidates: [row],
+    views: null,
+    sweep: null,
+    front: null,
+  };
+}
+
+/** The same sweep, with its selected row projected from the sizing result. */
+function projectionFrontier(): FrontierState {
+  const frontier = readyFrontier();
+  if (frontier.status !== 'ready') throw new Error('expected a ready frontier');
+  return {
+    ...frontier,
+    candidates: frontier.candidates.map(row => ({
+      ...row,
+      provenance_sources: ['sizing recommendation'],
+    })),
+  };
+}
+
+/**
+ * Leave the page in the state a finished sweep produces: the sizing
+ * recommendation's own result beside a ready frontier. The mock provider is
+ * not reactive, so the page is mounted again to read the new state.
+ */
+async function finishPareto(options: {
+  result?: RecommendResult | null;
+  frontier?: FrontierState;
+  /** A shared view the page should still be showing, rather than the defaults. */
+  search?: string;
+} = {}) {
+  const search = options.search ?? '';
+  await mountAt(search);
+  const sent = await pareto();
+  recommendState.runMode = 'pareto';
+  recommendState.params = sent as unknown as Record<string, unknown>;
+  recommendState.result = options.result === undefined ? resultFixture() : options.result;
+  recommendState.frontier = options.frontier ?? readyFrontier();
+  await mountAt(search);
+  return sent;
+}
+
 /**
  * Mount a view for a simulator whose catalog reports that it models P/D through
  * an inter-node fabric. The fixture that declares the capability is selected
@@ -366,6 +569,18 @@ async function selectDisaggregated() {
   });
 }
 
+/** Switch the sizing goal in the page's goal toggle group. */
+async function pressGoal(label: 'Latency SLO' | 'Throughput demand') {
+  const group = container.querySelector('[role="group"][aria-label="Sizing goal"]');
+  const button = Array.from(group?.querySelectorAll('button') ?? [])
+    .find(candidate => candidate.textContent === label);
+  expect(button).toBeDefined();
+  await act(async () => {
+    button?.click();
+    await Promise.resolve();
+  });
+}
+
 async function acceptSharedSimulator() {
   const button = Array.from(container.querySelectorAll('button'))
     .find(candidate => /Use BLIS for this view/.test(candidate.textContent ?? ''));
@@ -391,13 +606,179 @@ describe('recommend sizing shared views', () => {
     expect(saveControl.disabledReason).toContain('A calculation is running');
   })
 
-  it('does not save a Pareto sweep as a single result', async () => {
-    recommendState.runMode = 'pareto';
+  it('saves the row the frontier panel selects', async () => {
+    await finishPareto();
 
-    await mountAt('');
-
-    expect(saveControl.disabledReason).toContain('Pareto sweep is not a single result');
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.accessibleName).toBe('candidate-001');
+    expect(saveControl.buildEntry?.()?.kind).toBe('candidate');
   })
+
+  it('saves the sizing result when the selected row is its projection', async () => {
+    await finishPareto({ frontier: projectionFrontier() });
+
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.accessibleName).toBe('candidate-001');
+    expect(saveControl.buildEntry?.()?.kind).toBe('result');
+  })
+
+  it('still saves a measured row when the sizing half did not complete', async () => {
+    await finishPareto({ result: null });
+
+    expect(saveControl.disabledReason).toBeNull();
+    expect(saveControl.buildEntry?.()?.kind).toBe('candidate');
+  })
+
+  it('asks for a selection before saving from an empty sweep', async () => {
+    await finishPareto({
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null, front: null },
+    });
+
+    expect(saveControl.disabledReason).toContain('Select a candidate in the table');
+  })
+
+  it('deploys the row the frontier panel selects', async () => {
+    settings.deploymentEnabled = true;
+
+    await finishPareto();
+
+    expect(deployControl.disabledReason).toBeNull();
+    expect(deployControl.engine).toEqual(ENGINE);
+    expect(deployControl.accessibleName).toBe('candidate-001');
+  })
+
+  it('opens the candidate deployment when framed, even with the setting off', async () => {
+    settings.deploymentEnabled = false;
+    embed.canDeploy = true;
+    const search = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm'
+      + '&goal=latency&concurrency=32&ttft=900&tpot=20';
+
+    await finishPareto({ search });
+
+    // The dashboard's reply is the authority for a framed deployment; the
+    // experimental setting controls the standalone download only.
+    expect(candidateDialog.engine).toEqual(ENGINE);
+    // The form carries a concurrency, but a sweep row was measured at a load
+    // the sweep chose, so the dialog does not claim it for the row.
+    expect(candidateDialog.concurrency).toBeNull();
+  })
+
+  it('sends the sizing concurrency for a projected row', async () => {
+    embed.canDeploy = true;
+    const search = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm'
+      + '&goal=latency&concurrency=32&ttft=900&tpot=20';
+
+    await finishPareto({ frontier: projectionFrontier(), search });
+
+    // A projected row was measured at the sizing target, so it keeps the
+    // concurrency the sizing request was made for.
+    expect(candidateDialog.engine).toEqual(ENGINE);
+    expect(candidateDialog.concurrency).toBe(32);
+  })
+
+  it('asks for a selection while the frontier has no rows', async () => {
+    settings.deploymentEnabled = true;
+
+    await finishPareto({
+      frontier: { status: 'ready', candidates: [], views: null, sweep: null, front: null },
+    });
+
+    expect(deployControl.disabledReason).toContain('Select a candidate in the table');
+  })
+
+  it('saves a sweep link without a mode the sweep did not submit', async () => {
+    // The form is pinned to a prefill/decode view, but a sweep omits the mode
+    // and lets the service resolve the deployment. A saved link that exported
+    // the form's pin would reopen the snapshot as a topology the run never
+    // reported.
+    settings.simulator = 'blis';
+    const view =
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
+      '&servingMode=disagg&fabric=ib-400g';
+
+    const sent = await finishPareto({ search: view });
+
+    expect(sent.mode).toBeUndefined();
+    const entry = saveControl.buildEntry?.();
+    expect(entry).not.toBeNull();
+    expect(entry?.link).not.toContain('servingMode=');
+    // A fabric is part of a pinned topology, so the unpinned sweep link drops
+    // it with the mode rather than describing a transfer the run never named.
+    expect(entry?.link).not.toContain('fabric=');
+    expect(entry?.link).not.toContain('prefillMaxSeqLen=');
+    expect(entry?.link).not.toContain('decodeMaxSeqLen=');
+  })
+
+  it('keeps the mode an ordinary sizing run submitted in the saved link', async () => {
+    settings.simulator = 'blis';
+    const view =
+      '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
+      '&servingMode=disagg&fabric=ib-400g';
+
+    await mountAt(view);
+    const sent = await calculate();
+    expect(sent.mode).toBe('disagg');
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = resultFixture();
+    recommendState.frontier = { status: 'idle' };
+    await mountAt(view);
+
+    expect(saveControl.buildEntry?.()?.link).toContain('servingMode=disagg');
+  })
+
+  it('labels the sizing estimate, full replay throughput and estimated concurrency', async () => {
+    const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=demand';
+    await mountAt(view);
+    const sent = await calculate();
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = {
+      ...resultFixture(),
+      demand: {
+        targetRps: 10,
+        achievedRps: 18.208,
+        met: true,
+        observedConcurrency: 42.1,
+        concurrencyBasis: 'estimated_in_flight',
+        windowSeconds: 2.746,
+        replayWindowSeconds: 17.308,
+        replayCompletionRps: 2.889,
+        completedRequests: 50,
+        evaluatedConfigurations: 1,
+        bestObservedRps: 18.208,
+        simulator: 'aisim',
+      },
+      throughput: { tokensPerSecond: 369.76, tokensPerSecondPerGpu: 369.76, tokensPerSecondPerUser: 9.8 },
+    };
+    await mountAt(view);
+
+    expect(container.textContent).toContain('Demand sizing estimate');
+    expect(container.textContent).toContain('estimate meets target');
+    expect(container.textContent).toContain('Replay output throughput');
+    expect(container.textContent).toContain('2.89 completed req/s');
+    expect(container.textContent).toContain('42.1 estimated in flight on average');
+    expect(container.textContent).toContain('decode speed per request');
+    expect(container.textContent).toContain('9.80 tok/s');
+    expect(container.textContent).not.toContain('Concurrent users supported');
+
+    const result = recommendState.result;
+    recommendState.result = {
+      ...result,
+      demand: {
+        ...result.demand!,
+        observedConcurrency: null,
+        concurrencyBasis: null,
+        replayWindowSeconds: null,
+        replayCompletionRps: null,
+      },
+    };
+    await mountAt(view);
+    expect(container.textContent).toContain('replay window through final completion: unavailable');
+    expect(container.textContent).toMatch(/Replay concurrency\s*Unavailable/);
+    expect(container.textContent).not.toContain('Estimated mean requests in flight');
+    expect(container.textContent).toContain('9.80 tok/s');
+  });
 
   it('forwards the per-pool context limits a legacy link carries', async () => {
     // A link written before the serving mode existed names pool lengths only.
@@ -564,7 +945,7 @@ describe('recommend sizing shared views', () => {
   });
 
   it('clears a pinned mode the form cannot submit', async () => {
-    versionSupport.aisimulate['0.9.0'] = { disaggregated: false };
+    versionSupport.aisim['0.9.0'] = { disaggregated: false };
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
       '&servingMode=disagg',
@@ -606,6 +987,24 @@ describe('recommend sizing shared views', () => {
     const sent = await calculate();
     expect(sent.mode).toBeUndefined();
     expect(sent.fabric).toBeUndefined();
+  });
+
+  it('does not pin a serving mode from a demand link that omits the goal', async () => {
+    // A generated demand link leaves `goal` out because demand is the link
+    // default. Its fabric names the demand topology; reading the missing goal
+    // as latency would also leave a hidden disaggregated pin that activates
+    // when the reader switches the goal.
+    await mountFabricView('?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&fabric=ib-400g');
+
+    const demand = await calculate();
+    expect(demand.objective).toBe('throughput_demand');
+    expect(demand.fabric).toBe('ib-400g');
+    expect(demand.mode).toBeUndefined();
+
+    await pressGoal('Latency SLO');
+    expect(container.textContent).toContain(
+      'Serving mode: service default (aggregated or disaggregated).',
+    );
   });
 
   it('restores the pre-mode topology a legacy link describes', async () => {
@@ -669,7 +1068,7 @@ describe('recommend sizing shared views', () => {
   });
 
   it('keeps a linked disaggregated mode aggregated until the accepted simulator can model it', async () => {
-    versionSupport.aisimulate['0.9.0'] = { disaggregated: false };
+    versionSupport.aisim['0.9.0'] = { disaggregated: false };
     versionSupport.blis['0.9.0'] = { disaggregated: true };
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
@@ -691,7 +1090,7 @@ describe('recommend sizing shared views', () => {
   });
 
   it('stays aggregated when the accepted simulator cannot model prefill/decode', async () => {
-    versionSupport.aisimulate['0.9.0'] = { disaggregated: false };
+    versionSupport.aisim['0.9.0'] = { disaggregated: false };
     versionSupport.blis['0.9.0'] = { disaggregated: false };
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
@@ -767,7 +1166,7 @@ describe('recommend sizing shared views', () => {
   it('adopts the shared backend and version when the simulator already matches', async () => {
     await mountAt(
       '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=latency' +
-      '&simulator=aisimulate&backend=vllm&backendVersion=0.9.0',
+      '&simulator=aisim&backend=vllm&backendVersion=0.9.0',
     );
 
     expect(settings.applyViewForSession).toHaveBeenCalledWith({

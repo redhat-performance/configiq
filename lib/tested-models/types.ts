@@ -7,6 +7,8 @@
  * measured serving parameters.
  */
 
+import type { MeasuredSupport } from './support'
+
 export type ClassifierRequestKind = 'recommend' | 'predict'
 
 export type ClassifierServingMode = 'agg' | 'disagg'
@@ -96,6 +98,16 @@ export interface ClassifierPrediction {
   reasons: string[]
   /** Canonical link to the measured graph for this pair, when one exists. */
   dashboard_href?: string | null
+  /**
+   * Whether the pair's measured dashboard can actually be drawn. The feedback
+   * banner must not promise a graph when the artifact is missing or stale.
+   */
+  dashboard_available?: boolean
   /** Canonical link to the measured boundary section. */
   boundary_href?: string | null
+  /**
+   * How far this request is from the pair's measured coverage. Kept separate
+   * from `confidence`, which is the classifier's probability band.
+   */
+  support?: MeasuredSupport | null
 }

@@ -1,4 +1,5 @@
-import { simulatorDisplayLabel } from '../simulator-labels'
+import { backendDisplayLabel } from '../backend-labels'
+import { normalizeSimulatorLabel } from '../simulator-ids'
 import type { ComparisonEntry } from './types'
 
 export type ComparisonSection = 'deployment' | 'performance' | 'memory' | 'cost'
@@ -34,7 +35,22 @@ export function topologyLabel(entry: ComparisonEntry): string {
 
 export function workloadLabel(entry: ComparisonEntry): string {
   const { isl, osl, concurrency } = entry.workload
-  return `ISL ${isl} · OSL ${osl} · ${concurrency} users`
+  const tokens = `ISL ${isl} · OSL ${osl}`
+  if (entry.kind === 'candidate') return `${tokens} · load chosen by the sweep`
+  if (entry.goal?.kind === 'throughput') {
+    const replay = entry.demandReplay
+    if (replay == null) return tokens
+    const mean = formatNumber(replay.meanInFlight, 1)
+    const basis = replay.basis === 'engine_in_flight' ? 'measured' : 'estimated'
+    return `${tokens} · ${mean} mean in flight (${basis})`
+  }
+  return concurrency == null ? tokens : `${tokens} · ${concurrency} users`
+}
+
+/** Which page produced a saved snapshot. */
+export function sourceLabel(entry: ComparisonEntry): string {
+  if (entry.kind === 'candidate') return 'Pareto sweep candidate'
+  return entry.goal == null ? 'Performance prediction' : 'Sizing recommendation'
 }
 
 /** A target keeps fractional input visible; an integer keeps grouped digits. */
@@ -42,8 +58,9 @@ function goalNumber(value: number): string {
   return Number.isInteger(value) ? formatNumber(value, 0) : String(value)
 }
 
-/** The target a sizing run was asked to meet; predict entries have none. */
+/** The target a sizing run was asked to meet; other entry kinds have none. */
 export function sizingGoalLabel(entry: ComparisonEntry): string {
+  if (entry.kind === 'candidate') return 'none — measured by the sweep'
   const goal = entry.goal
   if (goal == null) return '—'
   if (goal.kind === 'throughput') {
@@ -70,17 +87,47 @@ export function precisionLabel(entry: ComparisonEntry): string {
   return `${entry.workload.weightPrecision} weights · ${entry.workload.kvPrecision} KV`
 }
 
-export function backendLabel(entry: ComparisonEntry): string {
-  if (entry.backend == null) return 'not reported'
-  return entry.backendVersion == null ? entry.backend : `${entry.backend} ${entry.backendVersion}`
+/**
+ * The runtime that produced a result: simulator, serving backend, and the
+ * engine release it reported.
+ *
+ * These three answer one question, so they share a row instead of repeating a
+ * column header three times. The reported release wins over the version the
+ * request pinned; when the two differ, the pinned version is named so the
+ * snapshot does not hide the discrepancy.
+ */
+export function runtimeLabel(entry: ComparisonEntry): string {
+  const simulator = simulatorLabel(entry)
+  const reported = entry.engineVersion
+  const requested = entry.backendVersion
+  const engine = reported ?? requested
+  const parts = [simulator]
+
+  if (entry.backend == null) {
+    parts.push('backend not reported')
+    if (engine != null) parts.push(`engine ${engine}`)
+  } else {
+    const backend = backendDisplayLabel(entry.backend)
+    parts.push(engine == null ? backend : `${backend} ${engine}`)
+  }
+
+  const runtime = parts.join(' · ')
+  return reported != null && requested != null && reported !== requested
+    ? `${runtime} (requested ${requested})`
+    : runtime
 }
 
 export function modeLabel(entry: ComparisonEntry): string {
-  return entry.mode === 'disagg' ? 'disaggregated' : 'aggregated'
+  if (entry.mode == null) return 'not reported'
+  if (entry.mode === 'disagg') return 'disaggregated'
+  if (entry.mode === 'agg') return 'aggregated'
+  // A sweep may report a mode this build does not translate; show it verbatim
+  // rather than calling it aggregated.
+  return entry.mode
 }
 
 export function simulatorLabel(entry: ComparisonEntry): string {
-  return simulatorDisplayLabel(entry.simulator, entry.simulator)
+  return normalizeSimulatorLabel(entry.simulator, entry.simulator)
 }
 
 export function formatNumber(value: number, digits = 1): string {
@@ -113,11 +160,10 @@ export function formatMetric(metric: ComparisonMetric, value: number | string | 
  * the export cannot disagree about units or labels.
  */
 export const COMPARISON_METRICS: readonly ComparisonMetric[] = [
+  { id: 'source', section: 'deployment', label: 'Source', kind: 'text', value: sourceLabel },
   { id: 'model', section: 'deployment', label: 'Model', kind: 'text', value: entry => entry.model },
   { id: 'gpu', section: 'deployment', label: 'GPU system', kind: 'text', value: entry => entry.systemLabel },
-  { id: 'simulator', section: 'deployment', label: 'Simulator', kind: 'text', value: simulatorLabel },
-  { id: 'engine', section: 'deployment', label: 'Engine version', kind: 'text', value: entry => entry.engineVersion ?? 'not reported' },
-  { id: 'backend', section: 'deployment', label: 'Backend', kind: 'text', value: backendLabel },
+  { id: 'runtime', section: 'deployment', label: 'Simulator / backend / engine', kind: 'text', value: runtimeLabel },
   { id: 'mode', section: 'deployment', label: 'Serving mode', kind: 'text', value: modeLabel },
   { id: 'workload', section: 'deployment', label: 'Workload', kind: 'text', value: workloadLabel },
   { id: 'goal', section: 'deployment', label: 'Sizing goal', kind: 'text', value: sizingGoalLabel },

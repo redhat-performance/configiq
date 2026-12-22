@@ -10,6 +10,12 @@ import {
   ChartVoronoiContainer,
 } from '@patternfly/react-charts/victory'
 import type { BenchmarkPoint } from '@/lib/validation/benchmark-types'
+import {
+  PREDICTION_COLORS,
+  SIMULATOR_COLORS,
+  SIMULATOR_TEXT_COLORS,
+  predictionColor,
+} from '@/lib/ui/simulator-colors'
 import styles from './validation-compare.module.css'
 
 export interface EstimatePoint {
@@ -57,40 +63,28 @@ export const BENCHMARK_COLORS = {
   inferencex: '#ec7a08',
 } as const
 
-/** Brand colors for the simulators the catalog can return. */
-export const SIMULATOR_COLORS: Record<string, string> = {
-  // NVIDIA green
-  aisimulate: '#76b900',
-  // IBM blue
-  blis: '#0f62fe',
-}
-
-/** Stable line colors, used for simulators without a brand color. */
-export const PREDICTION_COLORS = ['#009596', '#5752d1', '#3e8635', '#a18f00'] as const
-
-/** A simulator's brand color, falling back to the shared palette by position. */
-export function predictionColor(simulator: string, index: number): string {
-  return SIMULATOR_COLORS[simulator] ?? PREDICTION_COLORS[index % PREDICTION_COLORS.length]
+// Simulator colors are shared with the scorecard so one simulator keeps one
+// color across pages. Re-exported because this module is the existing import
+// site for the comparison views.
+export {
+  PREDICTION_COLORS,
+  SIMULATOR_COLORS,
+  SIMULATOR_TEXT_COLORS,
+  predictionColor,
 }
 
 /**
  * Heading colors for the measured and predicted series.
  *
- * Headings sit on the striped table header (#e8e8e8). InferenceX orange
- * (#ec7a08), AISimulate green (#76b900), and BLIS blue (#0f62fe, 4.08:1) all
- * miss the 4.5:1 normal-text threshold there at 11.5px, so each series keeps
- * its hue in a darker shade that clears 4.5:1 on that background.
+ * Headings sit on the table header. InferenceX orange (#ec7a08), AISim green
+ * (#76b900), and BLIS blue (#0f62fe, 4.08:1) all miss the 4.5:1 normal-text
+ * threshold there at 11.5px, so each series keeps its hue in a scheme-aware
+ * text shade that clears it.
  */
 export const BENCHMARK_TEXT_COLORS = {
-  benchmark: '#c9190b',
-  inferencex: '#9e4a00',
+  benchmark: 'var(--gc-sim-benchmark-text)',
+  inferencex: 'var(--gc-sim-inferencex-text)',
 } as const
-
-/** Simulator heading colors; simulators without an entry stay neutral. */
-export const SIMULATOR_TEXT_COLORS: Record<string, string> = {
-  aisimulate: '#4a6e00',
-  blis: '#0043ce',
-}
 
 function formatValue(value: number | null, digits: number): string {
   return value === null ? '—' : value.toLocaleString('en-US', { maximumFractionDigits: digits })
@@ -349,11 +343,11 @@ function ChartCard({
                 tickValues={tickValues}
                 showGrid
                 style={{
-                  axis: { stroke: '#8a8d90', strokeWidth: 1 },
-                  axisLabel: { padding: 34, fontSize: 12, fontWeight: 500, fill: '#3c3f42' },
-                  grid: { stroke: '#f0f0f0', strokeWidth: 1 },
-                  ticks: { stroke: '#b8bbbe' },
-                  tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
+                  axis: { stroke: 'var(--gc-text-3)', strokeWidth: 1 },
+                  axisLabel: { padding: 34, fontSize: 12, fontWeight: 500, fill: 'var(--gc-text-2)' },
+                  grid: { stroke: 'var(--gc-bg-2)', strokeWidth: 1 },
+                  ticks: { stroke: 'var(--gc-border-strong)' },
+                  tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
                 }}
               />
               <ChartAxis
@@ -361,10 +355,10 @@ function ChartCard({
                 tickFormat={(value: number) => Number(value).toLocaleString('en-US', { maximumFractionDigits: metric.digits })}
                 showGrid
                 style={{
-                  axis: { stroke: '#8a8d90', strokeWidth: 1 },
-                  grid: { stroke: '#e4e4e4', strokeWidth: 1 },
-                  ticks: { stroke: '#b8bbbe' },
-                  tickLabels: { fontSize: 11.5, fill: '#3c3f42' },
+                  axis: { stroke: 'var(--gc-text-3)', strokeWidth: 1 },
+                  grid: { stroke: 'var(--gc-chart-grid)', strokeWidth: 1 },
+                  ticks: { stroke: 'var(--gc-border-strong)' },
+                  tickLabels: { fontSize: 11.5, fill: 'var(--gc-text-2)' },
                 }}
               />
               <ChartGroup>
@@ -392,13 +386,13 @@ function ChartCard({
                   data={benchmarkData}
                   name="red-hat-points"
                   size={({ active }) => active ? 6 : 4}
-                  style={{ data: { fill: '#ffffff', stroke: BENCHMARK_COLORS.redHat, strokeWidth: 2 } }}
+                  style={{ data: { fill: 'var(--gc-bg)', stroke: BENCHMARK_COLORS.redHat, strokeWidth: 2 } }}
                 />}
                 {inferencexData.length > 0 && <ChartScatter
                   data={inferencexData}
                   name="inferencex-points"
                   size={({ active }) => active ? 6 : 4}
-                  style={{ data: { fill: '#ffffff', stroke: BENCHMARK_COLORS.inferencex, strokeWidth: 2 } }}
+                  style={{ data: { fill: 'var(--gc-bg)', stroke: BENCHMARK_COLORS.inferencex, strokeWidth: 2 } }}
                 />}
                 {predictionData.map((entry, index) => entry.data.length > 0 && (
                   <ChartScatter
@@ -406,7 +400,7 @@ function ChartCard({
                     data={entry.data}
                     name={`${entry.entry.simulator}-points`}
                     size={({ active }) => active ? 6 : 4}
-                    style={{ data: { fill: '#ffffff', stroke: predictionColor(entry.entry.simulator, index), strokeWidth: 2 } }}
+                    style={{ data: { fill: 'var(--gc-bg)', stroke: predictionColor(entry.entry.simulator, index), strokeWidth: 2 } }}
                   />
                 ))}
               </ChartGroup>

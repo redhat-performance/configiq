@@ -18,12 +18,17 @@ import {
   MAX_COMPARISON_BYTES,
   MAX_COMPARISON_ENTRIES,
   emptyComparisonDocument,
+  type ComparisonCandidateEntry,
   type ComparisonDocument,
   type ComparisonEntry,
+  type ComparisonResultEntry,
 } from './types'
+import type { EngineSection } from '../api/engine'
+import type { ModelInfo } from '../api/model-info'
 
-function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
+function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry {
   return {
+    kind: 'result',
     id: 'entry-1',
     savedAt: '2026-11-21T00:00:00.000Z',
     name: 'Llama · H200',
@@ -65,8 +70,67 @@ function entry(overrides: Partial<ComparisonEntry> = {}): ComparisonEntry {
   }
 }
 
+function candidateEntry(overrides: Partial<ComparisonCandidateEntry> = {}): ComparisonCandidateEntry {
+  return {
+    kind: 'candidate',
+    id: 'candidate-entry',
+    savedAt: '2026-11-21T00:00:00.000Z',
+    name: 'Llama · H200 · candidate-001',
+    link: '/recommend?model=llama&system=h200',
+    model: 'meta-llama/Llama-3.1-70B',
+    system: 'h200',
+    systemLabel: 'H200',
+    simulator: 'aisimulate',
+    engineVersion: '0.14.0',
+    backend: 'vllm',
+    backendVersion: '0.9.0',
+    candidateId: 'candidate-000001',
+    mode: 'agg',
+    workload: { isl: 2048, osl: 128, concurrency: null, weightPrecision: 'FP16', kvPrecision: 'FP16' },
+    topology: { tp: 4, pp: 1, replicas: 1, prefill: null, decode: null },
+    figures: entry().figures,
+    deployment: null,
+    ...overrides,
+  }
+}
+
 function document(entries: ComparisonEntry[]): ComparisonDocument {
   return { schemaVersion: COMPARISON_SCHEMA_VERSION, entries }
+}
+
+/** An evaluated engine section, as `include=engine` reports one. */
+function engine(): EngineSection {
+  const evaluated = (value: boolean | number | string) => ({ value, source: 'evaluated' as const })
+  return {
+    model: 'meta-llama/Llama-3.1-70B',
+    backend: 'vllm',
+    backend_version: '0.14.0',
+    mode: 'agg',
+    agg: {
+      replicas: evaluated(1),
+      tensor_parallel_size: evaluated(8),
+      pipeline_parallel_size: evaluated(1),
+      data_parallel_size: evaluated(1),
+      context_parallel_size: evaluated(1),
+      decode_context_parallel_size: evaluated(1),
+      moe_tensor_parallel_size: evaluated(8),
+      moe_expert_parallel_size: evaluated(1),
+      max_model_len: evaluated(4096),
+      max_num_seqs: evaluated(32),
+      max_num_batched_tokens: evaluated(8192),
+      block_size: evaluated(64),
+      gpu_memory_utilization: evaluated(0.9),
+      enable_prefix_caching: { value: null, source: 'not-modeled' },
+      enable_chunked_prefill: evaluated(true),
+      kv_cache_dtype: evaluated('fp16'),
+      quantization: evaluated('fp8'),
+      extra_args: [],
+      env: {},
+    },
+    prefill: null,
+    decode: null,
+    router: null,
+  }
 }
 
 function memoryStorage(): Storage {
@@ -99,6 +163,29 @@ describe('parseComparisonDocument', () => {
     if (parsed.ok) expect(parsed.document.entries).toHaveLength(1)
   })
 
+  it('reads older demand snapshots without presenting their derived figures as measured', () => {
+    const legacyEntry = entry({
+      goal: {
+        kind: 'throughput',
+        targetRequestLatencyMs: null,
+        targetTtftMs: null,
+        targetTpotMs: null,
+        targetRequestRate: 10,
+        targetConcurrency: null,
+      },
+    })
+    const parsed = parseComparisonDocument({ schemaVersion: 2, entries: [legacyEntry] })
+
+    expect(parsed).toMatchObject({
+      ok: true,
+      document: { entries: [{
+        workload: { concurrency: null },
+        demandReplay: null,
+        figures: { tokensPerSecondPerUser: null, kvCachePerRequestMb: null, kvCacheUsedGb: 80 },
+      }] },
+    })
+  })
+
   it('accepts a snapshot with a sizing goal', () => {
     const parsed = parseComparisonDocument(document([entry({
       goal: {
@@ -112,23 +199,152 @@ describe('parseComparisonDocument', () => {
     })]))
 
     expect(parsed.ok).toBe(true)
-    if (parsed.ok) expect(parsed.document.entries[0].goal).toMatchObject({ kind: 'latency', targetTtftMs: 300 })
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('result')
+      if (first.kind === 'result') expect(first.goal).toMatchObject({ kind: 'latency', targetTtftMs: 300 })
+    }
   })
 
   it('keeps an entry written before sizing goals existed', () => {
     const parsed = parseComparisonDocument(document([entry()]))
 
     expect(parsed.ok).toBe(true)
-    if (parsed.ok) expect(parsed.document.entries[0].goal).toBeUndefined()
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('result')
+      if (first.kind === 'result') expect(first.goal).toBeUndefined()
+    }
+  })
+
+  it('accepts a snapshot that carries evaluated engine limits', () => {
+    const parsed = parseComparisonDocument(document([entry({
+      deployment: {
+        engine: engine(),
+        modelConfigData: { hidden_size: 8192 },
+      },
+    })]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.document.entries[0].deployment?.engine.agg?.tensor_parallel_size)
+        .toEqual({ value: 8, source: 'evaluated' })
+      expect(parsed.document.entries[0].deployment?.modelConfigData).toEqual({ hidden_size: 8192 })
+    }
+  })
+
+  it('accepts a snapshot saved before deployment artifacts existed', () => {
+    const parsed = parseComparisonDocument(document([entry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].deployment).toBeUndefined()
+  })
+
+  it('keeps reported model facts through a round trip', () => {
+    const modelInfo: ModelInfo = {
+      model: 'meta-llama/Llama-3.1-70B',
+      available: true,
+      isMoe: true,
+      architecture: 'LlamaMoeForCausalLM',
+      source: 'supplied-config',
+      reason: null,
+    }
+    const original = document([entry({ modelInfo })])
+
+    const result = importComparison(exportComparisonJson(original))
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.document.entries[0].modelInfo).toEqual(modelInfo)
+  })
+
+  it('accepts a snapshot saved before model facts were recorded', () => {
+    const parsed = parseComparisonDocument(document([entry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].modelInfo).toBeUndefined()
+  })
+
+  it('keeps an unavailable model-facts answer rather than dropping it', () => {
+    const modelInfo: ModelInfo = {
+      model: 'org/custom-model',
+      available: false,
+      isMoe: null,
+      architecture: null,
+      source: null,
+      reason: 'The model config could not be pinned.',
+    }
+    const parsed = parseComparisonDocument(document([entry({ modelInfo })]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].modelInfo).toEqual(modelInfo)
+  })
+
+  it('accepts a run that reported no engine limits as a null deployment', () => {
+    const parsed = parseComparisonDocument(document([entry({ deployment: null })]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].deployment).toBeNull()
+  })
+
+  it('rejects a deployment whose engine section is not readable', () => {
+    const broken = entry({
+      deployment: { engine: { ...engine(), mode: 'split' } as never, modelConfigData: null },
+    })
+
+    const parsed = parseComparisonDocument(document([broken]))
+
+    expect(parsed.ok).toBe(false)
+    if (!parsed.ok) expect(parsed.problem).toContain('deployment.engine')
+  })
+
+  it('accepts a saved sweep candidate', () => {
+    const parsed = parseComparisonDocument(document([candidateEntry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      const first = parsed.document.entries[0]
+      expect(first.kind).toBe('candidate')
+      if (first.kind === 'candidate') expect(first.candidateId).toBe('candidate-000001')
+    }
+  })
+
+  it('rejects a candidate that claims a resident concurrency', () => {
+    const broken = candidateEntry() as unknown as Record<string, unknown>
+    broken.workload = { isl: 2048, osl: 128, concurrency: 32, weightPrecision: 'FP16', kvPrecision: 'FP16' }
+
+    const parsed = parseComparisonDocument(document([broken as unknown as ComparisonEntry]))
+
+    expect(parsed.ok).toBe(false)
   })
 
   it('names the version it cannot read instead of accepting a guess', () => {
-    const parsed = parseComparisonDocument({ schemaVersion: 2, entries: [] })
+    const parsed = parseComparisonDocument({ schemaVersion: 4, entries: [] })
 
     expect(parsed).toEqual({
       ok: false,
-      problem: 'Unsupported comparison version 2; this build reads version 1.',
+      problem: 'Unsupported comparison version 4; this build reads versions 1, 2, 3.',
     })
+  })
+
+  it('reads a version 1 document and upgrades its entries to the result kind', () => {
+    const legacy = entry() as unknown as Record<string, unknown>
+    delete legacy.kind
+
+    const parsed = parseComparisonDocument({ schemaVersion: 1, entries: [legacy] })
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.document.schemaVersion).toBe(COMPARISON_SCHEMA_VERSION)
+      expect(parsed.document.entries[0].kind).toBe('result')
+    }
+  })
+
+  it('rejects a version 1 document whose entries container is not a list', () => {
+    // Treating a missing or non-array container as an empty list would let an
+    // import replace the saved set with nothing.
+    expect(parseComparisonDocument({ schemaVersion: 1, entries: {} }).ok).toBe(false)
+    expect(parseComparisonDocument({ schemaVersion: 1, entries: null }).ok).toBe(false)
+    expect(parseComparisonDocument({ schemaVersion: 1 }).ok).toBe(false)
   })
 
   it('rejects a value that is not a comparison set', () => {
@@ -262,6 +478,22 @@ describe('upsertComparisonEntry', () => {
 
     expect(loadComparison().document.entries).toHaveLength(2)
   })
+
+  it('moves an identical sweep candidate instead of duplicating it', () => {
+    upsertComparisonEntry(candidateEntry({ id: 'first' }))
+    upsertComparisonEntry(candidateEntry({ id: 'second' }))
+
+    const saved = loadComparison().document.entries
+    expect(saved).toHaveLength(1)
+    expect(saved[0].id).toBe('first')
+  })
+
+  it('keeps two candidates from one sweep as separate entries', () => {
+    upsertComparisonEntry(candidateEntry({ id: 'a' }))
+    upsertComparisonEntry(candidateEntry({ id: 'b', candidateId: 'candidate-000002' }))
+
+    expect(loadComparison().document.entries).toHaveLength(2)
+  })
 })
 
 describe('snapshotKey', () => {
@@ -272,6 +504,32 @@ describe('snapshotKey', () => {
     expect(snapshotKey(entry({ simulator: 'blis' }))).not.toBe(base)
     expect(snapshotKey(entry({ engineVersion: '0.15.0' }))).not.toBe(base)
     expect(snapshotKey(entry({ figures: { ...entry().figures, ttftMs: 1 } }))).not.toBe(base)
+  })
+
+  it('separates candidates measured through one link by their identifier', () => {
+    const base = snapshotKey(candidateEntry())
+
+    expect(snapshotKey(candidateEntry({ candidateId: 'candidate-000002' }))).not.toBe(base)
+  })
+
+  it('does not collide a candidate with a result carrying the same figures', () => {
+    expect(snapshotKey(candidateEntry())).not.toBe(snapshotKey(entry({
+      link: candidateEntry().link,
+      simulator: candidateEntry().simulator,
+      engineVersion: candidateEntry().engineVersion,
+    })))
+  })
+
+  it('ignores cost figures filled in after the save', () => {
+    const saved = entry({ figures: {
+      ...entry().figures,
+      cloudMonthlyUsd: null,
+      cloudFiveYearUsd: null,
+      selfHostedMonthlyUsd: null,
+      selfHostedFiveYearUsd: null,
+    } })
+
+    expect(snapshotKey(saved)).toBe(snapshotKey(entry()))
   })
 })
 
@@ -313,7 +571,7 @@ describe('importComparison', () => {
   it('refuses an invalid document and leaves the saved set alone', () => {
     writeComparison(document([entry()]))
 
-    const result = importComparison(JSON.stringify({ schemaVersion: 2, entries: [] }))
+    const result = importComparison(JSON.stringify({ schemaVersion: 4, entries: [] }))
 
     expect(result.ok).toBe(false)
     expect(loadComparison().document.entries).toHaveLength(1)

@@ -51,8 +51,8 @@ const PRECISION_NOISE = new Set([
   'quantized',
   'quant',
   'bnb',
-  // Granularity and symmetry qualifiers that trail a format tag, e.g.
-  // NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block.
+  // Granularity and symmetry qualifiers that trail a format tag, as in a
+  // checkpoint named `...-FP8-block`.
   'block',
   'blockwise',
   'channelwise',

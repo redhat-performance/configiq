@@ -1,79 +1,85 @@
 # AISimulators REST API service.
 #
-# Build context is services/ (not this directory) so the image can pull in the
-# shared configiq-py package alongside this service. Build from the repo root:
+# Build context is the repository root, so the image can pull in the shared
+# configiq-py package alongside this service and the repository LICENSE. Build
+# from the repo root:
 #
-#   podman build -f services/aisimulators/Containerfile -t aisimulators services/
+#   podman build -f services/aisimulators/Containerfile -t aisimulators .
 #
 # The image carries two simulators:
 #
-#   * the aisimulate SDK, installed from the single published wheel pinned in
-#     pyproject.toml (bump it there to move to a newer SDK), and
-#   * BLIS, taken from the upstream release image pinned below, together with the
-#     blis-catalog and blis-registry clones it reads at run time. BLIS is CPU-only
-#     and fetches nothing at run time. A request's scenario is generated per call,
-#     so no scenario directory is bundled.
+#   * the aisimulate SDK, installed from the per-platform wheels pinned in
+#     pyproject.toml (bump them there to move to a newer SDK), and
+#   * BLIS, copied from its published multi-arch release image pinned below. BLIS
+#     is CPU-only and fetches nothing at run time. A request's scenario is
+#     generated per call, so no scenario directory is bundled.
 #
-# BLIS publishes a multi-arch image (linux/amd64, linux/arm64) from the same
-# `Dockerfile` the release tag builds. Pulling that image instead of rebuilding
-# from source keeps the binary exactly the artifact upstream tested, and removes
-# the Go toolchain from this build. Pin the digest, not just the tag, so the
-# reported release cannot drift.
+# BLIS embeds its catalog, coefficient registry, and engine facts in the binary
+# and reports them with its own commands. The API reads them from that same
+# binary, so the image carries no data directory and cannot pair a binary with a
+# different build's catalog. See services/aisimulators/README.md.
+
+# --- BLIS release -----------------------------------------------------------------
+# The upstream inference-sim release this image carries, pinned by tag and
+# multi-arch index digest so a build cannot drift to another artifact. That
+# release contains the decision stage and the reports this adapter reads:
+# `blis version --json` (inference-sim#2693), `blis catalog list` (#2695), each
+# pool's memory in the Result (#2694), chip board power (#2696), the version
+# document schema (#2763) and the catalog document schema (#2764).
 #
-# The catalog and registry are cloned separately (rather than copied from the
-# BLIS image) because their pins advance independently of the BLIS binary and
-# are part of the API's support facts. See services/aisimulators/README.md.
+# The index digest covers the release's linux/amd64 and linux/arm64 images, so
+# the same pin resolves to the target platform's binary. Its binary is static, so
+# it runs in this image without a toolchain or libc beyond what is present.
+ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.25.0
+ARG BLIS_IMAGE_DIGEST=sha256:1507691b6baefd5e2b5b6798d641ad44e40ef16d2d37586e5981f1efd346e8e8
+FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis
 
-# --- BLIS release image ----------------------------------------------------------
-# ghcr.io/inference-sim/blis:v0.15.0, multi-arch index digest.
-ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.15.0@sha256:ae02212a5c06d147f98e62f90d8101ec158bcd74c55cc3a424d9f2b213d89c33
-FROM ${BLIS_IMAGE} AS blis_release
+# --- llm-d deployment target ------------------------------------------------------
+# The llm-d overlay the deployment service renders references files in the llm-d
+# repository by relative path, so the bundle has to carry them. Vendor exactly
+# the pinned revision through the same script CI uses, which keeps the path list
+# and the revision in one place instead of duplicating them here.
+FROM docker.io/alpine/git:2.47.2 AS llm_d
+ARG LLM_D_REVISION=378b42d18dabe0b9c4ced4e6f3670d93b52db08e
+RUN apk add --no-cache bash
+COPY services/aisimulators/scripts/fetch-llm-d-vendor.sh /tmp/fetch-llm-d-vendor.sh
+RUN AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d bash /tmp/fetch-llm-d-vendor.sh "${LLM_D_REVISION}"
 
-# --- BLIS declared facts and fitted numbers --------------------------------------
-# blis-catalog 0.3.0: model graphs, chips, fabrics, workload presets.
-FROM alpine/git:2.47.2 AS blis_catalog
-ARG BLIS_CATALOG_COMMIT=676326ec6c708e91ec4981bd6b03922a7fe60512
-RUN git init /opt/blis/catalog \
-    && git -C /opt/blis/catalog remote add origin https://github.com/inference-sim/blis-catalog.git \
-    && git -C /opt/blis/catalog fetch --depth 1 origin "${BLIS_CATALOG_COMMIT}" \
-    && git -C /opt/blis/catalog checkout --quiet --detach FETCH_HEAD \
-    && rm -rf /opt/blis/catalog/.git
+# The deployment render gate builds the overlay before the service returns it,
+# so the image needs kustomize itself, not only the tree. Pin the release: the
+# gate's verdict must not depend on whichever kustomize a base image happens to
+# carry.
+#
+# kustomize publishes one tarball per platform, named by Go's GOARCH. Ask this
+# stage's own base image which platform it is (`apk --print-arch`) instead of
+# relying on an injected `TARGETARCH`: the value the engine supplies is not
+# reliable here — a buildx run targeting linux/arm64 still resolved `TARGETARCH`
+# to the declared amd64 default and baked an x86_64 binary into the arm64 image,
+# which only surfaced as `kustomize: line 1: syntax error: unexpected "("` when
+# the gate ran. The base image cannot disagree with the architecture the binary
+# is copied into. ppc64le and s390x already match kustomize's names.
+FROM docker.io/library/alpine:3.22 AS kustomize
+ARG KUSTOMIZE_VERSION=5.7.1
+RUN apk add --no-cache curl tar \
+    && arch="$(apk --print-arch)" \
+    && case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac \
+    && echo "kustomize ${KUSTOMIZE_VERSION} for linux/${arch}" \
+    && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${arch}.tar.gz" \
+       | tar -xz -C /usr/local/bin kustomize \
+    && /usr/local/bin/kustomize version
 
-# blis-registry v0.2.0: the coefficient sets a scenario names.
-FROM alpine/git:2.47.2 AS blis_registry
-ARG BLIS_REGISTRY_COMMIT=7f6662d7188dc3dc873a37623e1f7bbfe1d6081b
-RUN git init /opt/blis/registry \
-    && git -C /opt/blis/registry remote add origin https://github.com/inference-sim/blis-registry.git \
-    && git -C /opt/blis/registry fetch --depth 1 origin "${BLIS_REGISTRY_COMMIT}" \
-    && git -C /opt/blis/registry checkout --quiet --detach FETCH_HEAD \
-    && rm -rf /opt/blis/registry/.git
+FROM docker.io/library/python:3.12-slim
 
-FROM python:3.12-slim
+LABEL org.opencontainers.image.source=https://github.com/redhat-performance/configiq
+LABEL org.opencontainers.image.licenses=Apache-2.0
 
-# The BLIS release reported by GET /simulators, GET /backends, and in every
-# BLIS prediction's provenance. Keep in step with BLIS_IMAGE above.
-ARG BLIS_VERSION=0.15.0
-# The upstream commit the BLIS release tag was built from, reported alongside
-# BLIS_VERSION. The release binary embeds no revision. Leave this empty for the
-# default BLIS_VERSION: runtime.py resolves the default release's commit. When
-# bumping to another release, pass its commit or the API reports no revision.
-ARG BLIS_COMMIT=""
-
-# BLIS_IMAGE is declared before the first FROM so it can choose the release
-# stage. Redeclare it here to compare that image's tag with the reported
-# release: the footer must never name a different version than the binary.
-ARG BLIS_IMAGE
-# The data pins are ARGs of their own stages; redeclare them so a replay record
-# can name them alongside the image it was run in.
-ARG BLIS_CATALOG_COMMIT=676326ec6c708e91ec4981bd6b03922a7fe60512
-ARG BLIS_REGISTRY_COMMIT=7f6662d7188dc3dc873a37623e1f7bbfe1d6081b
-RUN image_ref="${BLIS_IMAGE%%@*}" \
-    && image_tag="${image_ref##*:}" \
-    && image_version="${image_tag#v}" \
-    && if [ "$image_version" != "$BLIS_VERSION" ]; then \
-         echo "BLIS_VERSION=${BLIS_VERSION} does not match BLIS_IMAGE tag ${image_tag}" >&2; \
-         exit 1; \
-       fi
+# The upstream release this BLIS image is, reported by GET /simulators with the
+# build commit alongside: the tag the copied image was published from, without
+# the `v`. Keep in step with BLIS_IMAGE above.
+ARG BLIS_VERSION=0.25.0
+# The commit the release tag points at, reported alongside BLIS_VERSION. The
+# binary embeds no revision in the version string, so the image states it.
+ARG BLIS_COMMIT=b6f672478b57412bdf19102b7ed315a7070da107
 
 # Link the GHCR package to this repo (configiq), not the SDK-wheels fork whose
 # name it shares. Set on package creation; add here so future publishes resolve
@@ -82,30 +88,20 @@ LABEL org.opencontainers.image.source=https://github.com/redhat-performance/conf
 
 WORKDIR /app
 
-# The release image puts the static binary at /usr/local/bin/blis and runs as
-# its own non-root user; copy the binary into this image's layout instead of
-# inheriting that user.
-COPY --from=blis_release /usr/local/bin/blis /usr/local/bin/blis
-COPY --from=blis_catalog /opt/blis/catalog /opt/blis/catalog
-COPY --from=blis_registry /opt/blis/registry /opt/blis/registry
+# The release image carries its static binary at /usr/local/bin/blis; copy it
+# into this image's layout, which runs as its own non-root user.
+COPY --from=blis /usr/local/bin/blis /usr/local/bin/blis
+COPY --from=llm_d /opt/llm-d /opt/llm-d
+COPY --from=kustomize /usr/local/bin/kustomize /usr/local/bin/kustomize
 
-# BLIS reads the catalog from a flag the wrapper supplies and the registry has
-# no environment fallback, so both paths are explicit. There is no build-time
-# support manifest: the API reads the catalog directly.
-#
-# The image digest and the two data commits are reported as part of a replay
-# record, so a recorded command names the exact build and data it was run
-# against. They are identity, not configuration: nothing reads them to decide
-# behaviour.
+# The build commit is reported as part of a replay record, so a recorded command
+# names the exact build it was run against. It is identity, not configuration:
+# nothing reads it to decide behaviour.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     BLIS_VERSION=${BLIS_VERSION} \
     BLIS_COMMIT=${BLIS_COMMIT} \
-    BLIS_CATALOG=/opt/blis/catalog \
-    BLIS_REGISTRY=/opt/blis/registry \
-    BLIS_IMAGE=${BLIS_IMAGE} \
-    BLIS_CATALOG_COMMIT=${BLIS_CATALOG_COMMIT} \
-    BLIS_REGISTRY_COMMIT=${BLIS_REGISTRY_COMMIT} \
+    AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d \
     PATH=/opt/venv/bin:${PATH}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -117,7 +113,7 @@ RUN python -m venv /opt/venv \
 
 # Shared ConfigIQ library, with the observability + MCP extras so /metrics,
 # tracing, and the MCP server light up in the deployed container.
-COPY configiq-py /src/configiq-py
+COPY services/configiq-py /src/configiq-py
 RUN /opt/venv/bin/pip install --no-cache-dir "/src/configiq-py[otel,mcp]"
 
 # Runtime deps, read from pyproject.toml (single source of truth) by the shared
@@ -125,22 +121,69 @@ RUN /opt/venv/bin/pip install --no-cache-dir "/src/configiq-py[otel,mcp]"
 # pyproject.toml references by exact fork-release wheel URL. Copy pyproject.toml
 # alone first so this layer only rebuilds when the deps change. `python` here is
 # the venv's (PATH=/opt/venv/bin), so pip installs into /opt/venv.
-COPY scripts/install-deps.py aisimulators/pyproject.toml /tmp/
+COPY services/scripts/install-deps.py services/aisimulators/pyproject.toml /tmp/
 RUN python /tmp/install-deps.py /tmp/pyproject.toml
 
-# Expose the aisimulate CLI at a stable system path and fail the build early if
-# either simulator binary cannot answer `--help`.
+# Expose the aisimulate CLI at a stable system path, and fail the build early if
+# either simulator binary cannot answer `--help` or if the copied BLIS binary
+# cannot print the reports this service reads. The release image is built
+# without VCS stamping, so its binary reports no build identity; the image's tag
+# and digest select the artifact and its OCI labels state the release and commit.
+# `scripts/smoke_blis_pin.py` checks those labels against the pin, so this stage
+# proves the binary runs and its reports parse rather than restating a version
+# the binary cannot print.
 RUN ln -sf /opt/venv/bin/aisimulate /usr/local/bin/aisimulate \
     && /usr/local/bin/aisimulate --help >/dev/null \
-    && /usr/local/bin/blis --help >/dev/null
+    && /usr/local/bin/blis --help >/dev/null \
+    && /usr/local/bin/blis version --json \
+        | /opt/venv/bin/python -c 'import json, sys; document = json.load(sys.stdin); assert document["engines"]' \
+    && /usr/local/bin/blis catalog list --json \
+        | /opt/venv/bin/python -c 'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
 
-# Thin REST wrapper. CMD imports it as api_service.app:app.
-COPY aisimulators/tools/api_service /app/api_service
+# The AISim SDK keeps its op-latency tables in a pinned Hugging Face dataset and
+# composes its default systems root by downloading them on first use. Do that
+# here, once, so a running container never depends on the Hub: the deployed
+# hosts are rate-limited, and a cold cache would leave the API unhealthy on
+# every restart. The composed root is what the process reads; the raw revision
+# cache is only its input and would otherwise double the image size. Offline
+# from here on, so a missing file fails the build rather than a deployment.
+#
+# The composed root's name ends in `_specs_fingerprint()`, a hash over the
+# packaged spec files' paths, sizes, and mtimes. Pin those mtimes first: a
+# restored build-cache layer can otherwise carry different ones than the layer
+# that composed the root, leaving a shipped image whose name no longer matches,
+# so offline compose ignores the root and fails on every container start.
+ENV AISIM_DATA_CACHE=/app/.cache/aisim/data \
+    AISIM_DATA_MAX_BYTES=4294967296
+RUN python -c \
+        "import os; from aisim_core.data.default_systems import PACKAGED_SYSTEMS_DIR; \
+stamp = 1600000000; \
+[os.utime(path, (stamp, stamp)) for path in PACKAGED_SYSTEMS_DIR.rglob('*') if path.is_file()]" \
+    && python -c \
+        "from aisim_core.data.default_systems import default_systems_path; print(default_systems_path())" \
+    && test -d /app/.cache/aisim/data/systems \
+    && find /app/.cache/aisim/data -mindepth 1 -maxdepth 1 ! -name systems -exec rm -rf {} +
+ENV AISIM_DATA_OFFLINE=1
+
+# Thin REST wrapper. CMD imports it as api_service.app:app. Kept below the
+# pre-warm so editing the wrapper reuses the composed dataset layer instead of
+# refetching it.
+COPY services/aisimulators/tools/api_service /app/api_service
 
 # OpenShift / rootless compatibility: numeric UID 1001, group 0 (root group),
 # group-writable so an arbitrary assigned UID can still write.
 RUN chown -R 1001:0 /app /opt/venv \
     && chmod -R g=u /app /opt/venv
+
+# Resolve the composed root after every layer that can touch the venv, with the
+# raw cache already pruned. A drifted fingerprint fails the build here instead
+# of crash-looping every replica on the host.
+RUN python -c \
+        "from aisim_core.data.default_systems import default_systems_path; print(default_systems_path())"
+
+# The Apache 2.0 text travels with every published image, as the last layer so a
+# license change never invalidates the install or the dataset pre-warm.
+COPY LICENSE /licenses/LICENSE
 
 USER 1001
 

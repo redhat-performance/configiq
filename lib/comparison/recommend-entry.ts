@@ -1,9 +1,10 @@
 import type { RecommendResult } from '../api/recommend'
+import type { ModelInfo } from '../api/model-info'
 import { comparisonCost } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
-  ComparisonEntry,
   ComparisonFigures,
+  ComparisonResultEntry,
   ComparisonSizingGoal,
   ComparisonTopology,
 } from './types'
@@ -74,7 +75,7 @@ export function sizingGoalFrom(source: SizingGoalSource): ComparisonSizingGoal {
  * verbatim rather than guessed at; an absent mode means the run did not resolve
  * an explicit one, which the row calls `auto`.
  */
-function quantizationLabel(mode: string | null): string {
+export function quantizationLabel(mode: string | null): string {
   if (mode == null) return 'auto'
   const token = mode.toLowerCase().replace(/[\s_-]/g, '')
   if (token.includes('nvfp4')) return 'NVFP4'
@@ -135,6 +136,10 @@ export interface RecommendEntryInput {
   cloudRatePerHour: number | null
   hardwareCostUsd: number | null
   result: RecommendResult
+  /** Architecture facts this run reported, when it asked for them. */
+  modelInfo?: ModelInfo | null
+  /** The model's config.json when the run supplied one. */
+  deploymentModelConfigData?: Record<string, unknown> | null
   /** Overrides for tests; the page uses the current time and a fresh id. */
   now?: Date
   id?: string
@@ -161,11 +166,16 @@ export function buildRecommendEntry({
   cloudRatePerHour,
   hardwareCostUsd,
   result,
+  modelInfo = null,
+  deploymentModelConfigData = null,
   now = new Date(),
   id = newComparisonId(),
-}: RecommendEntryInput): ComparisonEntry {
+}: RecommendEntryInput): ComparisonResultEntry {
   const gpus = result.recommendation.gpusNeeded
-  const concurrency = result.performance.concurrency
+  const isDemand = goal.kind === 'throughput'
+  const concurrency = isDemand ? null : result.performance.concurrency
+  const meanInFlight = finite(result.demand?.observedConcurrency)
+  const concurrencyBasis = result.demand?.concurrencyBasis
   const memory = result.memoryAvailable ? result.memory.breakdown : null
   const kvUsed = finite(memory?.kvCacheGb)
   // A capacity run can size residency without a performance simulation. The
@@ -183,7 +193,7 @@ export function buildRecommendEntry({
     tokensPerSecondPerGpu: tokensPerSecond != null && gpus > 0 ? tokensPerSecond / gpus : null,
     tokensPerSecondPerUser: performanceReported ? finite(result.throughput.tokensPerSecondPerUser) : null,
     weightMemoryGb: finite(memory?.weightsGb),
-    kvCachePerRequestMb: kvUsed != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
+    kvCachePerRequestMb: kvUsed != null && concurrency != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
     kvCacheUsedGb: kvUsed,
     totalVramGb: null,
     ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
@@ -192,6 +202,7 @@ export function buildRecommendEntry({
   const modelName = model.split('/').filter(Boolean).pop() ?? model
 
   return {
+    kind: 'result',
     id,
     savedAt: now.toISOString(),
     name: `${modelName} · ${systemLabel}`,
@@ -204,6 +215,11 @@ export function buildRecommendEntry({
     backend,
     backendVersion,
     goal,
+    ...(isDemand && {
+      demandReplay: meanInFlight != null && concurrencyBasis
+        ? { meanInFlight, basis: concurrencyBasis }
+        : null,
+    }),
     mode: result.mode,
     workload: {
       isl: result.metadata.inputTokens,
@@ -214,5 +230,9 @@ export function buildRecommendEntry({
     },
     topology: topologyFor(result),
     figures,
+    modelInfo,
+    deployment: result.engine
+      ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }
+      : null,
   }
 }

@@ -14,9 +14,11 @@ import {
   hybridSavingsLink,
   kvCacheLink,
   recommendLink,
+  scorecardLink,
   validationCompareLink,
 } from './pages';
 import { predictLink } from './predict';
+import { testedModelLink } from './tested-models';
 import { auditRequestCensus, type RequestCensus } from './request-census';
 
 /**
@@ -51,7 +53,7 @@ function maximalPredictInput(): EstimateAdapterInput {
     gemm_quant_mode: 'fp8',
     moe_quant_mode: 'w4a8_mxfp4_mxfp8',
     hf_model_config: { hidden_size: 4096 },
-    simulator: 'aisimulate',
+    simulator: 'aisim',
     moe_ep_size: 8,
     moe_tp_size: 1,
     mode: 'disagg',
@@ -80,7 +82,7 @@ function maximalRecommendRequest(): RecommendRequest {
     prefix: 512,
     top_n: 5,
     model_config: { hidden_size: 4096 },
-    simulator: 'aisimulate',
+    simulator: 'aisim',
     fabric: 'ib-400g',
     mode: 'disagg',
     objective: 'min_gpus',
@@ -95,6 +97,7 @@ function maximalKvRequest(): KvCacheCalcRequest {
   return {
     model_path: 'Qwen/Qwen3-235B-A22B',
     system: 'h200_sxm',
+    simulator: 'blis',
     backend: 'vllm',
     backend_version: '0.31.0',
     max_num_tokens: 32768,
@@ -223,11 +226,13 @@ const kvCacheCensus: RequestCensus = {
   request: {
     model_path: { from: ['model'] },
     system: { from: ['system'] },
+    simulator: { from: ['simulator'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
     max_num_tokens: { from: ['maxNumTokens'] },
     max_batch_size: { from: ['maxBatchSize'] },
     memory_fraction_kind: { from: ['memFractionKind'] },
+    // A fraction the view does not state is left for the simulator to resolve.
     memory_fraction_value: { from: ['memFractionValue'] },
     // One request per pool: the aggregated view sends the plain width, the
     // disaggregated view sends each pool's own.
@@ -256,10 +261,28 @@ const compareCensus: RequestCensus = {
     backendVersion: { from: ['backendVersion'] },
     configuration: { from: ['configurationKey'] },
     mode: { notShareable: 'selects the resolve or data request; it is not part of the view' },
+    workloadField: {
+      notShareable: 'identifies which selector changed so resolution can preserve that choice; it is transient interaction context',
+    },
   },
   viewOnly: {
     simulator:
       'the measured dataset is not simulator-scoped; each row names the configuration it came from',
+  },
+};
+
+const scorecardCensus: RequestCensus = {
+  page: '/validation/scorecard',
+  request: {},
+  viewOnly: {
+    metric: 'selects which published statistic slice to show; the request returns all of them',
+    statistic: 'selects a column of the published totals; not a request field',
+    releaseMatch: 'selects the matched or mixed slice the artifact already contains',
+    source: 'selects one measured source from the same artifact',
+    model: 'selects a slice of the published point detail the page fetches when a row filter is active',
+    gpu: 'selects a slice of the published point detail the page fetches when a row filter is active',
+    workload: 'selects a slice of the published point detail the page fetches when a row filter is active',
+    pair: 'selects one comparison pair the artifact already contains; not a request field',
   },
 };
 
@@ -282,14 +305,20 @@ describe('every request key is accounted for by a link field', () => {
     ).toEqual([]);
   });
 
-  it('/validation/compare', () => {
-    // Both requests the page sends: resolving a selection, then loading the
+  it('/validation/scorecard', () => {
+    // The page reads one published artifact and narrows it in the browser, so
+    // its only keys are transport parameters, not view values.
+    expect(auditRequestCensus(Object.keys(scorecardLink.fields), scorecardCensus, {})).toEqual([]);
+  });
+
+  it('/validation/compare', () => {    // Both requests the page sends: resolving a selection, then loading the
     // measured rows for it.
     const resolve = Object.fromEntries(
       buildResolveParams(
         { accelerator: 'h100_sxm', model: 'Qwen/Qwen3-32B', isl: '4096', osl: '512', tp: '8' },
         'vllm',
         '0.31.0',
+        'isl',
       ).entries(),
     );
     const data = Object.fromEntries(
@@ -325,6 +354,13 @@ it('/hybrid-savings', () => {
 describe('pages that submit no request', () => {
   it('/gpu-explorer filters a catalog response it has already received', () => {
     expect(Object.keys(gpuExplorerLink.fields).length).toBeGreaterThan(0);
+  });
+
+  it('/tested-models/[pairId] plots a dashboard payload it reads by path segment', () => {
+    // The pair id is the route, not a link field, and the dashboard is read by
+    // path. A shared link therefore narrows a payload the recipient already
+    // holds instead of describing a request body.
+    expect(Object.keys(testedModelLink.fields).length).toBeGreaterThan(0);
   });
 });
 

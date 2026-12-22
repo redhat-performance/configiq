@@ -50,11 +50,32 @@
       "description": "How predicted configurations are checked against measured data."
     },
     {
+      "slug": "demand-sizing",
+      "title": "Throughput demand sizing",
+      "file": "docs/demand-sizing.md",
+      "order": 62,
+      "description": "Size a deployment from a target request rate: what `met` means, how the search covers the GPU range, and how to read an unmet result."
+    },
+    {
+      "slug": "validation-scorecard",
+      "title": "Simulator scorecard",
+      "file": "docs/validation-scorecard.md",
+      "order": 65,
+      "description": "How simulator predictions are scored against measured benchmark data."
+    },
+    {
       "slug": "settings",
       "title": "Settings and simulators",
       "file": "docs/settings.md",
       "order": 70,
       "description": "Simulator, backend, and version choices, and how shared links behave."
+    },
+    {
+      "slug": "dashboard-plugin",
+      "title": "Using ConfigIQ in a dashboard",
+      "file": "docs/dashboard-plugin.md",
+      "order": 75,
+      "description": "How the page behaves inside a dashboard: console navigation, deploy controls, and saved preferences."
     },
     {
       "slug": "costs",

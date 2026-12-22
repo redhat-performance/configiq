@@ -17,7 +17,7 @@ const VALID_REQUEST = {
   prefix: 0,
   database_mode: 'HYBRID' as const,
   top_n: 5,
-  simulator: 'aisimulate' as const,
+  simulator: 'aisim' as const,
 }
 
 const EXTERNAL_RESPONSE = {
@@ -58,7 +58,7 @@ const CAPACITY_OUTCOME = {
   exhaustive: true,
   performance_available: true,
   performance_unavailable_reason: null,
-  simulator: 'aisimulate',
+  simulator: 'aisim',
 }
 
 const CAPACITY_OPTION_OUTCOME = {
@@ -153,11 +153,22 @@ const BLIS_PD_EXTERNAL_RESPONSE = {
     candidate_configurations: 32,
     evaluated_configurations: 10,
   },
+  sweep: {
+    algorithm: 'enumerate',
+    evaluated: 10,
+    feasible: 2,
+    budget_exhausted: false,
+    window_min_gpus: 1,
+    window_max_gpus: 8,
+    evaluated_gpus: [4, 6],
+    modes_searched: ['agg', 'disagg'],
+  },
   configs: [{
     ...BLIS_EXTERNAL_RESPONSE.configs[0],
     total_gpus_needed: 6,
     num_total_gpus: 6,
     mode: 'disagg',
+    fabric: 'ib-400g',
     tp: null,
     pp: null,
     dp: null,
@@ -430,11 +441,11 @@ describe('RecommendRequestSchema', () => {
     if (result.success) expect(result.data.fabric).toBe('ib-400g')
   })
 
-  it('defaults simulator to aisimulate', () => {
+  it('defaults simulator to aisim', () => {
     const { simulator: _omit, ...rest } = VALID_REQUEST
     const result = RecommendRequestSchema.safeParse(rest)
     expect(result.success).toBe(true)
-    if (result.success) expect(result.data.simulator).toBe('aisimulate')
+    if (result.success) expect(result.data.simulator).toBe('aisim')
   })
 
   it('accepts target_request_rate instead of target_concurrency', () => {
@@ -560,7 +571,7 @@ describe('callRecommend', () => {
     expect(recommendation.warnings).toEqual([])
   })
 
-  it.each([false, true])('normalizes disaggregated sizing and only keeps a passing aggregate fallback (misses SLA: %s)', async missesSla => {
+  it('normalizes a disaggregated prefill/decode topology without multiplying it twice', async () => {
     vi.stubGlobal('fetch', mockFetchOk({
       configs: [{
         ...EXTERNAL_RESPONSE.configs[0],
@@ -587,14 +598,6 @@ describe('callRecommend', () => {
         },
       }],
       chosen_mode: 'disagg',
-      aggregated_fallback: {
-        ...EXTERNAL_RESPONSE.configs[0],
-        mode: 'agg',
-        ttft: missesSla ? 1_000_000 : EXTERNAL_RESPONSE.configs[0].ttft,
-        total_gpus_needed: 8,
-        replicas_needed: 4,
-        tp: 2, pp: 1, dp: 1,
-      },
     }))
 
     const result = await callRecommend(VALID_REQUEST)
@@ -607,15 +610,6 @@ describe('callRecommend', () => {
     expect(recommendation.recommendation.replicasNeeded).toBe(1)
     expect(recommendation.phases.prefill?.gpusPerWorker).toBe(2)
     expect(recommendation.phases.decode?.workers).toBe(4)
-    if (missesSla) {
-      expect(recommendation.aggregatedFallback).toBeUndefined()
-    } else {
-      expect(recommendation.aggregatedFallback).toMatchObject({
-        simulator: recommendation.simulator,
-        mode: 'agg',
-        recommendation: { gpusNeeded: 8, gpusPerReplica: 2, replicasNeeded: 4 },
-      })
-    }
   })
 
   it('derives a missing replica count from the cluster GPU total and topology', async () => {
@@ -673,25 +667,117 @@ describe('callRecommend', () => {
     })
   })
 
+  it('reads the concurrency the service measured against the target', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 126, met: true },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('completed')
+    expect((result as RecommendResult).concurrencyTarget).toEqual({
+      requested: 128,
+      achieved: 126,
+      met: true,
+    })
+  })
+
+  it('rejects a response whose replay did not fill the requested concurrency', async () => {
+    // The service rejects this shape itself; a response that still carries it
+    // must not be rendered as a sizing answer for the stated target.
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      concurrency_target: { requested: 128, achieved: 64, met: false },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      error: { code: 'AISIM_NO_CONFIGURATION' },
+    })
+  })
+
   it('calls /recommend at the configured API URL', async () => {
     const mockFetch = mockFetchOk(EXTERNAL_RESPONSE)
     vi.stubGlobal('fetch', mockFetch)
 
     await callRecommend(VALID_REQUEST)
 
-    expect(mockFetch.mock.calls[0][0]).toBe('https://aisimulators.dev/recommend?include=memory,debug')
+    expect(mockFetch.mock.calls[0][0]).toBe('https://aisimulators.dev/recommend?include=memory,engine,debug')
+  })
+
+  it('asks for model facts only when the integration requests them', async () => {
+    const mockFetch = mockFetchOk(EXTERNAL_RESPONSE)
+    vi.stubGlobal('fetch', mockFetch)
+
+    await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      'https://aisimulators.dev/recommend?include=memory,engine,debug,model_info',
+    )
+  })
+
+  it('carries the model facts beside the evaluated result', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Qwen/Qwen3-32B',
+        available: true,
+        is_moe: false,
+        architecture: 'Qwen3ForCausalLM',
+        source: 'resolved',
+        reason: null,
+      },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(result.status).toBe('completed')
+    if (result.status !== 'completed') return
+    expect(result.modelInfo).toEqual({
+      model: 'Qwen/Qwen3-32B',
+      available: true,
+      isMoe: false,
+      architecture: 'Qwen3ForCausalLM',
+      source: 'resolved',
+      reason: null,
+    })
+  })
+
+  it('leaves an unavailable answer explicit instead of treating it as dense', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Unknown/Model',
+        available: false,
+        is_moe: null,
+        architecture: null,
+        source: null,
+        reason: 'config.json could not be downloaded',
+      },
+    }))
+
+    const result = await callRecommend(VALID_REQUEST, { includeModelInfo: true })
+
+    expect(result.status).toBe('completed')
+    if (result.status !== 'completed') return
+    expect(result.modelInfo?.available).toBe(false)
+    expect(result.modelInfo?.isMoe).toBeNull()
+    expect(result.modelInfo?.reason).toContain('could not be downloaded')
   })
 
   it('keeps the replay record the API returned beside the result', async () => {
     vi.stubGlobal('fetch', mockFetchOk({
       ...EXTERNAL_RESPONSE,
-      simulator: 'aisimulate',
+      simulator: 'aisim',
       debug: {
         endpoint: '/recommend',
-        simulator: 'aisimulate',
+        simulator: 'aisim',
         execution: 'in_process',
         created_at: 1730000000,
-        versions: { aisimulate: '0.14.0' },
+        versions: { aisim: '0.14.0' },
         selection: '4 GPUs, agg',
         notes: [],
         invocations: [{
@@ -862,7 +948,7 @@ describe('callRecommend', () => {
   })
 
   it('rejects a request when the API confirms a different simulator', async () => {
-    vi.stubGlobal('fetch', mockFetchOk({ ...EXTERNAL_RESPONSE, simulator: 'aisimulate' }))
+    vi.stubGlobal('fetch', mockFetchOk({ ...EXTERNAL_RESPONSE, simulator: 'aisim' }))
 
     const result = await callRecommend({ ...VALID_REQUEST, simulator: 'blis' })
 
@@ -897,7 +983,35 @@ describe('callRecommend', () => {
       expect(result.phases.decode?.tensorParallelSize).toBe(2)
       expect(result.searchSummary?.modes_searched).toEqual(['agg', 'disagg'])
       expect(result.searchSummary?.evaluated_configurations).toBe(10)
+      // The resolved fabric and the sizes the grid reached are reported facts,
+      // not values the client infers from the request.
+      expect(result.fabric).toBe('ib-400g')
+      expect(result.sweep?.evaluatedGpus).toEqual([4, 6])
     }
+  })
+
+  it('reports no fabric and no evaluated sizes when the API omits them', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(BLIS_EXTERNAL_RESPONSE))
+
+    const result = await callRecommend({ ...VALID_REQUEST, simulator: 'blis' })
+
+    expect(result.status).toBe('completed')
+    if (result.status === 'completed') {
+      expect(result.fabric).toBeNull()
+      expect(result.sweep).toBeUndefined()
+    }
+  })
+
+  it('parses an empty evaluated-GPU report as no coverage rather than an empty claim', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...BLIS_PD_EXTERNAL_RESPONSE,
+      sweep: { ...BLIS_PD_EXTERNAL_RESPONSE.sweep, evaluated_gpus: null },
+    }))
+
+    const result = await callRecommend({ ...VALID_REQUEST, simulator: 'blis', fabric: 'ib-400g' })
+
+    expect(result.status).toBe('completed')
+    if (result.status === 'completed') expect(result.sweep?.evaluatedGpus).toBeNull()
   })
 
   it('sends one request without GPU bounds for a single-search simulator', async () => {
@@ -913,16 +1027,17 @@ describe('callRecommend', () => {
     expect(body).not.toHaveProperty('max_candidate_gpus')
   })
 
-  it('runs a demand request once without forwarding GPU bounds', async () => {
+  it.each([9.8, null])('runs a demand request without forwarding GPU bounds and preserves decode speed %s', async (decodeSpeed) => {
     const fetchMock = mockFetchOk({
       ...EXTERNAL_RESPONSE,
       demand: {
         target_rps: 10,
         achieved_rps: 12,
         met: true,
+        decode_tokens_per_second_per_request: decodeSpeed ?? undefined,
         best_observed_rps: 12,
         evaluated_configurations: 3,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       },
       sweep: {
         algorithm: 'random',
@@ -944,6 +1059,8 @@ describe('callRecommend', () => {
     })
 
     expect(result.status).toBe('completed')
+    expect((result as RecommendResult).demand?.replayWindowSeconds).toBeNull()
+    expect((result as RecommendResult).throughput.tokensPerSecondPerUser).toBe(decodeSpeed)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body.objective).toBe('throughput_demand')
@@ -1096,16 +1213,6 @@ describe('callRecommend', () => {
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_TIMEOUT')
   })
 
-  it.each([[undefined, 210], ['100', 100]] as const)('uses the configured recommendation timeout %s with a longer default', async (override, seconds) => {
-    vi.stubEnv('AISIMULATORS_TIMEOUT_SECONDS', override)
-    vi.stubGlobal('fetch', mockFetchOk(EXTERNAL_RESPONSE))
-    const timeout = vi.spyOn(AbortSignal, 'timeout')
-
-    await callRecommend(VALID_REQUEST)
-
-    expect(timeout).toHaveBeenCalledWith(seconds * 1000)
-  })
-
   it('returns AISIM_UNAVAILABLE on network error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')))
 
@@ -1139,6 +1246,96 @@ describe('callRecommend', () => {
 
     expect(result.status).toBe('failed')
     expect((result as RecommendErrorResponse).error.code).toBe('AISIM_NO_CONFIGURATION')
+  })
+
+  it('treats a model-memory refusal as an actionable memory limit', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        detail: 'sweep_agg: no results — model does not fit in GPU memory for any parallel config.',
+        code: 'INSUFFICIENT_MEMORY',
+        gpu_retriable: true,
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
+  })
+
+  it('reads a KV-cache refusal code without matching its wording', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        detail: 'sweep_agg: no results — requested batch_size exceeds KV cache capacity for all configs.',
+        code: 'KV_CACHE_CAPACITY',
+        gpu_retriable: true,
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_KV_CACHE')
+  })
+
+  it('reads the code from a normalized gateway error body', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: {
+          code: 'INSUFFICIENT_MEMORY',
+          message: 'The model does not fit in GPU memory for any parallel config.',
+        },
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.code).toBe('OOM_MODEL')
+    expect((result as RecommendErrorResponse).error.message).toBe(
+      'The model does not fit in GPU memory for any parallel config.',
+    )
+  })
+
+  it('keeps a capability 422 distinct from a no-fit answer', async () => {
+    const detail = 'BLIS cannot represent a fully cached prompt: prefix must be shorter than isl'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({ detail }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    // The service explained a constraint; it did not report an empty search.
+    expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
+    expect((result as RecommendErrorResponse).error.message).toBe(detail)
+  })
+
+  it('reads a normalized error.message body', async () => {
+    const message = 'ValueError: unsupported model/backend/GPU for KV-cache estimation: gpu_sku=h200_sxm'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        status: 'failed',
+        error: { code: 'AISIM_UNSUPPORTED', message },
+      }),
+    }))
+
+    const result = await callRecommend(VALID_REQUEST)
+
+    expect(result.status).toBe('failed')
+    expect((result as RecommendErrorResponse).error.message).toBe(message)
+    expect((result as RecommendErrorResponse).error.code).toBe('AISIM_UNSUPPORTED')
   })
 
   it('maps a Pydantic validation detail on 422 to INVALID_REQUEST', async () => {
@@ -1240,12 +1437,15 @@ describe('callRecommend', () => {
         target_rps: 10,
         achieved_rps: 12.5,
         met: true,
-        observed_concurrency: 25,
+        observed_concurrency: 20.8,
+        concurrency_basis: 'estimated_in_flight',
         window_seconds: 10,
+        replay_window_seconds: 12,
+        replay_completion_rps: 125 / 12,
         completed_requests: 125,
         evaluated_configurations: 4,
         best_observed_rps: 12.5,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       },
       sweep: {
         algorithm: 'random',
@@ -1270,10 +1470,13 @@ describe('callRecommend', () => {
       targetRps: 10,
       achievedRps: 12.5,
       met: true,
-      observedConcurrency: 25,
+      observedConcurrency: 20.8,
+      concurrencyBasis: 'estimated_in_flight',
       windowSeconds: 10,
+      replayWindowSeconds: 12,
+      replayCompletionRps: 125 / 12,
       evaluatedConfigurations: 4,
-      simulator: 'aisimulate',
+      simulator: 'aisim',
     })
     expect(result.sweep).toMatchObject({
       evaluated: 4,
@@ -1293,7 +1496,7 @@ describe('callRecommend', () => {
         met: false,
         best_observed_rps: 4,
         evaluated_configurations: 2,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       },
     }))
 
@@ -1352,7 +1555,7 @@ describe('callRecommend', () => {
       attentionDp: 1,
       exhaustive: true,
       performanceAvailable: true,
-      simulator: 'aisimulate',
+      simulator: 'aisim',
     })
     expect(result.sweep).toMatchObject({ algorithm: 'enumerate', evaluated: 5 })
   })
@@ -1395,7 +1598,7 @@ describe('callRecommend', () => {
 // ─── callPareto Tests ────────────────────────────────────────────────────────
 
 const PARETO_EXTERNAL_RESPONSE = {
-  simulator: 'aisimulate',
+  simulator: 'aisim',
   chosen_mode: 'agg',
   configs: EXTERNAL_RESPONSE.configs,
   candidates: [{
@@ -1440,20 +1643,60 @@ describe('callPareto', () => {
     const result = await callPareto({
       ...VALID_REQUEST,
       objective: 'pareto',
-      simulator: 'aisimulate',
+      simulator: 'aisim',
     })
 
     expect(result.status).toBe('completed')
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://aisimulators.dev/recommend?include=debug',
+      'https://aisimulators.dev/recommend?include=engine,debug',
     )
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body.objective).toBe('pareto')
-    expect(body.simulator).toBe('aisimulate')
+    expect(body.simulator).toBe('aisim')
     expect(body).not.toHaveProperty('target_concurrency')
     expect(body).not.toHaveProperty('target_request_rate')
     expect(body.ttft).toBe(1000)
     expect(body.tpot).toBe(30)
+  })
+
+  it('asks for model facts only when the integration requests them', async () => {
+    const fetchMock = mockFetchOk(PARETO_EXTERNAL_RESPONSE)
+    vi.stubGlobal('fetch', fetchMock)
+
+    await callPareto(
+      { ...VALID_REQUEST, objective: 'pareto', simulator: 'aisim' },
+      { includeModelInfo: true },
+    )
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://aisimulators.dev/recommend?include=engine,debug,model_info',
+    )
+  })
+
+  it('carries the sweep model facts the service returned', async () => {
+    vi.stubGlobal('fetch', mockFetchOk({
+      ...PARETO_EXTERNAL_RESPONSE,
+      model_info: {
+        model: 'Qwen/Qwen3-32B',
+        available: true,
+        is_moe: true,
+        architecture: 'Qwen3MoeForCausalLM',
+        source: 'resolved',
+        reason: null,
+      },
+    }))
+
+    const result = await callPareto({ ...VALID_REQUEST, objective: 'pareto' })
+
+    if (result.status !== 'completed') throw new Error('expected a Pareto result')
+    expect(result.modelInfo).toEqual({
+      model: 'Qwen/Qwen3-32B',
+      available: true,
+      isMoe: true,
+      architecture: 'Qwen3MoeForCausalLM',
+      source: 'resolved',
+      reason: null,
+    })
   })
 
   it('drops every latency bound for a demand-mode sweep', async () => {
@@ -1485,7 +1728,7 @@ describe('callPareto', () => {
       candidate_id: 'candidate-000001',
       status: 'feasible',
       used_gpus: 2,
-      simulator: 'aisimulate',
+      simulator: 'aisim',
     })
     expect(result.views?.pareto_front).toEqual(['candidate-000001'])
     expect(result.sweep).toMatchObject({ evaluated: 1, windowMaxGpus: 32, strictSla: true })
@@ -1496,10 +1739,10 @@ describe('callPareto', () => {
       ...PARETO_EXTERNAL_RESPONSE,
       debug: {
         endpoint: '/recommend',
-        simulator: 'aisimulate',
+        simulator: 'aisim',
         execution: 'in_process',
         created_at: 1730000000,
-        versions: { aisimulate: '0.14.0' },
+        versions: { aisim: '0.14.0' },
         selection: '1 candidate on the frontier',
         notes: [],
         invocations: [{
@@ -1535,7 +1778,7 @@ describe('callPareto', () => {
     expect(single.search_budget_seconds).toBe(40)
 
     await callPareto(
-      { ...VALID_REQUEST, objective: 'pareto', simulator: 'aisimulate', search_strategy: 'windowed' },
+      { ...VALID_REQUEST, objective: 'pareto', simulator: 'aisim', search_strategy: 'windowed' },
       { timeoutSeconds: 45 },
     )
     const windowed = JSON.parse(fetchMock.mock.calls[1][1]?.body as string)

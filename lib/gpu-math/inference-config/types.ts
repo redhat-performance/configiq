@@ -1,6 +1,8 @@
 // Inference Configuration Engine Types
 // All TypeScript interfaces for vLLM/llm-d configuration
 
+import type { EngineSection } from '@/lib/api/engine'
+import type { ModelInfo } from '@/lib/api/model-info'
 import type { HFModelConfig } from '@/lib/huggingface/fetch-config'
 
 export interface InferenceRequest {
@@ -57,12 +59,21 @@ export interface VLLMConfig {
   max_model_len: number | null
   max_model_len_policy?: string | null
   max_num_seqs: number
-  gpu_memory_utilization: number
-  max_num_batched_tokens: number
+  /**
+   * Null when the run did not state the memory fraction. The engine's own
+   * default applied, and a client must not present one as the run's choice.
+   */
+  gpu_memory_utilization: number | null
+  /**
+   * Null when the run did not state its batch-token ceiling. Do not present a
+   * derived cap as if the simulator chose it.
+   */
+  max_num_batched_tokens: number | null
   enable_chunked_prefill: boolean | null
   /** Null when the run did not state the setting; do not assume a default. */
   enable_prefix_caching: boolean | null
-  quantization: string
+  /** Null when the run did not state the setting; do not assume a default. */
+  quantization: string | null
 }
 
 export interface BottleneckAnalysis {
@@ -151,6 +162,14 @@ export interface InferenceConfigResult {
     prefill: EstimatePhase
     decode: EstimatePhase
   }
+  /**
+   * The exact engine limits the prediction evaluated, when the API reported
+   * them. Null means the run stated none; a deployment cannot be rendered from
+   * a reconstructed default.
+   */
+  engine?: EngineSection | null
+  /** Architecture facts the run resolved, when the API returned them. */
+  modelInfo?: ModelInfo | null
   diagnostics: {
     nvidia_smi_watch: string
     dcgm_metrics: string[]

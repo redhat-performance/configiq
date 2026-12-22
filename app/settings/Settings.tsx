@@ -6,9 +6,12 @@ import { EyeIcon, EyeSlashIcon, CheckCircleIcon } from '@patternfly/react-icons'
 import { simulatorSupportsBackend, useSettings, type InferenceBackend, type Simulator } from '@/contexts/SettingsContext';
 import { getAppConfig } from '@/lib/app-config';
 import { backendDisplayLabel } from '@/lib/backend-labels';
+import { savedTargetUnavailable } from '@/lib/api/deploy';
 import { useCatalog } from '@/lib/hooks/useCatalog';
-import { simulatorDisplayLabel } from '@/lib/simulator-labels';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
+import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import styles from './Settings.module.css';
 
 export function Settings() {
@@ -17,8 +20,61 @@ export function Settings() {
     inferenceBackend, setInferenceBackend, backendVersion, setBackendVersion,
     simulator, setSimulator,
     costingsEnabled, setCostingsEnabled,
+    deploymentEnabled, setDeploymentEnabled,
+    deploymentTarget, setDeploymentTarget, defaultDeploymentTarget,
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
+  const capabilities = useCapabilities();
+  const {
+    targets: deployTargets,
+    isLoading: deployTargetsLoading,
+    error: deployTargetsError,
+  } = useDeployTargets(deploymentEnabled);
+  // The service owns its default. Only a target it marks as the default may be
+  // called one; catalog order is never presented as a service choice.
+  const serviceDefaultDeployTargetName = React.useMemo(
+    () => deployTargets?.find(target => target.isDefault && target.available)?.name ?? null,
+    [deployTargets],
+  );
+  // A deployment may start framed pages on a target of its own. Say that only
+  // when the catalog offers it here, because the select would then show it as
+  // the value of the empty option.
+  const configuredDeployTargetName = React.useMemo(
+    () => (defaultDeploymentTarget == null
+      ? null
+      : deployTargets?.find(target => target.id === defaultDeploymentTarget && target.available)?.name ?? null),
+    [deployTargets, defaultDeploymentTarget],
+  );
+  const deployTargetCatalogEmpty = deployTargets != null && deployTargets.length === 0;
+  const unavailableSavedTarget = React.useMemo(
+    () => (deployTargets == null ? null : savedTargetUnavailable(deployTargets, deploymentTarget)),
+    [deployTargets, deploymentTarget],
+  );
+  // A target the service stopped listing is different from one it lists as
+  // unavailable: neither should switch silently, so both are named.
+  const savedTargetMissing = React.useMemo(
+    () => deploymentTarget != null && deployTargets != null
+      && !deployTargets.some(target => target.id === deploymentTarget),
+    [deployTargets, deploymentTarget],
+  );
+  const unavailableDeployTargets = React.useMemo(
+    () => (deployTargets ?? []).filter(target => !target.available),
+    [deployTargets],
+  );
+  // Only promise a replacement when the catalog has one: an empty catalog, or
+  // one where every target is unavailable, cannot stand in for the saved one.
+  const replacementDeployTarget = React.useMemo(() => {
+    if (configuredDeployTargetName != null) {
+      return `The deployment default (${configuredDeployTargetName}) is used instead until you pick another target.`;
+    }
+    if (serviceDefaultDeployTargetName != null) {
+      return `The service default (${serviceDefaultDeployTargetName}) is used instead until you pick another target.`;
+    }
+    if (deployTargets?.some(target => target.available) === true) {
+      return 'An available target is used instead until you pick another target.';
+    }
+    return 'No replacement target is available here.';
+  }, [configuredDeployTargetName, serviceDefaultDeployTargetName, deployTargets]);
   const support = simulatorSupport[simulator];
   // The selectable backends are the union the service reports, so a simulator
   // that supports a backend the default one does not can still be used.
@@ -43,6 +99,26 @@ export function Settings() {
     }
     return [...versions];
   }, [selectedBackend]);
+  const defaultBackendVersion = selectedBackend?.defaultVersion ?? null;
+  // Name the reported default in the entry only when the version list does not
+  // already show it. The blank entry and a concrete pin are different choices —
+  // blank follows the newest measured release, a pin fixes one — so the version
+  // stays selectable and only its repeated label goes away.
+  const unlistedDefaultVersion = defaultBackendVersion != null
+    && selectedVersions.includes(defaultBackendVersion)
+    ? null
+    : defaultBackendVersion;
+  const defaultVersionLabel = unlistedDefaultVersion
+    ? `Simulator default (${unlistedDefaultVersion})`
+    : 'Simulator default';
+  const versionHelpBody = React.useMemo(() => {
+    if (selectedVersions.length === 0) return 'The selected backend reports no versions.'
+    const namedDefault = unlistedDefaultVersion ? ` (${unlistedDefaultVersion})` : ''
+    if (!support) {
+      return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use each system's default and compare against the newest measured release; a concrete version pins that release.`
+    }
+    return `Supported versions: ${selectedVersions.join(', ')}. Leave on Simulator default to use the simulator's default${namedDefault} and compare against the newest measured release; a concrete version pins that release. The simulator reports the engine build it models; a deployment target's pinned build can differ.`
+  }, [selectedVersions, support, unlistedDefaultVersion]);
   const { validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
 
   const [hfReveal, setHfReveal] = React.useState(false);
@@ -53,6 +129,8 @@ export function Settings() {
   const [versionOpen, setVersionOpen] = React.useState(false);
   const [costingsSaved, setCostingsSaved] = React.useState(false);
   const [costingsOpen, setCostingsOpen] = React.useState(false);
+  const [deploymentSaved, setDeploymentSaved] = React.useState(false);
+  const [deploymentOpen, setDeploymentOpen] = React.useState(false);
   const [validatedOpen, setValidatedOpen] = React.useState(false);
 
   const saveModelAsDefault = (modelId: string) => {
@@ -90,7 +168,7 @@ export function Settings() {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <h1 className={styles.pageTitle}>Settings</h1>
+        <h1 className="gc-page-title">Settings</h1>
         <p className={styles.subtitle}>
           Configure once — defaults apply across all tools automatically. Your model and GPU choices follow you between tools.
         </p>
@@ -106,10 +184,10 @@ export function Settings() {
             aria-expanded={validatedOpen}
             aria-controls="validated-models-panel"
           >
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Validated models
-                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {validatedOpen ? '▲' : '▼'}
                 </span>
               </div>
@@ -139,7 +217,7 @@ export function Settings() {
               {getAppConfig().modelRequestUrl && (
                 <div style={{ marginTop: '12px', fontSize: '13px' }}>
                   Don&apos;t see your model?{' '}
-                  <a href={getAppConfig().modelRequestUrl} target="_blank" rel="noopener" style={{ color: '#0066cc' }}>
+                  <a href={getAppConfig().modelRequestUrl} target="_blank" rel="noopener" style={{ color: 'var(--gc-link)' }}>
                     Request testing →
                   </a>
                 </div>
@@ -151,7 +229,7 @@ export function Settings() {
         {/* ── HF token ── */}
         <div className={styles.section}>
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Hugging Face token</div>
               <div className={styles.sectionDesc}>
                 Required for gated or private models. Stored in this browser only — never sent to our servers.
@@ -198,16 +276,16 @@ export function Settings() {
         {/* ── Simulator backend ── */}
         <div className={styles.section}>
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Simulator backend</div>
               <div className={styles.sectionDesc}>
-                Simulator used by Predict performance, Recommend sizing and Hybrid savings.
+                Simulator used by Predict performance, Recommend sizing, KV cache and Hybrid savings.
               </div>
             </div>
             {simulatorSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
           </div>
           <div className={styles.fieldWrap}>
-            <div className={styles.backendField}>
+            <div className={`${styles.backendField} ${styles.simulatorField}`}>
               <label className={styles.fieldLabel} htmlFor="settings-simulator">Simulator</label>
               <select
                 id="settings-simulator"
@@ -221,7 +299,7 @@ export function Settings() {
                     value={entry.id}
                     disabled={!simulatorSupportsBackend(entry.id, inferenceBackend, simulatorSupport[entry.id])}
                   >
-                    {simulatorDisplayLabel(entry.id, entry.label)}
+                    {entry.label}
                   </option>
                 ))}
               </select>
@@ -232,7 +310,7 @@ export function Settings() {
         {/* ── Inference backend ── */}
         <div className={styles.section} id="inference-backend">
           <div className={styles.sectionHead}>
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>Inference backend</div>
               <div className={styles.sectionDesc}>
                 Serving framework targeted when generating configuration recommendations.
@@ -264,11 +342,17 @@ export function Settings() {
                 </select>
               </div>
               <div className={styles.versionField}>
-                <label className={styles.fieldLabel} htmlFor="settings-backend-version-toggle">Version</label>
+                <div className={styles.fieldLabel}>
+                  Version
+                  <FieldHelp
+                    label="Version"
+                    body={versionHelpBody}
+                  />
+                </div>
                 <Select
                   id="settings-backend-version"
                   isOpen={versionOpen}
-                  selected={backendVersion || ''}
+                  selected={backendVersion}
                   onSelect={(_event, value) => {
                     if (value == null) return;
                     handleVersionChange(String(value));
@@ -292,9 +376,7 @@ export function Settings() {
                 >
                   <SelectList className={styles.versionList}>
                     <SelectOption value="" isSelected={!backendVersion}>
-                      {selectedBackend?.defaultVersion
-                        ? `Simulator default (${selectedBackend.defaultVersion})`
-                        : 'Simulator default'}
+                      {defaultVersionLabel}
                     </SelectOption>
                     {selectedVersions.map(version => (
                       <SelectOption key={version} value={version} isSelected={version === backendVersion}>
@@ -305,15 +387,9 @@ export function Settings() {
                 </Select>
               </div>
             </div>
-            {selectedBackend ? (
-              <div className={styles.helperText}>
-                {selectedVersions.length > 0
-                  ? support
-                    ? `Supported versions: ${selectedVersions.join(', ')}. Leave blank to use the simulator's default (${selectedBackend.defaultVersion ?? 'its own default'}); Benchmark comparison then uses the newest release measured for the selected backend and GPU.`
-                    : `Supported versions: ${selectedVersions.join(', ')}. Leave blank to use each system's default; Benchmark comparison then uses the newest measured release.`
-                  : 'No versions reported by the server'}
-              </div>
-            ) : support && !catalogLoading ? (
+            {selectedBackend && selectedVersions.length === 0 ? (
+              <div className={styles.helperText}>No versions reported by the server</div>
+            ) : !selectedBackend && support && !catalogLoading ? (
               <div className={styles.helperText}>
                 The server did not report backend support for this simulator. Predictions will be rejected.
               </div>
@@ -329,15 +405,15 @@ export function Settings() {
             aria-expanded={costingsOpen}
             aria-controls="costings-settings-panel"
           >
-            <div>
+            <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
                 Costings features
-                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: '#6a6e73' }}>
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {costingsOpen ? '▲' : '▼'}
                 </span>
               </div>
               <div className={styles.sectionDesc}>
-                Experimental cluster-cost and routing-economics models. Hybrid savings, GPU explorer cost axes, and Cost sources are always available.
+                Experimental. Adds two prototype pages, Cluster cost and Routing economics. They are incomplete and may change.
               </div>
             </div>
             {costingsSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
@@ -349,6 +425,7 @@ export function Settings() {
                   id="settings-costings-enabled"
                   label={costingsEnabled ? 'Enabled' : 'Disabled'}
                   isChecked={costingsEnabled}
+                  isDisabled={!capabilities.costings.available}
                   onChange={(_e, checked) => {
                     setCostingsEnabled(checked);
                     setCostingsSaved(true);
@@ -356,9 +433,121 @@ export function Settings() {
                   }}
                 />
               </div>
-              {costingsEnabled && (
-                <>
-                </>
+              {!capabilities.costings.available && (
+                <div className={styles.helperText}>
+                  {capabilities.costings.reason ?? 'This deployment has no pricing service configured.'}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {/* ── Deployment artifacts ── */}
+        <div className={styles.section}>
+          <button
+            type="button"
+            className={`${styles.sectionHead} ${styles.sectionToggle}`}
+            onClick={() => setDeploymentOpen(o => !o)}
+            aria-expanded={deploymentOpen}
+            aria-controls="deployment-settings-panel"
+          >
+            <div className={styles.sectionText}>
+              <div className={styles.sectionTitle}>
+                Deployment artifacts
+                <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
+                  {deploymentOpen ? '▲' : '▼'}
+                </span>
+              </div>
+              <div className={styles.sectionDesc}>
+                Experimental. Adds a deploy action to results; the service renders a pinned, verified Kubernetes bundle from the evaluated limits.
+              </div>
+            </div>
+            {deploymentSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
+          </button>
+          {deploymentOpen && (
+            <div className={styles.fieldWrap} id="deployment-settings-panel">
+              <div className={styles.toggle}>
+                <Switch
+                  id="settings-deployment-enabled"
+                  label={deploymentEnabled ? 'Enabled' : 'Disabled'}
+                  isChecked={deploymentEnabled}
+                  onChange={(_e, checked) => {
+                    setDeploymentEnabled(checked);
+                    setDeploymentSaved(true);
+                    setTimeout(() => setDeploymentSaved(false), 2000);
+                  }}
+                />
+              </div>
+              {deploymentEnabled && (
+                <div className={styles.backendField}>
+                  <label className={styles.fieldLabel} htmlFor="settings-deployment-target">
+                    Deployment target
+                  </label>
+                  <select
+                    id="settings-deployment-target"
+                    value={deploymentTarget ?? ''}
+                    onChange={e => {
+                      const value = e.target.value;
+                      setDeploymentTarget(value === '' ? null : value);
+                      setDeploymentSaved(true);
+                      setTimeout(() => setDeploymentSaved(false), 2000);
+                    }}
+                    className={styles.selectInput}
+                    disabled={deployTargetsLoading || deployTargets == null || deployTargetCatalogEmpty}
+                  >
+                    <option value="">
+                      {configuredDeployTargetName
+                        ? `Default (${configuredDeployTargetName})`
+                        : serviceDefaultDeployTargetName
+                          ? `Service default (${serviceDefaultDeployTargetName})`
+                          : deployTargetCatalogEmpty
+                            ? 'No targets available'
+                            : 'First available target'}
+                    </option>
+                    {(deployTargets ?? []).map(target => (
+                      <option key={target.id} value={target.id} disabled={!target.available}>
+                        {target.name}{target.available ? '' : ' — unavailable'}
+                      </option>
+                    ))}
+                  </select>
+                  {deployTargetsLoading && (
+                    <div className={styles.helperText}>Loading deployment targets…</div>
+                  )}
+                  {deployTargetsError != null && (
+                    <div className={styles.noteText}>
+                      Deployment targets could not be read: {deployTargetsError}
+                    </div>
+                  )}
+                  {deployTargetsError == null && !deployTargetsLoading && deployTargetCatalogEmpty && (
+                    <div className={styles.noteText}>
+                      This service reports no deployment targets, so deployment artifacts
+                      cannot be rendered.
+                    </div>
+                  )}
+                  {unavailableSavedTarget != null && (
+                    <div className={styles.noteText}>
+                      <strong>{unavailableSavedTarget.name}</strong> is unavailable here
+                      {unavailableSavedTarget.unavailableReason
+                        ? `: ${unavailableSavedTarget.unavailableReason}`
+                        : '.'}{' '}
+                      {replacementDeployTarget}
+                    </div>
+                  )}
+                  {savedTargetMissing && (
+                    <div className={styles.noteText}>
+                      The saved deployment target <strong>{deploymentTarget}</strong> is not
+                      offered by this service anymore.{' '}
+                      {replacementDeployTarget}
+                    </div>
+                  )}
+                  {deployTargetsError == null && unavailableDeployTargets.length > 0 && (
+                    <div className={styles.noteText}>
+                      Unavailable here:{' '}
+                      {unavailableDeployTargets
+                        .map(target => `${target.name} (${target.unavailableReason ?? 'not reported'})`)
+                        .join('; ')}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

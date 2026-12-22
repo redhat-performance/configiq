@@ -82,7 +82,7 @@ export default function CostVolumeChart({ points, breakeven, currentDailyQueries
           <line
             key={`yg-${i}`}
             x1={PAD.left} y1={ny(v)} x2={W - PAD.right} y2={ny(v)}
-            stroke="var(--gc-border, #d2d2d2)" strokeWidth="0.5" strokeDasharray="2,3"
+            stroke="var(--gc-border, var(--gc-border))" strokeWidth="0.5" strokeDasharray="2,3"
           />
         ))}
 

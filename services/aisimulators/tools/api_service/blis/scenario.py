@@ -1,10 +1,19 @@
-"""Build request-scoped BLIS Scenario and Deployment documents."""
+"""Build request-scoped BLIS Scenario and Deployment documents.
+
+BLIS reads one Scenario and one Deployment per run. A Scenario states the
+immutable problem — model, available cluster hardware, and the coefficient sets
+the prediction is fitted to — and no engine release: the build fixes the engine,
+so a document that names one is refused. `engine.kind` is the only engine fact a
+scenario carries, and it is the engine kind the request selected. Each kind names
+its settings in its own vocabulary, so the engine block is built per kind rather
+than translated into one engine's field names.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
+import math
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,31 +21,14 @@ from typing import Any
 
 import yaml
 
-from .manifest import BlisUnsupportedRequest, ModelResolution
-from .runtime import blis_release
+from .catalog import ModelResolution
+from .errors import BlisUnsupportedRequest
+from .router import router_config
+from .runtime import BlisRuntime
 
-#: The vLLM releases BLIS models. Upstream refuses any other engine_version before a
-#: run, so the API refuses it first and names the alternatives in a 422 rather than
-#: letting BLIS's fatal error surface as a 502.
-MODELED_ENGINE_VERSIONS = ("0.29.0", "0.31.0", "0.32.0")
-#: The release a request gets when it names none. 0.31.0 is the newest release that
-#: models prefill/decode disaggregation.
-DEFAULT_ENGINE_VERSION = "0.31.0"
-#: What each modeled release can express. 0.32.0 runs blis-vllm's translated vLLM
-#: engine, which models colocated and prefill/decode serving. The adapter states a
-#: concrete `max_model_len` for every release, so `max_model_len_auto` is reported
-#: as catalog capability only, not used to build a scenario.
-ENGINE_VERSION_SUPPORT: dict[str, dict[str, bool]] = {
-    "0.29.0": {"disaggregated": True, "max_model_len_auto": True},
-    "0.31.0": {"disaggregated": True, "max_model_len_auto": True},
-    "0.32.0": {"disaggregated": True, "max_model_len_auto": False},
-}
-#: Releases that can run a prefill/decode topology, newest last.
-DISAGGREGATED_ENGINE_VERSIONS = tuple(
-    version for version, support in ENGINE_VERSION_SUPPORT.items() if support["disaggregated"]
-)
-_VERSION_ALIASES = frozenset({"current", "previous", "next"})
-
+#: Coefficient sets one run applies. v0.19 splits fabric and offload-tier pricing
+#: out of the pre-0.19 sets, so a scenario must name all of them; a set fitted for
+#: a different cost model does not belong to this one.
 _COEFFICIENTS = [
     "cost-model-primitives",
     "cost-model-collectives",
@@ -44,6 +36,8 @@ _COEFFICIENTS = [
     "cost-model-attention",
     "cost-model-recurrent",
     "cost-model-memory",
+    "cost-model-fabric",
+    "cost-model-offload-tiers",
 ]
 _WEIGHT_QUANTIZATION = {
     "bf16": None,
@@ -55,11 +49,34 @@ _WEIGHT_QUANTIZATION = {
     "mxfp4": "mxfp4",
     "nvfp4": "nvfp4",
 }
+#: The API's KV-cache spellings, mapped to the names ``engine.kv_cache_dtype``
+#: accepts. ``bf16`` and ``fp16`` are aliases the API accepts; the engine names
+#: the formats ``bfloat16`` and ``float16``, and a document that says otherwise is
+#: refused, so the alias is resolved here rather than forwarded.
 _CACHE_DTYPE = {
     "half": None,
-    "bf16": "bf16",
-    "fp16": "fp16",
+    "bf16": "bfloat16",
+    "fp16": "float16",
     "fp8": "fp8",
+    "fp8_e4m3": "fp8_e4m3",
+    "fp8_e5m2": "fp8_e5m2",
+    "nvfp4": "nvfp4",
+}
+#: SGLang names the same two settings in its own vocabulary and accepts a smaller
+#: set of values. A request the engine cannot name is refused rather than mapped
+#: onto the nearest one.
+_SGLANG_WEIGHT_QUANTIZATION = {
+    "bf16": None,
+    "fp16": None,
+    "half": None,
+    "fp8": "fp8",
+    "nvfp4": "modelopt_fp4",
+}
+_SGLANG_CACHE_DTYPE = {
+    "half": None,
+    "fp16": None,
+    "bf16": "bf16",
+    "fp8": "fp8_e4m3",
     "fp8_e4m3": "fp8_e4m3",
     "fp8_e5m2": "fp8_e5m2",
 }
@@ -88,11 +105,12 @@ class ScenarioPoolRequest:
 
 @dataclass(frozen=True)
 class ScenarioRequest:
+    #: The engine kind the request selected, named as BLIS names it.
+    engine_kind: str
     model: ModelResolution
     hardware: str
     system: str
     gpus_per_node: int
-    engine_version: str
     tp: int
     pp: int
     dp: int
@@ -145,44 +163,180 @@ def normalize_weight_quantization(raw: str | None) -> str | None:
     return _optional_quantization(raw, _WEIGHT_QUANTIZATION, "weight quantization")
 
 
-def _pool_engine(pool: ScenarioPoolRequest) -> dict[str, Any]:
-    raw_weight_quant = pool.weight_quantization.strip().lower() if pool.weight_quantization else None
-    raw_moe_quant = pool.moe_quantization.strip().lower() if pool.moe_quantization else None
-    if raw_moe_quant and raw_weight_quant != raw_moe_quant:
+def _separate_weight_quantization(
+    weight_quantization: str | None,
+    moe_quantization: str | None,
+) -> None:
+    """Refuse a request that names a different dense and MoE weight precision."""
+    raw_weight = weight_quantization.strip().lower() if weight_quantization else None
+    raw_moe = moe_quantization.strip().lower() if moe_quantization else None
+    if raw_moe and raw_weight != raw_moe:
         raise BlisUnsupportedRequest("BLIS scenarios cannot separate MoE and dense weight quantization")
+
+
+def _deployment_block_size(model: ModelResolution, pools: tuple[ScenarioPoolRequest, ...]) -> int:
+    """The one engine block size every pool in a deployment states.
+
+    BLIS moves whole blocks across a P/D handoff and refuses pools that
+    disagree. The smallest size that satisfies the model's kernel multiple and
+    every pool's configured size is their least common multiple.
+    """
+    sizes = [pool.block_size for pool in pools]
+    if model.block_size is not None:
+        sizes.append(model.block_size)
+    return math.lcm(*sizes)
+
+
+def _vllm_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None) -> dict[str, Any]:
     weight_quant = normalize_weight_quantization(pool.weight_quantization)
     moe_quant = _optional_quantization(pool.moe_quantization, _WEIGHT_QUANTIZATION, "MoE quantization")
     if moe_quant and moe_quant != weight_quant:
         raise BlisUnsupportedRequest("BLIS scenarios cannot separate MoE and dense weight quantization")
     cache_dtype = _optional_quantization(pool.cache_dtype, _CACHE_DTYPE, "KV-cache dtype")
     engine: dict[str, Any] = {
-        "block_size": pool.block_size,
+        "block_size": block_size if block_size is not None else pool.block_size,
         "max_num_batched_tokens": pool.max_num_batched_tokens,
         "max_num_seqs": pool.max_num_seqs,
         "max_model_len": pool.max_model_len,
-        "cudagraph_mode": "PIECEWISE",
-        "gpu_memory_utilization": pool.gpu_memory_utilization if pool.gpu_memory_utilization is not None else 0.92,
+        # The block takes vLLM's own setting names, nested as vLLM nests them;
+        # a top-level `cudagraph_mode` is refused with the nested name.
+        "compilation_config": {"cudagraph_mode": "PIECEWISE"},
     }
+    # Only settings the request actually asked for are stated; the rest stay at
+    # the engine's own defaults, which the build applies.
+    if pool.gpu_memory_utilization is not None:
+        engine["gpu_memory_utilization"] = pool.gpu_memory_utilization
     if weight_quant:
         engine["quantization"] = weight_quant
     if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
-    engine["enable_prefix_caching"] = pool.prefix_caching if pool.prefix_caching is not None else True
+        engine["kv_cache_dtype"] = cache_dtype
+    if pool.prefix_caching is not None:
+        engine["enable_prefix_caching"] = pool.prefix_caching
     return engine
 
 
-def disaggregation_refusal(version: str) -> str:
-    """Explain why a release cannot run a prefill/decode topology."""
-    modeled = ", ".join(DISAGGREGATED_ENGINE_VERSIONS)
-    return (
-        f"BLIS {blis_release()} does not model prefill/decode disaggregation for vLLM {version}; "
-        f"use {modeled}, or run a colocated deployment"
+def _sglang_pool_engine(pool: ScenarioPoolRequest, block_size: int | None = None) -> dict[str, Any]:
+    """SGLang has no cache block size, so `block_size` is accepted and ignored."""
+    weight_quant = _optional_quantization(
+        pool.weight_quantization, _SGLANG_WEIGHT_QUANTIZATION, "weight quantization"
+    )
+    moe_quant = _optional_quantization(
+        pool.moe_quantization, _SGLANG_WEIGHT_QUANTIZATION, "MoE quantization"
+    )
+    if moe_quant and moe_quant != weight_quant:
+        raise BlisUnsupportedRequest("BLIS scenarios cannot separate MoE and dense weight quantization")
+    cache_dtype = _optional_quantization(pool.cache_dtype, _SGLANG_CACHE_DTYPE, "KV-cache dtype")
+    engine: dict[str, Any] = {
+        "max_running_requests": pool.max_num_seqs,
+        # SGLang's own name for the served window. The block must state it: a
+        # graph that states no window leaves the engine none to resolve.
+        "context_length": pool.max_model_len,
+    }
+    # Only settings the request actually asked for are stated; the rest stay at
+    # the engine's own defaults, which the build applies and reports back.
+    if pool.gpu_memory_utilization is not None:
+        engine["mem_fraction_static"] = pool.gpu_memory_utilization
+    if weight_quant:
+        engine["quantization"] = weight_quant
+    if cache_dtype:
+        engine["kv_cache_dtype"] = cache_dtype
+    if pool.prefix_caching is not None:
+        engine["disable_radix_cache"] = not pool.prefix_caching
+    if pool.role in {"prefill", "decode"}:
+        # The engine's default transfer backend is not the one the build
+        # simulates, so every disaggregated pool names the modelled backend.
+        engine["disaggregation_transfer_backend"] = "nixl"
+    return engine
+
+
+#: How one engine kind names a pool's settings.
+_POOL_ENGINE = {
+    "vllm": _vllm_pool_engine,
+    "sglang": _sglang_pool_engine,
+}
+
+
+def _pool_engine(
+    pool: ScenarioPoolRequest,
+    engine_kind: str,
+    block_size: int | None = None,
+) -> dict[str, Any]:
+    builder = _POOL_ENGINE.get(engine_kind)
+    if builder is None:
+        available = ", ".join(sorted(_POOL_ENGINE))
+        raise BlisUnsupportedRequest(
+            f"BLIS scenario generation does not model engine kind {engine_kind!r}; "
+            f"it can generate scenarios for: {available}"
+        )
+    return builder(pool, block_size)
+
+
+def _vllm_colocated_engine(request: ScenarioRequest, max_model_len: int) -> dict[str, Any]:
+    engine: dict[str, Any] = {
+        "block_size": request.model.block_size or 16,
+        "max_num_batched_tokens": request.max_num_batched_tokens or max(8192, request.isl),
+        "max_num_seqs": request.max_num_seqs or request.concurrency,
+        "max_model_len": max_model_len,
+        "compilation_config": {"cudagraph_mode": "PIECEWISE"},
+    }
+    quantization = normalize_weight_quantization(request.weight_quantization)
+    cache_dtype = _optional_quantization(request.cache_dtype, _CACHE_DTYPE, "KV-cache dtype")
+    if quantization:
+        engine["quantization"] = quantization
+    if cache_dtype:
+        engine["kv_cache_dtype"] = cache_dtype
+    # Only settings the request actually asked for are stated; the engine's own
+    # defaults apply to the rest and the build reports back what it resolved.
+    if request.gpu_memory_utilization is not None:
+        engine["gpu_memory_utilization"] = request.gpu_memory_utilization
+    if request.prefix_caching is not None:
+        engine["enable_prefix_caching"] = request.prefix_caching
+    return engine
+
+
+def _sglang_colocated_engine(request: ScenarioRequest, max_model_len: int) -> dict[str, Any]:
+    return _sglang_pool_engine(
+        ScenarioPoolRequest(
+            role="colocated",
+            nodes=1,
+            tp=request.tp,
+            pp=request.pp,
+            dp=request.dp,
+            moe_tp_size=request.moe_tp_size,
+            moe_ep_size=request.moe_ep_size,
+            enable_expert_parallel=request.enable_expert_parallel,
+            max_model_len=max_model_len,
+            max_num_seqs=request.max_num_seqs or request.concurrency,
+            max_num_batched_tokens=request.max_num_batched_tokens or max(8192, request.isl),
+            gpu_memory_utilization=request.gpu_memory_utilization,
+            weight_quantization=request.weight_quantization,
+            moe_quantization=request.moe_quantization,
+            cache_dtype=request.cache_dtype,
+            prefix_caching=request.prefix_caching,
+        )
     )
 
 
+#: How one engine kind builds the aggregate pool's settings.
+_COLOCATED_ENGINE = {
+    "vllm": _vllm_colocated_engine,
+    "sglang": _sglang_colocated_engine,
+}
+
+
+def _colocated_engine(request: ScenarioRequest, max_model_len: int) -> dict[str, Any]:
+    builder = _COLOCATED_ENGINE.get(request.engine_kind)
+    if builder is None:
+        available = ", ".join(sorted(_COLOCATED_ENGINE))
+        raise BlisUnsupportedRequest(
+            f"BLIS scenario generation does not model engine kind {request.engine_kind!r}; "
+            f"it can generate scenarios for: {available}"
+        )
+    _separate_weight_quantization(request.weight_quantization, request.moe_quantization)
+    return builder(request, max_model_len)
+
+
 def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str, Any]]:
-    if not engine_version_support(request.engine_version)["disaggregated"]:
-        raise BlisUnsupportedRequest(disaggregation_refusal(request.engine_version))
     prefill = request.prefill_pool
     decode = request.decode_pool
     if prefill is None or decode is None:
@@ -195,7 +349,8 @@ def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], d
         raise BlisUnsupportedRequest("BLIS parallelism and workload values must be positive integers")
 
     pools: list[dict[str, Any]] = []
-    for pool in (prefill, decode):
+    pool_requests = (prefill, decode)
+    for pool in pool_requests:
         if min(
             pool.nodes,
             pool.tp,
@@ -230,6 +385,12 @@ def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], d
                 f"BLIS {pool.role} pool has {pool.nodes * request.gpus_per_node} GPU slots, "
                 f"but TP×PP requires {pool.tp * pool.pp}"
             )
+
+    # Both pools state one block size: BLIS refuses a P/D handoff whose pools
+    # disagree, so the deployment reconciles the model requirement with each
+    # pool's configured size before either engine block is built.
+    block_size = _deployment_block_size(request.model, pool_requests)
+    for pool in pool_requests:
         pools.append({
             "role": pool.role,
             "nodes": pool.nodes,
@@ -239,14 +400,14 @@ def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], d
                 "dp": pool.dp,
                 "enable_expert_parallel": pool.enable_expert_parallel,
             },
-            "engine": _pool_engine(pool),
+            "engine": _pool_engine(pool, request.engine_kind, block_size),
         })
 
     name = _scenario_name(request)
     scenario = {
         "kind": "Scenario",
         "name": name,
-        "engine_version": request.engine_version,
+        "engine": {"kind": request.engine_kind},
         "model": request.model.catalog_name,
         "coefficients": list(_COEFFICIENTS),
         "cluster": {
@@ -261,20 +422,27 @@ def _build_disagg_documents(request: ScenarioRequest) -> tuple[dict[str, Any], d
         "name": name,
         "pools": pools,
         "pd_transfer": {"connector": "NixlConnector"},
-        "router": {"endpoint_picker_config": "router/pd-always.yaml"},
     }
     return scenario, deployment
 
 
+def _is_disaggregated(request: ScenarioRequest) -> bool:
+    """Whether the request models separate prefill and decode pools."""
+    return request.prefill_pool is not None or request.decode_pool is not None
+
+
+def scenario_layout(request: ScenarioRequest) -> str:
+    """The deployment layout, named as the router index names it."""
+    return "disagg" if _is_disaggregated(request) else "agg"
+
+
 def build_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return validated-shape Scenario and Deployment documents for the requested topology."""
-    if not re.fullmatch(r"\d+(?:\.\d+){1,2}(?:[-+][A-Za-z0-9.-]+)?", request.engine_version):
-        raise BlisUnsupportedRequest(f"BLIS requires a numeric engine version, got {request.engine_version!r}")
-    if request.prefill_pool is not None or request.decode_pool is not None:
+    if _is_disaggregated(request):
         if request.gpus_per_node < 1:
             raise BlisUnsupportedRequest(f"BLIS has no valid node layout for system {request.system!r}")
         if request.enable_chunked_prefill is not None:
-            raise BlisUnsupportedRequest("BLIS scenarios do not expose the vLLM enable_chunked_prefill setting")
+            raise BlisUnsupportedRequest("BLIS scenarios do not expose a chunked-prefill setting")
         if request.fmha_quantization:
             raise BlisUnsupportedRequest("BLIS scenarios do not expose an independent FMHA quantization setting")
         return _build_disagg_documents(request)
@@ -300,53 +468,26 @@ def build_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str,
             f"it cannot represent moe_ep_size={request.moe_ep_size} for TP={request.tp}, DP={request.dp}"
         )
     if request.enable_chunked_prefill is not None:
-        raise BlisUnsupportedRequest("BLIS scenarios do not expose the vLLM enable_chunked_prefill setting")
+        raise BlisUnsupportedRequest("BLIS scenarios do not expose a chunked-prefill setting")
     if request.fmha_quantization:
         raise BlisUnsupportedRequest("BLIS scenarios do not expose an independent FMHA quantization setting")
-    raw_weight_quant = request.weight_quantization.strip().lower() if request.weight_quantization else None
-    raw_moe_quant = request.moe_quantization.strip().lower() if request.moe_quantization else None
-    if raw_moe_quant and raw_weight_quant != raw_moe_quant:
-        raise BlisUnsupportedRequest("BLIS scenarios cannot separate MoE and dense weight quantization")
-    moe_quant = _optional_quantization(request.moe_quantization, _WEIGHT_QUANTIZATION, "MoE quantization")
 
     name = _scenario_name(request)
-    # BLIS resolves `max_model_len: auto` from the model graph, but some catalog
-    # graphs (for example gpt-oss-120b) omit the context window. State the window
-    # the run serves instead: the requested limit, the catalog model's native
-    # context, or the workload's maximum sequence.
+    # BLIS resolves the served window from the model graph, but some catalog
+    # graphs omit the window. State the window the run serves instead: the
+    # requested limit, the catalog model's native context, or the workload's
+    # maximum sequence.
     max_model_len = (
         request.max_model_len
         if request.max_model_len is not None
         else request.model.context_length or request.isl + request.osl
     )
-    engine: dict[str, Any] = {
-        "block_size": 16,
-        "max_num_batched_tokens": request.max_num_batched_tokens or max(8192, request.isl),
-        "max_num_seqs": request.max_num_seqs or request.concurrency,
-        "max_model_len": max_model_len,
-        "cudagraph_mode": "PIECEWISE",
-        "gpu_memory_utilization": (
-            request.gpu_memory_utilization
-            if request.gpu_memory_utilization is not None
-            else 0.92
-        ),
-    }
-    quantization = normalize_weight_quantization(request.weight_quantization)
-    cache_dtype = _optional_quantization(request.cache_dtype, _CACHE_DTYPE, "KV-cache dtype")
-    if moe_quant and moe_quant != quantization:
-        raise BlisUnsupportedRequest("BLIS scenarios cannot separate MoE and dense weight quantization")
-    if quantization:
-        engine["quantization"] = quantization
-    if cache_dtype:
-        engine["cache_dtype"] = cache_dtype
-    # vLLM's schema default is prefix caching enabled. State it explicitly so
-    # the emitted Scenario and normalized response agree on the applied setting.
-    engine["enable_prefix_caching"] = request.prefix_caching if request.prefix_caching is not None else True
+
 
     scenario = {
         "kind": "Scenario",
         "name": name,
-        "engine_version": request.engine_version,
+        "engine": {"kind": request.engine_kind},
         "model": request.model.catalog_name,
         "coefficients": list(_COEFFICIENTS),
         "cluster": {
@@ -368,19 +509,34 @@ def build_documents(request: ScenarioRequest) -> tuple[dict[str, Any], dict[str,
                     "dp": request.dp,
                     "enable_expert_parallel": request.enable_expert_parallel,
                 },
-                "engine": engine,
+                "engine": _colocated_engine(request, max_model_len),
             }
         ],
     }
     return scenario, deployment
 
 
-def write_scenario(directory: str | Path, request: ScenarioRequest) -> str:
-    """Write a uniquely named two-document YAML scenario and return its filename."""
+def write_scenario(
+    directory: str | Path, request: ScenarioRequest, runtime: BlisRuntime
+) -> str:
+    """Write a uniquely named two-document YAML scenario and return its filename.
+
+    The router configuration is written beside it, byte for byte as the pinned
+    build ships it, so the run and the artifact that reports it name the same
+    file rather than two copies that can drift.
+    """
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
     scenario, deployment = build_documents(request)
+    config = router_config(runtime, scenario_layout(request))
+    router_path = Path("router") / config.path
+    deployment["router"] = {"endpoint_picker_config": router_path.as_posix()}
     filename = f"{scenario['name']}.yaml"
+    # Write the configuration the scenario names before the scenario itself, so
+    # the file that is read last never points at something not yet on disk.
+    router_target = target_dir / router_path
+    router_target.parent.mkdir(parents=True, exist_ok=True)
+    router_target.write_text(config.content)
     target = target_dir / filename
     target.write_text(
         yaml.safe_dump_all(
@@ -390,73 +546,4 @@ def write_scenario(directory: str | Path, request: ScenarioRequest) -> str:
             allow_unicode=False,
         )
     )
-    if request.prefill_pool is not None or request.decode_pool is not None:
-        router_directory = target_dir / "router"
-        router_directory.mkdir(parents=True, exist_ok=True)
-        router_config = {
-            "apiVersion": "llm-d.ai/v1",
-            "kind": "EndpointPickerConfig",
-            "plugins": [
-                {"type": "approx-prefix-cache-producer", "parameters": {"maxPrefixTokensToMatch": 16384, "lruCapacityPerServer": 31250}},
-                {"type": "prefix-cache-scorer"},
-                {"type": "queue-scorer"},
-                {"type": "prefill-filter"},
-                {"type": "decode-filter"},
-                {"type": "max-score-picker"},
-                {"type": "always-disagg-pd-decider"},
-                {"type": "disagg-profile-handler", "parameters": {"deciders": {"prefill": "always-disagg-pd-decider"}}},
-            ],
-            "schedulingProfiles": [
-                {"name": "prefill", "plugins": [
-                    {"pluginRef": "prefill-filter"},
-                    {"pluginRef": "max-score-picker"},
-                    {"pluginRef": "prefix-cache-scorer", "weight": 2},
-                    {"pluginRef": "queue-scorer", "weight": 1},
-                ]},
-                {"name": "decode", "plugins": [
-                    {"pluginRef": "decode-filter"},
-                    {"pluginRef": "max-score-picker"},
-                    {"pluginRef": "prefix-cache-scorer", "weight": 2},
-                    {"pluginRef": "queue-scorer", "weight": 1},
-                ]},
-            ],
-        }
-        (router_directory / "pd-always.yaml").write_text(
-            yaml.safe_dump(router_config, sort_keys=False, allow_unicode=False)
-        )
     return filename
-
-
-def engine_version_support(version: str) -> dict[str, bool]:
-    """What BLIS models for ``version``; an unmodeled release supports nothing."""
-    return dict(
-        ENGINE_VERSION_SUPPORT.get(
-            version, {"disaggregated": False, "max_model_len_auto": False}
-        )
-    )
-
-
-def resolve_engine_version(backend_version: str | None) -> str:
-    """Return the vLLM release to simulate, refusing ones BLIS does not model.
-
-    A blank ``backend_version`` means "the image default". An explicit value must be
-    an exact release BLIS models: upstream treats ``engine_version`` as a check, not
-    a selector, so silently substituting a different release would change fidelity
-    without saying so.
-    """
-    version = (
-        (backend_version or "").strip()
-        or os.environ.get("BLIS_ENGINE_VERSION", "").strip()
-        or DEFAULT_ENGINE_VERSION
-    )
-    if version in _VERSION_ALIASES:
-        raise BlisUnsupportedRequest(
-            "BLIS requires an exact backend_version; it cannot resolve AISimulate version aliases"
-        )
-    if version not in ENGINE_VERSION_SUPPORT:
-        modeled = ", ".join(MODELED_ENGINE_VERSIONS)
-        raise BlisUnsupportedRequest(
-            f"BLIS {blis_release()} models vLLM {modeled} only; requested backend_version "
-            f"{version!r}. Leave backend_version blank to use {DEFAULT_ENGINE_VERSION}."
-        )
-    return version

@@ -52,7 +52,7 @@ export const RecommendRequestSchema = z.object({
   // simulator IDs: a simulator is added or retired by the service, and an
   // unknown value must reach the service for an explicit unsupported response
   // rather than be rejected here against a stale union.
-  simulator: z.string().min(1).default('aisimulate'),
+  simulator: z.string().min(1).default('aisim'),
   // Whether a simulator consumes a fabric is its own capability; the service
   // rejects one it does not support instead of this schema matching on its ID.
   fabric: z.string().min(1).nullish(),
@@ -87,8 +87,8 @@ export const RecommendRequestSchema = z.object({
    */
   sla_mode: z.enum(['enforce', 'none']).default('enforce'),
   /**
-   * Optional P/D KV transfer bandwidth for a Pareto sweep. Omit to apply
-   * AISimulate's default (no modeled P/D transfer delay).
+   * Optional P/D KV transfer bandwidth for a Pareto sweep. Omit to let the
+   * service resolve its default; it decides whether that models a delay.
    */
   kv_transfer_bandwidth_gb_per_second: z.number().positive().nullish(),
 }).strict().superRefine((data, ctx) => {
@@ -242,6 +242,7 @@ export type RecommendRequest = z.input<typeof RecommendRequestSchema>
 export const KvCacheCalcRequestSchema = z.object({
   model_path: z.string().min(1, 'model_path is required'),
   system: z.string().min(1, 'system is required'),
+  simulator: z.string().min(1).optional(),
   backend: z.string().default('vllm'),
   backend_version: z.string().nullish(),
   max_num_tokens: z.number().int().positive().default(8192),
@@ -251,7 +252,9 @@ export const KvCacheCalcRequestSchema = z.object({
   moe_tp_size: z.number().int().positive().nullish(),
   moe_ep_size: z.number().int().positive().nullish(),
   memory_fraction_kind: z.enum(['of_total', 'of_free']).default('of_total'),
-  memory_fraction_value: z.number().min(0).max(1).default(1.0),
+  // Omitted when the caller wants the simulator's own default rather than a
+  // fraction it chose.
+  memory_fraction_value: z.number().min(0).max(1).optional(),
   // HF config.json for models AISimulators can't resolve from its catalog (nullish = resolve from HF).
   model_config: z.record(z.string(), z.unknown()).nullish(),
 }).strict()

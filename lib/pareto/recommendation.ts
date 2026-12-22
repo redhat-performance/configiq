@@ -91,7 +91,7 @@ function topologyFor(result: RecommendResult): CandidateTopology {
 export function candidateForRecommendation(result: RecommendResult): Candidate {
   const perUser = result.throughput.tokensPerSecondPerUser
   const perGpu = result.throughput.tokensPerSecondPerGpu
-  const objectives = perUser > 0 && perGpu > 0
+  const objectives = perUser != null && perUser > 0 && perGpu > 0
     ? { throughput_per_user: perUser, throughput_per_gpu: perGpu }
     : null
   return {
@@ -112,6 +112,7 @@ export function candidateForRecommendation(result: RecommendResult): Candidate {
     transfer_delay_modeled: false,
     provenance_sources: [SIZING_PROVENANCE],
     simulator: result.simulator,
+    engine: result.engine ?? null,
   }
 }
 

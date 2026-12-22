@@ -9,6 +9,8 @@
  */
 
 import type { EstimatePhase, InferenceConfigResult } from '@/lib/gpu-math/inference-config/types'
+import { parseEngineSection } from '@/lib/api/engine'
+import { parseModelInfo } from '@/lib/api/model-info'
 
 const GB = 1_073_741_824
 
@@ -193,7 +195,7 @@ export async function fetchEstimateAsInferenceResult(
   const body = buildPredictRequestBody(input)
 
   const startTime = performance.now()
-  const res = await fetch('/api/predict?include=config,memory,debug', {
+  const res = await fetch('/api/predict?include=config,memory,engine,debug', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -203,7 +205,9 @@ export async function fetchEstimateAsInferenceResult(
   const data = await res.json()
 
   if (!res.ok || data?.status === 'failed') {
-    const code = (data?.error as Record<string, unknown>)?.code as string ?? 'AISIM_NO_CONFIGURATION'
+    // A failed response that names no code is malformed, not a no-fit answer:
+    // reporting it as "no configuration" would invent a cause.
+    const code = (data?.error as Record<string, unknown>)?.code as string ?? 'AISIM_INVALID_RESPONSE'
     const message = (data?.error as Record<string, unknown>)?.message as string ?? data?.detail as string ?? 'AISimulators prediction failed'
     throw new EstimateError(code, message)
   }
@@ -245,7 +249,7 @@ export async function fetchEstimateAsInferenceResult(
   const sc = data.serving_config
   const mb = data.memory_breakdown
   const simulator: string = actualSimulator
-  // The response names the engine release it actually used. AISimulate reports
+  // The response names the engine release it actually used. AISim reports
   // `backend_version`; BLIS reports it under provenance. Null means the
   // response did not say, and callers must not infer one.
   const provenance = data?.provenance && typeof data.provenance === 'object'
@@ -258,14 +262,32 @@ export async function fetchEstimateAsInferenceResult(
       : null
   const memoryAvailable = !!mb || typeof data.memory === 'number'
   const totalVramGb = input.vram_gb ?? null
-  const gmu = sc?.gpu_memory_utilization ?? input.gpu_memory_utilization ?? 0.9
-  const weightGb = memoryAvailable
-    ? mb ? mb.weights_bytes / GB : (data.memory ?? 0) * 0.5
-    : 0
-  const kvCacheGb = memoryAvailable && mb && typeof mb.kv_cache_bytes === 'number'
-    ? mb.kv_cache_bytes / GB
-    : 0
-  const usablePerGpu = totalVramGb != null ? totalVramGb * gmu : null
+  // The fraction the run states. Null means it did not state one, and a client
+  // must not present its own default as the simulator's choice.
+  const gmu = typeof sc?.gpu_memory_utilization === 'number'
+    ? sc.gpu_memory_utilization
+    : input.gpu_memory_utilization ?? null
+  const weightGb = memoryAvailable && mb ? mb.weights_bytes / GB : 0
+  // The KV figure is the simulator's own reported KV size, never a budget
+  // derived by subtracting weights from device memory here.
+  const reportedKvBytes = memoryAvailable && mb && typeof mb.kv_cache_bytes === 'number'
+    ? mb.kv_cache_bytes
+    : null
+  const kvCacheGb = reportedKvBytes != null ? reportedKvBytes / GB : 0
+  // The budget the simulator sized the pool against, when it reports one. That
+  // is a better "usable per GPU" figure than a fraction this client would have
+  // to assume, and it needs no multiplication by a device size.
+  const reportedPools: Record<string, unknown>[] = Array.isArray(data.memory_pools)
+    ? data.memory_pools.filter((entry: unknown): entry is Record<string, unknown> =>
+      typeof entry === 'object' && entry !== null)
+    : []
+  const reportedBudgetGb = (pool: Record<string, unknown> | undefined): number | null => {
+    const budget = pool?.budget_bytes
+    return typeof budget === 'number' && Number.isFinite(budget) && budget > 0 ? budget / GB : null
+  }
+  const aggPool = reportedPools.find(entry => entry.role === 'colocated') ?? reportedPools[0]
+  const usablePerGpu = reportedBudgetGb(aggPool)
+    ?? (totalVramGb != null && gmu != null ? totalVramGb * gmu : null)
   const maxNumSeqs = sc?.max_num_seqs ?? input.batch_size
   // Null is a real answer: the simulator resolved the context window by policy
   // (for example BLIS's `max_model_len: auto`) and names that policy instead of
@@ -279,12 +301,6 @@ export async function fetchEstimateAsInferenceResult(
   const maxModelLenPolicy = typeof sc?.max_model_len_policy === 'string'
     ? sc.max_model_len_policy
     : null
-  // Batch-token sizing still needs a concrete window; use the caller's chosen
-  // length when the API reports the window by policy.
-  const maxModelLenForBatch = maxModelLen ?? input.max_seq_len ?? input.isl + input.osl
-
-  // With pipeline parallel, weights are sharded across TP×PP GPUs
-  const shardCount = tp * pp
 
   // Disagg: fold the per-pool worker configs into EstimatePhase records.
   const buildPhase = (wc: Record<string, unknown> | null | undefined, fallback: EstimatePhaseInput): EstimatePhase => {
@@ -308,7 +324,10 @@ export async function fetchEstimateAsInferenceResult(
 
   const ttft = data.ttft ?? 0
   const tpot = data.tpot ?? 0
-  const hasTiming = Number.isFinite(ttft) && Number.isFinite(tpot)
+  // An explicit zero is a valid timing value, but an omitted field is not:
+  // deriving a rate from a missing TPOT would invent a per-request throughput.
+  const hasTiming = typeof data.ttft === 'number' && Number.isFinite(ttft)
+    && typeof data.tpot === 'number' && Number.isFinite(tpot)
 
   const warnings: string[] = memoryAvailable
     ? []
@@ -330,14 +349,42 @@ export async function fetchEstimateAsInferenceResult(
       ? data.request_latency
       : ttft + tpot * input.osl
     : 0
-  const throughput = typeof data.tokens_per_second === 'number'
+  // The submitted batch size is the concurrency the reader asked about;
+  // `max_num_seqs` is a serving cap that can be wider, and the prediction
+  // snapshot records the submitted value.
+  const submittedConcurrency = Math.max(0, Math.floor(input.batch_size))
+  // `/predict` simulates `requests_per_load_unit` requests per concurrency slot
+  // and exactly one request in total when the field is omitted. Those requests
+  // run in waves of at most `batch_size`, so the aggregate rate is the
+  // per-request rate at the in-flight width, not at the total request count.
+  const simulatedRequests = input.requests_per_load_unit != null
+    ? Math.max(1, Math.round(input.batch_size * input.requests_per_load_unit))
+    : 1
+  const waves = Math.max(1, Math.ceil(simulatedRequests / Math.max(1, submittedConcurrency)))
+  const inFlight = simulatedRequests / waves
+  const inFlightLabel = Number.isInteger(inFlight) ? String(inFlight) : inFlight.toFixed(1)
+  // `tokens_per_second` is the benchmark-level rate. When a simulator omits it,
+  // the only remaining figure is one request's output rate, so multiply by the
+  // requests it ran concurrently: presenting a per-request rate as aggregate
+  // throughput would understate the server by the in-flight width.
+  const reportedThroughput = typeof data.tokens_per_second === 'number' && Number.isFinite(data.tokens_per_second)
     ? data.tokens_per_second
-    : hasTiming && input.osl > 0 && requestLatency > 0 ? (input.osl * 1000) / requestLatency : 0
-  const concurrency = Math.max(0, Math.floor(maxNumSeqs))
+    : null
+  const perRequestThroughput = hasTiming && input.osl > 0 && requestLatency > 0
+    ? (input.osl * 1000) / requestLatency
+    : 0
+  const throughput = reportedThroughput ?? perRequestThroughput * inFlight
+  if (reportedThroughput == null && throughput > 0) {
+    warnings.push(
+      `Throughput was not reported; it was derived from a ${input.osl}-token request at ${inFlightLabel} concurrent request${inFlight === 1 ? '' : 's'} across ${waves} wave${waves === 1 ? '' : 's'}. Treat it as an estimate, not a measured aggregate.`,
+    )
+  }
 
   const result: InferenceConfigResult = {
     simulator,
     engine_version: reportedEngineVersion,
+    engine: parseEngineSection(data.engine),
+    modelInfo: parseModelInfo(data.model_info),
     memory_available: memoryAvailable,
     mode: isDisagg ? 'disagg' : 'agg',
     disagg,
@@ -345,12 +392,16 @@ export async function fetchEstimateAsInferenceResult(
     moe_ep_size: isDisagg ? null : (data.moe_ep as number | null | undefined) ?? null,
     memory_analysis: {
       weight_gb: weightGb,
-      weight_gb_per_gpu: weightGb / shardCount,
+      // The simulator reports these per GPU, so they are already sharded; do
+      // not divide again by the parallelism it applied.
+      weight_gb_per_gpu: weightGb,
       total_vram_gb: totalVramGb,
       usable_hbm_per_gpu: usablePerGpu,
       tp_size: tp,
       replicas: 1,
-      kv_cache_budget_gb: usablePerGpu != null ? usablePerGpu - weightGb / shardCount : null,
+      // The KV size the simulator reported; the service reports no separate
+      // budget, so a client must not derive one from device memory.
+      kv_cache_budget_gb: kvCacheGb > 0 ? kvCacheGb : null,
       kv_cache_used_gb: kvCacheGb,
       max_sequences_from_memory: maxNumSeqs,
       kv_category: memoryAvailable ? simulator : 'unavailable',
@@ -362,7 +413,10 @@ export async function fetchEstimateAsInferenceResult(
       max_model_len_policy: maxModelLenPolicy,
       max_num_seqs: maxNumSeqs,
       gpu_memory_utilization: gmu,
-      max_num_batched_tokens: sc?.max_num_batched_tokens ?? Math.min(maxModelLenForBatch * maxNumSeqs, 32768),
+      // Null when the run did not state a batch-token ceiling.
+      max_num_batched_tokens: typeof sc?.max_num_batched_tokens === 'number'
+        ? sc.max_num_batched_tokens
+        : null,
       enable_chunked_prefill: typeof sc?.enable_chunked_prefill === 'boolean'
         ? sc.enable_chunked_prefill
         : input.enable_chunked_prefill ?? null,
@@ -371,7 +425,7 @@ export async function fetchEstimateAsInferenceResult(
       enable_prefix_caching: typeof sc?.enable_prefix_caching === 'boolean'
         ? sc.enable_prefix_caching
         : null,
-      quantization: sc?.quantization ?? 'auto',
+      quantization: typeof sc?.quantization === 'string' ? sc.quantization : null,
     },
     parallelism_strategy: {
       strategy: pp > 1 ? 'PP_ACROSS_NODES' : 'TP_ONLY',
@@ -387,7 +441,7 @@ export async function fetchEstimateAsInferenceResult(
         && Number.isFinite(data.tokens_per_second_per_user)
         ? data.tokens_per_second_per_user
         : null,
-      concurrency: Math.max(0, concurrency),
+      concurrency: submittedConcurrency,
     },
     bottleneck_analysis: deriveBottleneck(ttft, tpot),
     diagnostics: {

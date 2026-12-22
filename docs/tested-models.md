@@ -58,6 +58,110 @@ that list: it returns `no_measurements` with a reason instead of applying an
 envelope trained on a different runtime. Bundles that predate `backends` are
 treated as unknown and stay permissive.
 
+Coverage also records `workloads` (each `{isl, osl, turns}`) and
+`tensorParallelSizes`. Both are additive: a bundle that omits them is not
+claiming the dimension was unmeasured, it predates the field. Support omits an
+absent dimension rather than inferring it from the chart, the manifest, or the
+GPU specification. A run whose upstream record stores `isl` or `osl` as zero
+did not record its workload shape; it is not a measured zero-token workload.
+Those rows are excluded from `workloads` and from envelope training instead of
+widening the measured range down to 0. They stay in the published dataset as
+provenance. A missing turn count is a single-turn run, matching how training
+and the dashboard read it, so the measured shape is kept rather than hidden.
+
+### Measured support
+
+`POST /api/tested-models/classify` returns `support` beside the classifier
+band. The band (`within_validated_range`, `near_validated_boundary`,
+`outside_validated_range`) is the classifier's probability. `support` is the
+distance from measured coverage and is computed from `coverage`, never from the
+classifier score or a simulator name:
+
+- `measured` — every recorded range contains the request.
+- `near_extrapolation` — the request is outside at least one recorded range,
+  or asks for an unmeasured set value such as a tensor-parallel width, but not
+  far enough for `far_extrapolation`.
+- `far_extrapolation` — concurrency, sequence length, or tensor parallel
+  exceeds its measured maximum by more than 1.5×. A request below a measured
+  minimum stays `near`: it asks for less work, not for a measured load the data
+  cannot cover. A tensor-parallel width between two measured widths stays
+  `near` too: it was never run, but it is not a larger load.
+- `unknown` — the pair has no validated envelope, or no coverage to assess. It
+  is not a passing range.
+
+`drivers` names each dimension that missed, with the requested value and the
+measured bounds. A backend-version family has no ordering, so its driver has a
+null ratio. `distance` is the largest relative overshoot above a measured
+maximum (0.5 means 50% above); it is 0 inside and null when no above-maximum
+overshoot was quantified. A below-minimum gap stays on the driver, because its
+ratio grows without bound as the request shrinks. `ranges` lists only ranges
+the bundle records.
+`exact_workload_measured` is true only when the request's ISL/OSL shape appears
+in `workloads`; null means the bundle did not record workloads. The classify
+request carries no turn count, so turn counts do not affect an exact match.
+
+A live bundle built before `workloads` and `tensorParallelSizes` were added
+assesses concurrency and backend version only. The pair page shows the ranges
+the bundle records and says when a dimension was not recorded.
+
+Support is throughput-based. It does not confirm that a TTFT, TPOT, or latency
+target is met, and the feedback banner says so whenever the request carries one
+of those targets.
+
+### Measurement families
+
+Rows come in two throughput families that must never be averaged together:
+
+- **aggregate** — the run records a benchmark-level request rate in
+  `measured rps` (present even when a failed run reports zero). Its
+  `output_tok/sec` is the total output rate across all in-flight requests.
+- **per_turn** — a multi-turn run also emits one window per turn. Those rows
+  carry no `measured rps`, and their `output_tok/sec` is a single request's
+  rate (about `1000 / tpot_median`).
+
+Every public row carries `measurement_kind` so downstream consumers can tell
+the two apart. Extraction fails when a row reports output throughput with
+neither a benchmark rate nor a multi-turn marker, because guessing would
+silently change every median that follows. Labels, coverage, and throughput
+curves are fitted from aggregate rows only; per-turn windows stay in the public
+dataset but never define an envelope.
+
+### Dashboard schema v2
+
+Each `dashboard/<pair-id>.json` payload has `schemaVersion: 2`. Its
+`throughputCurves` array replaces the old `throughputLatencyByConcurrency`
+series, which grouped rows by concurrency alone and therefore mixed workloads,
+tensor-parallel widths, turn counts, backend configurations, and throughput
+units into one median.
+
+A curve is one fixed workload (`isl`, `osl`, `turns`), one `tp`, and one run
+configuration identified by `sweepId`. The sweep id hashes the configuration
+fields (backend and version, parallelism, quantisation, memory and sequencing
+knobs, including the token budget `max_num_batched_tokens`) but not the
+workload, TP, concurrency, or measured outcomes, so two points on a curve were
+produced by the same run configuration. Each point
+records the median `throughput`, its `throughputMin` / `throughputMax` spread,
+the number of `observations`, and the median `latency`. `kneePoints` include
+`turns` for the same reason.
+
+The dashboard route rejects a payload whose `schemaVersion` is not `2` with
+`409`, so an artifact set from a different release is reported as an
+unsupported schema rather than rendered as an empty chart. It returns `404`
+when a schema-v2 payload has no curve with any points.
+
+`validate_artifacts.py` enforces the same contract for every pair that declares
+a `dashboardPath`: the file must exist, be schema v2, name its pair, and carry
+at least one curve with at least one numeric point. The classifier response
+also reports `dashboard_available`, so the feedback banner never promises a
+graph that the reader cannot draw.
+
+`e2e/tested-models-dashboards.spec.ts` holds a deployed host to that contract:
+every pair that declares a `dashboardPath` must serve a drawable payload, and
+the pair page must draw the envelope instead of the unavailable notice. It runs
+with the nightly and weekly dev suites and with the release sanity check, so a
+bundle that lags the image fails a check rather than silently emptying the
+charts.
+
 The classifier's `version` feature is a backend-scoped major.minor family, not
 a raw label. Training rows (`vLLM-0.24.0`) and runtime catalog versions
 (`0.24.0`) both normalize to `vLLM-0.24`;
@@ -88,6 +192,24 @@ in `public/config.json`'s `approvedModels` list, and only rows whose version is 
 plain upstream vLLM release (`vLLM-<major>.<minor>.<patch>`). Productized Red
 Hat AI Inference Server builds and pre-release labels are dropped, and the
 import manifest records the kept and dropped counts.
+The import keeps each selected run's overall summary (`turn_index` is blank)
+and its available per-turn detail rows (`turn_index` starts at zero). For
+matching published configurations at the same concurrency it selects the
+newest run by GuideLLM start time before removing run identifiers. Published
+configuration fields, concurrency, and turn index form the row identity.
+Compare and classifier training consume only summary rows. Missing
+effective vLLM settings are not inferred from blank CSV fields, so this
+identity is limited to settings recorded by the source. The importer publishes
+explicit `0`/`1` values for the ROCm AITER and AITER MoE switches, and the
+explicit SiTUv2 mode (`0`, `1`, `auto`, `a4w4`, `a8w4`, or `a16w4`) when present
+in `env_vars`; raw environment values and paths remain private. Configuration backfill from the
+matching run logs remains separate.
+When recorded in the aggregate or its explicit runtime arguments, pipeline and
+data parallel sizes, separate prefill/decode TP sizes, MoE TP/EP sizes, and the
+expert-parallel switch are also published. Missing values remain null; a
+generic TP value is never copied into the prefill or decode TP fields. The
+current aggregate records no prefill/decode TP, pipeline parallel size, or MoE
+TP/EP sizes, although a few runs explicitly enable expert parallelism.
 
 The scheduled GitHub Actions workflow consumes the public
 `redhat-performance/configiq-performance-upstream-data` Hugging Face dataset.
@@ -134,6 +256,13 @@ with the public Hugging Face dataset. It runs at 00:00 Monday in
 variable `PERFORMANCE_DATA_PUBLISH_ENABLED=true`; otherwise scheduled runs
 only prepare and compare. A manual run on `main` publishes only when its
 `publish` input is selected. Unchanged content is never uploaded.
+The publisher requires nonblank concurrency and a turn index column. It allows
+one row per combination of published configuration fields, concurrency, and
+turn index. If any prepared model/GPU pair has fewer rows
+than the current dataset, automatic publishing stops. Review the prepare job's row
+counts, then select `allow_row_reduction` in a manual workflow run to publish
+the reviewed reduction. The Compare page warns when a saved configuration link
+cannot be resolved after a dataset refresh.
 
 When an upload succeeds, the publish workflow dispatches `tested-models.yml`
 with the new dataset commit SHA, so new ground truth retrains the classifiers
@@ -151,14 +280,13 @@ removing pairs is intentional. It also rejects distinct model/accelerator labels
 that normalize to the same Parquet pair ID before writing either file. The
 publisher checks upstream version and backend fields again before upload.
 
-Hugging Face publishing uses a Trusted Publisher on the dataset repository,
-restricted to `redhat-performance/configiq`, branch `main`, and workflow
-`publish-performance-data.yml`. No persistent Hugging Face token is stored in
-GitHub. The AWS read-only role must trust the repository's OIDC subject for
-`main`. If `TESTED_DATASET_REPO` points at another dataset repository, configure
-an equivalent Trusted Publisher there; the workflow derives `HF_OIDC_RESOURCE`
-from that same variable so publishing and dispatched builds target one
-repository.
+Hugging Face publishing runs from `redhat-performance/configiq` on `main` using
+the workflow's repository-scoped configuration. No long-lived Hugging Face
+credential is stored in GitHub. The AWS read-only role must trust the
+repository's OIDC subject for `main`. If `TESTED_DATASET_REPO` points at another
+dataset repository, configure an equivalent publishing identity there; the
+workflow derives `HF_OIDC_RESOURCE` from that same variable so publishing and
+dispatched builds target one repository.
 
 The earlier API extraction path remains available from an approved data
 environment:
@@ -178,26 +306,22 @@ new Hugging Face commit SHA, so no revision variable needs updating. To rebuild
 a specific published revision, dispatch `tested-models.yml` with its `revision`
 input. If the data is published to a repository other than the default one
 above, set the `TESTED_DATASET_REPO` repository variable as well. Do not commit
-the dataset or its source credentials.
+the dataset or its source configuration.
 
-### Refresh the private InferenceX comparison dataset
+### Refresh the InferenceX comparison dataset
 
 The same Monday 00:00 `America/New_York` workflow has an independent
 `refresh-inferencex` job. It collects published InferenceX single-turn 8k/1k
 measurements for models in `public/config.json`'s `approvedModels` list and
 updates `redhat-performance/configiq-inferencex-comparison` only when the
-measurements change. The publisher refuses to upload if that dataset is public.
-The InferenceX job does not use the S3 role.
+measurements change. The InferenceX job does not use the S3 role.
 
 Scheduled InferenceX publishing requires the repository variable
 `INFERENCEX_PUBLISH_ENABLED=true`. On a manual run from `main`, select the
-separate `publish_inferencex` input to refresh the private dataset. When it is
-the only publish input selected, the S3 job is skipped. The InferenceX job
-uses a write-enabled Hugging Face Trusted Publisher restricted to
-`redhat-performance/configiq`, `refs/heads/main`, and
-`.github/workflows/publish-performance-data.yml`; it does not store a long-lived
-write token in GitHub. The deployed comparison app uses its separate
-server-side read token to load the private dataset.
+separate `publish_inferencex` input to refresh the snapshot. When it is the only
+publish input selected, the S3 job is skipped. The job publishes only from
+`main`. The deployed comparison app reads the snapshot through its server-side
+configuration.
 
 ### 2. Build and validate the bundle
 
@@ -254,18 +378,65 @@ Feature order, categorical vocabularies, numeric medians, and decision
 thresholds are recorded in each model's metadata. Configuration groups are
 assigned as a unit so repeated measurements cannot cross train/validation/test
 splits. Throughput, latency, identifiers, runtime arguments, and other
-measurements are excluded from classifier inputs to avoid leakage.
+measurements are excluded from classifier inputs to avoid leakage. So is
+`request_type`: it described how a row was measured, not the serving
+configuration being classified.
 
 `split-summary.json` records, per version family, the rows and configuration
-groups that landed in each split. A family that only appears in one split
+groups that landed in each split. Envelope labels are fitted on train and only
+evaluated on validation and test, so if every aggregate configuration group
+lands in a held-out split the script moves the smallest aggregate group into
+train and records it as `aggregate_train` (`present`,
+`moved_from_validation`, `moved_from_test`, or `no_aggregate_rows`). A pair
+with no aggregate rows at all is skipped with that reason instead of stopping
+the run. A family that only appears in one split
 cannot be both learned and evaluated: the classifier is either blind to it at
 inference or cannot score it on held-out data. The training report copies that
 support into `version_support`, and records `selection_basis`
 (`validation` or `train_fallback`) plus an explicit `validation_single_class` /
-`test_single_class` warning when a split lacks both label classes. Those data
+`test_single_class` warning when a split lacks both label classes. An empty
+held-out split reports unavailable metrics instead of aborting the remaining
+pairs. Those data
 shape caveats are published as `diagnostics.warnings` for both validated and
 measured pairs, while `diagnostics.reasons` stays a direct mirror of the
 quality gate so a caveat is never mistaken for a gate failure.
+
+### Decision boundary
+
+A model's probability scale is not comparable across pairs, so each classifier
+fits its own `within_region_probability` boundary instead of assuming one cut
+fits every model. The boundary is chosen from out-of-fold scores: training rows
+are scored by models that never saw their configuration group, and the cut that
+maximizes out-of-fold F1 is adopted only when it also keeps precision at or
+above 0.90, emits at least five positive predictions, and beats the default 0.85
+cut by 0.02 F1. Otherwise the pair keeps 0.85 and records why in
+`threshold_calibration.reason`.
+
+Calibration fits on training rows only and hyperparameters are still chosen on
+validation, so the held-out splits keep measuring a boundary they did not set.
+The gate scores `test.f1` at the published boundary, and each model also records
+the same held-out rows at the reference 0.85 cut in
+`test_at_reference_threshold`, so the effect of moving the boundary stays
+auditable. A lower boundary is not a weaker envelope: it is the same ranking
+judged at a cut that the pair's own measurements support, and it may not fall
+below the precision floor to buy recall.
+
+The near-boundary band is derived from the confident one:
+`uncertain_probability` is 80% of `within_region_probability`, capped at the
+historical 0.50 so a pair that keeps the default boundary keeps its published
+mid point. A classifier whose bands would cross would report every confident
+result as "near", so the registry refuses to publish one.
+
+Envelope labels are fitted from throughput, efficiency, latency, and curvature.
+A run is an envelope failure when it completes no successful requests, reports
+no throughput, or fails more than 5% of its attempted requests
+(`errored / (errored + successful)`). Healthy measurements commonly report
+about 1% client or overload errors while still producing a usable throughput
+point; genuinely failed runs sit far above the ceiling. The ceiling is recorded
+as `error_rate_ceiling` in `label-rules.json` and in each classifier's recorded
+label rules. The 5% value separates the observed healthy and overloaded
+regimes; it is not an SLO and does not make `within_tested_region` a latency
+guarantee.
 
 `legacy_mvp.py` remains only as a migration reference. It is not part of the
 production build and must not be used to publish artifacts.
@@ -277,14 +448,36 @@ pairs, the active validation gate, and approved models without measurements.
 Filters accept `?model=<modelId>` and `?system=<systemId>`.
 
 Each pair has a canonical graph at `/tested-models/<pair-id>` with `#coverage`,
-`#boundary`, and `#metrics` anchors. Legacy `?pair=<pair-id>` links redirect to
-the canonical route. The sizing pages link problematic-input feedback to the
-exact model/system pair:
+`#boundary`, `#metrics`, and `#prediction` anchors. Legacy `?pair=<pair-id>`
+links redirect to the canonical route. The pair page is also a shared view: its
+link selects the measured workload on the chart (`isl`, `osl`, `turns`, `tp`)
+and may carry a prediction snapshot (`pred*` fields: workload, concurrency,
+tensor-parallel width, replica count, pipeline-parallel width, predicted
+throughput, verdict, confidence, backend, and serving mode). A
+prediction-generated link leaves the
+chart workload unset, so the destination picks an exact measured match when one
+exists and its own default otherwise; it never opens an empty chart for a
+predicted workload that was not measured. The snapshot is a description, not a
+request: opening the link
+plots the prediction and never re-runs a simulator, and the page labels it as
+coming from the shared prediction. A multi-replica cluster total is not
+compared as a percentage against one measured deployment; the page reports the
+replica basis instead. A prediction that spans more than one pipeline stage is
+not given a percentage gap either, because the measurements do not record a
+pipeline size. New fields are additive, so `LINK_VERSION`
+stays `1`. The sizing pages link problematic-input feedback to the exact
+model/system pair:
 
 - validated or measured-only pair: `/tested-models/<pair-id>`
 - approved or measured model without a pair for that system:
   `/tested-models?model=<modelId>&system=<systemId>`
 
 The classifier API returns `dashboard_href` and `boundary_href` for the same
-locations. It never substitutes a different simulator or classifier; a pair
-without a validated envelope returns `measured_no_envelope` with no verdict.
+locations, plus `support` beside the verdict. `support.level` is independent of
+`confidence`: the classifier can be confident while the request is far from
+measured coverage, and the banner reports both. When the prediction carries an
+aggregate throughput, the sizing pages build the pair link with the snapshot
+above so the reader sees their own point against the measured curve. The API
+never substitutes a different simulator or classifier; a pair without a
+validated envelope returns `measured_no_envelope` with no verdict and
+`support.level: unknown`.

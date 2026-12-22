@@ -39,15 +39,15 @@
 }
 
 .pin {
-  fill: #3c3f42;
+  fill: var(--gc-text-2);
   opacity: 0.5;
   animation: pinPulse 2s ease-in-out infinite;
   animation-delay: calc(var(--i) * 0.12s);
 }
 
 @keyframes pinPulse {
-  0%, 100% { fill: #3c3f42; opacity: 0.5; }
-  50%      { fill: #0066cc; opacity: 1; }
+  0%, 100% { fill: var(--gc-text-2); opacity: 0.5; }
+  50%      { fill: var(--gc-link); opacity: 1; }
 }
 
 .core {
@@ -58,11 +58,11 @@
 
 @keyframes corePulse {
   0%, 100% { fill: #2a2a2a; filter: drop-shadow(0 0 0 transparent); }
-  50%      { fill: #0066cc; filter: drop-shadow(0 0 6px rgba(0, 102, 204, 0.6)); }
+  50%      { fill: var(--gc-link); filter: drop-shadow(0 0 6px rgba(0, 102, 204, 0.6)); }
 }
 
 .trace {
-  stroke: #0066cc;
+  stroke: var(--gc-link);
   stroke-width: 1;
   stroke-dasharray: 4 4;
   opacity: 0.6;
@@ -89,24 +89,24 @@
   gap: 10px;
   font-size: 14px;
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-  color: #8a8d90;
+  color: var(--gc-text-3);
   transition: color 300ms ease, opacity 300ms ease;
 }
 
 .phaseActive {
-  color: #151515;
+  color: var(--gc-text);
   font-weight: 500;
 }
 
 .phaseDone {
-  color: #3c3f42;
+  color: var(--gc-text-2);
 }
 
 .checkIcon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  color: #3e8635;
+  color: var(--gc-success);
 }
 
 .pendingDot {
@@ -123,7 +123,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #d2d2d2;
+  background: var(--gc-border);
 }
 
 .activeDot {
@@ -131,7 +131,7 @@
 }
 
 .activeDot::after {
-  background: #0066cc;
+  background: var(--gc-link);
   animation: dotPulse 1.2s ease-in-out infinite;
 }
 
@@ -144,21 +144,21 @@
 .timer {
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 13px;
-  color: #6a6e73;
+  color: var(--gc-text-3);
   letter-spacing: 0.02em;
 }
 
 .timerNote {
   font-size: 12px;
-  color: #8a8d90;
+  color: var(--gc-text-3);
   margin-top: 2px;
 }
 
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   .chip { animation: none; filter: drop-shadow(0 0 8px rgba(0, 102, 204, 0.15)); }
-  .pin  { animation: none; fill: #0066cc; opacity: 0.7; }
-  .core { animation: none; fill: #0066cc; }
+  .pin  { animation: none; fill: var(--gc-link); opacity: 0.7; }
+  .core { animation: none; fill: var(--gc-link); }
   .trace { animation: none; }
   .activeDot::after { animation: none; opacity: 1; transform: scale(1); }
 }

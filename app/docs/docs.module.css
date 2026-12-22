@@ -1,7 +1,5 @@
 .page {
   padding: 32px 40px 64px;
-  max-width: 1180px;
-  margin: 0 auto;
 }
 
 .layout {
@@ -19,24 +17,6 @@
 
 .header {
   margin-bottom: 24px;
-}
-
-.eyebrow {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--gc-text-2);
-  margin: 0 0 8px;
-}
-
-.title {
-  font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 500;
-  color: var(--gc-text);
-  margin: 0;
 }
 
 .toc {
@@ -91,11 +71,17 @@
   min-width: 0;
 }
 
+/* The generated Markdown h1 is the section page's title, so it takes the same
+   ramp as every other page (`.gc-page-title`) even though the class cannot be
+   applied to build-time HTML. */
 .article :global(h1) {
-  font-size: 26px;
-  font-weight: 500;
+  font-family: var(--gc-font-display);
+  font-size: var(--gc-fs-page-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
   color: var(--gc-text);
-  margin: 0 0 16px;
+  margin: 8px 0 16px;
 }
 
 .article :global(h2) {
@@ -124,7 +110,7 @@
 .article :global(code) {
   font-family: var(--font-mono);
   font-size: 12.5px;
-  background: #f0f0f0;
+  background: var(--gc-bg-3);
   border-radius: 3px;
   padding: 1px 4px;
 }
@@ -152,14 +138,14 @@
 
 .article :global(th),
 .article :global(td) {
-  border: 1px solid #d2d2d2;
+  border: 1px solid var(--gc-border);
   padding: 8px 10px;
   text-align: left;
   vertical-align: top;
 }
 
 .article :global(th) {
-  background: #f5f5f5;
+  background: var(--gc-bg-2);
   color: var(--gc-text);
   font-weight: 600;
 }
@@ -168,13 +154,12 @@
   margin: 16px 0;
   padding: 8px 16px;
   border-left: 3px solid var(--gc-link);
-  background: #f0f7ff;
+  background: var(--pf-t--global--color--brand--subtle--default);
   color: var(--gc-text);
 }
 
 .lede {
   margin: 10px 0 0;
-  max-width: 640px;
   font-family: var(--font-display);
   font-size: 15px;
   line-height: 1.55;
@@ -198,7 +183,7 @@
   padding: 16px 18px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--gc-bg);
   text-decoration: none;
 }
 

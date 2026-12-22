@@ -6,6 +6,7 @@ import {
   getFilterOptions,
   getBenchmarkDataset,
   getInferenceXDataset,
+  isSummaryBenchmarkRow,
   normalizeBackendVersion,
   parseBenchmarkFilters,
   parseConfiguration,
@@ -63,18 +64,26 @@ export async function GET(request: NextRequest) {
       inferencexError = error instanceof Error ? error.message : 'Private InferenceX dataset is unavailable'
     }
     const inferencexRows = inferencex?.rows ?? []
+    const benchmarkRows = (benchmark?.rows ?? []).filter(isSummaryBenchmarkRow)
     if (!benchmark && !inferencex) return failure(benchmarkError ?? inferencexError ?? 'No measured data is available', 502)
-    const combinedRows = [...(benchmark?.rows ?? []), ...inferencexRows]
+    const combinedRows = [...benchmarkRows, ...inferencexRows]
     const requestedFilters = parseBenchmarkFilters(searchParams)
 
     if (mode === 'resolve' || mode === 'filters') {
-      const resolution = resolveBenchmarkFilters(combinedRows, requestedFilters)
+      const workloadField = searchParams.get('workloadField')
+      const preferredWorkloadField = workloadField === 'isl' || workloadField === 'osl' || workloadField === 'tp'
+        ? workloadField
+        : undefined
+      const resolution = resolveBenchmarkFilters(combinedRows, requestedFilters, preferredWorkloadField)
       const options = benchmarkOptions(
         combinedRows,
         resolution.filters,
         getFilterOptions(combinedRows, resolution.filters),
       )
-      const configurations = resolution.unavailable
+      const workloadComplete = Boolean(
+        resolution.filters.isl && resolution.filters.osl && resolution.filters.tp,
+      )
+      const configurations = resolution.unavailable || !workloadComplete
         ? []
         : getConfigurationOptions(filterRows(combinedRows, resolution.filters))
       return NextResponse.json(
@@ -102,7 +111,7 @@ export async function GET(request: NextRequest) {
     const configuration = parseConfiguration(searchParams.get('configuration') ?? '')
     if (!configuration) return failure('Choose a benchmark runtime configuration before comparing.', 400)
 
-    const internalRows = filterRows(benchmark?.rows ?? [], filters)
+    const internalRows = filterRows(benchmarkRows, filters)
       .filter(row => rowMatchesConfiguration(row, configuration))
     const selectedInferenceXRows = configuration.measurement_source === 'InferenceX'
       ? filterRows(inferencexRows, filters).filter(row => rowMatchesConfiguration(row, configuration))
@@ -120,6 +129,7 @@ export async function GET(request: NextRequest) {
     if (internalRows.length === 0 && selectedInferenceXRows.length === 0) {
       return NextResponse.json(
         { status: 'ok', source: benchmark?.source ?? null, inferencexSource: inferencex?.source ?? null,
+          benchmarkError, inferencexError,
           matchedRows: 0, benchmarkPoints: [], inferencexPoints: [], inferencexRunUrl: null, inferencexRuns: [],
           benchmarkVersion: null, inferencexVersion: null },
         { headers: { 'Cache-Control': 'no-store' } },

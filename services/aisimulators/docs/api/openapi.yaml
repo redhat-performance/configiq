@@ -21,6 +21,8 @@ tags:
     description: GPU recommendation, performance estimation, and memory estimation
   - name: catalog
     description: Supported models, GPU systems, and network fabrics
+  - name: deployment
+    description: Deployable artifacts rendered from an evaluated engine configuration
   - name: observability
     description: Service metrics
 
@@ -35,34 +37,25 @@ paths:
       description: |
         Given a model, GPU system, backend, workload shape, and performance
         targets (SLA), finds a deployment that meets the constraints. With
-        `simulator=aisimulate`, searches parallelism configurations (TP/PP/DP/EP)
+        `simulator=aisim`, searches parallelism configurations (TP/PP/DP/EP)
         and serving modes (aggregated and disaggregated). With `simulator=blis`,
         searches aggregate TP candidates for concurrency workloads. Supplying a
         `fabric` from `/networks` also enables a bounded grid of P/D TP and
         worker-count candidates, with one node per pool. Unsupported requests
-        return an error instead of falling back to AISimulate.
+        return an error instead of falling back to AISim.
 
-        The AISimulate path wraps `cli_recommend()` from the aisimulate SDK.
+        The AISim path wraps `cli_recommend()` from the aisimulate SDK.
         The BLIS path generates a temporary Scenario and Deployment and runs the
         image-pinned BLIS CLI.
 
         `objective` selects what is being sized:
-        - `min_gpus` (default) finds the fewest GPUs among evaluated
-          configurations that clear the latency SLA.
+        - `min_gpus` (default) finds the fewest GPUs that clear the latency SLA.
           Requires `sla_mode=enforce` (the default) and exactly one of
           `target_request_rate` or `target_concurrency`. The service owns the
           search window: it starts at the model's fit floor, the smallest
           aggregated worker shape that holds one full-context sequence, and
           whose feasibility is resolved with the same runtime envelope as the
-          sweep. Closed-loop replays run at least one full wave of the selected
-          concurrency. For closed-loop loads that permit aggregate serving,
-          AISimulate may check an explicit replicated layout first if it falls
-          outside the first two ordinary GPU windows or the prompt exceeds the
-          32,768-token runtime batch limit. Eligibility depends on the model's
-          memory-feasible worker footprint and requested concurrency.
-          A verified layout is kept if the search does not verify a smaller one
-          within its budget.
-          The first ordinary search window is wide —
+          sweep. The first window is wide —
           `floor .. min(ceiling, max(16, floor × 2))` — so the search is not
           spent below the model's size. A feasible candidate above the floor
           narrows the next window to `floor .. candidate − 1`; a window with no
@@ -72,12 +65,8 @@ paths:
           floor so a large model still has room to search. Each window draws its
           trial budget from its own upper bound
           (`MIN_GPUS_MAX_TRIALS`/`MIN_GPUS_PARALLELISM`/
-          `MIN_GPUS_CANDIDATE_TIMEOUT_S`). After a passing probe, optional
-          refinement uses one trial per available serving mode per window.
-          It budgets for serial trials and resource retries and skips the
-          window when too little time remains, keeping the verified result.
-          The whole search shares one
-          wall-clock budget (`MIN_GPUS_SEARCH_BUDGET_S`, default 180 seconds)
+          `MIN_GPUS_CANDIDATE_TIMEOUT_S`). The whole search shares one
+          wall-clock budget (`MIN_GPUS_SEARCH_BUDGET_S`, default 70 seconds)
           across fit discovery, every window, and every backend-version
           attempt. A failed fit-floor discovery is logged and starts from the
           wide `1 .. min(ceiling, 16)` fallback window. The window actually
@@ -92,7 +81,7 @@ paths:
           sampled configuration meets the rate, the response is still 200 with
           `demand.met=false` and the best observed rate. Compliance uses the
           rate sustained over the arrival window (excluding the final response
-          drain), not `completed / duration`. AISimulate grows its GPU window
+          drain), not `completed / duration`. AISim grows its GPU window
           from 8 GPUs (default) until the rate is met, the ceiling is reached,
           or the demand search budget is spent. The request carries no GPU
           bounds; the service owns the demand ladder too.
@@ -103,12 +92,12 @@ paths:
           `target_request_rate`; any `ttft`, `tpot`, or `request_latency` is
           rejected. Selection is a deterministic enumeration of the parallel
           search space, not a sampled sweep. The capacity answer comes from the
-          selected simulator: AISimulate derives weights plus KV cache, while
+          selected simulator: AISim derives weights plus KV cache, while
           BLIS reads the KV pool the engine reports
           (`engine.cluster.kv_capacity_tokens_per_replica`) and multiplies it by
           the replicas needed. BLIS capacity is aggregate-only, so it returns no
           `capacity_options` and rejects an explicit non-null `fabric`.
-          `configs[0]` is the fewest-GPU recommendation. For AISimulate,
+          `configs[0]` is the fewest-GPU recommendation. For AISim,
           `capacity_options` returns a ranked comparison set that starts with
           that same minimum and adds same-GPU ties, larger aggregated
           deployments, and disaggregated deployments where the backend
@@ -118,7 +107,7 @@ paths:
           disaggregated candidates exist and 6 otherwise; an explicit `top_n`
           overrides that count. Each option carries its own config and capacity
           block and can be used as the primary result. Performance is simulated
-          for a bounded set of AISimulate options under one shared budget;
+          for a bounded set of AISim options under one shared budget;
           options that do not complete remain valid capacity answers with
           `performance_available=false` and a reason. BLIS does not simulate the
           target concurrency during capacity sizing, so its capacity result also
@@ -135,7 +124,7 @@ paths:
           point. `sla_mode=enforce` restricts the frontier to SLA-compliant
           candidates; `sla_mode=none` sweeps capacity without an SLA.
           `target_request_rate` and `target_concurrency` are rejected because
-          the sweep drives its own load. AISimulate owns the window for a
+          the sweep drives its own load. AISim owns the window for a
           Pareto sweep: the floor is the model's fit floor (the smallest
           aggregated shape that holds one full-context sequence) and the
           ceiling is `max(configured ceiling, floor × 2)`, with the first
@@ -161,24 +150,34 @@ paths:
 
         BLIS supports `throughput_demand` on its pinned release by replaying
         open-loop traffic with `--rate` and a request count scaled from the
-        rate. BLIS demand results are aggregate-only and report
-        `demand.simulator="blis"`.
+        rate. When the request resolves a fabric and the engine models prefill
+        and decode, the demand search covers both aggregate and P/D candidates
+        and reports the modes it reached in `sweep.modes_searched`; an explicit
+        `fabric: null` or `mode=agg` keeps it aggregate-only with a warning.
+        Demand results report `demand.simulator="blis"`.
 
         Use the `include` query parameter to enrich each config with optional
         detail sections:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
+        - `engine` — the exact engine limits this answer evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
 
-        Example: `POST /recommend?include=config,memory`
+        Example: `POST /recommend?include=config,memory,engine`
       parameters:
         - name: include
           in: query
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, debug). `debug` returns a `debug` record of the commands
-            and input files that reproduce the answer, inline in the response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported answer was evaluated with, and is the input `POST /deploy`
+            renders an artifact from. `model_info` returns the model's
+            architecture facts resolved from the same config, with an explicit
+            unavailable state instead of a dense assumption. `debug` returns a
+            `debug` record of the commands and input files that reproduce the
+            answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -196,25 +195,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecommendResponse'
         '422':
-          description: Request not supported or no feasible configuration verified within the search
+          description: |
+            No feasible configuration found, or a workload the hardware cannot
+            hold (the model does not fit in GPU memory, or the batch exceeds
+            KV-cache capacity). A resource refusal carries a stable `code` and
+            `gpu_retriable: true`; its detail keeps the SDK's diagnostic.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Simulator host resource limit prevented a verified configuration
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '504':
-          description: Candidate simulation timed out before any configuration was verified
           content:
             application/json:
               schema:
@@ -233,14 +224,20 @@ paths:
         Use this when you know your deployment configuration and want to predict
         its performance. Use `/recommend` when you want to find the optimal config.
 
-        With `simulator=aisimulate`, wraps `cli_estimate()` from the aisimulate
+        With `simulator=aisim`, wraps `cli_estimate()` from the aisimulate
         SDK. With `simulator=blis`, runs a generated vLLM scenario. Aggregated
         and prefill/decode disaggregated predictions are supported; P/D requests
         require an explicit `fabric` from `GET /networks`, matching GPU systems
         for both pools, and DP=1. The BLIS path creates dedicated prefill and
-        decode pools, NIXL transfer, and an always-disaggregate router profile.
+        decode pools, a NIXL transfer connector, and names the pinned build's
+        reference router configuration for the layout, written verbatim beside
+        the scenario.
         Unsupported settings return an error instead of falling back to
-        AISimulate. BLIS results do not include a KV-cache memory breakdown.
+        AISim. With `include=memory`, BLIS answers with the pool memory its own
+        kernel sized for the run: one record per pool, which is also copied onto
+        each disaggregated worker. When the build reports no pool memory the
+        response says so in `memory_unavailable_reason` rather than borrowing a
+        figure.
 
         Use the `include` query parameter to enrich the result with optional
         detail sections:
@@ -279,6 +276,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -303,12 +303,16 @@ paths:
         (TP/PP/batch_size), returns predicted TTFT, TPOT, throughput, and
         memory. Aggregated and prefill/decode disaggregated predictions are
         supported; P/D requests require an explicit `fabric` from `GET
-        /networks`, matching GPU systems for both pools, and DP=1.
+        /networks`, matching GPU systems for both pools, and DP=1. A setting
+        the request omits keeps the simulator's own default; `serving_config`
+        reports it as null when the run did not state it.
 
         Use the `include` query parameter to enrich the result with optional
         detail sections:
         - `config` — serving configuration (vLLM/SGLang parameters)
         - `memory` — per-component memory breakdown
+        - `engine` — the exact engine limits this prediction evaluated
+        - `model_info` — the model's architecture facts, classified from the same config
         - `debug` — the commands and input files that reproduce the answer
       parameters:
         - name: include
@@ -316,8 +320,13 @@ paths:
           required: false
           description: |
             Comma-separated list of optional sections to include (config,
-            memory, debug). `debug` returns a `debug` record of the commands
-            and input files that reproduce the answer, inline in the response.
+            memory, engine, model_info, debug). `engine` returns the limits the
+            reported prediction was evaluated with, and is the input
+            `POST /deploy` renders an artifact from. `model_info` returns the
+            model's architecture facts resolved from the same config, with an
+            explicit unavailable state instead of a dense assumption. `debug`
+            returns a `debug` record of the commands and input files that
+            reproduce the answer, inline in the response.
           schema:
             type: string
             example: "config,memory"
@@ -340,6 +349,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -361,7 +373,18 @@ paths:
         estimates the per-rank memory breakdown: model weights, activations,
         runtime overhead, communication buffers, and KV cache capacity.
 
-        Wraps `estimate_kv_cache()` from the aisimulate SDK.
+        With `simulator=aisim`, wraps `estimate_kv_cache()` from the aisimulate
+        SDK. With `simulator=blis`, reads the pool memory the build's own run
+        reports on its Result: the request's `max_num_tokens` becomes the pool's
+        context window, `max_batch_size` its admitted batch, and
+        `memory_fraction_value` the fraction of device memory it may use. Omit
+        the fraction to let the simulator resolve its own default: AISim applies
+        1.0, while BLIS keeps the engine's choice. The
+        pool record is returned verbatim under `pools`, and the per-GPU summary
+        fields are that record's per-rank terms. BLIS sizes from a fraction of
+        device memory, so `memory_fraction_kind=of_free` and the quantization
+        and tolerance options it does not model are refused with 422 rather
+        than mapped onto a different setting.
 
         Use the `include` query parameter to add `debug`, which returns the
         snippet that reproduces this estimate.
@@ -395,6 +418,9 @@ paths:
             `backend_version` whose performance data has no measurement for
             the requested model or compute shape. The detail names the
             versions the SDK ships for the system when another version may work.
+            A workload the hardware cannot hold is the same status: the model
+            does not fit in GPU memory, or the batch exceeds KV-cache capacity.
+            Such a refusal carries a stable `code` and `gpu_retriable: true`.
           content:
             application/json:
               schema:
@@ -415,9 +441,14 @@ paths:
         Returns backend version support, the simulator's `simulator_version`
         and `recommend_search` shape, the sizing `objectives` this simulator
         implements, and effective memory defaults. With `simulator=blis`,
-        reports the vLLM releases BLIS models, a literal default version (never
-        an AISimulate alias), a `version_support` map per release, and empty
-        per-system maps.
+        reports one entry per engine kind the pinned build models: each entry's
+        versions are the release the build models for that kind (from the
+        build's own engine report), and `version_support` states the serving
+        roles it reports for that release, so `disaggregated` is true only when
+        the build models both prefill and decode. Per-system maps are empty
+        because BLIS versions are properties of the build, not of a GPU system.
+        A build that cannot report its engines returns an empty `backends` list
+        rather than a substituted version.
       parameters:
         - name: simulator
           in: query
@@ -425,7 +456,7 @@ paths:
           description: Simulator whose backend support is reported. Discover supported values from GET /simulators.
           schema:
             type: string
-            default: aisimulate
+            default: aisim
       responses:
         '200':
           description: Backend list
@@ -475,19 +506,23 @@ paths:
                           type: string
                           nullable: true
                           description: |
-                            The simulator release this deployment runs, or null
-                            when the artifact does not report one.
+                            The simulator release this deployment runs, with
+                            the leading `v` its upstream tags use, or null when
+                            the artifact does not report one. For a BLIS commit
+                            build this is the upstream release the pinned
+                            commit descends from, not the Go pseudo-version
+                            that names the commit.
                         revision:
                           type: string
                           nullable: true
                           description: |
                             Git commit of the simulator artifact this deployment
                             runs, or null when the artifact does not report one.
-                            For AISimulate this is the SDK wheel's release
+                            For AISim this is the SDK wheel's release
                             commit; for BLIS the upstream release tag's commit.
                   default_simulator:
                     type: string
-                    example: aisimulate
+                    example: aisim
 
   /models:
     get:
@@ -499,9 +534,11 @@ paths:
         list of strings. Use include=specs to get per-model metadata (MoE
         fields, context length, attention heads, architecture).
 
-        With `simulator=blis`, returns the Hugging Face repo IDs in the pinned
-        blis-catalog that ship a derived model graph. A catalog slug is accepted
-        as an input alias for its Hugging Face ID.
+        With `simulator=blis`, returns the Hugging Face repo IDs the pinned
+        build reports in its catalog. A catalog name is accepted as an input
+        alias for its Hugging Face ID. `context_length` is the window the
+        reported model graph states, and is null for a graph that states none;
+        the service does not derive a window from any other source.
       parameters:
         - name: include
           in: query
@@ -516,7 +553,7 @@ paths:
           description: Simulator whose model support is reported. Discover supported values from GET /simulators.
           schema:
             type: string
-            default: aisimulate
+            default: aisim
       responses:
         '200':
           description: Model list
@@ -534,8 +571,12 @@ paths:
         Returns supported GPU systems. Each entry always includes id and name.
         Use include=specs to add hardware details (memory, TDP, architecture).
 
-        With `simulator=blis`, returns only the systems whose hardware BLIS has a
-        catalog chip for.
+        With `simulator=blis`, returns only the systems whose accelerator the
+        build's catalog describes. With include=specs, every value comes from
+        that chip entry; a fact the entry does not state is omitted rather than
+        taken from another simulator, so a client shows it as unavailable.
+        `gpus_per_node` is the chip's packaging where the chip states one, and
+        ConfigIQ's system catalogue otherwise.
       parameters:
         - name: include
           in: query
@@ -550,7 +591,7 @@ paths:
           description: Simulator whose GPU system support is reported. Discover supported values from GET /simulators.
           schema:
             type: string
-            default: aisimulate
+            default: aisim
       responses:
         '200':
           description: System list
@@ -577,7 +618,7 @@ paths:
           description: Simulator whose fabrics are reported. Discover supported values from GET /simulators.
           schema:
             type: string
-            default: aisimulate
+            default: aisim
       responses:
         '200':
           description: Available network fabrics
@@ -599,6 +640,134 @@ paths:
                     description: Fabric used when a P/D request omits one; null when none is modeled.
         '503':
           description: The selected simulator's catalog is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /deploy/targets:
+    get:
+      operationId: deployTargets
+      tags: [deployment]
+      summary: List the deployment targets this service can render
+      description: |
+        Reports each target with the inputs it pins and whether this deployment
+        can render it. A client disables a target from this answer instead of
+        discovering a gap after posting a render request. `available` is false
+        when the inputs the render gate needs — the pinned llm-d source tree,
+        or kustomize itself — are absent from this deployment, and
+        `unavailable_reason` says which.
+
+        `is_default` marks the target a client uses when it has no saved
+        choice; clients must read that flag rather than infer a default from
+        catalog order.
+
+        A target is experimental: the endpoint contract is stable, but the
+        artifacts are versioned by `artifact_schema_version` and the pins move
+        with the upstream release they mirror.
+      responses:
+        '200':
+          description: Deployment targets and their pins
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeployTargetsResponse'
+
+  /deploy:
+    post:
+      operationId: deploy
+      tags: [deployment]
+      summary: Render a deployable artifact from an evaluated engine configuration
+      description: |
+        Renders a pinned, render-checked deployment bundle for one target from
+        the `engine` section a prediction or recommendation returned with
+        `include=engine`. Nothing is sized here: the model server is started
+        with exactly the limits that answer was evaluated with.
+
+        The service does not return a starting point. Before responding it
+        assembles the bundle in a scratch directory and runs a render gate:
+
+        - for a Kustomize target, it builds the pinned overlay exactly as an
+          installer would, then asserts on the manifests it produced;
+        - for every target, it asserts that the rendered argv and replica
+          counts carry the evaluated limits, that the model-server (and, for a
+          P/D layout, the routing sidecar) images are pinned, and that no
+          upstream placeholder image survives;
+        - when the engine section reports a router, it asserts that the router
+          values the artifact installs embed the same configuration text the run
+          routed with: a different file is a different router, and the artifact
+          would not reproduce the measured routing.
+
+        A gate that fails is an error, not a bundle the caller discovers is
+        broken after applying it.
+
+        The bundle carries `README.md`, `PROVENANCE.md` (every pin, the
+        evaluated limits, and the gate's checks), `install.sh`, `preflight.sh`
+        (read-only: fails rather than installing into a cluster that cannot run
+        the artifact), and `verify.sh`.
+
+        A target renders limits, not a simulator: the same `engine` section is
+        accepted whichever simulator evaluated it, and `GET /deploy/targets`
+        does not name one. A limit the run left to the pinned engine
+        (`backend-default` with no value) is left to that engine: the artifact
+        omits the setting where the generator can, and the bundle warns that no
+        evaluated value backs it. A target that cannot reproduce a limit the
+        engine section marks `not-modeled`, or whose pinned image runs a
+        different engine release than the evaluated one, is refused with 422
+        unless `allow_engine_version_mismatch` is set; a mismatch that is
+        allowed is recorded in `PROVENANCE.md` and printed by `preflight.sh`.
+      parameters:
+        - name: format
+          in: query
+          required: false
+          description: |
+            `json` returns the bundle as a file list. `zip` returns the same
+            files as an archive, preserving each file's mode so the bundled
+            scripts run after extraction.
+          schema:
+            type: string
+            enum: [json, zip]
+            default: json
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeployRequest'
+      responses:
+        '200':
+          description: The rendered bundle, as a file list or a zip archive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeployArtifact'
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Unknown target id. The detail names the available targets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: |
+            The engine section cannot be reproduced by this target (a
+            `not-modeled` limit it must render, an engine release it does not
+            pin), or the generator refused the evaluated topology.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The render gate rejected the artifact.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The target's pinned inputs are absent from this deployment.
           content:
             application/json:
               schema:
@@ -689,7 +858,7 @@ components:
           example: h200_sxm
         simulator:
           type: string
-          default: aisimulate
+          default: aisim
           description: Simulator to use. Discover supported values from GET /simulators. A request never falls back to another simulator.
         backend:
           type: string
@@ -700,16 +869,17 @@ components:
           type: string
           nullable: true
           description: |
-            Backend version. AISimulate: null resolves to the system default
+            Backend version. AISim: null resolves to the system default
             (`current`, the same value `/backends` reports in
             `system_defaults`); the `current` alias behaves the same way. If
             that version has no performance data for the model, the service
             retries the newest declared versions and reports the one it used.
             Literal versions, `previous`, and `next` are pins and are never
             substituted: if the data cannot serve them, the request returns 422
-            naming the versions the SDK ships for the system. BLIS: must be one
-            of the modeled vLLM releases (0.29.0, 0.31.0, 0.32.0); null uses
-            0.31.0. Aliases and unmodeled releases return 422.
+            naming the versions the SDK ships for the system. BLIS: the build
+            fixes the engine release it prices, so null uses that release and a
+            value naming a different release returns 422 once the build can
+            report which release it models. AISim aliases are not accepted.
           default: null
         target_request_rate:
           type: number
@@ -750,7 +920,7 @@ components:
           nullable: true
           description: |
             P/D KV transfer bandwidth to model with objective=pareto under
-            AISimulate. Omit to apply AISimulate's default of no modeled
+            AISim. Omit to apply AISim's default of no modeled
             transfer delay; omission is not a fabric default. BLIS models P/D
             transfer through the selected `fabric` and rejects this field with
             422. A non-null value for any other objective is rejected with 422
@@ -857,14 +1027,17 @@ components:
           nullable: true
           minLength: 1
           description: |
-            Inter-node fabric for topology-aware P/D candidates. BLIS: omitting
-            the field applies the catalog default (`roce-200g`, reported by
-            GET /networks), while an explicit `null` asks for aggregate
-            candidates only. An unknown fabric name is rejected with 422 even
-            when the search excludes P/D, because a named fabric is a topology
-            assumption the caller made. BLIS concurrency-capacity sizing is
-            aggregate-only and rejects an explicit non-null fabric. AISimulate
-            does not consume this field and rejects a non-null value.
+            Inter-node fabric for topology-aware P/D candidates. For a
+            simulator that models P/D through a fabric, omitting the field
+            applies that simulator's catalog default (`roce-200g` for the
+            pinned deployment, reported by GET /networks), while an explicit
+            `null` asks for aggregate candidates only. The service writes the
+            resolved fabric into a disaggregated result; it never relies on a
+            simulator's own default. An unknown fabric name is rejected with
+            422 even when the search excludes P/D, because a named fabric is a
+            topology assumption the caller made. Concurrency-capacity sizing
+            is aggregate-only and rejects an explicit non-null fabric. A
+            simulator that does not consume a fabric rejects a non-null value.
           default: null
         mode:
           type: string
@@ -888,11 +1061,14 @@ components:
             when the request resolves to no fabric, and advertises that in
             `disaggregation_requires_fabric` on GET /backends.
 
-            `mode=disagg` is accepted with `objective=throughput_demand`:
-            AISimulate searches P/D for that goal, while BLIS demand sizing
-            replays open-loop traffic without a P/D transfer fabric and stays
-            aggregated. The response reports what was searched in
-            `sweep.modes_searched` rather than echoing this field.
+            `mode=disagg` is accepted with `objective=throughput_demand`: a
+            demand search covers both aggregate and P/D candidates when the
+            serving engine models both roles and `mode` is not `agg`. A
+            simulator that prices the P/D KV transfer through a network fabric
+            also needs a resolved fabric. `mode=agg`, a missing fabric for such
+            a simulator, or an engine without both roles keeps the search
+            aggregate-only and warns why. The response reports what was
+            searched in `sweep.modes_searched` rather than echoing this field.
           default: null
 
     RecommendResponse:
@@ -911,11 +1087,6 @@ components:
           type: string
           description: Serving mode chosen (agg or disagg).
           example: agg
-        aggregated_fallback:
-          nullable: true
-          description: Verified aggregate layout from the same min-GPU search, when the primary is disaggregated and top_n permits alternatives. Uses the same workload and latency targets.
-          allOf:
-            - $ref: '#/components/schemas/RecommendConfig'
         search_summary:
           type: object
           nullable: true
@@ -927,7 +1098,7 @@ components:
             configured_max_gpus:
               type: integer
               description: |
-                Configured candidate ceiling for this search. AISimulate
+                Configured candidate ceiling for this search. AISim
                 responses leave `search_summary` null; read
                 `sweep.configured_max_gpus` and `sweep.effective_max_gpus`
                 there for fit-floor adjustments.
@@ -937,7 +1108,7 @@ components:
               description: |
                 Ceiling the selected search actually used. A simulator hardware
                 limit can make it lower than `configured_max_gpus`; an
-                AISimulate fit floor can make it higher. AISimulate reports
+                AISim fit floor can make it higher. AISim reports
                 this in `sweep.effective_max_gpus`, not here.
             time_budget_seconds: { type: number }
             budget_exhausted: { type: boolean }
@@ -961,7 +1132,7 @@ components:
             KV-residency outcome. Present only with
             objective=concurrency_capacity, including when the target could not
             fit (200 with fits=false). The fit comes from the selected
-            simulator's capacity answer (AISimulate's KV estimate or BLIS's
+            simulator's capacity answer (AISim's KV estimate or BLIS's
             reported engine KV pool), not from the informational performance
             simulation.
         capacity_options:
@@ -999,6 +1170,16 @@ components:
             objective=pareto. `pareto_front` is authoritative for the
             simulator's own objectives; clients must not substitute a locally
             computed frontier for it.
+        front:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontReport'
+          nullable: true
+          description: |
+            The decision stage's prediction over the same Pareto Results, when
+            the selected simulator reports one. It is separate from
+            `views.pareto_front`, which stays authoritative. A stage that
+            cannot answer returns `available=false` with a reason; it never
+            substitutes a prediction.
 
         debug:
           nullable: true
@@ -1006,6 +1187,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this answer was evaluated with.
+            Null when the request did not ask for them.
 
     DemandOutcome:
       type: object
@@ -1018,27 +1207,46 @@ components:
           type: number
           nullable: true
           description: |
-            Request rate sustained over the arrival window of the selected
-            candidate (req/s). A replay is timed to its final completion, so
-            `completed / duration` includes one response drain; this value
-            subtracts the mean E2E latency instead and is directly comparable
-            to `target_rps`.
+            Request rate used by the sizing search (req/s). The search
+            estimates an arrival window by subtracting mean end-to-end latency
+            from the replay duration when possible.
         met:
           type: boolean
           description: |
-            True when the selected candidate sustained target_rps within a small
-            relative tolerance. This is the best of the evaluated candidates,
-            not a capacity guarantee.
+            True when the selected candidate passed the sizing search's
+            target and completion checks. The estimate can be biased by
+            queueing in a short replay.
         observed_concurrency:
           type: number
           nullable: true
-          description: Little's-law estimate, achieved_rps x mean E2E latency / 1000. Omitted when the run completed no work.
+          description: Average in-flight requests during the replay. See concurrency_basis for the source.
+        concurrency_basis:
+          type: string
+          enum: [engine_in_flight, estimated_in_flight]
+          nullable: true
+          description: |
+            Engine-reported mean in-flight count, or an estimate from the
+            replay completion rate times mean end-to-end latency, capped by
+            completed_requests. Null when unavailable.
         window_seconds:
           type: number
           nullable: true
           description: |
-            Arrival window in seconds: the replay duration minus one mean E2E
-            latency. Excludes the final response drain.
+            Window used by the sizing estimate, in seconds. When the drain
+            correction is usable, this is the replay duration minus mean
+            end-to-end latency.
+        replay_window_seconds:
+          type: number
+          nullable: true
+          description: Measurement window through the final completion, including drain.
+        replay_completion_rps:
+          type: number
+          nullable: true
+          description: Completed requests divided by replay_window_seconds, when available.
+        decode_tokens_per_second_per_request:
+          type: number
+          nullable: true
+          description: Per-request decode speed from the run, independent of the replay duration.
         completed_requests:
           type: integer
           nullable: true
@@ -1050,7 +1258,7 @@ components:
         best_observed_rps:
           type: number
           nullable: true
-          description: Highest sustained arrival-window rate across evaluated candidates, reported when the target is unmet.
+          description: Highest sizing rate estimate across evaluated candidates.
         simulator:
           type: string
           description: Simulator that produced the result, as reported by the service.
@@ -1224,7 +1432,7 @@ components:
           nullable: true
           example: random
           description: |
-            Sampler used by AISimulate (`random` or `bayesian`). BLIS enumerates
+            Sampler used by AISim (`random` or `bayesian`). BLIS enumerates
             its candidate grid and reports `enumerate`. Capacity sizing also
             enumerates and reports `enumerate` with `budget_exhausted=false`.
         seed: { type: integer, nullable: true }
@@ -1237,7 +1445,7 @@ components:
           description: |
             Whether a wall-clock search budget stopped the run. BLIS reports
             true when its search time budget stopped the enumeration before
-            every grid point ran. AISimulate reports true when a window-ladder
+            every grid point ran. AISim reports true when a window-ladder
             search ran out of its whole-request time budget
             (`MIN_GPUS_SEARCH_BUDGET_S` / `DEMAND_SEARCH_BUDGET_S`). A sampled
             sweep's trial spend is reported separately by `max_trials` and
@@ -1252,6 +1460,16 @@ components:
           type: integer
           nullable: true
           description: Highest GPU count in the window the service actually searched.
+        evaluated_gpus:
+          type: array
+          nullable: true
+          description: |
+            GPU sizes the search actually evaluated, ascending. Derived from
+            the candidate ledger (AISim) or the enumerated grid (BLIS), so a
+            wall-clock stop or a skipped window is visible as coverage rather
+            than implied by the configured window. Null when no candidate was
+            evaluated.
+          items: { type: integer }
         configured_max_gpus:
           type: integer
           nullable: true
@@ -1265,7 +1483,7 @@ components:
           description: |
             Ceiling the selected search actually used. It can be lower than
             `configured_max_gpus` when the simulator applies a hardware limit
-            (for example a single BLIS node), and higher when an AISimulate fit
+            (for example a single BLIS node), and higher when an AISim fit
             floor needs headroom (`max(configured_max_gpus, floor × 2)`).
         modes_searched:
           type: array
@@ -1274,7 +1492,7 @@ components:
             Deployment modes the search actually covered, in contract order.
             An aggregated winner can come from a search that also evaluated
             prefill/decode, so `chosen_mode` describes the recommendation, not
-            the search space. AISimulate reports the union over the GPU windows
+            the search space. AISim reports the union over the GPU windows
             that returned a result; BLIS reports the modes its candidate grid
             reached, where a candidate that ran and failed still counts, and
             also lists them in `search_summary.modes_searched`. Null when the
@@ -1285,7 +1503,7 @@ components:
       type: object
       required: [candidate_id, status, mode, topology, simulator]
       description: |
-        One evaluated candidate from a pareto sweep. AISimulate candidates are
+        One evaluated candidate from a pareto sweep. AISim candidates are
         copied verbatim from the SDK record; BLIS candidates are constructed by
         the service from its own measured runs.
       properties:
@@ -1318,6 +1536,14 @@ components:
         simulator:
           type: string
           description: Simulator that produced this candidate.
+        engine:
+          oneOf:
+            - $ref: '#/components/schemas/EngineSection'
+            - type: 'null'
+          description: |
+            The engine limits this candidate was evaluated with, when the kept
+            prediction config compiles under the running SDK. Null otherwise,
+            rather than a reconstructed default.
 
     CandidateViews:
       type: object
@@ -1330,6 +1556,167 @@ components:
         top_n:
           type: array
           items: { type: string }
+
+    DecisionFrontReport:
+      type: object
+      required: [available]
+      description: |
+        A decision stage's prediction over one Pareto sweep's own Results. The
+        prediction is reported separately from the measured frontier and never
+        replaces it.
+      properties:
+        available:
+          type: boolean
+          description: Whether the stage produced a prediction for this sweep.
+        reason:
+          type: string
+          nullable: true
+          description: Why no prediction exists, when `available` is false.
+        epsilon:
+          type: number
+          nullable: true
+          description: The stage's front tolerance.
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontPoint'
+        certification:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontCertification'
+          nullable: true
+        artifact:
+          allOf:
+            - $ref: '#/components/schemas/DecisionFrontArtifact'
+          nullable: true
+        extrapolated:
+          type: boolean
+          description: |
+            True when the case's points differ along a dimension that was
+            neither varied in training nor carried by the simulator's upstream
+            code. The verdicts resting on that dimension are extrapolated, not
+            trained.
+        dimensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionFrontDimension'
+          description: |
+            The dimensions along which the case's points differ, each with its
+            training-support class. Empty when the artifact records no training
+            support or every difference was class (a).
+        front_basis:
+          type: [string, "null"]
+          enum: [simulator, null]
+          description: |
+            `simulator` when every non-load difference is class (b), so `points`
+            carries the simulator's own front and ordering rather than the
+            fitted stage's. Null otherwise.
+
+    DecisionFrontDimension:
+      type: object
+      required: [name, class]
+      properties:
+        name:
+          type: string
+        class:
+          type: string
+          enum: [a, b, c]
+          description: |
+            (a) varied in training; (b) not varied but carried by the
+            simulator's upstream model; (c) neither, so verdicts resting on it
+            are extrapolated.
+        note:
+          type: [string, "null"]
+          description: The report's explanation of the class, when it states one.
+
+    DecisionFrontPoint:
+      type: object
+      required: [name, basis, fronts]
+      properties:
+        name:
+          type: string
+          description: The candidate ID the sweep uses for this Result.
+        basis:
+          type: string
+          enum: [simulated, estimated, not_simulated]
+          description: |
+            Whether the simulator supplied the point's objectives, the
+            artifact's fallback estimated them, or neither answered.
+        estimated_because:
+          type: string
+          nullable: true
+          description: Why the fallback placed an estimated point.
+        excluded:
+          type: string
+          nullable: true
+          description: Why the stage excluded the point, when it did.
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontMembership'
+
+    DecisionFrontMembership:
+      type: object
+      required: [answered, on_front, front_score]
+      properties:
+        answered:
+          type: boolean
+          description: Whether the stage answered this front for the point.
+        estimated:
+          type: boolean
+          description: Whether the artifact's fallback answered instead of the simulator.
+        on_front:
+          type: boolean
+        front_score:
+          type: number
+          description: |
+            A ranking score within this report only. It is not a probability
+            and is not comparable across reports.
+
+    DecisionFrontCoverage:
+      type: object
+      required: [training_pairs, pairs, certified, coverage, dominance_pairs, certified_dominance]
+      properties:
+        bound:
+          type: number
+          nullable: true
+        training_pairs: { type: integer }
+        pairs: { type: integer }
+        certified: { type: integer }
+        coverage: { type: number }
+        dominance_pairs: { type: integer }
+        certified_dominance: { type: integer }
+
+    DecisionFrontCertification:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean }
+        alpha:
+          type: number
+          nullable: true
+        fronts:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/DecisionFrontCoverage'
+
+    DecisionFrontArtifact:
+      type: object
+      properties:
+        dir:
+          type: string
+          nullable: true
+        training_data_hash:
+          type: string
+          nullable: true
+        writer_commit:
+          type: string
+          nullable: true
+        role_counts:
+          type: object
+          additionalProperties: { type: integer }
+        features:
+          type: integer
+          nullable: true
 
     RecommendConfig:
       type: object
@@ -1376,6 +1763,11 @@ components:
           nullable: true
           description: Context parallel size.
 
+        bs:
+          type: integer
+          nullable: true
+          description: Batch size. For aggregate demand sizing, this is the evaluated scheduler sequence limit when available.
+
         # Performance
         ttft:
           type: number
@@ -1388,7 +1780,11 @@ components:
           description: Predicted end-to-end request latency (ms).
         concurrency:
           type: integer
-          description: Cluster-wide concurrency level at which these metrics hold.
+          nullable: true
+          description: |
+            Cluster-wide concurrency level. For demand sizing, this is the
+            rounded mean in-flight request count described by demand.concurrency_basis,
+            or null when that count is unavailable.
         request_rate:
           type: number
           description: Achievable request rate (req/s).
@@ -1402,7 +1798,10 @@ components:
           description: Tokens/s per GPU.
         tokens_per_second_per_user:
           type: number
-          description: Tokens/s per concurrent user.
+          nullable: true
+          description: |
+            Tokens/s per concurrent user. For demand sizing, this is decode
+            speed per request when available.
 
         # Memory and metadata
         memory:
@@ -1457,6 +1856,13 @@ components:
           $ref: '#/components/schemas/MemoryBreakdown'
 
         # Disaggregated detail (present for disagg results)
+        fabric:
+          type: string
+          nullable: true
+          description: |
+            Inter-node fabric the disaggregated topology transferred KV over,
+            as resolved by the service. Present only for a disaggregated result
+            whose simulator models a fabric; null otherwise.
         prefill_config:
           nullable: true
           description: Prefill worker parallelism and serving config (disaggregated results only).
@@ -1465,6 +1871,13 @@ components:
           nullable: true
           description: Decode worker parallelism and serving config (disaggregated results only).
           $ref: '#/components/schemas/WorkerConfig'
+        engine:
+          oneOf:
+            - $ref: '#/components/schemas/EngineSection'
+            - type: 'null'
+          description: |
+            The engine limits this config was evaluated with (present when
+            include=engine). `POST /deploy` renders from exactly this section.
 
     WorkerConfig:
       type: object
@@ -1497,7 +1910,7 @@ components:
         memory_gb:
           type: number
           nullable: true
-          description: Memory usage (GB).
+          description: Peak memory one worker's GPU holds (GB).
         gemm:
           type: string
           nullable: true
@@ -1526,6 +1939,12 @@ components:
           nullable: true
           description: Per-component memory breakdown (present when include=memory).
           $ref: '#/components/schemas/MemoryBreakdown'
+        memory_pool:
+          nullable: true
+          description: |
+            This pool's own memory record, when the simulator reports one
+            (present when include=memory).
+          $ref: '#/components/schemas/MemoryPool'
 
     ServingConfig:
       type: object
@@ -1568,6 +1987,209 @@ components:
           type: string
           description: Quantization mode (fp8, int8, auto, etc).
 
+    # ── Engine limits ──────────────────────────────────────────────────────
+
+    EngineField:
+      type: object
+      required: [value, source]
+      description: |
+        One engine limit, with the reason it holds that value. The `source`
+        tells a caller whether the number was evaluated, merely requested, a
+        backend default, or not modeled at all:
+
+        - `evaluated` — the simulator resolved and used this value; a
+          deployment must render it.
+        - `requested` — the caller asked for it, and it rides along to a role
+          the simulator does not evaluate (for example chunked prefill on a
+          decode pool).
+        - `backend-default` — no side stated a value, so the backend's own
+          default applies. `value` is null when the artifact should leave the
+          setting to the pinned engine.
+        - `not-modeled` — the run states nothing here. `value` is null, and a
+          deployment target that needs the field must refuse rather than
+          invent one.
+      properties:
+        value:
+          nullable: true
+          description: The limit, or null when the run does not state one.
+          oneOf:
+            - type: number
+            - type: boolean
+            - type: string
+            - type: "null"
+        source:
+          type: string
+          enum: [evaluated, requested, backend-default, not-modeled]
+
+    EngineRole:
+      type: object
+      description: |
+        The engine limits for one serving role. Every field is an `EngineField`,
+        so an unmodeled limit is explicit rather than absent.
+      properties:
+        replicas:
+          $ref: '#/components/schemas/EngineField'
+        tensor_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        pipeline_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        data_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        context_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        decode_context_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        moe_tensor_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        moe_expert_parallel_size:
+          $ref: '#/components/schemas/EngineField'
+        max_model_len:
+          $ref: '#/components/schemas/EngineField'
+        max_num_seqs:
+          $ref: '#/components/schemas/EngineField'
+        max_num_batched_tokens:
+          $ref: '#/components/schemas/EngineField'
+        block_size:
+          $ref: '#/components/schemas/EngineField'
+        gpu_memory_utilization:
+          $ref: '#/components/schemas/EngineField'
+        enable_prefix_caching:
+          $ref: '#/components/schemas/EngineField'
+        enable_chunked_prefill:
+          $ref: '#/components/schemas/EngineField'
+        kv_cache_dtype:
+          $ref: '#/components/schemas/EngineField'
+        quantization:
+          $ref: '#/components/schemas/EngineField'
+        extra_args:
+          type: array
+          items:
+            type: string
+          default: []
+          description: |
+            Model-server arguments a validated recipe needs beyond the limits
+            above (an attention backend, a parser, a tokenizer mode). `POST
+            /deploy` appends them verbatim to the role's argv, and the render
+            gate checks that they appear there in order. The simulator did not
+            evaluate them, so a deployment that carries any returns a warning.
+            A flag naming a limit this role states, a value the engine section
+            already names (`--model`, `--served-model-name`), one the target
+            already renders, or a short alias such as `-tp` is refused with
+            422: leave the limit's value null to pass it here instead. Model
+            identity is refused on every target, whether the target spells it
+            as a flag or as a positional argument. Only the names of these
+            arguments are recorded in `PROVENANCE.md`; values are omitted.
+        env:
+          type: object
+          additionalProperties:
+            type: string
+          default: {}
+          description: |
+            Environment variables `POST /deploy` sets verbatim on the role's
+            model-server container, after the target's own so they take
+            precedence. A variable the target fills from a secret or other
+            reference cannot be replaced and is refused with 422. The render
+            gate checks each one's deployed value. Only the names of these
+            variables are recorded in `PROVENANCE.md`; values are omitted.
+
+    EngineRouter:
+      type: object
+      required: [policy, path, sha256]
+      description: |
+        The router configuration the evaluated run routed with. A run that
+        names no router block routes with the router's built-in default; a
+        recipe that needs a policy of its own names one of the reference files
+        its pinned router build embeds. Reported so a deployment can install the
+        same file instead of a similar-looking one.
+      properties:
+        policy:
+          type: string
+          description: |
+            The reference policy the simulator selected, as its router build
+            names it. It identifies the file for a reader; `sha256` is what a
+            deployment verifies.
+          example: llm-d-optimized-baseline
+        path:
+          type: string
+          description: |
+            The configuration file inside the simulator's pinned router build,
+            relative to that build's reference-configs root.
+          example: guides/optimized-baseline.yaml
+        sha256:
+          type: string
+          description: |
+            Digest of the configuration text the run evaluated. An artifact
+            whose own router values carry different text deploys a different
+            router, and `POST /deploy` refuses it.
+        version:
+          type: string
+          nullable: true
+          description: Router module version the simulator build embeds, when it reports one.
+          example: v1.0.0-blis.6
+
+    EngineSection:
+      type: object
+      required: [model, backend, mode]
+      description: |
+        The exact engine limits an answer was evaluated with, returned by
+        `include=engine`. It is the input `POST /deploy` renders an artifact
+        from, so nothing is re-derived between the prediction and the
+        deployment.
+
+        The section reports only what the selected simulator stated. BLIS reads
+        the scenario document it wrote: a limit the document states is
+        `evaluated`, and one it leaves out is `backend-default` with no value. A
+        run that does not model a field at all (for example a BLIS prediction
+        that reports no block size) marks it `not-modeled` rather than filling
+        in a backend default the reported numbers did not depend on.
+
+        `POST /recommend` reports the section on the recommended config for
+        every objective, and a Pareto sweep reports it per row in
+        `candidates[].engine` and on each entry in `configs[]`. A
+        concurrency-capacity answer marks each replica's `max_num_seqs` as
+        `requested`: the probe runs one request, while the answer sizes the
+        deployment for the caller's target concurrency split across replicas.
+        Its `max_model_len` is the per-sequence context capacity was sized for,
+        so one replica can hold it.
+      properties:
+        model:
+          type: string
+          description: Model the run evaluated.
+        backend:
+          type: string
+          description: Serving runtime being modeled (vllm, sglang, trtllm).
+        backend_version:
+          type: string
+          nullable: true
+          description: Engine release the run used, when the simulator resolved one.
+        mode:
+          type: string
+          enum: [agg, disagg]
+          description: |
+            Serving layout. `agg` sets `agg`; `disagg` sets `prefill` and
+            `decode`. The roles the other mode names are absent.
+        agg:
+          allOf:
+            - $ref: '#/components/schemas/EngineRole'
+          nullable: true
+        prefill:
+          allOf:
+            - $ref: '#/components/schemas/EngineRole'
+          nullable: true
+        decode:
+          allOf:
+            - $ref: '#/components/schemas/EngineRole'
+          nullable: true
+        router:
+          allOf:
+            - $ref: '#/components/schemas/EngineRouter'
+          nullable: true
+          description: |
+            The router configuration the run routed with. Null when the
+            simulator reports none, which is a capability it either lacks or
+            does not model; a deployment target that installs its own router
+            then cannot reproduce the run's routing.
+
     # ── Estimate ───────────────────────────────────────────────────────────
 
     EstimateRequest:
@@ -1584,7 +2206,7 @@ components:
           example: h200_sxm
         simulator:
           type: string
-          default: aisimulate
+          default: aisim
           description: Simulator to use. Discover supported values from GET /simulators. A request never falls back to another simulator.
         backend:
           type: string
@@ -1595,16 +2217,17 @@ components:
           type: string
           nullable: true
           description: |
-            Backend version. AISimulate: null resolves to the system default
+            Backend version. AISim: null resolves to the system default
             (`current`, the same value `/backends` reports in
             `system_defaults`); the `current` alias behaves the same way. If
             that version has no performance data for the model, the service
             retries the newest declared versions and reports the one it used.
             Literal versions, `previous`, and `next` are pins and are never
             substituted: if the data cannot serve them, the request returns 422
-            naming the versions the SDK ships for the system. BLIS: must be one
-            of the modeled vLLM releases (0.29.0, 0.31.0, 0.32.0); null uses
-            0.31.0. Aliases and unmodeled releases return 422.
+            naming the versions the SDK ships for the system. BLIS: the build
+            fixes the engine release it prices, so null uses that release and a
+            value naming a different release returns 422 once the build can
+            report which release it models. AISim aliases are not accepted.
           default: null
         mode:
           type: string
@@ -1615,7 +2238,7 @@ components:
           type: string
           nullable: true
           minLength: 1
-          description: Inter-node fabric for P/D transfer; list values with GET /networks. BLIS consumes it; AISimulate does not.
+          description: Inter-node fabric for P/D transfer; list values with GET /networks. BLIS consumes it; AISim does not.
           default: null
         decode_system:
           type: string
@@ -1638,7 +2261,9 @@ components:
             of `isl`, not additional input: `prefix=1000, isl=4000` means 3000
             uncached input tokens. A value greater than `isl` or a supplied
             context limit (`max_seq_len`, or a disaggregated pool's sequence
-            length) is rejected with 422. Requests reuse the shared prefix when
+            length) is rejected with 422. A simulator that cannot represent a
+            fully cached prompt rejects `prefix == isl` with 422; the response
+            names the limit. Requests reuse the shared prefix when
             `requests_per_load_unit` asks for more than one request per
             concurrency slot.
           default: 0
@@ -1810,6 +2435,26 @@ components:
         tpot:
           type: number
           description: Predicted TPOT (ms).
+        ttft_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TTFT over requests (ms), beside the mean in `ttft`.
+            A benchmark reports the median of its requests, so a comparison
+            with one uses this field. Null when the simulator states no median.
+        tpot_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted TPOT over requests (ms), beside the mean in `tpot`.
+            Null when the simulator states no median.
+        request_latency_p50:
+          type: number
+          nullable: true
+          description: |
+            Median predicted end-to-end request latency over requests (ms),
+            beside the mean in `request_latency`. Null when the simulator
+            states no median.
         request_latency:
           type: number
           nullable: true
@@ -1892,6 +2537,24 @@ components:
           nullable: true
           description: Per-component memory breakdown (present when include=memory).
           $ref: '#/components/schemas/MemoryBreakdown'
+        engine:
+          oneOf:
+            - $ref: '#/components/schemas/EngineSection'
+            - type: 'null'
+          description: |
+            The engine limits this prediction evaluated (present when
+            include=engine). Null for a result that carries no compiled spec,
+            rather than a reconstructed default.
+        memory_pools:
+          type: array
+          description: |
+            Every pool the run sized, exactly as the selected simulator reported
+            it (present when include=memory). Each disaggregated worker also
+            carries its own pool under `prefill_config.memory_pool` and
+            `decode_config.memory_pool`. Empty when the simulator reported none;
+            `memory_unavailable_reason` then explains why.
+          items:
+            $ref: '#/components/schemas/MemoryPool'
 
         debug:
           nullable: true
@@ -1899,6 +2562,14 @@ components:
             Present only when the request asked for `include=debug`: the
             commands and input files that reproduce this answer.
           $ref: '#/components/schemas/ReplayRecord'
+        model_info:
+          oneOf:
+            - $ref: '#/components/schemas/ModelInfo'
+            - type: 'null'
+          description: |
+            The model's architecture facts (present when include=model_info).
+            Resolved from the same model config this prediction was evaluated
+            with. Null when the request did not ask for them.
 
     # ── Memory ─────────────────────────────────────────────────────────────
 
@@ -1916,7 +2587,7 @@ components:
           example: h200_sxm
         simulator:
           type: string
-          default: aisimulate
+          default: aisim
           description: Simulator to use. Only a simulator that reports the memory capability accepts this endpoint; others return 422.
         backend:
           type: string
@@ -1944,8 +2615,13 @@ components:
           default: of_total
         memory_fraction_value:
           type: number
-          description: Fraction of memory to use for KV cache [0.0, 1.0].
-          default: 1.0
+          nullable: true
+          description: |
+            Fraction of memory to use for KV cache [0.0, 1.0]. Omit it to let
+            the selected simulator resolve its own default: AISim applies its
+            documented 1.0, while a simulator whose engine chooses its own
+            fraction keeps that choice.
+          default: null
           minimum: 0.0
           maximum: 1.0
         tp_size:
@@ -2005,22 +2681,35 @@ components:
           description: Simulator that provided the memory estimate. Only a simulator that reports the memory capability answers this endpoint.
         total_gpu_capacity_bytes:
           type: integer
-          description: Total GPU memory capacity (bytes).
+          description: Total GPU memory capacity on one device (bytes).
         total_kv_size_bytes:
           type: integer
-          description: KV cache size (bytes).
+          description: KV cache one rank (one GPU) holds, in bytes.
         kv_size_per_token_bytes:
           type: integer
-          description: KV cache per token (bytes).
+          description: KV cache one rank holds per token, in bytes.
         total_kv_size_tokens:
           type: integer
-          description: Maximum tokens that fit in the KV cache.
+          description: Maximum tokens one rank's KV cache holds.
         source:
           type: string
           enum: [native, naive_fallback]
           description: Estimation method used.
         memory_breakdown:
           $ref: '#/components/schemas/MemoryBreakdown'
+        pools:
+          type: array
+          description: |
+            The pool record exactly as the selected simulator reported it. Empty
+            for a simulator that reports no per-pool record.
+          items:
+            $ref: '#/components/schemas/MemoryPool'
+        warnings:
+          type: array
+          description: |
+            Things the caller must know about the answer, such as an input that
+            was not applied. Empty when there is nothing to report.
+          items: { type: string }
         tolerance_adjusted:
           type: object
           nullable: true
@@ -2042,6 +2731,11 @@ components:
 
     MemoryBreakdown:
       type: object
+      description: |
+        Memory terms per GPU, as the selected simulator reports them: weights
+        are already sharded across the deployment's parallelism, and KV is one
+        rank's pool. The five terms describe one GPU's footprint, not the
+        cluster total.
       properties:
         weights_bytes:
           type: integer
@@ -2058,6 +2752,107 @@ components:
         kv_cache_bytes:
           type: integer
           description: KV cache memory (bytes). Mirrors total_kv_size_bytes.
+
+    MemoryPoolFixed:
+      type: object
+      description: |
+        The kernel's request-independent occupancy, decomposed by term. The
+        terms sum to `total`.
+      required: [total, weights, activation_peak, cuda_graph, eplb_redundant, comm_buffers, non_torch, engine_buffers]
+      properties:
+        total:
+          type: integer
+          description: Total fixed occupancy (bytes per rank).
+        weights:
+          type: integer
+          description: Model weight memory, excluding a redundant expert copy.
+        activation_peak:
+          type: integer
+          description: Peak activation memory.
+        cuda_graph:
+          type: integer
+          description: CUDA graph capture reservation.
+        eplb_redundant:
+          type: integer
+          description: Redundant expert-parallel load-balancer copy.
+        comm_buffers:
+          type: integer
+          description: Communication buffers.
+        non_torch:
+          type: integer
+          description: Allocations outside the framework's own allocator.
+        engine_buffers:
+          type: integer
+          description: The serving engine's own buffers.
+
+    MemoryPoolKv:
+      type: object
+      description: |
+        One rank's KV pool, plus what one serving instance holds. Every term is
+        per rank (per GPU) except the `aggregate_*` terms.
+      required: [block_tokens, block_bytes, per_token_bytes, blocks_per_rank, tokens_per_rank, bytes_per_rank, data_parallel, aggregate_blocks, aggregate_tokens, aggregate_bytes]
+      properties:
+        block_tokens:
+          type: integer
+          description: Tokens per KV block.
+        block_bytes:
+          type: integer
+          description: Bytes per KV block.
+        per_token_bytes:
+          type: integer
+          description: KV bytes per token per rank.
+        blocks_per_rank:
+          type: integer
+          description: KV blocks one rank holds.
+        tokens_per_rank:
+          type: integer
+          description: KV tokens one rank holds.
+        bytes_per_rank:
+          type: integer
+          description: KV bytes one rank holds.
+        data_parallel:
+          type: integer
+          description: Data-parallel width the pool was sized for.
+        aggregate_blocks:
+          type: integer
+          description: KV blocks one instance holds.
+        aggregate_tokens:
+          type: integer
+          description: KV tokens one instance holds.
+        aggregate_bytes:
+          type: integer
+          description: KV bytes one instance holds.
+
+    MemoryPool:
+      type: object
+      description: |
+        One pool's memory exactly as the simulator that sized it reported it.
+        A client renders each term the simulator names instead of folding the
+        record into another simulator's shape.
+      required: [role, engine, device_bytes, budget_bytes, reserved_bytes, fixed, allocatable_bytes, kv]
+      properties:
+        role:
+          type: string
+          description: Serving role this pool fills (for example `colocated`, `prefill`, `decode`).
+        engine:
+          type: string
+          description: Engine kind whose memory model sized this pool.
+        device_bytes:
+          type: integer
+          description: Total device memory per rank (bytes).
+        budget_bytes:
+          type: integer
+          description: The part of the device this pool may use (bytes).
+        reserved_bytes:
+          type: integer
+          description: Static reservation (for example LoRA adapters) the engine gives up before sizing the KV pool (bytes).
+        fixed:
+          $ref: '#/components/schemas/MemoryPoolFixed'
+        allocatable_bytes:
+          type: integer
+          description: Bytes the budget leaves for the KV pool and unclaimed slack after the fixed occupancy and reservation (bytes).
+        kv:
+          $ref: '#/components/schemas/MemoryPoolKv'
 
     # ── Catalog ────────────────────────────────────────────────────────────
 
@@ -2176,9 +2971,389 @@ components:
             `run.sh` for the record: every non-candidate invocation in execution
             order, pinned to the versions above.
 
+    # ── Deployment ─────────────────────────────────────────────────────────
+
+    ModelInfo:
+      type: object
+      required: [model, available, is_moe, architecture, source, reason]
+      description: |
+        A model's architecture facts, classified once from the model config the
+        answer's evaluation was handed. Reported only when the request asked for
+        `include=model_info`.
+
+        The facts are available when the request supplied `model_config_data`,
+        or the model id is one whose config ships inside the service image.
+        A local checkpoint directory and an identifier whose config would be
+        fetched from the model hub at evaluation time both report unavailable
+        with a reason: those files can differ from what the run reads, so the
+        answer never claims facts it cannot bind. On BLIS the request's config
+        is not the simulator's input at all, so the facts are likewise
+        unavailable there.
+      properties:
+        model:
+          type: string
+          description: The model id the answer evaluated.
+          example: Qwen/Qwen3-32B
+        available:
+          type: boolean
+          description: |
+            Whether the config resolved to an architecture. False means the
+            facts are unknown and must not be treated as a dense model.
+        is_moe:
+          type: boolean
+          nullable: true
+          description: |
+            True when the model has expert layers, so expert tensor/expert
+            parallelism apply. False means those limits are inapplicable and
+            must not be mapped. Null when the facts are unavailable. Classified
+            from model config, never a name or expert-count rule.
+        architecture:
+          type: string
+          nullable: true
+          description: Architecture the resolved config states; null when unavailable.
+          example: Qwen3ForCausalLM
+        source:
+          type: [string, "null"]
+          enum: [resolved, supplied-config, null]
+          description: |
+            `resolved` when the config ships inside the service image (a bundled
+            model id), `supplied-config` when the request's `model_config_data`
+            was the input, null when the facts are unavailable.
+        reason:
+          type: string
+          nullable: true
+          description: Why the facts are unavailable, when `available` is false.
+
+    DeployRequest:
+      type: object
+      required: [target, engine, system, isl, osl]
+      description: |
+        One deployment, rendered from limits the simulator already evaluated.
+        The request carries no sizing intent: pass the `engine` section a
+        prediction returned with `include=engine` and the service renders
+        exactly those values.
+      properties:
+        target:
+          type: string
+          description: Deployment target id from `GET /deploy/targets`.
+          example: llm-d
+        engine:
+          $ref: '#/components/schemas/EngineSection'
+        system:
+          type: string
+          description: Hardware SKU the evaluated run used.
+          example: h200_sxm
+        served_model_name:
+          type: string
+          nullable: true
+          description: Name the OpenAI-compatible endpoint serves. Defaults to the model path.
+        model_config_data:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            The model's `config.json`, for a model this deployment cannot
+            resolve on its own. The same value the prediction was given.
+        isl:
+          type: integer
+          minimum: 1
+          description: |
+            Input tokens per request the evaluation used. Required: the
+            generator states the workload in the artifact, so it cannot be
+            invented.
+        osl:
+          type: integer
+          minimum: 1
+          description: Output tokens per request the evaluation used.
+        concurrency:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: Concurrency the run targeted, when it stated one.
+        namespace:
+          type: string
+          default: configiq
+          description: Namespace the artifact installs into. Defaults are written into the bundle.
+        name_prefix:
+          type: string
+          nullable: true
+          maxLength: 40
+          description: Resource-name prefix (default `configiq`).
+        image:
+          type: string
+          nullable: true
+          description: Model-server image override. Defaults to the target's pinned image.
+        allow_engine_version_mismatch:
+          type: boolean
+          default: false
+          description: |
+            Render even when the target's pinned image runs a different engine
+            release than the evaluated one. The mismatch is recorded in the
+            artifact provenance and checked by `preflight.sh`.
+        model:
+          $ref: '#/components/schemas/ModelSpec'
+        startup_probe_seconds:
+          type: integer
+          nullable: true
+          minimum: 10
+          maximum: 3600
+          description: |
+            Caller-supplied startup budget. Overrides the target's derived
+            budget, and the provenance records it as caller-supplied.
+        node_selector:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+          description: |
+            Node labels each model-server pod must match. Rendered verbatim on
+            every pool of a target that renders the serving resource, and
+            refused by a target that does not. It is a deployment assumption:
+            pinning the GPU model the run was evaluated on is the caller's
+            statement, not something this service derives. An empty object is
+            the same as omitting it.
+        cpu_cores:
+          type: number
+          nullable: true
+          exclusiveMinimum: 0
+          maximum: 512
+          description: |
+            CPU cores requested and limited for each model-server replica. A
+            deployment assumption, not a simulator estimate; omitted means the
+            platform's own default applies.
+        memory_gib:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 8192
+          description: |
+            Host memory in GiB requested and limited for each model-server
+            replica. This is not GPU memory.
+
+    ModelSpec:
+      type: object
+      required: [uri]
+      description: |
+        Where the deployed service reads its model from. Only a target that
+        lists `model_sources` accepts this; a target that resolves the model
+        from the evaluated section refuses it rather than ignoring it.
+      properties:
+        uri:
+          type: string
+          pattern: '^(?:pvc|oci|s3|hf)://[^\s''"]+$'
+          description: |
+            `pvc://<claim>/<path>`, `oci://<image>`, `s3://<bucket>/<prefix>`,
+            or `hf://<org>/<model>`. The scheme must be one the target reports.
+        weight_bytes:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: |
+            Model weight size from the memory estimate. It bounds the startup
+            probe budget; when it is omitted no probe is rendered and the
+            artifact reports that startup is unbounded.
+
+    DeployTargetInfo:
+      type: object
+      required:
+        - id
+        - name
+        - description
+        - kind
+        - modes
+        - backends
+        - engine_versions
+        - pins
+        - available
+        - artifact_schema_version
+        - experimental
+        - requires
+        - model_sources
+        - is_default
+      properties:
+        id:
+          type: string
+          example: llm-d
+        name:
+          type: string
+        description:
+          type: string
+        kind:
+          type: string
+          description: Renderer family the target uses.
+          enum: [llm-d, dynamo-dgd, llminferenceservice]
+        modes:
+          type: array
+          items:
+            type: string
+            enum: [agg, disagg]
+        backends:
+          type: array
+          items: { type: string }
+        engine_versions:
+          type: array
+          items: { type: string }
+          description: Engine releases the target's pinned image runs.
+        pins:
+          type: object
+          additionalProperties: { type: string }
+          description: Release pins the artifact records, verbatim.
+        available:
+          type: boolean
+          description: Whether this deployment carries the inputs the render gate needs.
+        unavailable_reason:
+          type: string
+          nullable: true
+        artifact_schema_version:
+          type: string
+          description: Version of the bundle layout and PROVENANCE format.
+        experimental:
+          type: boolean
+          description: The artifact contract may change with the upstream release it pins.
+        requires:
+          type: array
+          description: |
+            APIs the target needs in the deploy cluster. A client checks each by
+            discovery; an unresolvable one makes the target unavailable there.
+          items:
+            $ref: '#/components/schemas/DeployTargetRequirement'
+        model_sources:
+          type: array
+          description: Model-source schemes the target accepts, with their acquisition class.
+          items:
+            $ref: '#/components/schemas/ModelSourceInfo'
+        is_default:
+          type: boolean
+          description: |
+            True for the target a client uses when it has no saved choice.
+            Clients read this flag instead of inferring a default from catalog
+            order. A default the deployment reports `available: false` is not
+            usable, so a client falls back to the first available target.
+
+    DeployTargetsResponse:
+      type: object
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeployTargetInfo'
+
+    DeployTargetRequirement:
+      type: object
+      required: [group, version, resource, purpose]
+      description: |
+        One API a target needs present in the cluster it deploys to. The client
+        checks these by discovery rather than by product identity.
+      properties:
+        group:
+          type: string
+          example: serving.kserve.io
+        version:
+          type: string
+          example: v1alpha2
+        resource:
+          type: string
+          example: llminferenceservices
+        purpose:
+          type: string
+
+    ModelSourceInfo:
+      type: object
+      required: [id, acquisition, verifiable, description]
+      description: |
+        One model-source scheme a target accepts. `acquisition` is what the
+        runtime does with the uri; `verifiable` means only that a cluster-side
+        preflight can confirm the source resolves, never that its contents were
+        checked.
+      properties:
+        id:
+          type: string
+          enum: [pvc, oci, s3, hf]
+        acquisition:
+          type: string
+          enum: [mount, copy]
+        verifiable:
+          type: boolean
+        description:
+          type: string
+
+    DeployFile:
+      type: object
+      required: [path, contents, mode]
+      properties:
+        path:
+          type: string
+          description: Path relative to the bundle root.
+        contents:
+          type: string
+          description: File contents, verbatim.
+        mode:
+          type: integer
+          description: POSIX mode; scripts are `0o755` so a zip extract keeps them runnable.
+
+    DeployCheck:
+      type: object
+      required: [id, status, detail]
+      description: One assertion the render gate ran against the assembled artifact.
+      properties:
+        id:
+          type: string
+          enum: [kustomize-build, resources, engine-limits, passthrough, images, placeholders, install-references, router-config]
+        status:
+          type: string
+          enum: [passed, skipped, failed]
+        detail:
+          type: string
+          description: |
+            `router-config` compares the digest the engine section reports with
+            the configuration text the artifact's own router values embed. A
+            mismatch is `failed` and refuses the render: the artifact would
+            deploy a router the prediction did not price. A section that
+            reports no router, or a target that installs none, is `skipped`
+            with the reason.
+
+    DeployArtifact:
+      type: object
+      required: [target, artifact_schema_version, engine, pins, checks, files, manifest]
+      properties:
+        target:
+          type: string
+        artifact_schema_version:
+          type: string
+        engine:
+          $ref: '#/components/schemas/EngineSection'
+        pins:
+          type: object
+          additionalProperties: { type: string }
+        checks:
+          type: array
+          description: The render gate's result. A failed check is a 500, never a 200.
+          items:
+            $ref: '#/components/schemas/DeployCheck'
+        warnings:
+          type: array
+          items: { type: string }
+          description: |
+            Accepted departures from the pins (an allowed engine-version
+            mismatch, generator outputs left out of the bundle). The same text
+            is written to `PROVENANCE.md`.
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeployFile'
+        manifest:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            The single Kubernetes object the artifact creates, when the target
+            renders one. A client applies this value instead of parsing a file
+            to reconstruct the object, so the two cannot drift.
+
     BackendListResponse:
       type: object
-      required: [simulator, simulator_version, recommend_search, objectives, backends]
+      required: [simulator, simulator_version, recommend_search, decision_front, objectives, backends]
       properties:
         simulator:
           type: string
@@ -2193,6 +3368,12 @@ components:
             Shape of the service's recommendation search. `windowed` means the
             service walks a GPU window ladder; `single` means one bounded
             search per action. Both are one client request.
+        decision_front:
+          type: boolean
+          description: |
+            Whether a Pareto answer carries a decision-stage prediction beside
+            the measured frontier. Clients render `front` when present and do
+            not infer its shape from the simulator name.
         objectives:
           type: array
           description: |
@@ -2216,7 +3397,7 @@ components:
           example: vllm
         aisimulate_id:
           type: string
-          description: The corresponding AISimulate backend ID, when the simulator reuses one.
+          description: The corresponding AISim backend ID, when the simulator reuses one.
         versions:
           type: array
           description: Engine versions the simulator models.
@@ -2226,7 +3407,7 @@ components:
           type: string
           nullable: true
           description: |
-            The version used when a request omits backend_version. AISimulate reports
+            The version used when a request omits backend_version. AISim reports
             its per-system namespace (`current`); BLIS reports a literal release.
         memory_fraction:
           type: number
@@ -2238,6 +3419,10 @@ components:
         runtime_field:
           type: string
           nullable: true
+          description: |
+            The engine's own name for the memory-fraction control a client sets
+            (for example `gpu_memory_utilization` or `mem_fraction_static`).
+            Null when the engine kind has no such control.
         systems:
           type: object
           additionalProperties:
@@ -2260,7 +3445,7 @@ components:
           description: |
             Whether a prefill/decode topology needs an inter-node fabric selected
             before the request is sent. BLIS prices the KV transfer through a named
-            fabric; AISimulate's P/D search takes none.
+            fabric; AISim's P/D search takes none.
         capacity_options:
           type: object
           description: |
@@ -2272,11 +3457,16 @@ components:
               type: boolean
               description: |
                 Whether capacity runs can include disaggregated alternatives.
-                AISimulate reports true; BLIS reports false because its
+                AISim reports true; BLIS reports false because its
                 concurrency-capacity sizing is aggregate-only.
         version_support:
           type: object
-          description: Per-version capabilities. Present when simulator=blis.
+          description: |
+            Per-version capabilities. A client reads a release's entry to decide
+            which controls to offer for it. The build fixes the release for BLIS,
+            so its entry describes the release the build models, and the roles
+            come from the build's own engine report rather than from a table in
+            the service. Empty when the build cannot report its engines.
           additionalProperties:
             type: object
             properties:
@@ -2327,7 +3517,10 @@ components:
         context_length:
           type: integer
           nullable: true
-          description: Maximum context window in tokens.
+          description: |
+            Maximum context window in tokens. A simulator reports this only when
+            its own model data states one; null means the window is unreported,
+            not unlimited.
         num_attn_heads:
           type: integer
           nullable: true
@@ -2387,7 +3580,13 @@ components:
           description: BF16 tensor core throughput in TFLOPS.
         tdp_watts:
           type: number
-          description: Thermal design power (watts).
+          description: |
+            Board power per GPU in watts: the maximum the vendor specifies for
+            the part as shipped, not a measured draw. Omitted when the
+            simulator's hardware data does not state one — with
+            `simulator=blis`, when the chip entry states no `TDPWatts` — so a
+            client shows it as unavailable rather than substituting a figure
+            from another configuration.
         gpus_per_node:
           type: integer
           description: Number of GPUs per node.
@@ -2396,8 +3595,32 @@ components:
 
     ErrorResponse:
       type: object
-      required: [error]
+      description: |
+        A failed request. `detail` is FastAPI's field: the SDK's diagnostic as
+        one string, or a list of field errors for a malformed body. A
+        classified resource refusal adds a stable `code` beside it; the detail
+        is never replaced with a generic sentence.
+      required: [detail]
       properties:
-        error:
+        detail:
+          description: The SDK's diagnostic, kept verbatim.
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+        code:
           type: string
-          description: Human-readable error message.
+          description: |
+            Machine-readable condition for a client-actionable refusal the
+            service classified. `INSUFFICIENT_MEMORY` means the model does not
+            fit in GPU memory for any parallel config; `KV_CACHE_CAPACITY`
+            means the requested batch exceeds KV-cache capacity for all of
+            them. Other refusals carry no code, and a genuine fault is a 500.
+          examples: [INSUFFICIENT_MEMORY, KV_CACHE_CAPACITY]
+        gpu_retriable:
+          type: boolean
+          description: |
+            Present when the service can say whether the refusal is resolvable
+            by adding GPUs. `true` for both resource refusals above; omitted
+            when the condition is structural.

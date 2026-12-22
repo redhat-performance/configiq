@@ -256,7 +256,7 @@ export default function CostComparisonChart({
             crossAxis={false}
             tickFormat={axisCurrency}
             style={{
-              grid: { stroke: '#d2d2d2', strokeDasharray: '3,4' },
+              grid: { stroke: 'var(--gc-chart-grid)', strokeDasharray: '3,4' },
               tickLabels: { fontSize: 11.5, fontFamily: 'var(--mono)' },
             }}
           />
@@ -267,7 +267,7 @@ export default function CostComparisonChart({
             />
             <ChartLine
               data={rentedSeries}
-              style={{ data: { stroke: '#ee0000', strokeWidth: 3 } }}
+              style={{ data: { stroke: 'var(--gc-red)', strokeWidth: 3 } }}
             />
             <ChartLine
               data={ownedSeries}
@@ -277,7 +277,7 @@ export default function CostComparisonChart({
               <ChartLine
                 data={currentLine}
                 name="current-workload"
-                style={{ data: { stroke: '#151515', strokeDasharray: '5,5', strokeWidth: 1 } }}
+                style={{ data: { stroke: 'var(--gc-text)', strokeDasharray: '5,5', strokeWidth: 1 } }}
               />
             )}
             {currentMarkers.map(point => (
@@ -286,8 +286,8 @@ export default function CostComparisonChart({
                 data={[point]}
                 size={5}
                 style={{ data: {
-                  fill: point.name === 'hosted' ? '#258466' : point.name === 'rented' ? '#ee0000' : '#db8b1d',
-                  stroke: '#ffffff', strokeWidth: 2,
+                  fill: point.name === 'hosted' ? '#258466' : point.name === 'rented' ? 'var(--gc-red)' : '#db8b1d',
+                  stroke: 'var(--gc-bg)', strokeWidth: 2,
                 } }}
               />
             ))}
@@ -295,21 +295,21 @@ export default function CostComparisonChart({
               <ChartScatter
                 data={rentedLowestMarker}
                 size={5}
-                style={{ data: { fill: '#ee0000', stroke: '#ffffff', strokeWidth: 2 } }}
+                style={{ data: { fill: 'var(--gc-red)', stroke: 'var(--gc-bg)', strokeWidth: 2 } }}
               />
             )}
             {ownedLowestMarker.length > 0 && (
               <ChartScatter
                 data={ownedLowestMarker}
                 size={5}
-                style={{ data: { fill: '#db8b1d', stroke: '#ffffff', strokeWidth: 2 } }}
+                style={{ data: { fill: '#db8b1d', stroke: 'var(--gc-bg)', strokeWidth: 2 } }}
               />
             )}
             {rentedBreakEvenMarker.length > 0 && (
               <ChartScatter
                 data={rentedBreakEvenMarker}
                 size={7}
-                style={{ data: { fill: 'transparent', stroke: '#ee0000', strokeWidth: 2.5 } }}
+                style={{ data: { fill: 'transparent', stroke: 'var(--gc-red)', strokeWidth: 2.5 } }}
               />
             )}
             {ownedBreakEvenMarker.length > 0 && (

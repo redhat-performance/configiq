@@ -15,7 +15,7 @@ vi.mock('@/lib/api/pareto', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/api/pareto')>()
   return {
     ...actual,
-    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, debug: null }),
+    fetchFrontier: vi.fn().mockResolvedValue({ candidates: [], views: null, sweep: null, front: null, debug: null }),
   }
 })
 
@@ -80,7 +80,7 @@ const SIZING_PARAMS = {
   sla_mode: 'enforce' as const,
   ttft: 1000,
   target_concurrency: 8,
-  simulator: 'aisimulate' as const,
+  simulator: 'aisim' as const,
 }
 
 describe('RecommendContext request construction', () => {
@@ -120,7 +120,7 @@ describe('RecommendContext request construction', () => {
         sla_mode: 'enforce',
         ttft: 1000,
         target_concurrency: 8,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
         fabric: 'roce-200g',
       })
       await Promise.resolve()
@@ -128,7 +128,7 @@ describe('RecommendContext request construction', () => {
 
     const fetchMock = vi.mocked(fetch)
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
-    expect(body.simulator).toBe('aisimulate')
+    expect(body.simulator).toBe('aisim')
     expect(body).toHaveProperty('fabric', 'roce-200g')
   })
 
@@ -144,7 +144,7 @@ describe('RecommendContext request construction', () => {
         sla_mode: 'enforce',
         ttft: 1000,
         target_concurrency: 8,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       })
       await Promise.resolve()
     })
@@ -152,6 +152,29 @@ describe('RecommendContext request construction', () => {
     const fetchMock = vi.mocked(fetch)
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(body).not.toHaveProperty('fabric')
+  })
+
+  it('does not invent a concurrency the caller omitted', async () => {
+    await render()
+
+    await act(async () => {
+      startSizing({
+        model_path: 'org/model',
+        system: 'h200_sxm',
+        isl: 2048,
+        osl: 128,
+        sla_mode: 'enforce',
+        ttft: 1000,
+        simulator: 'aisim',
+      })
+      await Promise.resolve()
+    })
+
+    const fetchMock = vi.mocked(fetch)
+    const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
+    // The API requires exactly one load target; a browser default would be a
+    // request the caller never made.
+    expect(body).not.toHaveProperty('target_concurrency')
   })
 
   it('builds a throughput-demand request without latency bounds', async () => {
@@ -165,7 +188,7 @@ describe('RecommendContext request construction', () => {
         osl: 128,
         sla_mode: 'none',
         target_request_rate: 12.5,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       })
       await Promise.resolve()
     })
@@ -193,7 +216,7 @@ describe('RecommendContext request construction', () => {
         sla_mode: 'none',
         objective: 'concurrency_capacity',
         target_concurrency: 64,
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       })
       await Promise.resolve()
     })
@@ -213,7 +236,7 @@ describe('RecommendContext request construction', () => {
 describe('RecommendContext action modes', () => {
   const completed = (gpusNeeded = 4) => ({
     status: 'completed',
-    simulator: 'aisimulate',
+    simulator: 'aisim',
     mode: 'agg',
     recommendation: {
       gpusNeeded,
@@ -279,14 +302,14 @@ describe('RecommendContext action modes', () => {
     // The sizing half asks the same workload for its recommended config; the
     // sweep asks for the frontier. Both are kept on one run.
     const sizingBody = JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)
-    expect(sizingBody).toMatchObject({ objective: 'min_gpus', simulator: 'aisimulate' })
+    expect(sizingBody).toMatchObject({ objective: 'min_gpus', simulator: 'aisim' })
     expect(sizingBody).not.toHaveProperty('mode')
 
     const frontier = vi.mocked(fetchFrontier)
     expect(frontier).toHaveBeenCalledTimes(1)
     expect(frontier.mock.calls[0][0]).toMatchObject({
       objective: 'pareto',
-      simulator: 'aisimulate',
+      simulator: 'aisim',
     })
 
     expect(latest.runMode).toBe('pareto')
@@ -309,10 +332,11 @@ describe('RecommendContext action modes', () => {
         objectives: { throughput_per_user: 22, throughput_per_gpu: 200 },
         transfer_delay_modeled: false,
         provenance_sources: ['sdk'],
-        simulator: 'aisimulate',
+        simulator: 'aisim',
       }],
       views: { pareto_front: ['candidate-000001'], top_n: ['candidate-000001'] },
       sweep: null,
+      front: null,
       debug: null,
     })
     await render()
@@ -328,7 +352,7 @@ describe('RecommendContext action modes', () => {
     expect(latest.frontier.candidates[0].recommended).toBe(true)
   })
 
-  it('keeps the sweep replay record with the frontier it describes', async () => {
+  it('keeps the sweep debug record with the payload it describes', async () => {
     const debug = {
       endpoint: '/recommend',
       simulator: 'aisimulate',
@@ -353,6 +377,7 @@ describe('RecommendContext action modes', () => {
       candidates: [],
       views: null,
       sweep: null,
+      front: null,
       debug,
     })
     await render()
@@ -363,7 +388,10 @@ describe('RecommendContext action modes', () => {
     })
 
     if (latest.frontier.status !== 'ready') throw new Error('expected a ready frontier')
-    expect(latest.frontier.replay).toEqual(debug)
+    const responses = Array.isArray(latest.debugResponse) ? latest.debugResponse : []
+    expect(
+      responses.some(response => (response as { debug?: unknown }).debug === debug),
+    ).toBe(true)
   })
 
   it('sends one Pareto sweep request with no GPU-window bounds', async () => {
@@ -378,7 +406,7 @@ describe('RecommendContext action modes', () => {
     expect(frontier).toHaveBeenCalledTimes(1)
     const [request] = frontier.mock.calls[0]
     expect(request).toMatchObject({
-      simulator: 'aisimulate',
+      simulator: 'aisim',
       objective: 'pareto',
       sla_mode: 'enforce',
       ttft: 1000,
@@ -414,7 +442,7 @@ describe('RecommendContext action modes', () => {
     expect(request).not.toHaveProperty('request_latency')
   })
 
-  it('keeps the caller-selected simulator instead of substituting AISimulate', async () => {
+  it('keeps the caller-selected simulator instead of substituting AISim', async () => {
     await render()
 
     await act(async () => {
