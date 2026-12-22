@@ -1,44 +1,61 @@
-import { AMORT_MONTHS_5YR, HOURS_PER_MONTH } from '../utils/format'
-import type { ComparisonFigures } from './types'
+import type { PlanningCostAssumptions } from '../costing-assumptions'
+import { costBasisOf, figuresFromCost, type ComparisonCostBasis, type DeploymentCostFigures } from '../deployment-cost/basis'
+import type { DeploymentCost, DeploymentShape } from '../deployment-cost/deployment'
+import type { ComparisonEntry, ComparisonFigures } from './types'
 
-export interface CostInputs {
-  /** Total GPUs the result requires; the saved snapshot's `figures.gpus`. */
-  gpus: number
-  /** Selected cloud rate in USD per GPU-hour, or null when no rate is known. */
-  cloudRatePerHour: number | null
-  /** Hardware purchase price in USD per GPU, or null when no cost is known. */
-  hardwareCostUsd: number | null
-}
+/**
+ * A saved entry's cost figures and the record of how they were priced.
+ *
+ * The figures come from the shared fixed-deployment costing, so a saved row and
+ * the result page it came from agree, and the basis says which offer, whole
+ * units and assumptions produced them. A path with no price is null, never
+ * zero.
+ */
 
 export type CostFigures = Pick<
   ComparisonFigures,
   'cloudMonthlyUsd' | 'cloudFiveYearUsd' | 'selfHostedMonthlyUsd' | 'selfHostedFiveYearUsd'
 >
 
-function positive(value: number | null): value is number {
-  return value != null && Number.isFinite(value) && value >= 0
+export interface EntryCosting {
+  figures: DeploymentCostFigures
+  basis: ComparisonCostBasis
+}
+
+export const NO_COST_FIGURES: CostFigures = {
+  cloudMonthlyUsd: null,
+  cloudFiveYearUsd: null,
+  selfHostedMonthlyUsd: null,
+  selfHostedFiveYearUsd: null,
+}
+
+export function entryCosting(
+  cost: DeploymentCost,
+  assumptions: PlanningCostAssumptions,
+  now: Date = new Date(),
+): EntryCosting {
+  return { figures: figuresFromCost(cost), basis: costBasisOf(cost, assumptions, now) }
+}
+
+/** Figures for an entry; a result saved with no costing carries none. */
+export function costingFigures(costing: EntryCosting | null | undefined): CostFigures {
+  return costing ? { ...costing.figures } : { ...NO_COST_FIGURES }
 }
 
 /**
- * Cost figures for a saved snapshot, from the same month length and
- * amortization window the result page uses.
+ * The deployment a saved entry describes, for pricing it later.
  *
- * Keeping the arithmetic here means two rows cannot disagree about how many
- * hours a month has or how long the hardware is amortized over. A missing rate
- * or price stays null rather than being filled in as zero.
+ * An aggregated entry reports its replica count, so the replica width is the
+ * GPU total over it. A disaggregated entry is one replica spanning both pools.
+ * Nothing is guessed: an entry whose total does not divide into its replicas is
+ * priced as a single replica of every GPU.
  */
-export function comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }: CostInputs): CostFigures {
-  const gpuCount = positive(gpus) ? gpus : 0
-
-  const cloudMonthlyUsd = positive(cloudRatePerHour)
-    ? gpuCount * cloudRatePerHour * HOURS_PER_MONTH
-    : null
-  const hardwareTotalUsd = positive(hardwareCostUsd) ? gpuCount * hardwareCostUsd : null
-
-  return {
-    cloudMonthlyUsd,
-    cloudFiveYearUsd: cloudMonthlyUsd == null ? null : cloudMonthlyUsd * AMORT_MONTHS_5YR,
-    selfHostedMonthlyUsd: hardwareTotalUsd == null ? null : hardwareTotalUsd / AMORT_MONTHS_5YR,
-    selfHostedFiveYearUsd: hardwareTotalUsd,
+export function deploymentShapeOf(entry: Pick<ComparisonEntry, 'system' | 'topology' | 'figures'>): DeploymentShape | null {
+  const gpus = entry.figures.gpus
+  if (!Number.isFinite(gpus) || gpus <= 0 || !Number.isInteger(gpus)) return null
+  const replicas = entry.topology.replicas
+  if (replicas != null && replicas > 1 && gpus % replicas === 0) {
+    return { systemId: entry.system, gpusPerReplica: gpus / replicas, replicas }
   }
+  return { systemId: entry.system, gpusPerReplica: gpus, replicas: 1 }
 }

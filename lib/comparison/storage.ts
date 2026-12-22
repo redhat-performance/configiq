@@ -94,6 +94,70 @@ const modelInfoSchema = z.object({
   reason: z.string().nullable(),
 })
 
+const costBasisSourceSchema = z.object({
+  label: z.string(),
+  url: z.string().nullable(),
+  date: z.string().nullable(),
+  collectionKind: z.enum(['automated', 'curated']),
+  stale: z.boolean(),
+})
+
+const costBasisUnavailableSchema = z.object({
+  status: z.literal('unavailable'),
+  reason: z.enum(['invalid-deployment', 'no-offer', 'no-compatible-offer', 'power-unknown']),
+  detail: z.string(),
+})
+
+const costBasisSchema = z.object({
+  method: z.literal('whole-units'),
+  scope: z.literal('deployment'),
+  pricedAt: z.string().min(1),
+  assumptions: z.object({
+    hoursPerMonth: positiveNumber,
+    analysisMonths: positiveNumber,
+    hardwareLifeYears: positiveNumber,
+    hardwareResidualPct: z.number().finite().nonnegative(),
+    annualCostOfCapitalPct: z.number().finite().nonnegative(),
+    annualMaintenancePct: z.number().finite().nonnegative(),
+    electricityPerKwh: z.number().finite().nonnegative(),
+    pue: positiveNumber,
+    ownedBaseSystemPowerWattsPerServer: z.number().finite().nonnegative(),
+    ownedFacilityMonthlyPerServer: z.number().finite().nonnegative(),
+    ownedInstallationPerServer: z.number().finite().nonnegative(),
+  }),
+  rented: z.union([
+    z.object({
+      status: z.literal('priced'),
+      offerId: z.string().min(1),
+      provider: z.string().min(1),
+      providerRegion: z.string().min(1),
+      instanceName: z.string().min(1),
+      rateKind: z.enum(['on_demand', 'spot', 'capacity_block']),
+      instances: positiveInt,
+      gpusPerInstance: positiveInt,
+      billedGpus: positiveInt,
+      hourlyInstanceCost: positiveNumber,
+      source: costBasisSourceSchema,
+    }),
+    costBasisUnavailableSchema,
+  ]),
+  owned: z.union([
+    z.object({
+      status: z.literal('priced'),
+      configurationId: z.string().min(1),
+      servers: positiveInt,
+      gpusPerServer: positiveInt,
+      billedGpus: positiveInt,
+      pricePerServer: positiveNumber,
+      installationPerServer: z.number().finite().nonnegative(),
+      indicative: z.boolean(),
+      tdpWattsPerGpu: nullableNumber,
+      source: costBasisSourceSchema,
+    }),
+    costBasisUnavailableSchema,
+  ]),
+})
+
 const topologySchema = z.object({
   tp: positiveInt.nullable(),
   pp: positiveInt.nullable(),
@@ -139,6 +203,8 @@ const sharedEntryFields = {
   // the run requested none or reported them unavailable.
   modelInfo: modelInfoSchema.nullable().optional(),
   deployment: deploymentSchema.nullable().optional(),
+  // Absent from an entry saved before cost bases were recorded.
+  costBasis: costBasisSchema.nullable().optional(),
 }
 
 const resultEntrySchema = z.object({

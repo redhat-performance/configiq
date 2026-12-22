@@ -1,6 +1,6 @@
 import type { ModelInfo } from '../api/model-info'
 import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
-import { comparisonCost } from './cost'
+import { costingFigures, type EntryCosting } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import type {
   ComparisonFigures,
@@ -26,8 +26,8 @@ export interface PredictEntryInput {
   }
   /** Total GPUs the result requires, as the page reported them. */
   gpus: number
-  cloudRatePerHour: number | null
-  hardwareCostUsd: number | null
+  /** How the deployment was priced; null when no costing was available. */
+  costing?: EntryCosting | null
   result: InferenceConfigResult
   /** Architecture facts this run reported, when it asked for them. */
   modelInfo?: ModelInfo | null
@@ -83,8 +83,7 @@ export function buildPredictEntry({
   backendVersion,
   workload,
   gpus,
-  cloudRatePerHour,
-  hardwareCostUsd,
+  costing = null,
   result,
   modelInfo = null,
   deploymentModelConfigData = null,
@@ -110,7 +109,7 @@ export function buildPredictEntry({
     kvCachePerRequestMb: kvUsed != null && concurrency > 0 ? (kvUsed / concurrency) * 1000 : null,
     kvCacheUsedGb: kvUsed,
     totalVramGb: finite(memory?.total_vram_gb),
-    ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
+    ...costingFigures(costing),
   }
 
   const modelName = model.split('/').filter(Boolean).pop() ?? model
@@ -132,6 +131,7 @@ export function buildPredictEntry({
     workload,
     topology: topologyFor(result),
     figures,
+    costBasis: costing?.basis ?? null,
     modelInfo,
     deployment: result.engine
       ? { engine: result.engine, modelConfigData: deploymentModelConfigData ?? null }

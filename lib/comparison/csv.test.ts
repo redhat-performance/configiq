@@ -68,7 +68,7 @@ describe('comparisonCsv', () => {
     const csv = comparisonCsv({ schemaVersion: COMPARISON_SCHEMA_VERSION, entries: [entry()] })
     const rows = parse(csv)
 
-    expect(rows.find(row => row[0] === 'Cloud cost / month')?.[1]).toBe('14600')
+    expect(rows.find(row => row[0] === 'Rented GPU cost / month')?.[1]).toBe('14600')
     expect(rows.find(row => row[0] === 'TTFT (ms)')?.[1]).toBe('180')
   })
 
@@ -171,7 +171,7 @@ describe('comparisonCsv', () => {
       entries: [entry({ figures: { ...entry().figures, cloudMonthlyUsd: -1200 } })],
     })
 
-    expect(parse(csv).find(row => row[0] === 'Cloud cost / month')?.[1]).toBe('-1200')
+    expect(parse(csv).find(row => row[0] === 'Rented GPU cost / month')?.[1]).toBe('-1200')
   })
 
   it('ends with a newline', () => {

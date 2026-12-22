@@ -23,6 +23,7 @@ import {
   type ComparisonEntry,
   type ComparisonResultEntry,
 } from './types'
+import { costingFor } from './__fixtures__/costing'
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 
@@ -161,6 +162,41 @@ describe('parseComparisonDocument', () => {
 
     expect(parsed.ok).toBe(true)
     if (parsed.ok) expect(parsed.document.entries).toHaveLength(1)
+  })
+
+  it('round-trips the record of how an entry was priced', () => {
+    const costBasis = costingFor('h200_sxm', 8, 1).basis
+    const parsed = parseComparisonDocument(JSON.parse(JSON.stringify(document([entry({ costBasis })]))))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].costBasis).toEqual(costBasis)
+  })
+
+  it('reads an entry saved before cost bases existed as one with none', () => {
+    const parsed = parseComparisonDocument(document([entry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].costBasis ?? null).toBeNull()
+  })
+
+  it('records an unavailable path with its reason', () => {
+    const costBasis = costingFor('b300_sxm', 8, 1).basis
+    const parsed = parseComparisonDocument(document([entry({ costBasis })]))
+
+    expect(costBasis.rented).toMatchObject({ status: 'unavailable', reason: 'no-offer' })
+    expect(parsed.ok).toBe(true)
+  })
+
+  it.each([
+    ['an unknown method', (basis: Record<string, unknown>) => ({ ...basis, method: 'per-gpu' })],
+    ['a zero instance count', (basis: Record<string, unknown>) => ({ ...basis, rented: { ...(basis.rented as object), instances: 0 } })],
+    ['a missing assumption', (basis: Record<string, unknown>) => ({ ...basis, assumptions: {} })],
+    ['an unknown unavailable reason', (basis: Record<string, unknown>) => ({ ...basis, owned: { status: 'unavailable', reason: 'because', detail: '' } })],
+  ])('refuses a cost basis with %s', (_name, damage) => {
+    const costBasis = damage(JSON.parse(JSON.stringify(costingFor('h200_sxm', 8, 1).basis)))
+    const parsed = parseComparisonDocument(JSON.parse(JSON.stringify(document([entry({ costBasis: costBasis as never })]))))
+
+    expect(parsed.ok).toBe(false)
   })
 
   it('reads older demand snapshots without presenting their derived figures as measured', () => {
