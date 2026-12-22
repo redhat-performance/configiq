@@ -4,8 +4,8 @@ import { providerDisplayName } from './provider-labels'
 describe('providerDisplayName', () => {
   it('gives each known provider id its product spelling', () => {
     expect(providerDisplayName('aws')).toBe('AWS')
-    expect(providerDisplayName('azure')).toBe('Azure')
-    expect(providerDisplayName('gcp')).toBe('GCP')
+    expect(providerDisplayName('azure')).toBe('Microsoft Azure')
+    expect(providerDisplayName('gcp')).toBe('Google Cloud')
     expect(providerDisplayName('coreweave')).toBe('CoreWeave')
     expect(providerDisplayName('ibmcloud')).toBe('IBM Cloud')
     expect(providerDisplayName('vastai')).toBe('Vast.ai')
