@@ -49,3 +49,81 @@ export function summarizeSizingFailures(
       : 'The sizing service did not return a usable configuration. See details or retry.'
   return { summary, timedOutSystems, canReviewTargets: timedOutSystems + targetsUnmet > 0 }
 }
+
+/**
+ * Why a system is missing from the comparison, in the terms a reader can act on.
+ *
+ * Only a verdict from the sizing service says the hardware itself cannot do the
+ * job. A timeout, a busy or unreachable service or an unreadable reply verifies
+ * nothing either way, so those stay "unverified" and never read as infeasible.
+ */
+export type FailureCategory = 'unsupported' | 'does-not-fit' | 'targets-unmet' | 'unverified'
+
+const UNSUPPORTED = new Set(['AISIM_UNSUPPORTED', 'MODEL_NOT_FOUND', 'INVALID_REQUEST', 'AUTH_REQUIRED'])
+const DOES_NOT_FIT = new Set(['OOM', 'OOM_MODEL', 'OOM_KV_CACHE', 'NO_FIT'])
+
+export function failureCategory(failure: Pick<SizingFailure, 'code'>): FailureCategory {
+  if (failure.code && UNSUPPORTED.has(failure.code)) return 'unsupported'
+  if (failure.code && DOES_NOT_FIT.has(failure.code)) return 'does-not-fit'
+  if (failure.code === 'AISIM_NO_CONFIGURATION') return 'targets-unmet'
+  return 'unverified'
+}
+
+export const FAILURE_CATEGORY_LABELS: Record<FailureCategory, { title: string, detail: string }> = {
+  'unsupported': {
+    title: 'Not supported for this request',
+    detail: 'The simulator cannot model this model, backend or system combination.',
+  },
+  'does-not-fit': {
+    title: 'Model does not fit',
+    detail: 'The sizing service found no layout that fits the model and its cache in memory.',
+  },
+  'targets-unmet': {
+    title: 'Latency targets not met',
+    detail: 'No configuration met the first-token and per-token targets at the requested concurrency.',
+  },
+  'unverified': {
+    title: 'Not verified',
+    detail: 'The sizing service timed out, was busy or failed. This does not rule the hardware out; retry it.',
+  },
+}
+
+export interface EvaluationCounts {
+  /** Systems this run set out to size. */
+  evaluated: number
+  /** Systems that produced a usable sizing result. */
+  sized: number
+  /** Sized systems with at least one complete rented or purchase price. */
+  sizedAndPriced: number
+  /** Sized systems with no complete price on either path. */
+  sizedUnpriced: number
+  /** Systems that returned an error or no feasible configuration. */
+  failed: number
+  /** Systems with neither a result nor an error, after a cancelled run. */
+  notFinished: number
+}
+
+/**
+ * Four different things get called "systems" on this page, and a system count
+ * is not a GPU count. Keep them apart: attempted, sized, sized and priced, and
+ * failed always add up to the attempted set.
+ */
+export function evaluationCounts(input: {
+  evaluatedSystemIds: readonly string[]
+  sizedSystemIds: ReadonlySet<string>
+  pricedSystemIds: ReadonlySet<string>
+  failedSystemIds: ReadonlySet<string>
+}): EvaluationCounts {
+  const evaluated = new Set(input.evaluatedSystemIds)
+  const sized = [...evaluated].filter(id => input.sizedSystemIds.has(id))
+  const sizedAndPriced = sized.filter(id => input.pricedSystemIds.has(id)).length
+  const failed = [...evaluated].filter(id => !input.sizedSystemIds.has(id) && input.failedSystemIds.has(id)).length
+  return {
+    evaluated: evaluated.size,
+    sized: sized.length,
+    sizedAndPriced,
+    sizedUnpriced: sized.length - sizedAndPriced,
+    failed,
+    notFinished: evaluated.size - sized.length - failed,
+  }
+}

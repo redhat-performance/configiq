@@ -30,8 +30,9 @@ import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
 import { HybridCostCard } from './HybridCostCard'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
+import { EvaluationSummary, HardwareScope, ScopeUnsizedNotice } from './HardwareScope'
 import { useHybridSizing, type SizingFailure } from './useHybridSizing'
-import type { SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
+import { evaluationCounts, type SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
 import { useSettings } from '@/contexts/SettingsContext'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
@@ -408,7 +409,9 @@ export default function HybridSavings() {
   const selectedBackend = (support?.backends ?? backendOptions).find(backend => backend.id === inferenceBackend)
   const backendSystemVersions = selectedBackend?.systems
   const hasPerSystemVersions = !!backendSystemVersions && Object.keys(backendSystemVersions).length > 0
-  const gpuOptions = React.useMemo(() => allGpuOptions.filter(gpu =>
+  // null is automatic selection; a list is a hardware choice that is never widened.
+  const [hardwareScope, setHardwareScope] = React.useState<string[] | null>(null)
+  const eligibleGpus = React.useMemo(() => allGpuOptions.filter(gpu =>
     (!support || support.systems.includes(gpu.systemId)) &&
     // A backend can report a version without scoping it per system. Preserve
     // the requested pin and let the API validate it, rather than hiding all GPUs.
@@ -416,6 +419,10 @@ export default function HybridSavings() {
       ? !!backendSystemVersions?.[gpu.systemId]?.length
       : backendSystemVersions?.[gpu.systemId]?.includes(backendVersion)))),
   [allGpuOptions, support, backendSystemVersions, hasPerSystemVersions, selectedBackend, backendVersion])
+  const gpuOptions = React.useMemo(
+    () => hardwareScope === null ? eligibleGpus : eligibleGpus.filter(gpu => hardwareScope.includes(gpu.systemId)),
+    [eligibleGpus, hardwareScope],
+  )
   const backendUnavailable = !!support && !selectedBackend
   const costings = useCostings(hydrated, pricingSource, 'models')
   const infrastructure = useInfrastructureOffers(hydrated)
@@ -802,6 +809,16 @@ export default function HybridSavings() {
     [candidates],
   )
   const sizedSystemCount = sizedSystemIds.size
+  const pricedSystemIds = React.useMemo(() => new Set(candidates
+    .filter(candidate => candidate.cloudHourlyCostPerInstance !== null || candidate.purchasePricePerReplica !== null)
+    .map(candidate => candidate.systemId)), [candidates])
+  const failedSystemIds = React.useMemo(() => new Set(sizingFailures.map(failure => failure.systemId)), [sizingFailures])
+  const counts = React.useMemo(() => evaluationCounts({
+    evaluatedSystemIds: gpuOptions.map(gpu => gpu.systemId), sizedSystemIds, pricedSystemIds, failedSystemIds,
+  }), [gpuOptions, sizedSystemIds, pricedSystemIds, failedSystemIds])
+  const unpricedSystemIds = [...sizedSystemIds].filter(id => !pricedSystemIds.has(id) && gpuOptions.some(gpu => gpu.systemId === id))
+  const unfinishedSystemIds = gpuOptions.map(gpu => gpu.systemId)
+    .filter(id => !sizedSystemIds.has(id) && !failedSystemIds.has(id))
 
   const applyProfile = (profile: WorkloadPreset) => {
     setAverageInputTokens(profile.isl)
@@ -857,7 +874,10 @@ export default function HybridSavings() {
     : configLoading ? 'Loading the model configuration…'
     : needsHfConfig(model, modelOptions) && modelConfig?.model !== model
       ? configError ? 'The model configuration could not be loaded.' : 'Waiting for the model configuration…'
-    : gpuOptions.length === 0 ? catalogError ? 'The GPU catalog could not be loaded.' : 'No GPU systems support the selected simulator and backend settings.'
+    : hardwareScope !== null && hardwareScope.length === 0 ? 'Choose at least one system to evaluate, or switch the hardware back to Automatic.'
+    : gpuOptions.length === 0 ? catalogError ? 'The GPU catalog could not be loaded.'
+      : hardwareScope !== null ? 'None of the systems you chose is supported by the selected simulator and backend. Change the selection or switch to Automatic.'
+      : 'No GPU systems support the selected simulator and backend settings.'
     : null
   const canCalculate = !isSizing && sizingBlockedReason === null
   const currentSizingError = isStale ? null : sizingError
@@ -899,6 +919,10 @@ export default function HybridSavings() {
       ttft: { read: () => targetTtftMs, write: (value) => setTargetTtftMs(value) },
       tpot: { read: () => targetTpotMs, write: (value) => setTargetTpotMs(value) },
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
+      hardware: {
+        read: () => (hardwareScope !== null && hardwareScope.length > 0 ? hardwareScope.join(',') : undefined),
+        write: (value) => setHardwareScope(value ? value.split(',').filter(Boolean) : null),
+      },
       prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
       selfHostedCacheReadTokens: { read: () => selfCacheReads, write: (value) => setSelfCacheReads(value) },
       hostedOffer: {
@@ -926,7 +950,7 @@ export default function HybridSavings() {
     ready: hydrated && assumptionsHydrated && !catalogLoading,
     defaults: HYBRID_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0, hostedOffer: '', selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
+    absent: { hardware: '', prefix: 0, hostedOffer: '', selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
@@ -1003,6 +1027,8 @@ export default function HybridSavings() {
               <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
               <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
             </div>
+            <HardwareScope eligible={eligibleGpus} selected={hardwareScope} onChange={setHardwareScope}
+              modelLabel={model} backendLabel={backendDisplayLabel(inferenceBackend)} simulatorLabel={simulators.find(candidate => candidate.id === simulator)?.label ?? simulator} />
             <div className={styles.inputActions}>
               <div className={styles.workloadPresets} role="group" aria-label="Workload type" id="hybrid-profile" data-tour="workload-presets">
                 <span className={styles.workloadLabel}>Workload:</span>
@@ -1139,7 +1165,7 @@ export default function HybridSavings() {
               </Alert>
             )}
             {isStale && !isSizing && <Alert title="Inputs changed" variant="info" isInline>Refresh the forecast so AISimulators can size the updated workload.</Alert>}
-            {(sizingFailures.length > 0 || currentSizingError) && (
+            {sizedSystemCount === 0 && (sizingFailures.length > 0 || currentSizingError) && (
               <SizingFailuresAlert
                 failures={sizingFailures}
                 gpuOptions={allGpuOptions}
@@ -1155,6 +1181,12 @@ export default function HybridSavings() {
                 }}
                 onRetry={canCalculate && !isStale ? () => runSizing(true) : undefined}
               />
+            )}
+            {hardwareScope !== null && currentSizingError && !isSizing && <ScopeUnsizedNotice onClear={() => setHardwareScope(null)} />}
+            {hasCurrentSizingRun && !isSizing && sizedSystemCount > 0 && (
+              <EvaluationSummary counts={counts} failures={sizingFailures} unpricedSystemIds={unpricedSystemIds}
+                unfinishedSystemIds={unfinishedSystemIds} gpuOptions={allGpuOptions} scoped={hardwareScope !== null}
+                onRetry={canCalculate && !isStale ? () => runSizing(true) : undefined} />
             )}
             {hasCurrentSizingRun && cancelled && !isSizing && <Alert title="Sizing was cancelled" variant="info" isInline>
               Showing the {sizedSystemCount} of {gpuOptions.length} GPU systems that finished. The comparison covers only those systems.
@@ -1370,7 +1402,7 @@ export default function HybridSavings() {
             <section className={styles.calculationGroup} aria-labelledby="hybrid-catalogue-details-heading">
               <h4 id="hybrid-catalogue-details-heading">Catalogue coverage</h4>
               <dl className={styles.calculationList}>
-                <div><dt>Live catalogue</dt><dd>{modelOptions.length} models · {gpuOptions.length} GPU systems</dd></div>
+                <div><dt>Live catalogue</dt><dd>{modelOptions.length} models · {eligibleGpus.length} GPU systems</dd></div>
                 <div><dt>Sizing results</dt><dd>{sizedSystemCount} successful · {failedSystems} failed systems</dd></div>
                 <div><dt>Price-ready systems</dt><dd>{priceReadyGpus.length} in the catalogue</dd></div>
                 <div><dt>Eligible configurations</dt><dd>{rentedOptions.length} rented · {ownedOptions.length} purchased</dd></div>

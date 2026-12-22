@@ -125,6 +125,9 @@ export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   ttft: positiveNumber(600_000),
   tpot: z.coerce.number().min(0.001).max(600_000),
   concurrency: positiveInt(1_000_000),
+  // The GPU systems a calculation is limited to, comma-separated. Absent means
+  // automatic selection, so a link never narrows the hardware by accident.
+  hardware: text(1000),
   prefix: nonNegativeInt(MAX_SEQUENCE_LENGTH),
   // Cache reads a self-hosted stack reported. They suggest a prefix and are not
   // sent with the sizing request, so the applied prefix is what a link carries.

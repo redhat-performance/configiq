@@ -77,6 +77,46 @@ output lengths per request. It leaves monthly volumes, latency targets,
 concurrency, and the entered cache-read total unchanged. The estimated cache
 reuse per request may change when the request lengths change.
 
+### Hardware selection and evaluation status
+
+Calculate sizes *new capacity*: for each GPU system the selected simulator and
+backend support, it asks the simulator for the deployment this workload needs
+and compares the lowest-cost priced configuration on each path. The page says
+this, with the number of systems and the simulator and backend in force, before
+anything runs. A fixed deployment you already have is evaluated in the Hardware
+usage chart on the results, not by Calculate.
+
+Hardware is **Automatic** (every eligible system) or **Choose systems** (only the
+ones ticked). A chosen set is never widened: if none of the systems can be
+sized the page keeps the choice, says nothing usable was found, and offers to
+evaluate all eligible systems instead of doing so itself. A shared link carries
+the chosen systems (`hardware`); an automatic view leaves it out, so a link never
+narrows the hardware by accident.
+
+After a run the page leads with what the comparison can use, and counts four
+different things apart: systems attempted, systems sized (the simulator returned
+a configuration meeting the targets), systems sized and priced (those also have
+a complete rented or purchase price, and are the ones in the cost comparison),
+and systems that failed. They add up to the systems attempted, plus any that
+did not finish in a cancelled run. These are counts of GPU *systems*, never of
+GPUs; GPUs, instances and servers are shown on each result.
+
+Excluded systems are listed under "Excluded systems" with the reason, grouped by
+what it means, classified from the API's error code and never its wording:
+
+- **Not supported for this request**: the simulator cannot model the
+  combination;
+- **Model does not fit**: the service found no layout that fits in memory;
+- **Latency targets not met**: no configuration met the targets at the
+  requested concurrency;
+- **Not verified**: a timeout, a busy or unreachable service or an unreadable
+  reply. This verifies nothing either way and is never presented as the hardware
+  being infeasible; it can be retried; and
+- **Sized, not priced**: sized, but without a complete price on either path.
+
+When no system produced a usable result the page shows the full alert with
+the cause instead.
+
 ## AISimulators field contract
 
 Hybrid Savings requests each supported GPU system using the selected request

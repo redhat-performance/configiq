@@ -198,7 +198,7 @@ const hybridSavingsCensus: RequestCensus = {
   page: '/hybrid-savings',
   request: {
     model_path: { from: ['model'] },
-    system: { notShareable: 'the page sizes each supported GPU system, not a user-selected accelerator' },
+    system: { from: ['hardware'] },
     backend: { from: ['backend'] },
     simulator: { from: ['simulator'] },
     search_strategy: { notShareable: 'comes from the selected simulator capability metadata' },

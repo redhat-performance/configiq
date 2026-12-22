@@ -729,6 +729,140 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('2048')
   })
 
+  describe('hardware selection and evaluation status', () => {
+    const text = () => host.textContent ?? ''
+    const withSystems = (...ids: string[]) => {
+      const catalog = vi.mocked(useCatalog)()
+      vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [
+        ...catalog.gpuOptions, ...ids.map(id => ({ ...catalog.gpuOptions[0], label: `GPU ${id}`, systemId: id })),
+      ] })
+    }
+    const requestedSystems = () => vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(init!.body as string).system as string).sort()
+    const failed = (code: string) => ({ status: 'failed', requestId: code, error: { code, message: `diagnostic for ${code}` } }) as unknown as RecommendResponse
+    const choose = async (id: string) => {
+      await act(async () => host.querySelector<HTMLInputElement>(`#hybrid-hardware-${id}`)!.click())
+    }
+
+    it('says before calculating what will be evaluated, and under which simulator and backend', async () => {
+      withSystems('b')
+      await render()
+      expect(host.querySelector('[data-testid="hardware-scope"]')!.textContent).toContain(
+        'ConfigIQ will evaluate 2 eligible GPU systems for Qwen/Qwen3-8B on vLLM (AISim) and compare the lowest-cost priced configuration on each path.')
+    })
+
+    it('sizes only the systems chosen, and says no other is substituted', async () => {
+      withSystems('b', 'c')
+      await render()
+      await click('Choose systems')
+      expect(text()).toContain('Choose at least one system to evaluate, or switch back to Automatic.')
+      expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Calculate')!.disabled).toBe(true)
+      await choose('b')
+      expect(text()).toContain('ConfigIQ will evaluate only the 1 system you chose: GPU b. No other system is substituted.')
+      await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+    })
+
+    it('keeps the choice and does not substitute another system when the chosen one cannot be sized', async () => {
+      withSystems('b')
+      vi.mocked(readRecommendStream).mockResolvedValue(failed('AISIM_NO_CONFIGURATION'))
+      await render(); await click('Choose systems'); await choose('b'); await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+      expect(text()).toContain('No system you chose could be sized')
+      expect(text()).toContain('did not substitute another configuration')
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
+
+      vi.mocked(readRecommendStream).mockResolvedValue(sizing)
+      await click('Evaluate all eligible systems')
+      expect(host.querySelector('#hybrid-hardware-b')).toBeNull()
+      expect(text()).toContain('ConfigIQ will evaluate 2 eligible GPU systems')
+    })
+
+    it('keeps attempted, sized and failed systems apart and leads with the usable result', async () => {
+      withSystems('b', 'c', 'd')
+      vi.mocked(readRecommendStream)
+        .mockResolvedValueOnce(sizing)
+        .mockResolvedValueOnce(failed('AISIM_TIMEOUT'))
+        .mockResolvedValueOnce(failed('AISIM_NO_CONFIGURATION'))
+        .mockResolvedValueOnce(failed('OOM'))
+      await render(); await click('Calculate')
+      const summary = host.querySelector('[data-testid="evaluation-summary"]')!
+      expect(summary.textContent).toContain('Comparison available. 1 of 4 GPU systems were sized and priced. 3 could not be sized.')
+      expect(host.querySelector('[aria-label="Cost comparison"]')).not.toBeNull()
+      // The old failure banner no longer sits above a result that is usable.
+      expect(text()).not.toContain('3 GPU systems could not be sized')
+      expect(host.querySelector('[data-testid="evaluation-summary"] button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('separates an unverified system from one the service ruled out, in the excluded list', async () => {
+      withSystems('b', 'c', 'd', 'e')
+      vi.mocked(readRecommendStream)
+        .mockResolvedValueOnce(sizing)
+        .mockResolvedValueOnce(failed('AISIM_TIMEOUT'))
+        .mockResolvedValueOnce(failed('AISIM_NO_CONFIGURATION'))
+        .mockResolvedValueOnce(failed('OOM'))
+        .mockResolvedValueOnce(failed('AISIM_UNSUPPORTED'))
+      await render(); await click('Calculate')
+      await click('Excluded systems (4)')
+      const category = (name: string) => host.querySelector(`[aria-label="${name}"]`)?.textContent ?? ''
+      expect(category('Not verified')).toContain('does not rule the hardware out')
+      expect(category('Latency targets not met')).toContain('No configuration met')
+      expect(category('Model does not fit')).toContain('memory')
+      expect(category('Not supported for this request')).toContain('cannot model')
+      expect(category('Not verified')).not.toContain('infeasible')
+    })
+
+    it('reports a sized system with no complete price apart from a failed one', async () => {
+      withSystems('other')
+      await render(); await click('Calculate')
+      const summary = host.querySelector('[data-testid="evaluation-summary"]')!
+      expect(summary.textContent).toContain('1 of 2 GPU systems were sized and priced.')
+      expect(summary.textContent).toContain('1 was sized but has no complete price.')
+      expect(summary.textContent).not.toContain('could not be sized')
+      await click('Excluded systems (1)')
+      expect(host.querySelector('[aria-label="Sized, not priced"]')!.textContent).toContain('GPU other')
+    })
+
+    it('says a cancelled run left systems unfinished instead of failed', async () => {
+      withSystems('b', 'c')
+      vi.mocked(readRecommendStream).mockResolvedValueOnce(sizing).mockReturnValue(new Promise(() => {}))
+      await render(); await click('Calculate'); await click('Cancel')
+      expect(host.querySelector('[data-testid="evaluation-summary"]')!.textContent).toContain('2 did not finish.')
+    })
+
+    it('does not offer a count of systems as a GPU requirement', async () => {
+      await render(); await click('Calculate')
+      expect(host.querySelector('[data-testid="evaluation-summary"]')!.textContent).not.toMatch(/GPUs? (required|needed)/)
+    })
+
+    it('writes the chosen systems to a shared link, restores them, and leaves automatic out', async () => {
+      withSystems('b')
+      const writeText = vi.fn(async (_text: string) => undefined)
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+      await render(); await click('Calculate'); await click('Copy link')
+      expect(new URL(String(writeText.mock.calls.at(-1)![0])).searchParams.has('hardware')).toBe(false)
+
+      await act(async () => root.unmount())
+      host.remove(); host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      vi.mocked(fetch).mockClear()
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hardware=b')
+      navigation.search = window.location.search
+      await render()
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-l40s')!.checked).toBe(false)
+      await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+    })
+
+    it('does not quietly widen a link that names a system this simulator does not support', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hardware=gone')
+      navigation.search = window.location.search
+      await render()
+      expect(text()).toContain('gone is not supported')
+      expect(text()).toContain('None of the systems you chose is supported')
+      expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Calculate')!.disabled).toBe(true)
+    })
+  })
+
   it('does not add a Custom button when edited values do not match a preset', async () => {
     await render()
     expect(host.textContent).toContain('Based on Default')
@@ -1433,14 +1567,15 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector('#hybrid-owned-configuration')).toBeNull()
     expect(comparison()!.textContent).toContain('Sizing hardware… 1 of 2 GPU systems checked.')
     await act(async () => completePurchase({ status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' } }))
-    expect(host.textContent).toContain('One GPU system could not be sized')
+    expect(host.textContent).toContain('Comparison available. 1 of 2 GPU systems were sized and priced. 1 could not be sized.')
+    expect(host.textContent).not.toContain('One GPU system could not be sized')
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(2)
-    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Retry the failed system')).toHaveLength(1)
-    await click('Retry the failed system')
+    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Size the systems without a result')).toHaveLength(1)
+    await click('Size the systems without a result')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(3)
-    expect(host.textContent).not.toContain('One GPU system could not be sized')
+    expect(host.textContent).not.toContain('could not be sized')
     const requests = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
     expect(requests).toHaveLength(3)
     expect(requests[2]).toEqual(requests[1])
@@ -1458,12 +1593,12 @@ describe('Hybrid page composition', () => {
     await render(); await click('Calculate')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
-    expect(host.textContent).toContain('One GPU system could not be sized')
+    expect(host.textContent).toContain('1 could not be sized')
     const initial = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
     expect(initial).toHaveLength(2)
-    await click('Retry the failed system')
+    await click('Size the systems without a result')
     expect(vi.mocked(fetch).mock.calls.slice(2).map(([, init]) => init!.body)).toEqual([initial[1]])
-    expect(host.textContent).not.toContain('One GPU system could not be sized')
+    expect(host.textContent).not.toContain('could not be sized')
   })
 
   it('says a cancelled run is incomplete, keeps the systems that finished and can run them all again', async () => {
@@ -1502,7 +1637,7 @@ describe('Hybrid page composition', () => {
     expect(host.textContent).toContain('Showing the 1 of 3 GPU systems that finished')
 
     vi.mocked(readRecommendStream).mockResolvedValue(sizing)
-    await click('Retry the failed system')
+    await click('Size the systems without a result')
 
     const retried = vi.mocked(fetch).mock.calls.slice(3).map(([, init]) => JSON.parse(init!.body as string).system)
     expect(retried.sort()).toEqual(['b', 'c'])
@@ -1598,8 +1733,9 @@ describe('Hybrid page composition', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    expect(host.textContent).toContain('for Qwen/Qwen3-8B')
-    expect(host.textContent).not.toContain('for unpriced/model')
+    const alerts = [...host.querySelectorAll('.pf-v6-c-alert')].map(alert => alert.textContent).join(' ')
+    expect(alerts).toContain('for Qwen/Qwen3-8B')
+    expect(alerts).not.toContain('for unpriced/model')
   })
 
   it('hides stale results, preserves a valid manual choice and resets an ineligible one', async () => {

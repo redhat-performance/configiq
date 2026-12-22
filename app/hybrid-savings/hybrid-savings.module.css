@@ -51,6 +51,17 @@
 .calculateAction { display: flex; justify-content: flex-end; align-self: stretch; }
 .workloadLabel { font: 600 12px var(--gc-font-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); white-space: nowrap; }
 .modelField { min-width: 0; grid-column: 1 / -1; }
+.hardwareScope { display: grid; gap: 8px; margin-top: 16px; }
+.hardwareScopeHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.hardwareChoices { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
+.hardwareStatement { margin: 0; font-size: 13px; color: var(--gc-text-2, #3c3f42); }
+.evaluation { display: grid; gap: 8px; margin: 12px 0; }
+.evaluationLine { margin: 0; font-size: 14px; color: var(--gc-text, #151515); }
+.excludedGroups { display: grid; gap: 12px; }
+.excludedGroups h4 { margin: 0; font-size: 14px; }
+.excludedGroups p { margin: 2px 0 4px; font-size: 13px; color: var(--gc-text-2, #3c3f42); }
+.excludedGroups ul { margin: 0; padding-left: 20px; font-size: 13px; }
+.scopeNotice { margin-top: 12px; }
 .workloadSummary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 /* Inline disclosure follows the KV cache input-card pattern. */
 .advancedToggle { display: flex; align-items: baseline; gap: 6px; width: 100%; margin-top: 12px; padding: 0; border: none; background: none; font: 600 12px var(--gc-font-mono); letter-spacing: 0.04em; color: var(--text-muted); cursor: pointer; text-align: left; }
