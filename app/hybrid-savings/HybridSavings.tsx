@@ -77,7 +77,7 @@ import {
 } from '@/lib/hybrid-savings/cloud-offer-catalog'
 import { applyHostedCachePricing, hostedPriceForWorkload, hostedTokenUsageCost, resolveHostedPricing } from '@/lib/hybrid-savings/hosted-pricing'
 import { buildApiModelItems, hostedOfferLabel, hostedPricingSource, isStandardTokenOffer, SAME_API_MODEL } from '@/lib/hybrid-savings/api-models'
-import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, matchRequestShapePreset, proposeRequestMixAlignment } from '@/lib/hybrid-savings/workload-basis'
+import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, estimateSelfHostedPrefix, matchRequestShapePreset, proposeRequestMixAlignment } from '@/lib/hybrid-savings/workload-basis'
 import { captureFixedDeployment, fixedDeploymentSamples, type FixedDeploymentCapture } from '@/lib/hybrid-savings/fixed-deployment'
 import { formatCostPerMillionOutputTokens, formatPlanningCapacityUse } from '@/lib/hybrid-savings/token-economics'
 import { normalizeModelId } from '@/lib/model-metadata'
@@ -120,6 +120,7 @@ const HYBRID_LINK_DEFAULTS: HybridSavingsLinkValues = {
   ttft: 1000,
   tpot: 30,
   concurrency: 1,
+  selfHostedCacheReadTokens: 0,
   hostedCacheReadTokens: 0,
   hostedCacheWriteTokens: 0,
   hours: 730,
@@ -450,6 +451,9 @@ export default function HybridSavings() {
   // selects the preset and changing it deselects without extra state.
   const activeConcurrencyPreset = matchConcurrencyPresetKey(getAppConfig().concurrencyPresets, targetConcurrency)
   const [prefixTokens, setPrefixTokens] = React.useState(DEFAULT_WORKLOAD.prefix ?? 0)
+  // What the reader's own serving stack reported. It only suggests a prefix:
+  // the cached prefix above stays what the sizing request carries.
+  const [selfCacheReads, setSelfCacheReads] = React.useState(0)
   const [activeHoursPerMonth, setActiveHoursPerMonth] = React.useState(730)
   const [peakToAverage, setPeakToAverage] = React.useState(1)
   const { assumptions: planningAssumptions, hydrated: assumptionsHydrated } = useCostAssumptions()
@@ -592,6 +596,9 @@ export default function HybridSavings() {
   ])
   const facts = React.useMemo(() => workloadFacts(workload), [workload])
   const requestMix = React.useMemo(() => analyzeRequestMix(workload), [workload])
+  const selfCacheSuggestion = React.useMemo(
+    () => estimateSelfHostedPrefix(selfCacheReads, requestMix), [selfCacheReads, requestMix],
+  )
   const activePreset = matchRequestShapePreset(
     { averageInputTokens, averageOutputTokens },
     workloadPresets,
@@ -862,6 +869,7 @@ export default function HybridSavings() {
       tpot: { read: () => targetTpotMs, write: (value) => setTargetTpotMs(value) },
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
       prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
+      selfHostedCacheReadTokens: { read: () => selfCacheReads, write: (value) => setSelfCacheReads(value) },
       hostedCacheReadTokens: {
         read: () => currentHostedCache.readTokens,
         write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, readTokens: value })) },
@@ -1019,6 +1027,28 @@ export default function HybridSavings() {
                 <NumberField id="hybrid-concurrency" label="Sizing concurrency (requests)" value={targetConcurrency} min={1} step={1} onChange={setTargetConcurrency} />
                 <NumberField id="hybrid-prefix" label="Cached prefix tokens per request" value={prefixTokens} min={0} max={averageInputTokens} step={1} onChange={setPrefixTokens}
                   labelHelp={<FieldHelp label="Cached prefix tokens per request" body="The part of each prompt a self-hosted deployment reads from its prefix cache. Sizing assumes this many cached tokens per request." />} />
+              </div>
+              <div className={styles.selfHostedCache} role="group" aria-labelledby="hybrid-self-cache-title">
+                <div className={styles.cacheHeading}>
+                  <span id="hybrid-self-cache-title">Self-hosted prompt caching · tokens/month</span>
+                  <FieldHelp label="Self-hosted prompt caching" appendTo={() => document.body} body={<>
+                    <p>Enter the cache-read tokens your own serving stack reports for a month. They are part of your monthly input total, and they do not change the hosted bill.</p>
+                    <p>ConfigIQ divides them by the requests it sizes for and suggests that many cached tokens per request. Apply the suggestion to use it as the cached prefix above, or ignore it.</p>
+                    <p>The suggestion is an average. The sizing request treats the prefix as shared by every request, while real traffic mixes requests that hit the cache with requests that miss it, and the slower cold requests set the first-token latency. A measured per-request prefix is a better input when you have one.</p>
+                  </>} />
+                </div>
+                <div className={styles.cacheSuggestion}>
+                  <NumberField id="hybrid-self-cache-reads" label="Cache reads" value={selfCacheReads} formatWithCommas onChange={setSelfCacheReads} />
+                  {selfCacheSuggestion.issue
+                    ? <p role="alert" className={styles.cacheIssue}>{selfCacheSuggestion.issue}</p>
+                    : selfCacheReads > 0 && <p role="status" className={styles.cacheSuggestionText}>
+                      Suggested: {formatter.format(selfCacheSuggestion.prefixTokens)} cached tokens per request.{' '}
+                      {selfCacheSuggestion.prefixTokens === prefixTokens
+                        ? 'In use.'
+                        : <Button type="button" variant="link" isInline size="sm"
+                          onClick={() => setPrefixTokens(selfCacheSuggestion.prefixTokens)}>Use as cached prefix</Button>}
+                    </p>}
+                </div>
               </div>
               {requestMix.twoSided && !requestMix.aligned && (
                 <div className={styles.alignRequestMix}>

@@ -617,6 +617,81 @@ describe('Hybrid page composition', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  describe('self-hosted prompt caching suggestion', () => {
+    const sentPrefix = () => JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string).prefix
+
+    it('suggests a prefix from monthly cache reads and sends it only once applied', async () => {
+      await render(); await click('Adjust')
+      const defaultPrefix = DEFAULT_WORKLOAD.prefix ?? 0
+      expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(defaultPrefix))
+      expect(host.querySelector('#hybrid-self-cache-reads')!.closest('[role="group"]')?.getAttribute('aria-labelledby'))
+        .toBe('hybrid-self-cache-title')
+
+      await editNumber('hybrid-self-cache-reads', '117187500')
+      expect(host.textContent).toContain('Suggested: 100 cached tokens per request.')
+      expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(defaultPrefix))
+
+      await click('Calculate')
+      expect(sentPrefix()).toBe(defaultPrefix)
+
+      await click('Use as cached prefix')
+      expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe('100')
+      expect(host.textContent).toContain('Suggested: 100 cached tokens per request. In use.')
+      expect(host.textContent).toContain('Inputs changed')
+      await click('Calculate')
+      expect(sentPrefix()).toBe(100)
+    })
+
+    it('leaves the prefix alone when it already equals the suggestion', async () => {
+      await render(); await click('Adjust')
+      await editNumber('hybrid-prefix', '100')
+      await editNumber('hybrid-self-cache-reads', '117187500')
+      expect(host.textContent).toContain('In use.')
+      expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Use as cached prefix')).toBe(false)
+    })
+
+    it('says what is wrong with the cache reads and suggests nothing', async () => {
+      await render(); await click('Adjust')
+      await editNumber('hybrid-self-cache-reads', '2400000001')
+      expect(host.querySelector('[role="alert"]')?.textContent)
+        .toBe('Cache reads must be included in, and cannot exceed, monthly input tokens.')
+      expect(host.textContent).not.toContain('Suggested:')
+      expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Use as cached prefix')).toBe(false)
+      await click('Calculate')
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not block sizing and does not touch the hosted price', async () => {
+      await render(); await click('Adjust')
+      const hosted = () => [...host.querySelectorAll('[class*="costValue"]')].map(element => element.textContent)
+      await click('Calculate')
+      const before = hosted()
+      await editNumber('hybrid-self-cache-reads', '117187500')
+      await click('Use as cached prefix'); await click('Calculate')
+      expect(hosted()[0]).toBe(before[0])
+    })
+
+    it('carries the reads in a shared view and still applies nothing until asked', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&selfHostedCacheReadTokens=117187500')
+      navigation.search = window.location.search
+      await render(); await click('Adjust')
+      expect(host.querySelector<HTMLInputElement>('#hybrid-self-cache-reads')!.value).toBe('117,187,500')
+      expect(host.textContent).toContain('Suggested: 100 cached tokens per request.')
+      // A link that states no prefix describes a cold request, so nothing is applied.
+      expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe('0')
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('explains the average-versus-shared limitation in a popover, not below the input', async () => {
+      await render(); await click('Adjust')
+      expect(host.textContent).not.toContain('cold requests set the first-token latency')
+      const help = host.querySelector<HTMLButtonElement>('button[aria-label="Help for Self-hosted prompt caching"]')!
+      await act(async () => help.click())
+      expect(document.body.textContent).toContain('The suggestion is an average.')
+      expect(document.body.textContent).toContain('cold requests set the first-token latency')
+    })
+  })
+
   it('aligns the request mix by changing only the average input length', async () => {
     await render(); await click('Default')
     // Restore the intentionally mismatched demand for this alignment-helper case.
@@ -1039,7 +1114,7 @@ describe('Hybrid page composition', () => {
     expect(body.hidden).toBe(false)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(toggle.textContent).not.toContain('1s TTFT')
-    expect(body.querySelectorAll('input')).toHaveLength(8)
+    expect(body.querySelectorAll('input')).toHaveLength(9)
     expect(body.querySelectorAll('select')).toHaveLength(1)
     await act(async () => toggle.click())
     expect(body.hidden).toBe(true)
