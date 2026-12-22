@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from tools.api_service.scrapers.cloud_rates import (
@@ -623,6 +624,101 @@ class TestScrapeAzure:
         merged = _merge_records(records)["h100_sxm"]["azure.eastus"]
         assert merged["on_demand"] == 6.98
         assert merged["spot_median"] == 1.396
+
+
+
+class _Reply:
+    def __init__(self, status, payload=None, headers=None):
+        self.status, self.payload, self.headers = status, payload, headers or {}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def json(self):
+        return self.payload
+
+
+class _Script:
+    """A session that plays scripted replies (or raises scripted errors) in order."""
+
+    def __init__(self, *outcomes):
+        self.outcomes, self.requests = list(outcomes), 0
+
+    def get(self, *_args, **_kwargs):
+        self.requests += 1
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _item(price=20):
+    return {"armRegionName": "eastus", "retailPrice": price, "meterName": "A100", "productName": "Linux"}
+
+
+class TestAzureRetry:
+    @pytest.fixture
+    def sleep(self):
+        with patch("tools.api_service.scrapers.cloud_rates.asyncio.sleep", new_callable=AsyncMock) as mock:
+            yield mock
+
+    @pytest.mark.asyncio
+    async def test_a_throttled_request_is_retried_and_the_collection_stays_complete(self, sleep):
+        session = _Script(_Reply(429), _Reply(200, {"Items": [_item()]}), _Reply(200, {"Items": []}), _Reply(200, {"Items": []}))
+        records = await scrape_azure(session, {"Standard_ND96asr_v4": "a100_sxm"})
+        assert len(records) == 1 and not records[0].get("collection_partial")
+        assert [call.args[0] for call in sleep.await_args_list] == [15.0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("header", ["Retry-After", "x-ms-ratelimit-retailprices-retry-after"])
+    async def test_the_servers_delay_is_honoured_in_full(self, sleep, header):
+        session = _Script(_Reply(429, headers={header: "60"}), _Reply(200, {"Items": [_item()]}))
+        assert await _azure_items(session, "Standard_ND96asr_v4") == [_item()]
+        assert [call.args[0] for call in sleep.await_args_list] == [60.0]
+
+    @pytest.mark.asyncio
+    async def test_a_delay_beyond_the_wait_limit_fails_without_retrying_early(self, sleep):
+        session = _Script(_Reply(429, headers={"Retry-After": "120"}), _Reply(200, {"Items": []}))
+        with pytest.raises(RuntimeError, match="retry after 120s"):
+            await _azure_items(session, "Standard_ND96asr_v4")
+        assert session.requests == 1
+        sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_backoff_doubles_between_attempts_then_gives_up(self, sleep):
+        session = _Script(*[_Reply(429)] * 4)
+        with pytest.raises(RuntimeError, match="HTTP 429"):
+            await _azure_items(session, "Standard_ND96asr_v4")
+        assert session.requests == 4
+        assert [call.args[0] for call in sleep.await_args_list] == [15.0, 30.0, 60.0]
+
+    @pytest.mark.asyncio
+    async def test_client_errors_other_than_throttling_are_not_retried(self, sleep):
+        session = _Script(_Reply(403), _Reply(200, {"Items": []}))
+        with pytest.raises(RuntimeError, match="HTTP 403"):
+            await _azure_items(session, "Standard_ND96asr_v4")
+        assert session.requests == 1
+        sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_transport_errors_are_retried_without_leaking_detail(self, sleep):
+        flaky = _Script(aiohttp.ClientError("https://user:secret@example.invalid"), _Reply(200, {"Items": [_item()]}))
+        assert len(await _azure_items(flaky, "Standard_ND96asr_v4")) == 1
+        dead = _Script(*[aiohttp.ClientError("https://user:secret@example.invalid")] * 4)
+        with pytest.raises(RuntimeError, match="request failed") as error:
+            await _azure_items(dead, "Standard_ND96asr_v4")
+        assert "secret" not in str(error.value)
+
+    @pytest.mark.asyncio
+    async def test_persistent_throttling_names_the_failed_sku_and_marks_the_collection_partial(self, sleep, caplog):
+        session = _Script(_Reply(200, {"Items": [_item()]}), *[_Reply(429)] * 4, _Reply(200, {"Items": []}))
+        with caplog.at_level("WARNING"):
+            records = await scrape_azure(session, {"Standard_ND96asr_v4": "a100_sxm"})
+        assert records and all(record["collection_partial"] for record in records)
+        assert "1 of 3 SKU(s) failed after retries (Standard_ND96amsr_A100_v4)" in caplog.text
 
 
 class TestAwsInstanceTypes:

@@ -166,6 +166,16 @@ these do not change `new_usd` into a server price.
   not match a supported simulated system are excluded from complete offers,
   rather than inheriting approximate legacy aliases (for example A100 40 GB
   versus 80 GB, or H100 NVL versus SXM).
+- Azure's Retail Prices API throttles per client, and every restart starts a
+  scrape, so a request answered with HTTP 429, a server error or a transport
+  failure is retried up to four times: a server-supplied `Retry-After` (or
+  `x-ms-ratelimit-retailprices-retry-after`) is honoured in full, otherwise the
+  wait doubles from 15 seconds. A requested delay above 90 seconds, or any other
+  client error, fails that SKU without retrying early. A SKU that still fails
+  leaves the collection partial, which retains the last complete offer snapshot
+  as stale, reports `Incomplete collection; retaining the last complete
+  snapshot.` for `offers.azure`, and names the failed SKUs in the log. The IBM
+  Cloud collector shares the same retry logic.
 - CoreWeave prices refresh from the public page. GPU identity mappings and
   topology constraints still require review; they are not inferred from price.
   The page publishes a single GPU table with no regional split, so collected
