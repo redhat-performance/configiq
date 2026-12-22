@@ -86,6 +86,19 @@ def boolean_price(pricing):
     meter(pricing, "instance-hours-" + PROFILE)["amounts"][0]["prices"][0]["price"] = True
 
 
+def expired_on_demand_meter(pricing):
+    # The price list is current, but the selected on-demand meter ended earlier.
+    meter(pricing, "instance-hours-" + PROFILE)["effective_until"] = "2026-12-21T00:00:00Z"
+
+
+def future_spot_meter(pricing):
+    meter(pricing, "spot-" + PROFILE)["effective_from"] = "2027-01-01T00:00:00Z"
+
+
+def meter_without_window(pricing):
+    del meter(pricing, "instance-hours-" + PROFILE)["effective_until"]
+
+
 def no_metrics(pricing):
     del pricing["metrics"]
 
@@ -93,6 +106,7 @@ def no_metrics(pricing):
 @pytest.mark.parametrize("break_it", [
     break_window_past, break_window_future, duplicate_meter, tiered_price, other_currency,
     per_core_unit, multi_hour_quantity, zero_price, boolean_price, no_metrics,
+    expired_on_demand_meter, future_spot_meter, meter_without_window,
 ])
 def test_ambiguous_or_out_of_window_pricing_fails_instead_of_publishing(pricing, break_it):
     break_it(pricing)
@@ -316,6 +330,18 @@ async def test_throttling_and_server_errors_are_retried_with_retry_after(no_slee
     assert await get(session) == {"ok": True}
     assert session.requests == 3
     assert [call.args[0] for call in no_sleep.await_args_list] == [7.0, 4.0]
+
+
+async def test_retry_after_beyond_the_wait_limit_fails_instead_of_retrying_early(no_sleep):
+    session = FakeSession(FakeResponse(429, headers={"Retry-After": "120"}), FakeResponse(200, {"ok": True}))
+    with pytest.raises(RuntimeError, match="retry after 120s"):
+        await get(session)
+    assert session.requests == 1
+    no_sleep.assert_not_awaited()
+    # Exactly the limit is still honoured, in full.
+    at_limit = FakeSession(FakeResponse(429, headers={"Retry-After": "30"}), FakeResponse(200, {"ok": True}))
+    assert await get(at_limit) == {"ok": True}
+    assert [call.args[0] for call in no_sleep.await_args_list] == [30.0]
 
 
 async def test_missing_documents_are_none_but_other_failures_are_not_retried_or_hidden(no_sleep):

@@ -449,6 +449,7 @@ IBMCLOUD_PROFILES = {  # profile: (catalogue gpu_model, GPUs per instance)
 IBMCLOUD_HEADERS = {"User-Agent": "configiq-aicostings", "Accept": "application/json"}
 IBMCLOUD_CONCURRENCY = 6
 IBMCLOUD_ATTEMPTS = 3
+IBMCLOUD_MAX_WAIT = 30  # seconds
 
 
 async def _all_or_cancel(coroutines) -> list:
@@ -466,8 +467,10 @@ async def _all_or_cancel(coroutines) -> list:
 async def _ibmcloud_get(session: aiohttp.ClientSession, gate: asyncio.Semaphore, path: str) -> Any | None:
     """GET a catalog document; None when the catalog has no such document.
 
-    Throttling and server errors are retried; any other failure propagates so a
-    partial price list is never published as complete.
+    Throttling and server errors are retried. A server-supplied Retry-After is
+    honoured in full: a delay above IBMCLOUD_MAX_WAIT fails the collection
+    rather than retrying early. Any other failure propagates, so a partial price
+    list is never published as complete.
     """
     for attempt in range(1, IBMCLOUD_ATTEMPTS + 1):
         try:
@@ -484,8 +487,23 @@ async def _ibmcloud_get(session: aiohttp.ClientSession, gate: asyncio.Semaphore,
             error, retry_after, retryable = RuntimeError("IBM Cloud catalog request failed"), "", True
         if not retryable or attempt == IBMCLOUD_ATTEMPTS:
             raise error
-        await asyncio.sleep(min(float(retry_after) if retry_after.isdigit() else 2.0 ** attempt, 30.0))
+        if retry_after.isdigit():
+            if int(retry_after) > IBMCLOUD_MAX_WAIT:
+                raise RuntimeError(f"IBM Cloud catalog asked to retry after {retry_after}s")
+            delay = float(retry_after)
+        else:
+            delay = min(2.0 ** attempt, IBMCLOUD_MAX_WAIT)
+        await asyncio.sleep(delay)
     raise AssertionError("unreachable")
+
+
+def _require_ibmcloud_window(profile: str, what: str, item: dict, now: datetime) -> None:
+    """Fail unless `item` carries an effective window that contains `now`."""
+    window = [item.get(key) for key in ("effective_from", "effective_until")]
+    if not all(isinstance(value, str) for value in window):
+        raise ValueError(f"IBM Cloud {what} for {profile} has no effective window")
+    if not datetime.fromisoformat(window[0]) <= now <= datetime.fromisoformat(window[1]):
+        raise ValueError(f"IBM Cloud {what} for {profile} is outside its effective window")
 
 
 def parse_ibmcloud_pricing(profile: str, pricing: dict, now: datetime) -> dict[str, float]:
@@ -493,13 +511,12 @@ def parse_ibmcloud_pricing(profile: str, pricing: dict, now: datetime) -> dict[s
 
     On-demand is required. Spot is returned only when the profile has a spot
     meter. A missing, tiered, non-USD or non-hourly meter is ambiguous and fails
-    rather than being priced, as does a price list outside its effective window.
+    rather than being priced, as does a price list or selected meter outside its
+    effective window.
     """
-    window = [pricing.get(key) for key in ("effective_from", "effective_until")]
-    if not isinstance(pricing.get("metrics"), list) or not all(isinstance(value, str) for value in window):
+    if pricing.get("metrics") is None or not isinstance(pricing["metrics"], list):
         raise ValueError(f"IBM Cloud pricing for {profile} has an unexpected shape")
-    if not datetime.fromisoformat(window[0]) <= now <= datetime.fromisoformat(window[1]):
-        raise ValueError(f"IBM Cloud pricing for {profile} is outside its effective window")
+    _require_ibmcloud_window(profile, "price list", pricing, now)
     meters = {"on_demand": f"part-is.instance-hours-{profile}", "spot": f"part-is.spot-{profile}"}
     rates: dict[str, float] = {}
     for kind, metric_id in meters.items():
@@ -509,6 +526,7 @@ def parse_ibmcloud_pricing(profile: str, pricing: dict, now: datetime) -> dict[s
         if len(matches) != 1:
             raise ValueError(f"IBM Cloud pricing for {profile} has no unambiguous {kind} meter")
         metric = matches[0]
+        _require_ibmcloud_window(profile, f"{kind} meter", metric, now)
         usd = [amount for amount in metric.get("amounts", [])
                if amount.get("country") == "USA" and amount.get("currency") == "USD"]
         tiers = usd[0].get("prices", []) if len(usd) == 1 else []
