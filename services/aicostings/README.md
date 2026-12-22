@@ -131,7 +131,7 @@ response parsing; validate with a real key before trusting their output.
 | Lambda Labs | Cloud API | Key-gated, parsing TODO |
 | GCP | Cloud Billing Catalog API | Key-gated A2 Ultra on-demand component prices; live-validated in `us-central1` with a real-response regression fixture |
 | Scaleway | Product catalog API | Key-gated, parsing TODO |
-| IBM Cloud | Global Catalog pricing (public) | Implemented (no key): on-demand and spot for the reviewed L4, L40S, A100 80 GB PCIe, H100 and H200 profiles in every region the catalogue prices |
+| IBM Cloud | Global Catalog pricing (public) | Implemented (no key): on-demand and spot for the reviewed L4, L40S, A100 80 GB PCIe, H100 and H200 profiles in every region the profile is offered |
 
 AWS covers on-demand only; spot pricing needs an AWS account
 (`DescribeSpotPriceHistory`) and is a deliberate follow-up.
@@ -175,7 +175,9 @@ these do not change `new_usd` into a server price.
   detect every possible provider-side omission in an otherwise valid page.
 - IBM Cloud reads the public Global Catalog, which needs no API key (do not
   add `IBMCLOUD_API_KEY` to a deployment: nothing reads it). Each reviewed VPC
-  GPU profile has a pricing plan with one deployment per region; the
+  GPU profile has a pricing plan with one deployment per region, and only the
+  regions the profile itself lists as available are published (a plan can price
+  regions the profile is not offered in); the
   whole-instance `instance-hours-<profile>` meter is the on-demand price and
   `spot-<profile>` is the spot price when the catalogue publishes one (A100 has
   none, so none is invented). Offers are `provider_region: ibmcloud.<region>`,

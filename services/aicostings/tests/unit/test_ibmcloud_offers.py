@@ -109,8 +109,9 @@ class FakeCatalog:
         self.documents = {}
         for profile, (model, gpus) in IBMCLOUD_PROFILES.items():
             plan = f"plan-{profile}"
-            self.documents[f"{profile}?include=metadata.other&languages=%2A"] = {"metadata": {"other": {"profile": {
-                "default_config": {"gpu_model": model, "gpu_count": gpus}}}}}
+            self.documents[f"{profile}?include=metadata.other&languages=%2A"] = {
+                "geo_tags": list(regions),
+                "metadata": {"other": {"profile": {"default_config": {"gpu_model": model, "gpu_count": gpus}}}}}
             self.documents[f"{profile}/pricing"] = {"starting_price": {"plan_id": plan}}
             deployments = [{"id": f"{plan}:{region}{n}", "kind": "deployment", "geo_tags": [region]}
                            for region in regions for n in (1, 2 if region == "us-south" else 1)]
@@ -188,6 +189,20 @@ async def test_profile_whose_catalogue_gpu_changed_fails_rather_than_misprice(ca
     assert records and not any(r["instance_name"] == PROFILE for r in records)
 
 
+async def test_only_regions_the_profile_is_offered_in_are_published(catalog):
+    fake = catalog()
+    # The plan prices eu-de, but the profile no longer lists it as available.
+    path = f"{PROFILE}?include=metadata.other&languages=%2A"
+    fake.documents[path]["geo_tags"] = ["us-south"]
+    records = await scrape_ibmcloud(MagicMock(), MAPPING)
+    assert {r["provider_region"] for r in records if r["instance_name"] == PROFILE} == {"ibmcloud.us-south"}
+    assert {r["provider_region"] for r in records if r["instance_name"] != PROFILE} == {"ibmcloud.us-south", "ibmcloud.eu-de"}
+    for invalid in (None, [], [1]):
+        fake.documents[path]["geo_tags"] = invalid
+        with pytest.raises(ValueError, match="lists no regions"):
+            await scrape_ibmcloud(MagicMock(), MAPPING)
+
+
 async def test_identically_priced_duplicate_deployments_are_one_offer(catalog):
     catalog()  # us-south has two deployments per profile in the fake, as in the real catalogue.
     records = await scrape_ibmcloud(MagicMock(), MAPPING)
@@ -213,7 +228,9 @@ async def test_region_without_pricing_is_not_offered_and_empty_catalogue_is_an_e
     records = await scrape_ibmcloud(MagicMock(), MAPPING)
     assert not any(r["provider_region"] == "ibmcloud.eu-de" and r["instance_name"] == PROFILE for r in records)
     assert any(r["provider_region"] == "ibmcloud.eu-de" for r in records)
-    catalog(regions=())
+    fake = catalog()
+    for path in [p for p in fake.documents if "%2A?_limit" in p]:
+        fake.documents[path] = {"resources": [], "count": 0}
     with pytest.raises(RuntimeError, match="no rate records"):
         await scrape_ibmcloud(MagicMock(), MAPPING)
 

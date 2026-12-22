@@ -539,6 +539,11 @@ async def _ibmcloud_profile_records(
         raise ValueError(f"IBM Cloud profile {profile} has no catalogue configuration") from None
     if config.get("gpu_model") != model or config.get("gpu_count") != gpus:
         raise ValueError(f"IBM Cloud profile {profile} no longer matches the reviewed {model} x{gpus}")
+    # A pricing plan can carry regions the profile is not offered in, so the
+    # profile's own geography decides where a price is published.
+    offered = metadata.get("geo_tags")
+    if not isinstance(offered, list) or not offered or not all(isinstance(region, str) for region in offered):
+        raise ValueError(f"IBM Cloud profile {profile} lists no regions")
     summary = await _ibmcloud_get(session, gate, f"{profile}/pricing")
     plan_id = ((summary or {}).get("starting_price") or {}).get("plan_id")
     if not plan_id:
@@ -556,7 +561,8 @@ async def _ibmcloud_profile_records(
     regions: dict[str, list[dict]] = {}
     for deployment in deployments:
         geo = deployment.get("geo_tags") or []
-        if deployment.get("kind") == "deployment" and not deployment.get("disabled") and len(geo) == 1:
+        if (deployment.get("kind") == "deployment" and not deployment.get("disabled")
+                and len(geo) == 1 and geo[0] in offered):
             regions.setdefault(geo[0], []).append(deployment)
 
     async def region_records(region: str, candidates: list[dict]) -> list[RateRecord]:
