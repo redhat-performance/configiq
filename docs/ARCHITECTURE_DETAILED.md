@@ -140,6 +140,20 @@ the dashboard proxy, and submitted unchanged. See
    the simulator that answered, and never accepts a response that names a
    different simulator than the request.
 
+### Saved candidate memory
+
+1. A Pareto row is saved with no memory, because a sweep reports none. The
+   entry keeps the engine section the row was evaluated with.
+2. When the saved results page opens, `lib/comparison/memory-backfill.ts` sends
+   each unsized candidate's section, role, simulator, and workload to
+   `/api/memory/engine`, once per role of the deployment.
+3. `lib/api/engine-memory.ts` forwards them to AISimulators `/memory`, which
+   reads the limits from the section, and refuses an answer that names another
+   simulator or role.
+4. The page fills only the figures still missing from the stored set, matched by
+   entry id, and shows "Estimating…" or "Not estimated" with the reason in the
+   meantime. Decision: [2026-12-23-saved-candidate-memory.md](decisions/2026-12-23-saved-candidate-memory.md).
+
 ### Recommend sizing
 
 1. The recommend page sends a validated request to `/api/recommend`.
@@ -293,6 +307,7 @@ the dashboard proxy, and submitted unchanged. See
 | `/api/predict` | POST | AISimulators `/predict` |
 | `/api/estimate` | POST | Compatibility alias for predict |
 | `/api/memory` | POST | AISimulators `/memory` |
+| `/api/memory/engine` | POST | AISimulators `/memory` sized from one role of a saved engine section |
 | `/api/catalog` | GET | Combined simulator list with each simulator's systems, models, backends, fabrics, and objectives |
 | `/api/validation/benchmark` | GET | Resolved benchmark filters, repairs, options, and source-specific aggregated measurements from Red Hat and InferenceX measured datasets |
 | `/api/tested-models` | GET | Host-mounted tested-model registry (schema v1/v2, gate, statuses) |

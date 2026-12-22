@@ -13,6 +13,8 @@ import {
   type ComparisonEntry,
   type ComparisonResultEntry,
 } from '@/lib/comparison/types';
+import type { EngineSection } from '@/lib/api/engine';
+import type { MemoryOutcome } from '@/lib/comparison/memory-backfill';
 import { CompareResults } from './CompareResults';
 
 const settings = vi.hoisted(() => ({ deploymentEnabled: false }));
@@ -228,7 +230,7 @@ describe('CompareResults', () => {
     expect(cellsFor('Workload')[1]).toContain('load chosen by the sweep');
     expect(cellsFor('Serving mode')[1]).toBe('aggregated');
     expect(cellsFor('GPUs')[1]).toBe('4');
-    // A candidate records no memory block, so those rows stay unavailable.
+    // This candidate kept no engine limits, so there is nothing to size it from.
     expect(cellsFor('Weight memory (GB)')[1]).toBe('—');
   });
 
@@ -519,6 +521,148 @@ describe('CompareResults', () => {
 
       expect(cellsFor('Cloud cost / month')).toEqual(['$14.6K']);
       expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBeNull();
+      expect(host.textContent).toContain('could not be saved');
+    });
+  });
+  describe('candidate memory', () => {
+    const evaluated = (value: boolean | number | string) => ({ value, source: 'evaluated' as const });
+    const savedEngine: EngineSection = {
+      model: 'meta-llama/Llama-3.1-70B',
+      backend: 'vllm',
+      backend_version: '0.9.2',
+      mode: 'agg',
+      agg: {
+        replicas: evaluated(1),
+        tensor_parallel_size: evaluated(4),
+        pipeline_parallel_size: evaluated(1),
+        data_parallel_size: evaluated(1),
+        context_parallel_size: evaluated(1),
+        decode_context_parallel_size: evaluated(1),
+        moe_tensor_parallel_size: evaluated(4),
+        moe_expert_parallel_size: evaluated(1),
+        max_model_len: evaluated(4096),
+        max_num_seqs: evaluated(32),
+        max_num_batched_tokens: evaluated(8192),
+        block_size: evaluated(64),
+        gpu_memory_utilization: evaluated(0.9),
+        enable_prefix_caching: { value: null, source: 'not-modeled' },
+        enable_chunked_prefill: evaluated(true),
+        kv_cache_dtype: evaluated('fp16'),
+        quantization: evaluated('fp8'),
+        extra_args: [],
+        env: {},
+      },
+      prefill: null,
+      decode: null,
+      router: null,
+    };
+    const sizable = (overrides: Partial<ComparisonCandidateEntry> = {}) => candidateEntry({
+      deployment: { engine: savedEngine, modelConfigData: null },
+      ...overrides,
+    });
+
+    async function renderSized(resolveMemory: (entry: ComparisonCandidateEntry) => Promise<MemoryOutcome>) {
+      await act(async () => {
+        root.render(<CompareResults resolveMemory={resolveMemory} />);
+      });
+    }
+
+    it('completes a saved candidate\'s memory and keeps it saved', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({
+        ok: true,
+        figures: { weightMemoryGb: 40, kvCachePerRequestMb: 512 },
+      });
+
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).toHaveBeenCalledTimes(1);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(cellsFor('KV cache / request (MB)')).toEqual(['512.0']);
+      expect(cellsFor('KV cache used (GB)')).toEqual(['—']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBe(40);
+      expect(host.textContent).not.toContain('Estimating');
+    });
+
+    it('says the memory is being estimated until the answer arrives', async () => {
+      writeComparison(doc([sizable()]));
+      let answer: (outcome: MemoryOutcome) => void = () => {};
+      const pending = new Promise<MemoryOutcome>(resolve => {
+        answer = resolve;
+      });
+
+      await renderSized(() => pending);
+
+      expect(sectionMarks('Memory')).toEqual(['Estimating…']);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['—']);
+
+      await act(async () => answer({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } }));
+
+      expect(sectionMarks('Memory')).toEqual(['']);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+    });
+
+    it('keeps the figures unavailable and gives the reason when the estimate is refused', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({
+        ok: false,
+        reason: 'The decode role does not state max_num_seqs.',
+      });
+
+      await renderSized(resolveMemory);
+
+      expect(sectionMarks('Memory')).toEqual(['Not estimated']);
+      expect(host.querySelector('[aria-label*="The decode role does not state max_num_seqs."]')).not.toBeNull();
+      expect(cellsFor('Weight memory (GB)')).toEqual(['—']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBeNull();
+    });
+
+    it('asks once per visit rather than again on every change to the set', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({ ok: false, reason: 'no' });
+
+      await renderSized(resolveMemory);
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask about results, finished candidates, or candidates with no saved engine', async () => {
+      const finished = sizable({ id: 'done', candidateId: 'candidate-000002' });
+      finished.figures = { ...finished.figures, weightMemoryGb: 38, kvCachePerRequestMb: 400 };
+      writeComparison(doc([
+        entry(),
+        finished,
+        candidateEntry({ id: 'bare', candidateId: 'candidate-000003' }),
+      ]));
+      const resolveMemory = vi.fn();
+
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).not.toHaveBeenCalled();
+    });
+
+    it('shows the figures but refuses to write when storage cannot be re-read', async () => {
+      writeComparison(doc([sizable()]));
+      const initial = loadComparison();
+      const load = vi.fn()
+        .mockReturnValueOnce(initial)
+        .mockReturnValue({ document: initial.document, problem: 'The saved set could not be read.' });
+
+      await act(async () => {
+        root.render(
+          <CompareResults
+            load={load}
+            resolveMemory={async () => ({
+              ok: true,
+              figures: { weightMemoryGb: 40, kvCachePerRequestMb: null },
+            })}
+          />,
+        );
+      });
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBeNull();
       expect(host.textContent).toContain('could not be saved');
     });
   });

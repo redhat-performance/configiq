@@ -39,6 +39,12 @@ import {
   type ComparisonCostSources,
 } from '@/lib/comparison/backfill';
 import {
+  mergeMemoryFigures,
+  missingMemory,
+  resolveCandidateMemory,
+  type MemoryOutcome,
+} from '@/lib/comparison/memory-backfill';
+import {
   COMPARISON_SECTIONS,
   formatMetric,
   formatNumber,
@@ -56,6 +62,7 @@ import {
 } from '@/lib/comparison/storage';
 import {
   emptyComparisonDocument,
+  type ComparisonCandidateEntry,
   type ComparisonDocument,
   type ComparisonEntry,
 } from '@/lib/comparison/types';
@@ -74,7 +81,11 @@ interface CompareResultsProps {
    * or null when no catalogue has loaded yet.
    */
   costSources?: ComparisonCostSources | null;
+  /** Overrides for tests; the page asks the memory endpoint. */
+  resolveMemory?: (entry: ComparisonCandidateEntry) => Promise<MemoryOutcome>;
 }
+
+type MemoryStatus = { kind: 'pending' } | { kind: 'unavailable'; reason: string };
 
 function timestamp(date: string): string {
   const parsed = new Date(date);
@@ -228,7 +239,11 @@ function EntryColumn({
   );
 }
 
-export function CompareResults({ load = loadComparison, costSources = null }: CompareResultsProps) {
+export function CompareResults({
+  load = loadComparison,
+  costSources = null,
+  resolveMemory = resolveCandidateMemory,
+}: CompareResultsProps) {
   const { deploymentEnabled } = useSettings();
   const [document, setDocument] = React.useState<ComparisonDocument>(emptyComparisonDocument);
   const [loaded, setLoaded] = React.useState(false);
@@ -237,6 +252,16 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   const [detailsId, setDetailsId] = React.useState<string | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
+  const [memoryStatus, setMemoryStatus] = React.useState<Record<string, MemoryStatus>>({});
+  const memoryAttempted = React.useRef(new Set<string>());
+  const mounted = React.useRef(true);
+
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     const loadedSet = load();
@@ -279,6 +304,62 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
       });
     }
   }, [loaded, costSources, document, load]);
+
+  // A sweep candidate is saved with no memory because the sweep reports none.
+  // Each is sized now from the engine limits it kept, once per visit, and the
+  // answer is written back to the set the way completed costs are. A refusal
+  // leaves the figures unavailable and says why.
+  React.useEffect(() => {
+    if (!loaded) return;
+    const wanted = document.entries.filter(
+      (entry): entry is ComparisonCandidateEntry =>
+        missingMemory(entry) && !memoryAttempted.current.has(entry.id),
+    );
+    if (wanted.length === 0) return;
+    for (const entry of wanted) memoryAttempted.current.add(entry.id);
+    setMemoryStatus(previous => ({
+      ...previous,
+      ...Object.fromEntries(wanted.map(entry => [entry.id, { kind: 'pending' } as const])),
+    }));
+
+    const finish = (id: string, status: MemoryStatus | null) => {
+      setMemoryStatus(previous => {
+        const { [id]: _removed, ...rest } = previous;
+        return status == null ? rest : { ...rest, [id]: status };
+      });
+    };
+
+    void (async () => {
+      for (const entry of wanted) {
+        const outcome = await resolveMemory(entry);
+        if (!mounted.current) return;
+        if (!outcome.ok) {
+          finish(entry.id, { kind: 'unavailable', reason: outcome.reason });
+          continue;
+        }
+        const current = load();
+        if (current.problem != null) {
+          setDocument(previous => mergeMemoryFigures(previous, entry.id, outcome.figures));
+          setNotice({
+            kind: 'danger',
+            message: `Memory figures are shown but could not be saved: ${current.problem}`,
+          });
+          finish(entry.id, null);
+          continue;
+        }
+        const merged = mergeMemoryFigures(current.document, entry.id, outcome.figures);
+        setDocument(merged);
+        const written = writeComparison(merged);
+        if (!written.ok) {
+          setNotice({
+            kind: 'danger',
+            message: `Memory figures are shown but could not be saved: ${written.problem}`,
+          });
+        }
+        finish(entry.id, null);
+      }
+    })();
+  }, [loaded, document, load, resolveMemory]);
 
   const entries = document.entries;
   const baseline = entries.find(entry => entry.id === baselineId) ?? null;
@@ -547,13 +628,32 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
                     {/* The baseline sits above the column it belongs to, once
                         per section, so it does not add a line to every metric
                         row. Empty cells keep the section band full width. */}
-                    {entries.map(entry => (
-                      <td key={entry.id}>
-                        {entry.id === baselineId ? (
-                          <span className={styles.baselineTag}>baseline</span>
-                        ) : null}
-                      </td>
-                    ))}
+                    {entries.map(entry => {
+                      const status = section.id === 'memory' ? memoryStatus[entry.id] : undefined;
+                      return (
+                        <td key={entry.id}>
+                          {entry.id === baselineId ? (
+                            <span className={styles.baselineTag}>baseline</span>
+                          ) : null}
+                          {status?.kind === 'pending' && (
+                            <span className={styles.memoryStatus} role="status">
+                              Estimating…
+                            </span>
+                          )}
+                          {status?.kind === 'unavailable' && (
+                            <Tooltip content={status.reason}>
+                              <span
+                                className={styles.memoryStatus}
+                                tabIndex={0}
+                                aria-label={`Memory not estimated for ${entry.name}. ${status.reason}`}
+                              >
+                                Not estimated
+                              </span>
+                            </Tooltip>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   {metricsFor(section.id).map(metric => (
                     <tr key={metric.id}>

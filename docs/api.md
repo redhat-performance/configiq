@@ -80,6 +80,13 @@ an explicit single-request run. `/recommend` accepts `prefix` but not
 answers it from its own memory model; a simulator that does not model memory
 rejects the request rather than returning an empty breakdown.
 
+`POST /memory` can also size one role of an `engine` section a previous run
+reported, instead of hand-written sizing fields. Send the section, the `role`
+(`agg`, `prefill` or `decode`), and optionally `isl` and `osl` to get
+`kv_per_request_bytes`. The service reads the limits from the section and
+refuses sizing fields sent beside it; a disaggregated deployment is two
+requests. See the AISimulators README for the rules.
+
 Webapp workload presets are not API defaults. Preset names and values come from
 the deployment's `config.json`, so a preset is a convenience for filling the
 form, not a statement about the API contract.
