@@ -119,7 +119,7 @@ def assemble_offers(
     )
     if "offers.curated" in errors:
         result.sources["curated"].message = "Catalogue reload failed; retained estimates keep their original price dates."
-    for provider in ("aws", "azure", "coreweave", "gcp"):
+    for provider in ("aws", "azure", "coreweave", "gcp", "ibmcloud"):
         snapshot = snapshots.get(provider)
         if not snapshot:
             failed = f"offers.{provider}" in errors

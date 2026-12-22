@@ -40,3 +40,14 @@
 # NVIDIA B200
 "B200": b200_sxm
 "B200 SXM": b200_sxm
+
+# IBM Cloud VPC GPU profiles. Gaudi 3 is absent: the SDK has no such system.
+"gx3-16x80x1l4": l4
+"gx3-32x160x2l4": l4
+"gx3-64x320x4l4": l4
+"gx3-24x120x1l40s": l40s
+"gx3-48x240x2l40s": l40s
+"gx3d-24x120x1a100p": a100_pcie
+"gx3d-48x240x2a100p": a100_pcie
+"gx3d-160x1792x8h100": h100_sxm
+"gx3d-160x1792x8h200": h200_sxm

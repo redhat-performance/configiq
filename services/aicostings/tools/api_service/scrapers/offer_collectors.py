@@ -27,6 +27,8 @@ GCP_A2_COMPONENT_SKUS = {
     ("Storage", "LocalSSD"): ("ssd", r"SSD backed Local Storage(?: in .+)?"),
 }
 
+PROVIDER_LABELS = {"ibmcloud": "IBM Cloud"}
+
 # These aliases describe *different* physical GPUs from the SDK identities used
 # by the legacy aggregate feed. Do not inherit those historical approximations.
 UNSUPPORTED_VARIANTS = {"p4d.24xlarge", "Standard_ND96asr_v4", "Standard_NC80adis_H100_v5"}
@@ -60,7 +62,7 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
             hourly_cost=record["instance_hourly_cost"], rate_kind=kind,
             max_instances_per_replica=prior.max_instances_per_replica if prior else None,
             interconnect=prior.interconnect if prior else None,
-            source=PriceSource(kind="automated", label=f"{provider.upper()} public instance price",
+            source=PriceSource(kind="automated", label=f"{PROVIDER_LABELS.get(provider, provider.upper())} public instance price",
                                url=record["source_url"], retrieved_at=now, effective_at=record.get("effective_at")),
         )
         key = (region, name, kind)
