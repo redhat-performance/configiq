@@ -104,7 +104,7 @@ services/               # Backend Python microservices (FastAPI), built as
 ```
 
 The `services/` tree is Python (FastAPI + uv), separate from the Next.js
-frontend at the repo root. AISimulators wraps the aisimulate SDK for
+frontend at the repo root. AISimulators wraps the aisim SDK for
 AISim calculations and runs the pinned BLIS runtime for BLIS calculations.
 See each service's `README.md` for details.
 
