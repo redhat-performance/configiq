@@ -11,11 +11,13 @@ Provider GPU names are mapped to AIC system IDs via the gpu-id-mapping.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import statistics
 from collections.abc import Callable
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -47,6 +49,71 @@ def _map_gpu_name(name: str, mapping: dict[str, str]) -> str | None:
     return None
 
 
+# ── Shared fetch with retry ───────────────────────────────────────────────────
+
+
+def _retry_after_seconds(value: str) -> float | None:
+    """Seconds a Retry-After value asks us to wait: a delay or an HTTP date (RFC 9110)."""
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):  # an absurd year overflows on Python 3.11
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
+async def _get_json(
+    session: aiohttp.ClientSession, url: str, *, label: str, attempts: int, backoff_base: float, max_wait: float,
+    params: dict | None = None, headers: dict | None = None, gate: asyncio.Semaphore | None = None,
+    timeout_seconds: float = 30, allow_redirects: bool = True, not_found_ok: bool = False,
+    retry_after_headers: tuple[str, ...] = ("Retry-After",),
+) -> Any | None:
+    """GET a JSON document, retrying throttling and server errors.
+
+    Throttled (429), server-error and transport failures are retried up to
+    `attempts` times. A server-supplied delay is honoured in full: one above
+    `max_wait` fails at once rather than retrying early. Without one the wait
+    is `backoff_base` doubling per attempt, capped at `max_wait`. A 404 returns
+    None only when `not_found_ok`; any other failure raises a RuntimeError that
+    carries no URL or response text, so a partial collection is never presented
+    as complete and no credential can leak through the message.
+    """
+    for attempt in range(1, attempts + 1):
+        server_delay: float | None = None
+        try:
+            async with gate or contextlib.nullcontext(), session.get(
+                url, params=params, headers=headers, allow_redirects=allow_redirects,
+                timeout=aiohttp.ClientTimeout(total=timeout_seconds),
+            ) as response:
+                if response.status == 404 and not_found_ok:
+                    return None
+                if response.status == 200:
+                    return await response.json()
+                for name in retry_after_headers:
+                    server_delay = _retry_after_seconds(str(response.headers.get(name, "")))
+                    if server_delay is not None:
+                        break
+                error: Exception = RuntimeError(f"{label} returned HTTP {response.status}")
+                retryable = response.status == 429 or response.status >= 500
+        except (aiohttp.ClientError, TimeoutError):
+            error, retryable = RuntimeError(f"{label} request failed"), True
+        if not retryable or attempt == attempts:
+            raise error
+        if server_delay is not None:
+            if server_delay > max_wait:
+                raise RuntimeError(f"{label} asked to retry after {server_delay:.0f}s")
+            delay = server_delay
+        else:
+            delay = min(backoff_base * 2 ** (attempt - 1), max_wait)
+        logger.warning("%s: %s; retrying in %.0fs (attempt %d of %d)", label, error, delay, attempt, attempts)
+        await asyncio.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 # ── Azure ─────────────────────────────────────────────────────────────────────
 
 AZURE_GPU_SKUS = ["Standard_ND96asr_v4", "Standard_ND96amsr_A100_v4", "Standard_NC80adis_H100_v5"]
@@ -58,6 +125,13 @@ AZURE_GPUS_PER_INSTANCE = {
 AZURE_API = "https://prices.azure.com/api/retail/prices"
 
 
+# The Retail Prices API throttles per client, so a retry waits long enough for
+# its window to clear instead of failing the whole SKU on one 429.
+AZURE_ATTEMPTS = 4
+AZURE_BACKOFF_SECONDS = 15
+AZURE_MAX_WAIT = 90
+
+
 async def _azure_items(session: aiohttp.ClientSession, sku: str) -> list[dict]:
     url = AZURE_API
     params = {"$filter": f"armSkuName eq '{sku}' and priceType eq 'Consumption'", "currencyCode": "USD"}
@@ -67,10 +141,11 @@ async def _azure_items(session: aiohttp.ClientSession, sku: str) -> list[dict]:
         if url in visited or urlparse(url).scheme != "https" or urlparse(url).netloc != "prices.azure.com":
             raise ValueError("Invalid Azure pagination link")
         visited.add(url)
-        async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=20)) as response:
-            if response.status != 200:
-                raise RuntimeError(f"Azure pricing returned HTTP {response.status}")
-            data = await response.json()
+        data = await _get_json(
+            session, url, params=params, label="Azure pricing", timeout_seconds=20, attempts=AZURE_ATTEMPTS,
+            backoff_base=AZURE_BACKOFF_SECONDS, max_wait=AZURE_MAX_WAIT,
+            retry_after_headers=("Retry-After", "x-ms-ratelimit-retailprices-retry-after"),
+        )
         items.extend(data.get("Items", []))
         url = data.get("NextPageLink")
         params = None
@@ -79,7 +154,7 @@ async def _azure_items(session: aiohttp.ClientSession, sku: str) -> list[dict]:
 
 async def scrape_azure(session: aiohttp.ClientSession, mapping: dict[str, str]) -> list[RateRecord]:
     records: list[RateRecord] = []
-    failures = 0  # per-SKU errors; a total failure is propagated as a provider error
+    failed: list[str] = []  # per-SKU errors; a total failure is propagated as a provider error
     for sku in AZURE_GPU_SKUS:
         try:
             for item in await _azure_items(session, sku):
@@ -130,15 +205,17 @@ async def scrape_azure(session: aiohttp.ClientSession, mapping: dict[str, str]) 
                 })
         except Exception as e:
             logger.error("Azure scrape failed for %s: %s", sku, e)
-            failures += 1
+            failed.append(sku)
 
     # Tolerate partial failures, but propagate a complete failure so
     # scrape_all_cloud_rates records the provider as errored rather than as a
     # successful empty scrape — matching the raise-on-failure contract used by
     # scrape_aws and scrape_vastai.
-    if failures == len(AZURE_GPU_SKUS):
-        raise RuntimeError(f"Azure scrape failed for all {failures} SKU(s)")
-    if failures:
+    if len(failed) == len(AZURE_GPU_SKUS):
+        raise RuntimeError(f"Azure scrape failed for all {len(failed)} SKU(s)")
+    if failed:
+        logger.warning("Azure: collection is partial, %d of %d SKU(s) failed after retries (%s)",
+                       len(failed), len(AZURE_GPU_SKUS), ", ".join(failed))
         for record in records:
             record["collection_partial"] = True
 
@@ -465,36 +542,12 @@ async def _all_or_cancel(coroutines) -> list:
 
 
 async def _ibmcloud_get(session: aiohttp.ClientSession, gate: asyncio.Semaphore, path: str) -> Any | None:
-    """GET a catalog document; None when the catalog has no such document.
-
-    Throttling and server errors are retried. A server-supplied Retry-After is
-    honoured in full: a delay above IBMCLOUD_MAX_WAIT fails the collection
-    rather than retrying early. Any other failure propagates, so a partial price
-    list is never published as complete.
-    """
-    for attempt in range(1, IBMCLOUD_ATTEMPTS + 1):
-        try:
-            async with gate, session.get(f"{IBMCLOUD_CATALOG_URL}/{path}", headers=IBMCLOUD_HEADERS,
-                                         allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)) as response:
-                if response.status == 404:
-                    return None
-                if response.status == 200:
-                    return await response.json()
-                retry_after = response.headers.get("Retry-After", "")
-                error: Exception = RuntimeError(f"IBM Cloud catalog returned HTTP {response.status}")
-                retryable = response.status == 429 or response.status >= 500
-        except (aiohttp.ClientError, TimeoutError):
-            error, retry_after, retryable = RuntimeError("IBM Cloud catalog request failed"), "", True
-        if not retryable or attempt == IBMCLOUD_ATTEMPTS:
-            raise error
-        if retry_after.isdigit():
-            if int(retry_after) > IBMCLOUD_MAX_WAIT:
-                raise RuntimeError(f"IBM Cloud catalog asked to retry after {retry_after}s")
-            delay = float(retry_after)
-        else:
-            delay = min(2.0 ** attempt, IBMCLOUD_MAX_WAIT)
-        await asyncio.sleep(delay)
-    raise AssertionError("unreachable")
+    """GET a catalog document; None when the catalog has no such document."""
+    return await _get_json(
+        session, f"{IBMCLOUD_CATALOG_URL}/{path}", label="IBM Cloud catalog", headers=IBMCLOUD_HEADERS, gate=gate,
+        timeout_seconds=30, allow_redirects=False, attempts=IBMCLOUD_ATTEMPTS, backoff_base=2,
+        max_wait=IBMCLOUD_MAX_WAIT, not_found_ok=True,
+    )
 
 
 def _require_ibmcloud_window(profile: str, what: str, item: dict, now: datetime) -> None:
