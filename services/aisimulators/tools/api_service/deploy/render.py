@@ -649,8 +649,8 @@ def resolve_model_facts(model_path: str, *, model_info: dict | None = None) -> A
     unlabeled fact.
     """
     try:
-        from aisimulate.generator.request import ModelFacts
-        from aisimulate.sdk.models import check_is_moe
+        from aisim.generator.request import ModelFacts
+        from aisim_core.sdk.models import check_is_moe
     except Exception as exc:  # pragma: no cover - the image always ships the SDK
         raise DeployModelFactsError(
             f"the installed model SDK cannot resolve architecture facts: {exc}"
@@ -658,7 +658,7 @@ def resolve_model_facts(model_path: str, *, model_info: dict | None = None) -> A
 
     if model_info is None:
         try:
-            from aisimulate.sdk.utils import get_model_config_from_model_path
+            from aisim_core.sdk.utils import get_model_config_from_model_path
         except Exception as exc:  # pragma: no cover - the image always ships the SDK
             raise DeployModelFactsError(
                 f"the installed model SDK cannot resolve architecture facts: {exc}"
@@ -715,8 +715,8 @@ def model_context(model: str, model_config_data: dict[str, Any] | None) -> Itera
 
 def _generator_files(request: DeployRequest, target: DeployTarget, model_path: str) -> dict[str, str]:
     """Render the model-server artifacts for one evaluated engine section."""
-    from aisimulate.generator.api import generate_from_request
-    from aisimulate.generator.request import from_sweeper_candidate
+    from aisim.generator.api import generate_from_request
+    from aisim.generator.request import from_sweeper_candidate
 
     engine = request.engine
     config = engine_lowering.candidate_config(

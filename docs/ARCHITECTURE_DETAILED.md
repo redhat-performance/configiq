@@ -22,7 +22,7 @@ Next.js App Router
   |     `-- application metrics, capabilities, and health
   |
   `--> AISimulators REST service
-       `-- aisimulate SDK: GPU sizing, performance, and memory estimation
+       `-- aisim SDK: GPU sizing, performance, and memory estimation
 
 Next.js server routes --> aicostings REST service
                           `-- cloud GPU, hardware, and hosted-model pricing
@@ -319,7 +319,7 @@ repositories and their OpenAPI specifications under `services/`.
 ```text
 services/
   configiq-py/       Shared Python library: catalog, OpenTelemetry, MCP
-  aisimulators/      FastAPI wrapper around the aisimulate SDK
+  aisimulators/      FastAPI wrapper around the aisim SDK
   aicostings/        FastAPI pricing service with scheduled scrapers and Valkey
 ```
 

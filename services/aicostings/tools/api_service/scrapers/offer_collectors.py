@@ -26,7 +26,8 @@ GCP_A2_COMPONENT_SKUS = {
     ("Storage", "LocalSSD"): ("ssd", r"SSD backed Local Storage(?: in .+)?"),
 }
 
-PROVIDER_LABELS = {"ibmcloud": "IBM Cloud"}
+# Provider names as the providers brand themselves; the id is only a fallback.
+PROVIDER_LABELS = {"aws": "AWS", "azure": "Microsoft Azure", "gcp": "Google Cloud", "ibmcloud": "IBM Cloud"}
 
 # These aliases describe *different* physical GPUs from the SDK identities used
 # by the legacy aggregate feed. Do not inherit those historical approximations.
@@ -261,7 +262,7 @@ def parse_gcp_a2_prices(skus: list[dict], regions: list[str]) -> list[RentalOffe
             if hourly > 0:
                 components[component].append((hourly, sku.get("skuId", ""), current.get("effectiveTime")))
         if any(len(matches) != 1 for matches in components.values()):
-            raise ValueError(f"GCP region {region} has incomplete or ambiguous A2 Ultra component prices")
+            raise ValueError(f"Google Cloud region {region} has incomplete or ambiguous A2 Ultra component prices")
         rates = {key: matches[0][0] for key, matches in components.items()}
         for count in (1, 2, 4, 8):
             name = f"a2-ultragpu-{count}g"
@@ -270,13 +271,13 @@ def parse_gcp_a2_prices(skus: list[dict], regions: list[str]) -> list[RentalOffe
                 provider_region=f"gcp.{region}", instance_name=f"GCP {name}", gpu_count=count,
                 hourly_cost=count * (rates["gpu"] + 12 * rates["cpu"] + 170 * rates["ram"] + 375 * rates["ssd"]),
                 rate_kind="on_demand", source=PriceSource(
-                    kind="automated", label="GCP public catalogue: GPU + vCPU + RAM + bundled Local SSD",
+                    kind="automated", label="Google Cloud public catalogue: GPU + vCPU + RAM + bundled Local SSD",
                     url=GCP_SKUS_URL,
                     retrieved_at=now, effective_at=max(match[0][2] or "" for match in components.values()) or None,
                 ),
             ))
     if not offers:
-        raise ValueError("GCP catalogue has no unambiguous complete A2 Ultra prices; component mapping requires validation")
+        raise ValueError("Google Cloud catalogue has no unambiguous complete A2 Ultra prices; component mapping requires validation")
     return offers
 
 
@@ -291,21 +292,21 @@ async def scrape_gcp_offers(session: aiohttp.ClientSession) -> dict:
             async with session.get(GCP_SKUS_URL, params=params, headers={"X-Goog-Api-Key": key},
                                    allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as response:
                 if response.status != 200:
-                    raise RuntimeError(f"GCP public catalogue returned HTTP {response.status}")
+                    raise RuntimeError(f"Google Cloud public catalogue returned HTTP {response.status}")
                 data = await response.json()
         except (aiohttp.ClientError, TimeoutError):
             # Transport exceptions may contain request details; never expose credentials.
-            raise RuntimeError("GCP public catalogue request failed") from None
+            raise RuntimeError("Google Cloud public catalogue request failed") from None
         if (not isinstance(data, dict) or not isinstance(data.get("skus"), list)
                 or any(not isinstance(sku, dict) for sku in data["skus"])
                 or not isinstance(data.get("nextPageToken", ""), str)):
-            raise ValueError("GCP public catalogue returned an invalid page")
+            raise ValueError("Google Cloud public catalogue returned an invalid page")
         skus.extend(data["skus"])
         token = data.get("nextPageToken", "")
         if not token:
             break
         if token in seen:
-            raise ValueError("Repeated GCP pagination token")
+            raise ValueError("Repeated Google Cloud pagination token")
         seen.add(token)
     regions = [region.strip() for region in os.getenv("GCP_PRICING_REGIONS", "us-central1").split(",") if region.strip()]
     offers = parse_gcp_a2_prices(skus, regions)
