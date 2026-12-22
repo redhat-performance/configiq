@@ -33,7 +33,7 @@ from .scrapers.models import (
     curated_catalog,
     scrape_all_models,
 )
-from .scrapers.offer_collectors import scrape_coreweave_offers, snapshot_from_rates
+from .scrapers.offer_collectors import IncompleteCollection, scrape_coreweave_offers, snapshot_from_rates
 from .valkey import ValkeyStore
 
 # Optional observability + MCP, provided by the shared configiq package
@@ -187,7 +187,10 @@ async def job_scrape_cloud_rates() -> None:
             # Do not let a new view break the existing aggregate-price job.
             # Exception messages from authenticated clients can contain URLs
             # with credentials; expose only a safe type, never the raw text.
-            store.set_scrape_error(f"offers.{provider}", f"Offer validation failed ({type(error).__name__}).")
+            message = ("Incomplete collection; retaining the last complete snapshot."
+                       if isinstance(error, IncompleteCollection)
+                       else f"Offer validation failed ({type(error).__name__}).")
+            store.set_scrape_error(f"offers.{provider}", message)
     async with aiohttp.ClientSession() as session:
         async def refresh_coreweave():
             try:

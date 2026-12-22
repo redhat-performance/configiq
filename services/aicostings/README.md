@@ -101,8 +101,10 @@ separate `max_input_tokens`, `max_output_tokens`, `max_context_tokens`, and
 normalized `billing` metadata. `billing.currency` is USD, `request_price` is
 USD/request, cache rates and input/output tier rates are USD/million tokens.
 `billing.overrides` is ordered, with a strictly exceeded `min_prompt_tokens`
-threshold and partial `input_per_million`, `output_per_million`, `request_price`
-fields. OpenRouter overrides retain feed order; LiteLLM's standard
+threshold and partial `input_per_million`, `output_per_million`, `request_price`,
+`input_cache_read_per_million`, and `input_cache_write_per_million` fields. Alternative
+cache write retention pricing is flagged as unsupported where applicable.
+OpenRouter overrides retain feed order; LiteLLM's standard
 `*_cost_per_token_above_<N>k_tokens` fields are sorted by increasing threshold.
 Alternate batch/priority/flex rates are not standard-tariff overrides. Unhandled
 conditions or additional charges are recorded in `billing.unsupported` so Hybrid
@@ -166,6 +168,16 @@ these do not change `new_usd` into a server price.
   not match a supported simulated system are excluded from complete offers,
   rather than inheriting approximate legacy aliases (for example A100 40 GB
   versus 80 GB, or H100 NVL versus SXM).
+- Azure's Retail Prices API throttles per client, and every restart starts a
+  scrape, so a request answered with HTTP 429, a server error or a transport
+  failure is retried up to four times: a server-supplied `Retry-After` (or
+  `x-ms-ratelimit-retailprices-retry-after`) is honoured in full, otherwise the
+  wait doubles from 15 seconds. A requested delay above 90 seconds, or any other
+  client error, fails that SKU without retrying early. A SKU that still fails
+  leaves the collection partial, which retains the last complete offer snapshot
+  as stale, reports `Incomplete collection; retaining the last complete
+  snapshot.` for `offers.azure`, and names the failed SKUs in the log. The IBM
+  Cloud collector shares the same retry logic.
 - CoreWeave prices refresh from the public page. GPU identity mappings and
   topology constraints still require review; they are not inferred from price.
   The page publishes a single GPU table with no regional split, so collected
