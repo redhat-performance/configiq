@@ -215,6 +215,7 @@ const hybridSavingsCensus: RequestCensus = {
   viewOnly: {
     monthlyInputTokens: 'sets the monthly demand the cost engine scales, not the sizing request',
     monthlyOutputTokens: 'sets the monthly demand the cost engine scales, not the sizing request',
+    workloadMode: 'chooses how demand is entered on the page; the request carries the shape, not the entry mode',
     apiModel: 'selects the hosted price, not the self-hosted model',
     selfHostedCacheReadTokens: 'only suggests a cached prefix; the request carries the applied prefix',
     hostedOffer: 'selects which hosted API offer prices the comparison, not the self-hosted sizing request',
