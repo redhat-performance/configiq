@@ -5,7 +5,6 @@ import {
   DEFAULT_HYBRID_WORKLOAD,
   estimateSelfHostedPrefix,
   matchRequestShapePreset,
-  proposeRequestMixAlignment,
   REQUEST_MIX_ALIGNMENT_TOLERANCE,
 } from './workload-basis'
 import { DEFAULT_WORKLOAD, type WorkloadPreset } from '@/lib/workload-presets'
@@ -125,95 +124,6 @@ describe('analyzeRequestMix', () => {
     expect(analysis.inputImpliedRequests).toBeNull()
     expect(analysis.outputImpliedRequests).toBeNull()
     expect(analysis.sizingRequests).toBeNull()
-  })
-})
-
-describe('proposeRequestMixAlignment', () => {
-  it('proposes the output-implied request count, changing only the input length', () => {
-    const alignment = proposeRequestMixAlignment(workload(), 0)
-    expect(alignment.proposedInputTokens).toBe(512)
-    expect(alignment.reason).toBeNull()
-    const revised = analyzeRequestMix(workload({ averageInputTokens: alignment.proposedInputTokens! }))
-    expect(revised.aligned).toBe(true)
-  })
-
-  it('aligns an input-heavy mix by raising the input length to the output-implied count', () => {
-    // 1,000 input-implied vs 500 output-implied: the aligned input length is
-    // 2,000,000 / 500 = 4,000 tokens (= B × I / O), so both sides imply 500.
-    const alignment = proposeRequestMixAlignment(workload({
-      monthlyInputTokens: 2_000_000,
-      monthlyOutputTokens: 500_000,
-      averageInputTokens: 2_000,
-      averageOutputTokens: 1_000,
-    }), 0)
-    expect(alignment.proposedInputTokens).toBe(4_000)
-    expect(alignment.reason).toBeNull()
-    const revised = analyzeRequestMix(workload({
-      monthlyInputTokens: 2_000_000,
-      monthlyOutputTokens: 500_000,
-      averageInputTokens: alignment.proposedInputTokens!,
-      averageOutputTokens: 1_000,
-    }))
-    expect(revised.relativeMismatch).toBe(0)
-    expect(revised.aligned).toBe(true)
-  })
-
-  it('rejects proposals beyond the safe-integer range', () => {
-    // B × I / O = 1,000 × 9e18 / 1 = 9e21: finite, but not a safe integer.
-    const alignment = proposeRequestMixAlignment(workload({
-      monthlyInputTokens: 9e18,
-      monthlyOutputTokens: 1,
-      averageInputTokens: 1,
-      averageOutputTokens: 1_000,
-    }), 0)
-    expect(alignment.proposedInputTokens).toBeNull()
-    expect(alignment.reason).toContain('not a safe integer')
-  })
-
-  it('returns no proposal when the mix is already aligned', () => {
-    const alignment = proposeRequestMixAlignment(workload({ averageInputTokens: 512 }), 0)
-    expect(alignment.proposedInputTokens).toBeNull()
-    expect(alignment.reason).toBeNull()
-  })
-
-  it('returns no proposal for one-sided mixes', () => {
-    const alignment = proposeRequestMixAlignment(workload({ monthlyOutputTokens: 0 }), 0)
-    expect(alignment.proposedInputTokens).toBeNull()
-    expect(alignment.reason).toContain('positive monthly input and output volumes')
-  })
-
-  it('refuses proposals shorter than the cached prefix', () => {
-    const alignment = proposeRequestMixAlignment(workload(), 600)
-    expect(alignment.proposedInputTokens).toBeNull()
-    expect(alignment.reason).toContain('cached prefix')
-  })
-
-  it('rejects non-finite or sub-token proposals', () => {
-    const tiny = proposeRequestMixAlignment(workload({ monthlyInputTokens: 10, averageOutputTokens: 1 }), 0)
-    // raw = 1 * 10 / 500,000,000 = 0.00000002 → rounds to 0, below one token.
-    expect(tiny.proposedInputTokens).toBeNull()
-    expect(tiny.reason).toContain('below one token')
-
-    const infinite = proposeRequestMixAlignment(workload({
-      monthlyInputTokens: Number.POSITIVE_INFINITY,
-    }), 0)
-    // Non-finite monthly totals are clamped to zero exactly like the engine,
-    // so the mix is one-sided rather than producing an unrepresentable proposal.
-    expect(infinite.proposedInputTokens).toBeNull()
-    expect(infinite.reason).toContain('positive monthly input and output volumes')
-  })
-
-  it('reports rounding failure when rounding cannot reach tolerance', () => {
-    // raw = B × I / O = 1 × 1 / 3 = 0.333… → rounds to 0, below one token,
-    // and larger mixes with tiny output can never round to an aligned length.
-    const alignment = proposeRequestMixAlignment(workload({
-      monthlyInputTokens: 1,
-      monthlyOutputTokens: 3,
-      averageInputTokens: 3,
-      averageOutputTokens: 1,
-    }), 0)
-    expect(alignment.proposedInputTokens).toBeNull()
-    expect(alignment.reason).toContain('below one token')
   })
 })
 

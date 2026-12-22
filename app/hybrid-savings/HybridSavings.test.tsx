@@ -692,41 +692,201 @@ describe('Hybrid page composition', () => {
     })
   })
 
-  it('aligns the request mix by changing only the average input length', async () => {
-    await render(); await click('Default')
-    // Restore the intentionally mismatched demand for this alignment-helper case.
-    await editNumber('hybrid-input-tokens', '2000000000')
-    await editNumber('hybrid-output-tokens', '500000000')
-    expect(host.textContent).toContain('Hardware sizing uses the larger request count implied by the input or output totals.')
-    const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
-    expect(align).toBeTruthy()
-    expect(align.disabled).toBe(false)
-    await act(async () => align.click())
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('512')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-output')!.value).toBe('128')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-input-tokens')!.value).toBe('2,000,000,000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-output-tokens')!.value).toBe('500,000,000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-ttft')!.value).toBe('1000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-concurrency')!.value).toBe('1')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(DEFAULT_WORKLOAD.prefix ?? 0))
-    // The mix is aligned, so the action and explanation disappear.
-    expect([...host.querySelectorAll('button')].find(button => button.textContent === 'Align request mix')).toBeUndefined()
-    expect(host.textContent).not.toContain('Hardware sizing uses the larger request count')
-    expect(fetch).not.toHaveBeenCalled()
+  describe('workload consistency', () => {
+    const text = () => host.textContent ?? ''
+    const optionButton = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[data-testid="workload-consistency"] button')].find(b => b.textContent?.startsWith(label))!
+    const field = (id: string) => host.querySelector<HTMLInputElement>('#' + id)!.value
+    // The example from the issue: 100M input at 2,000 tokens a request implies
+    // 50,000 requests, 10M output at 100 tokens implies 100,000.
+    const issueExample = async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000')
+      await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000')
+      await editNumber('hybrid-average-output', '100')
+    }
+
+    it('says the totals and request sizes disagree, with both request counts and what each side uses', async () => {
+      await issueExample()
+      const panel = host.querySelector('[data-testid="workload-consistency"]')!
+      expect(panel.textContent).toContain('Your monthly totals and average request sizes do not match.')
+      expect(panel.textContent).toContain('50,000')
+      expect(panel.textContent).toContain('100,000')
+      expect(panel.textContent).toContain('Sizing uses the larger count, 100,000 requests a month (from the output side)')
+      expect(panel.textContent).toContain('Hosted billing uses your monthly totals as entered')
+      expect(text()).not.toContain('Align request mix')
+    })
+
+    it('shows both request counts in the summary instead of one settled count', async () => {
+      await issueExample()
+      expect(text()).toContain('50K–100K requests/month (totals disagree; sizing uses 100K)')
+    })
+
+    it('shows one count once they agree', async () => {
+      await render(); await click('Default')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      expect(text()).toContain('about 1.17M requests/month')
+    })
+
+    it('changes only the field the user chooses, and says what it changed', async () => {
+      await issueExample()
+      await act(async () => optionButton('Average input length').click())
+      expect(field('hybrid-average-input')).toBe('1000')
+      expect(field('hybrid-average-output')).toBe('100')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(field('hybrid-output-tokens')).toBe('10,000,000')
+      expect(text()).toContain('Changed average input length from 2,000 to 1,000 tokens per request. Both sides now imply about 100,000 requests a month.')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('lets the user edit monthly usage instead of the request shape', async () => {
+      await issueExample()
+      await act(async () => optionButton('Monthly output tokens').click())
+      expect(field('hybrid-output-tokens')).toBe('5,000,000')
+      expect(field('hybrid-average-output')).toBe('100')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(field('hybrid-average-input')).toBe('2000')
+    })
+
+    it('puts every value back on undo', async () => {
+      await issueExample()
+      await act(async () => optionButton('Monthly input tokens').click())
+      expect(field('hybrid-input-tokens')).toBe('200,000,000')
+      await click('Undo')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+      expect(text()).not.toContain('Changed monthly input tokens')
+    })
+
+    it('does not offer a change it cannot make, and says why', async () => {
+      await issueExample()
+      await editNumber('hybrid-prefix', '1500')
+      await editNumber('hybrid-input-tokens', '40000000')
+      // Input side now implies 20,000 requests; matching on average input length gives 400 tokens, below the cached prefix.
+      expect(optionButton('Average input length')).toBeUndefined()
+      expect(host.querySelector('[data-testid="workload-consistency"]')!.textContent).toContain('shorter than the cached prefix')
+    })
+
+    it('is quiet for rounded inputs inside the tolerance', async () => {
+      await issueExample()
+      await editNumber('hybrid-input-tokens', '200400000')
+      // 100,200 requests against 100,000 is 0.2% apart.
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+    })
   })
 
-  it('blocks alignment when the cached prefix cannot fit the proposed input length', async () => {
-    await render(); await click('Default')
-    await editNumber('hybrid-input-tokens', '2000000000')
-    await editNumber('hybrid-output-tokens', '500000000')
-    // 2,048-token prefix with a proposal of 512 tokens: alignment stays disabled with a reason.
-    await editNumber('hybrid-prefix', '2048')
-    const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
-    expect(align).toBeTruthy()
-    expect(align.disabled).toBe(true)
-    expect(host.textContent).toContain('shorter than the cached prefix')
-    await act(async () => align.click())
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('2048')
+  describe('entering demand as requests', () => {
+    const field = (id: string) => host.querySelector<HTMLInputElement>('#' + id)?.value
+    const messages = () => [...host.querySelectorAll('[role="status"]')].map(node => node.textContent).join(' ')
+    const toRequests = async () => click('Monthly requests')
+
+    it('starts as monthly tokens, with the existing fields', async () => {
+      await render()
+      expect(field('hybrid-input-tokens')).toBeDefined()
+      expect(field('hybrid-requests')).toBeUndefined()
+    })
+
+    it('keeps agreeing totals untouched when switching, and shows the request count', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      expect(field('hybrid-input-tokens')).toBeUndefined()
+      expect(field('hybrid-requests')).toBe('1,171,875')
+      expect(messages()).not.toContain('Monthly tokens now follow')
+      expect(host.textContent).toContain('2,400,000,000 input and 150,000,000 output tokens a month')
+    })
+
+    it('says what switching changed when the totals disagreed, and can be undone', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000')
+      await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000')
+      await editNumber('hybrid-average-output', '100')
+      await toRequests()
+      expect(field('hybrid-requests')).toBe('100,000')
+      expect(messages()).toContain('Monthly tokens now follow 100,000 requests a month, the count sizing already used.')
+      expect(messages()).toContain('Input 100,000,000 → 200,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      await click('Undo')
+      expect(field('hybrid-requests')).toBeUndefined()
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+    })
+
+    it('derives the totals from the requests entered', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      await editNumber('hybrid-requests', '50000')
+      expect(host.textContent).toContain('102,400,000 input and 6,400,000 output tokens a month')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+    })
+
+    it('keeps the request count when an average length changes', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      await editNumber('hybrid-requests', '50000')
+      await editNumber('hybrid-average-input', '1000')
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(host.textContent).toContain('50,000,000 input and 6,400,000 output tokens a month')
+      await editNumber('hybrid-average-output', '200')
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(host.textContent).toContain('50,000,000 input and 10,000,000 output tokens a month')
+    })
+
+    it('shows each average length once', async () => {
+      await render()
+      await toRequests()
+      expect(host.querySelectorAll('#hybrid-average-input')).toHaveLength(1)
+      expect(host.querySelectorAll('#hybrid-average-output')).toHaveLength(1)
+    })
+
+    it('recalculates totals for a workload preset and says so, where token mode keeps them', async () => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect(messages()).toContain('Your monthly token totals are unchanged')
+      expect(field('hybrid-input-tokens')).toBe('2,400,000,000')
+      await click('Undo')
+
+      await toRequests()
+      await click('Interactive chat')
+      expect(messages()).toContain('Monthly tokens recalculated for 1,171,875 requests a month')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      await click('Undo')
+      expect(field('hybrid-requests')).toBe('1,171,875')
+      expect(host.textContent).toContain('2,400,000,000 input and 150,000,000 output tokens a month')
+    })
+
+    it('says when a preset leaves the totals disagreeing with the new request shape', async () => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect(messages()).toMatch(/they now imply [\d,]+ requests from the input side and [\d,]+ from the output side/)
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+    })
+
+    const copiedLink = async () => {
+      const writeText = vi.fn(async (_text: string) => undefined)
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+      await click('Copy link')
+      return new URL(String(writeText.mock.calls.at(-1)![0]))
+    }
+
+    it('is left out of a shared link in token mode', async () => {
+      await render(); await click('Calculate')
+      expect((await copiedLink()).searchParams.has('workloadMode')).toBe(false)
+    })
+
+    it('is written to a shared link in request mode, and restores it', async () => {
+      await render(); await toRequests(); await click('Calculate')
+      const link = await copiedLink()
+      expect(link.searchParams.get('workloadMode')).toBe('requests')
+
+      await act(async () => root.unmount())
+      host.remove(); host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      window.history.replaceState({}, '', link.pathname + link.search)
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBe('1,171,875')
+    })
   })
 
   it('does not add a Custom button when edited values do not match a preset', async () => {

@@ -120,6 +120,9 @@ export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   apiModel: text(200),
   monthlyInputTokens: nonNegativeInt(1e15),
   monthlyOutputTokens: nonNegativeInt(1e15),
+  // How demand is entered. Written only for request mode; a link without it is
+  // the original monthly-token entry, and the totals above are the same either way.
+  workloadMode: z.enum(['tokens', 'requests']),
   averageInputTokens: positiveInt(MAX_SEQUENCE_LENGTH),
   averageOutputTokens: positiveInt(MAX_SEQUENCE_LENGTH),
   ttft: positiveNumber(600_000),
