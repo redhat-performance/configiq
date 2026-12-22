@@ -20,8 +20,18 @@ describe('hosted pricing API contract', () => {
     { max_context_tokens: 0 }, { max_output_tokens: 1.5 },
     { billing: { currency: 'EUR' } }, { billing: { currency: 'USD', request_price: -1 } },
     { billing: { currency: 'USD', overrides: [{ min_prompt_tokens: 1, utc_start: '12:00' }] } },
-  ])('rejects invalid or unhandled prices instead of silently dropping their terms: %j', patch => {
-    expect(() => parseHostedModels({ models: [{ ...model, ...patch }] })).toThrow()
+    { billing: { currency: 'USD', a_charge_a_newer_service_added: 1 } },
+  ])('leaves out a record with invalid or unhandled prices instead of silently dropping their terms: %j', patch => {
+    const parsed = parseHostedModels({ models: [{ ...model, ...patch, id: 'bad/model' }, model] })
+    expect(parsed.models).toEqual([model])
+    expect(parsed.rejectedModels).toBe(1)
+  })
+  it('counts nothing as rejected for a clean catalogue', () => {
+    expect(parseHostedModels({ models: [model] }).rejectedModels).toBe(0)
+    expect(parseHostedModels({ models: [] })).toMatchObject({ models: [], rejectedModels: 0 })
+  })
+  it('rejects a catalogue with no readable record as a unit', () => {
+    expect(() => parseHostedModels({ models: [{ ...model, price_per_m_input: -1 }] })).toThrow('no readable record')
   })
   it('rejects malformed envelopes', () => {
     expect(() => parseHostedModels({ models: {} })).toThrow()

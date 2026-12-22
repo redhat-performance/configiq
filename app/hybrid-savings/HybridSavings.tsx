@@ -120,6 +120,8 @@ const HYBRID_LINK_DEFAULTS: HybridSavingsLinkValues = {
   ttft: 1000,
   tpot: 30,
   concurrency: 1,
+  hostedCacheReadTokens: 0,
+  hostedCacheWriteTokens: 0,
   hours: 730,
   peak: 1,
   billingMode: 'scale-to-zero',
@@ -542,12 +544,23 @@ export default function HybridSavings() {
   const [hostedCacheReset, setHostedCacheReset] = React.useState(false)
   const currentHostedCache = React.useMemo(() => cacheInputOfferKey === cacheOfferKey
     ? hostedCache : { readTokens: 0, writeTokens: 0 }, [cacheInputOfferKey, cacheOfferKey, hostedCache])
+  // Counts that arrive in a shared view belong to whichever offer the view
+  // resolves to once prices load, so the first offer key they meet is adopted
+  // instead of treated as a change of offer.
+  const linkedCachePending = React.useRef(false)
   React.useEffect(() => {
     if (cacheInputOfferKey === cacheOfferKey) return
+    if (linkedCachePending.current) {
+      if (effectiveHostedOfferKey !== null) {
+        linkedCachePending.current = false
+        setCacheInputOfferKey(cacheOfferKey)
+      }
+      return
+    }
     if (hasCacheUsage) setHostedCacheReset(true)
     setHostedCache({ readTokens: 0, writeTokens: 0 })
     setCacheInputOfferKey(cacheOfferKey)
-  }, [cacheInputOfferKey, cacheOfferKey, hasCacheUsage])
+  }, [cacheInputOfferKey, cacheOfferKey, hasCacheUsage, effectiveHostedOfferKey])
   React.useEffect(() => {
     if (selectedHostedOfferKey && !hostedProviderOffers.some(offer => hostedOfferKey(offer) === selectedHostedOfferKey)) {
       setSelectedHostedOfferKey(null)
@@ -849,6 +862,14 @@ export default function HybridSavings() {
       tpot: { read: () => targetTpotMs, write: (value) => setTargetTpotMs(value) },
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
       prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
+      hostedCacheReadTokens: {
+        read: () => currentHostedCache.readTokens,
+        write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, readTokens: value })) },
+      },
+      hostedCacheWriteTokens: {
+        read: () => currentHostedCache.writeTokens,
+        write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, writeTokens: value })) },
+      },
       hours: { read: () => activeHoursPerMonth, write: (value) => setActiveHoursPerMonth(value) },
       peak: { read: () => peakToAverage, write: (value) => setPeakToAverage(value) },
       billingMode: { read: () => cloudBillingMode, write: (value) => setCloudBillingMode(value) },
@@ -1298,6 +1319,7 @@ export default function HybridSavings() {
                   <div><dt>Offer updated</dt><dd>{collectionDate(hostedModel.updated_at)}</dd></div>
                 </>}
                 <div><dt>Hosted feed updated</dt><dd>{collectionDate(costings.modelsUpdatedAt)}</dd></div>
+                {(costings.rejectedModels ?? 0) > 0 && <div><dt>Skipped hosted records</dt><dd>{formatter.format(costings.rejectedModels ?? 0)} with price terms this build cannot read</dd></div>}
                 <div><dt>Infrastructure prices</dt><dd>Complete-offers API · {infrastructure.rented.length} rental offers · {infrastructure.purchased.length} server configurations</dd></div>
                 <div><dt>Excluded rental rates</dt><dd>{infrastructure.rented.filter(offer => offer.eligibility !== 'standard' || offer.rateKind !== 'on_demand').length} Spot, Capacity Block or inference-platform-only offers excluded from general rental selection</dd></div>
                 {Object.entries(infrastructure.sources).map(([source, status]) => <div key={source}>

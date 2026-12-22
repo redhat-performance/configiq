@@ -126,6 +126,9 @@ export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   tpot: z.coerce.number().min(0.001).max(600_000),
   concurrency: positiveInt(1_000_000),
   prefix: nonNegativeInt(MAX_SEQUENCE_LENGTH),
+  // Hosted prompt-cache volumes price the hosted API offer the view resolves to.
+  hostedCacheReadTokens: nonNegativeInt(1e15),
+  hostedCacheWriteTokens: nonNegativeInt(1e15),
   hours: z.coerce.number().min(0.01).max(744),
   peak: z.coerce.number().min(1).max(100),
   billingMode: z.enum(['scale-to-zero', 'active-window', 'always-on']),

@@ -42,11 +42,27 @@ export const hostedModelSchema = z.object({
 
 export type FrontierModel = z.infer<typeof hostedModelSchema>
 
-/** Reject a corrupt refresh as a unit so the hook retains its last-good data. */
+/**
+ * Read a hosted-model catalogue one record at a time.
+ *
+ * A record the schema cannot read (a price term this build does not handle, a
+ * field a newer pricing service added) is left out and counted, so one record
+ * never takes the whole catalogue with it and a site and its pricing service
+ * can be updated in either order. A catalogue with no readable record, or a
+ * malformed envelope, is still rejected as a unit so the hook retains its
+ * last-good data.
+ */
 export function parseHostedModels(raw: unknown) {
-  return z.object({
-    models: z.array(hostedModelSchema),
+  const envelope = z.object({
+    models: z.array(z.unknown()),
     updated_at: z.string().nullable().optional(),
     stale: z.boolean().optional(),
   }).parse(raw)
+  const parsed = envelope.models.map(record => hostedModelSchema.safeParse(record))
+  const models = parsed.flatMap(result => result.success ? [result.data] : [])
+  const rejectedModels = parsed.length - models.length
+  if (models.length === 0 && rejectedModels > 0) {
+    throw new Error(`The hosted-model catalogue has no readable record (${rejectedModels} rejected)`)
+  }
+  return { models, rejectedModels, updated_at: envelope.updated_at, stale: envelope.stale }
 }
