@@ -3,6 +3,7 @@
 """Complete-offer contract, collectors and snapshot lifecycle."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -94,9 +95,12 @@ def test_rate_projection_retains_whole_instance_and_excludes_wrong_gpu_variants(
     assert data["offers"][0]["rate_basis"] == "instance_hour"
 
 
+COREWEAVE_FIXTURE = Path(__file__).parents[1] / "fixtures" / "coreweave_pricing_sample.html"
+
+
 def coreweave_row(name="NVIDIA HGX B200", price="$68.80", inference="$8.60"):
     cells = [name, "8", "180", "128", "2,048", "61.44", price, "$34.11", inference]
-    return ('<h5><strong>REGION: NORTH AMERICA</strong></h5>'
+    return ('<h5></h5>'
             '<div class="table-row-v2 w-dyn-item kubernetes-gpu-pricing"><div class="table-grid">'
             + ''.join(f'<div class="table-v2-cell"><div>{cell}</div></div>' for cell in cells)
             + '</div></div><p>Pricing based on GPUs is exclusively applicable to inference platform customers.</p>')
@@ -122,22 +126,40 @@ def test_coreweave_fails_on_layout_or_eligibility_changes():
 
 def test_coreweave_complete_page_contract_rejects_truncation_but_allows_delisting():
     def page(rows):
-        north = ''.join(coreweave_row(name) for name in rows)
-        return '<html>' + north + north.replace('NORTH AMERICA', 'EUROPE') + '</html>'
+        return '<html>' + ''.join(coreweave_row(name) for name in rows) + '</html>'
 
     full = page(["NVIDIA HGX B200", "NVIDIA HGX H200"])
     offers = parse_coreweave_prices(full, complete_page=True)
-    assert len(offers) == 12
-    for partial in [full.removesuffix('</html>'), '<html>' + coreweave_row() + '</html>',
-                    full.replace(coreweave_row("NVIDIA HGX H200").replace('NORTH AMERICA', 'EUROPE'), '')]:
+    assert len(offers) == 6
+    assert {record.provider_region for record in offers} == {"coreweave.global"}
+    for partial in [full.removesuffix('</html>'), '<html></html>',
+                    full.replace('</html>', '<a class="w-pagination-next">Next</a></html>')]:
         with pytest.raises(ValueError):
             parse_coreweave_prices(partial, complete_page=True)
-    # Legitimate removal from both full regional tables must not revive a seed.
+    # A regional split returning repeats product rows rather than being merged.
+    with pytest.raises(ValueError, match="Duplicate"):
+        parse_coreweave_prices(page(["NVIDIA HGX B200", "NVIDIA HGX B200"]), complete_page=True)
+    # Legitimate removal of a product must not revive a seed.
     removed = parse_coreweave_prices(page(["NVIDIA HGX B200"]), complete_page=True)
     curated = {"rented": [record.model_dump(mode="json") for record in offers]}
     result = assemble_offers(curated, {"coreweave": snapshot(removed, {"all": True})}, {})
     assert result.sources["coreweave"].state == "fresh"
     assert result.rented and all(record.system_id == 'b200_sxm' for record in result.rented)
+
+
+def test_coreweave_parses_the_captured_single_table_page():
+    # Captured 2026-12-22, after the page dropped its regional tables.
+    offers = parse_coreweave_prices(COREWEAVE_FIXTURE.read_text(), load_curated_offers().rented, complete_page=True)
+    by_key = {(record.system_id, record.gpu_count, record.rate_kind, record.eligibility): record for record in offers}
+    assert {record.provider_region for record in offers} == {"coreweave.global"}
+    assert by_key[("h200_sxm", 8, "on_demand", "standard")].hourly_cost == 65.12
+    assert by_key[("h200_sxm", 8, "spot", "standard")].hourly_cost == 23.68
+    assert by_key[("h200_sxm", 1, "on_demand", "inference_platform")].hourly_cost == 8.14
+    # "Contact sales" is never a zero-price offer, and unmapped GPUs are skipped.
+    assert ("gb300", 4, "on_demand", "standard") not in by_key
+    assert ("gb300", 4, "spot", "standard") in by_key
+    assert not any("GH200" in record.instance_name or " L40 " in record.instance_name for record in offers)
+    assert len({record.id for record in offers}) == len(offers)
 
 
 def gcp_sku(description, price, unit="h", group="GPU"):
