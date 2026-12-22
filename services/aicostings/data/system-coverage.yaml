@@ -1,0 +1,59 @@
+# What the bundled offer catalogue says about every GPU system a simulator can
+# size. A system is `priced` on the rented path when data/infrastructure-offers.yaml
+# lists a standard on-demand offer for it (the only kind a result page bills),
+# and on the purchased path when it lists a complete server. Otherwise it is
+# `unavailable`, with `no-curated-offer` when nothing is listed and
+# `no-on-demand-offer` when only spot, capacity-block or platform-only rates are.
+#
+# tests/unit/test_system_coverage.py holds this file to the offer catalogue in
+# both directions and to each simulator's system list
+# (tests/fixtures/simulator-systems.json): a system a simulator can size must be
+# declared here, and a declaration that no longer matches the offers fails, so
+# adding prices for a system means flipping its line in the same change.
+#
+# Collectors can publish more offers at run time than this bundled catalogue
+# holds; the file describes only what an install with no egress serves.
+schema_version: 1
+systems:
+  a100_pcie:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  a100_sxm:
+    rented: {status: priced}
+    purchased: {status: priced}
+  a30:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  b200_sxm:
+    rented: {status: priced}
+    purchased: {status: priced}
+  b300_sxm:
+    rented: {status: unavailable, reason: no-on-demand-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  b60:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  gb200:
+    rented: {status: priced}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  gb300:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  h100_pcie:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: unavailable, reason: no-curated-offer}
+  h100_sxm:
+    rented: {status: priced}
+    purchased: {status: priced}
+  h200_sxm:
+    rented: {status: priced}
+    purchased: {status: priced}
+  l4:
+    rented: {status: unavailable, reason: no-curated-offer}
+    purchased: {status: priced}
+  l40s:
+    rented: {status: priced}
+    purchased: {status: priced}
+  rtx_pro_6000_server:
+    rented: {status: priced}
+    purchased: {status: priced}

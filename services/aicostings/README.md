@@ -211,6 +211,29 @@ infrastructure allowance is now an explicit editable Cost sources assumption;
 it is not added to the cloud provider's list rate. Cluster Cost defaults and
 Routing Economics are unchanged.
 
+### System coverage
+
+A result page can only cost a deployment on a system the offer catalogue
+prices. `data/system-coverage.yaml` states, for every GPU system either
+simulator can size, whether the bundled catalogue prices the rented path (a
+standard on-demand offer) and the purchased path (a complete server), and why not
+when it does not. `tests/unit/test_system_coverage.py` holds that file to the
+offers in both directions and to `tests/fixtures/simulator-systems.json`, a
+snapshot of each simulator's systems and stated board power, so a system that
+gains a simulator or loses its prices is a visible change in the pull request
+that causes it. It also fails when two sources disagree about a GPU's board
+power: the same GPU must cost the same electricity whichever simulator sized it.
+
+When the AISim SDK or BLIS pin moves, refresh the snapshot against a running
+aisimulators service, review the diff, and declare any new system:
+
+```bash
+uv run python -m tools.refresh_simulator_systems --url http://localhost:7860
+```
+
+Collectors can publish more offers at run time than the bundled catalogue holds;
+the coverage file describes what an install with no egress serves.
+
 ## Configuration
 
 | Variable | Default | Description |
