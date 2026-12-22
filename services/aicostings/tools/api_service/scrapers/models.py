@@ -8,6 +8,10 @@ Two peer pricing sources, plus a curated override layer. Every model carries a
   - LiteLLM public cost map                                source="litellm"
   - Curated YAML overrides                                     source="override"
 
+A bundled snapshot (data/model-catalogue.yaml, source="snapshot") is the whole
+catalogue of a deployment that cannot reach the feeds. It is never merged under
+live data: a live feed is always fresher than a dated snapshot.
+
 scrape_all_models() returns each source's catalog separately alongside a
 `merged` view. The merged view is a union keyed by model id; on a duplicate id
 the precedence is curated overrides > OpenRouter > LiteLLM. Overrides are
@@ -34,6 +38,7 @@ logger = logging.getLogger(__name__)
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 CURATED_OVERRIDES_PATH = Path(__file__).parent.parent.parent.parent / "data" / "model-overrides.yaml"
+MODEL_CATALOGUE_PATH = Path(__file__).parent.parent.parent.parent / "data" / "model-catalogue.yaml"
 
 TIER_KEYWORDS = {
     "fast": ["haiku", "flash", "mini", "luna", "fable", "small", "lite"],
@@ -408,6 +413,32 @@ def apply_curated_overrides(
     return sorted(merged_by_id.values(), key=lambda m: m["id"])
 
 
+def load_model_catalogue() -> tuple[str | None, list[dict[str, Any]]]:
+    """Read the bundled price snapshot: its date and its records.
+
+    A missing file is an empty snapshot. A file that exists but cannot be read
+    raises, so a broken bundle is reported rather than served as no prices.
+    """
+    if not MODEL_CATALOGUE_PATH.exists():
+        return None, []
+    with open(MODEL_CATALOGUE_PATH) as f:
+        data = yaml.safe_load(f) or {}
+    if not isinstance(data, dict) or not isinstance(data.get("models", []), list):
+        raise TypeError("model-catalogue.yaml: models is not a list")
+    as_of = data.get("as_of")
+    as_of = as_of.isoformat() if hasattr(as_of, "isoformat") else as_of
+    if data.get("models") and not isinstance(as_of, str):
+        raise ValueError("model-catalogue.yaml: as_of is required")
+    records = []
+    for record in data.get("models", []):
+        if not isinstance(record, dict) or not record.get("id"):
+            raise ValueError("model-catalogue.yaml: a record has no id")
+        records.append({**record, "source": "snapshot", "updated_at": as_of})
+    return as_of, records
+
+
 def curated_catalog() -> list[dict[str, Any]]:
-    """The catalogue servable without any feed: the bundled overrides alone."""
-    return apply_curated_overrides({}, load_curated_overrides())
+    """The catalogue servable without any feed: the bundled snapshot, with the
+    curated overrides patched onto it."""
+    _, snapshot = load_model_catalogue()
+    return apply_curated_overrides({m["id"]: m for m in snapshot}, load_curated_overrides())

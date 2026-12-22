@@ -66,10 +66,12 @@ only the catalogues bundled in the image and makes no outbound request.
 {{- else if eq .Values.aicostings.scrapers "curated" }}
 
 aicostings.scrapers=curated: it makes no outbound request. It serves the
-hardware cost seed, the curated offer catalogue and any bundled model overrides,
+hardware cost seed, the curated offer catalogue and the bundled hosted-model
+price snapshot (with any model overrides),
 and replaces the catalogue, cloud rates and provider offers a previous mode left
 in the store. Live provider rates and feeds are absent rather than stale, and
-model prices are empty unless model-overrides.yaml ships in the image.
+hosted-model prices are the dated snapshot in the image, flagged stale once it
+is old.
 {{- else }}
 
 aicostings.scrapers=none: it refreshes nothing and serves whatever the store

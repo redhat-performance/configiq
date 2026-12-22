@@ -83,6 +83,18 @@ and `GET /models?source=` serves a single feed or the merged view:
 - **Curated YAML overrides** (`data/model-overrides.yaml`, optional) —
   `source="override"`; adds models missing from both feeds and corrects
   individual fields.
+- **Bundled price snapshot** (`data/model-catalogue.yaml`) — `source="snapshot"`;
+  the whole hosted-model catalogue of a `SCRAPING_MODE=curated` install, which
+  cannot reach the feeds. It is never merged under live data, because a live
+  feed is always fresher than a dated snapshot. Overrides patch it the same way
+  they patch a feed. Every record carries the snapshot's `as_of` date as
+  `updated_at`, `/models` reports the oldest record's date as its own, and the
+  catalogue is `stale` once that date is more than 120 days old, however
+  recently the service started. Models whose reasoning tokens are priced
+  separately (some Gemini models) are left out, since the hosted comparison
+  cannot price them. Refresh it with
+  `uv run python -m tools.refresh_model_catalogue [--add ID ...] [--remove ID ...]`
+  and review the diff like any data change; it is never run at build or runtime.
 
 The default `merged` view is a union keyed by model id. On a duplicate id the
 precedence is **overrides > OpenRouter > LiteLLM**. Overrides are applied as
