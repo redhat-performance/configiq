@@ -268,7 +268,7 @@ def parse_gcp_a2_prices(skus: list[dict], regions: list[str]) -> list[RentalOffe
             name = f"a2-ultragpu-{count}g"
             offers.append(RentalOffer(
                 id=f"gcp:{region}:{name}:on_demand", system_id="a100_sxm", provider="gcp",
-                provider_region=f"gcp.{region}", instance_name=f"GCP {name}", gpu_count=count,
+                provider_region=f"gcp.{region}", instance_name=name, gpu_count=count,
                 hourly_cost=count * (rates["gpu"] + 12 * rates["cpu"] + 170 * rates["ram"] + 375 * rates["ssd"]),
                 rate_kind="on_demand", source=PriceSource(
                     kind="automated", label="Google Cloud public catalogue: GPU + vCPU + RAM + bundled Local SSD",
@@ -310,6 +310,6 @@ async def scrape_gcp_offers(session: aiohttp.ClientSession) -> dict:
         seen.add(token)
     regions = [region.strip() for region in os.getenv("GCP_PRICING_REGIONS", "us-central1").split(",") if region.strip()]
     offers = parse_gcp_a2_prices(skus, regions)
-    return snapshot(offers, {"instances": [f"GCP a2-ultragpu-{count}g" for count in (1, 2, 4, 8)],
+    return snapshot(offers, {"instances": [f"a2-ultragpu-{count}g" for count in (1, 2, 4, 8)],
                              "regions": [f"gcp.{region}" for region in regions] + ["gcp.public-reference"],
                              "rate_kinds": ["on_demand"]})
