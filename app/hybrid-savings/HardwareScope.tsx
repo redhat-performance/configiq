@@ -144,8 +144,8 @@ export function EvaluationSummary({ counts, failures, unpricedSystemIds, unfinis
 export function ScopeUnsizedNotice({ onClear }: { onClear: () => void }) {
   return (
     <Alert variant="info" isInline title="No system you chose could be sized" className={styles.scopeNotice}
-      actionLinks={<AlertActionLink onClick={onClear}>Evaluate all eligible systems</AlertActionLink>}>
-      ConfigIQ kept your hardware choice and did not substitute another configuration. Change the selection or the workload targets, or switch to Automatic.
+      actionLinks={<AlertActionLink onClick={onClear}>Switch to Automatic</AlertActionLink>}>
+      ConfigIQ kept your hardware choice and did not substitute another configuration. Change the selection or the workload targets, or switch to Automatic and calculate again to evaluate every eligible system.
     </Alert>
   )
 }

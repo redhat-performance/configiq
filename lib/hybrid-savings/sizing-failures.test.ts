@@ -62,7 +62,8 @@ describe('summarizeSizingFailures', () => {
 
 describe('failureCategory', () => {
   it.each([
-    ['AISIM_UNSUPPORTED', 'unsupported'], ['MODEL_NOT_FOUND', 'unsupported'], ['INVALID_REQUEST', 'unsupported'],
+    ['AISIM_UNSUPPORTED', 'unsupported'], ['MODEL_NOT_FOUND', 'unsupported'],
+    ['AUTH_REQUIRED', 'credentials'], ['INVALID_REQUEST', 'rejected'],
     ['OOM', 'does-not-fit'], ['OOM_KV_CACHE', 'does-not-fit'], ['NO_FIT', 'does-not-fit'],
     ['AISIM_NO_CONFIGURATION', 'targets-unmet'],
   ] as const)('reads %s as %s', (code, category) => {
@@ -79,8 +80,11 @@ describe('failureCategory', () => {
   })
 
   it('describes every category without implying infeasibility for an unverified one', () => {
-    expect(Object.keys(FAILURE_CATEGORY_LABELS).sort()).toEqual(['does-not-fit', 'targets-unmet', 'unsupported', 'unverified'])
+    expect(Object.keys(FAILURE_CATEGORY_LABELS).sort()).toEqual(['credentials', 'does-not-fit', 'rejected', 'targets-unmet', 'unsupported', 'unverified'])
     expect(FAILURE_CATEGORY_LABELS.unverified.detail).toContain('does not rule the hardware out')
+    expect(FAILURE_CATEGORY_LABELS.credentials.detail).toContain('Hugging Face token')
+    expect(FAILURE_CATEGORY_LABELS.credentials.detail).not.toContain('cannot model')
+    expect(FAILURE_CATEGORY_LABELS.rejected.detail).toContain('failed validation')
   })
 })
 

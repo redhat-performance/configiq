@@ -48,6 +48,7 @@ describe('reconciliationOptions', () => {
     const options = reconciliationOptions(issueExample, 0)
     expect(option(options, 'averageInputTokens').effect).toContain('request shape')
     expect(option(options, 'averageInputTokens').effect).toContain('Monthly totals stay')
+    expect(option(options, 'averageInputTokens').effect).toContain('can change which hosted tariff')
     expect(option(options, 'monthlyInputTokens').effect).toContain('hosted bill')
     expect(option(options, 'monthlyInputTokens').effect).toContain('simulated performance stay')
   })
