@@ -553,7 +553,12 @@ export default function HybridSavings() {
   // instead of treated as a change of offer.
   const linkedCachePending = React.useRef(false)
   React.useEffect(() => {
-    if (cacheInputOfferKey === cacheOfferKey) return
+    if (cacheInputOfferKey === cacheOfferKey) {
+      // The offer the counts belong to is already the resolved one, so there is
+      // nothing left to adopt; the next change of offer is a real change.
+      if (linkedCachePending.current && effectiveHostedOfferKey !== null) linkedCachePending.current = false
+      return
+    }
     if (linkedCachePending.current) {
       if (effectiveHostedOfferKey !== null) {
         linkedCachePending.current = false
@@ -564,7 +569,7 @@ export default function HybridSavings() {
     if (hasCacheUsage) setHostedCacheReset(true)
     setHostedCache({ readTokens: 0, writeTokens: 0 })
     setCacheInputOfferKey(cacheOfferKey)
-  }, [cacheInputOfferKey, cacheOfferKey, hasCacheUsage, effectiveHostedOfferKey])
+  }, [cacheInputOfferKey, cacheOfferKey, hasCacheUsage, effectiveHostedOfferKey, hostedCache])
   React.useEffect(() => {
     if (selectedHostedOfferKey && !hostedProviderOffers.some(offer => hostedOfferKey(offer) === selectedHostedOfferKey)) {
       setSelectedHostedOfferKey(null)
@@ -771,10 +776,11 @@ export default function HybridSavings() {
     rentedReadyGpus.some(candidate => candidate.systemId === gpu.systemId) ||
     purchaseReadyGpus.some(candidate => candidate.systemId === gpu.systemId)
   )), [gpuOptions, rentedReadyGpus, purchaseReadyGpus])
-  const sizedSystemCount = React.useMemo(
-    () => new Set(candidates.map(candidate => candidate.systemId)).size,
+  const sizedSystemIds = React.useMemo(
+    () => new Set(candidates.map(candidate => candidate.systemId)),
     [candidates],
   )
+  const sizedSystemCount = sizedSystemIds.size
 
   const applyProfile = (profile: WorkloadPreset) => {
     setAverageInputTokens(profile.isl)
@@ -805,7 +811,11 @@ export default function HybridSavings() {
       pricedPaths.set(gpu.systemId, (pricedPaths.get(gpu.systemId) ?? 0) + 1)
     }
     const orderedGpus = [...gpuOptions].sort((a, b) => (pricedPaths.get(b.systemId) ?? 0) - (pricedPaths.get(a.systemId) ?? 0))
-    const retrySystems = retry ? sizingFailures.map(failure => failure.systemId) : undefined
+    // A retry sizes every system that has no result: the ones that failed and,
+    // after a cancelled run, the ones that never finished.
+    const retrySystems = retry
+      ? gpuOptions.filter(gpu => !sizedSystemIds.has(gpu.systemId)).map(gpu => gpu.systemId)
+      : undefined
     sizeConfigurations({
       signature: sizingSignature, model, backend: inferenceBackend, simulator, backendVersion,
       searchStrategy: support?.recommendSearch ?? 'windowed',
@@ -889,7 +899,7 @@ export default function HybridSavings() {
     ready: hydrated && assumptionsHydrated && !catalogLoading,
     defaults: HYBRID_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0 },
+    absent: { prefix: 0, selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
@@ -1120,8 +1130,11 @@ export default function HybridSavings() {
               />
             )}
             {hasCurrentSizingRun && cancelled && !isSizing && <Alert title="Sizing was cancelled" variant="info" isInline>
-              Showing the {sizedSystemCount} of {progress.total} GPU systems that finished. The comparison covers only those systems.
-              {canCalculate && <div><Button type="button" variant="secondary" size="sm" onClick={() => runSizing(false, true)}>Calculate all systems</Button></div>}
+              Showing the {sizedSystemCount} of {gpuOptions.length} GPU systems that finished. The comparison covers only those systems.
+              {canCalculate && <div className={styles.cancelledActions}>
+                <Button type="button" variant="secondary" size="sm" onClick={() => runSizing(true)}>Size the remaining systems</Button>
+                <Button type="button" variant="link" size="sm" onClick={() => runSizing(false, true)}>Calculate all systems</Button>
+              </div>}
             </Alert>}
             {hasCurrentSizingRun && !isSizing && !comparison && !currentSizingError && candidates.length > 0 && !invalidWorkload && <Alert title="Hardware prices not available" variant="info" isInline>
               {infrastructure.isLoading ? 'Sizing is complete. Loading hardware prices…' : 'No eligible rental or purchase price was found for the sized configurations. Check Cost sources.'}

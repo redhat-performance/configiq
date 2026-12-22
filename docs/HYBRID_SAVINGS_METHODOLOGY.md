@@ -89,25 +89,17 @@ Calibrate with a benchmark matching the intended workload and latency targets.
 An exhausted search budget means no configuration was verified within the
 search, not that the workload cannot run. Hardware costs are only displayed
 when a recommendation meets the selected targets and has an eligible offer.
-For closed-loop requests, AISimulate sizing can try one larger replicated
-layout first if the model's worker footprint and requested concurrency place
-that deployment outside the first two GPU search windows, or if the prompt
-exceeds the sweep's 32,768-token runtime batch limit. A passing result
-is the smallest verified in that search, not proof of the
+A passing result is the smallest verified in the search, not proof of the
 global minimum. At positive demand, the priced deployment keeps at least the
 simulator's replica count for the requested concurrency and latency targets.
-If a disaggregated winner cannot use a complete-server offer, Hybrid Savings
-can price a compatible aggregate alternative verified by the same search.
+Each system is priced from the single result the search returns for it.
 Above that floor, demand scales using modeled per-replica throughput. The
 reported concurrency can differ from the requested load (for example, an
 average over a replay); it does not replace the target or multiply demand.
 
-Hybrid Savings normally searches up to four GPU systems in parallel. For a
-memory-constrained local simulator, set `NEXT_PUBLIC_HYBRID_SIZING_PARALLELISM=1`
-when starting the development server or building the frontend. This runs the
-same searches and latency checks one system at a time; it does not lower the
-workload's requested concurrency. A single search still needs sufficient host
-memory and may reach the simulator's own search budget.
+Hybrid Savings searches up to four GPU systems in parallel. A single search
+still needs sufficient host memory and may reach the simulator's own search
+budget; the workload's requested concurrency is never lowered to fit.
 
 | AISimulators value | Meaning used by Hybrid Savings | Transformation |
 | --- | --- | --- |

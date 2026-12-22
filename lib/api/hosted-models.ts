@@ -48,9 +48,12 @@ export type FrontierModel = z.infer<typeof hostedModelSchema>
  * A record the schema cannot read (a price term this build does not handle, a
  * field a newer pricing service added) is left out and counted, so one record
  * never takes the whole catalogue with it and a site and its pricing service
- * can be updated in either order. A catalogue with no readable record, or a
- * malformed envelope, is still rejected as a unit so the hook retains its
- * last-good data.
+ * can be updated in either order. A malformed envelope is still rejected as a
+ * unit so the hook retains its last-good data.
+ *
+ * An empty catalogue is a legitimate answer (an install with no hosted prices
+ * to serve) and is returned as is. Only a catalogue whose every record is
+ * unreadable is rejected, because that is corruption, not an answer.
  */
 export function parseHostedModels(raw: unknown) {
   const envelope = z.object({
