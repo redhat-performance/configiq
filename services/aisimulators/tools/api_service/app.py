@@ -54,6 +54,8 @@ from .blis.errors import BlisCatalogError, BlisUnsupportedRequest
 from .blis.memory import PoolMemory as BlisPoolMemory
 from .blis.runner import BlisExecutionError, BlisTimeoutError
 from .blis.runtime import blis_commit, blis_release, resolve_runtime
+from .blis.scenario import api_kv_cache_dtype as blis_api_kv_cache_dtype
+from .blis.scenario import api_weight_quantization as blis_api_weight_quantization
 from .blis.service import EstimateInput as BlisEstimateInput
 from .blis.service import MemoryInput as BlisMemoryInput
 from .blis.service import RecommendInput as BlisRecommendInput
@@ -7341,11 +7343,17 @@ def _memory_request_from_engine(
         # only from the device's total memory.
         fraction_kind = "of_total"
         fraction_value = inputs.memory_fraction
+        # The section states the engine's own names for these, and the request
+        # takes the API's.
+        gemm_quant_mode = blis_api_weight_quantization(inputs.gemm_quant_mode)
+        kvcache_quant_mode = blis_api_kv_cache_dtype(inputs.kvcache_quant_mode)
     else:
         fraction_kind = _backend_memory_fraction_kind(inputs.backend)
         fraction_value = inputs.memory_fraction or _backend_memory_fraction(
             inputs.backend, inputs.backend_version
         )
+        gemm_quant_mode = inputs.gemm_quant_mode
+        kvcache_quant_mode = inputs.kvcache_quant_mode
 
     resolved = req.model_copy(update={
         "backend": inputs.backend,
@@ -7359,8 +7367,8 @@ def _memory_request_from_engine(
         "attention_dp_size": inputs.attention_dp_size,
         "moe_tp_size": inputs.moe_tp_size,
         "moe_ep_size": inputs.moe_ep_size,
-        "gemm_quant_mode": inputs.gemm_quant_mode,
-        "kvcache_quant_mode": inputs.kvcache_quant_mode,
+        "gemm_quant_mode": gemm_quant_mode,
+        "kvcache_quant_mode": kvcache_quant_mode,
         "engine": None,
         "role": None,
     })

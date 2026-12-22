@@ -357,6 +357,35 @@ class TestBlisMemoryFromEngine:
         per_token = body["kv_size_per_token_bytes"]
         assert body["kv_per_request_bytes"] == per_token * 1200
 
+    @pytest.mark.parametrize(
+        ("reported", "sent"),
+        [("bfloat16", "bf16"), ("float16", "fp16"), ("fp8_e4m3", "fp8_e4m3"), ("bf16", "bf16")],
+    )
+    def test_the_engines_own_kv_dtype_name_is_sent_as_the_api_spelling(self, reported, sent):
+        engine = _engine(kv_cache_dtype=_field(reported))
+
+        with patch("tools.api_service.app.blis_memory", return_value=self._outcome()) as run:
+            response = client.post("/memory", json=_body(engine, simulator="blis"))
+
+        assert response.status_code == 200
+        assert run.call_args.args[0].kvcache_quant_mode == sent
+
+    def test_the_engines_own_weight_quantization_name_is_sent_as_the_api_spelling(self):
+        engine = _engine(quantization=_field("modelopt_fp4"))
+
+        with patch("tools.api_service.app.blis_memory", return_value=self._outcome()) as run:
+            client.post("/memory", json=_body(engine, simulator="blis"))
+
+        assert run.call_args.args[0].gemm_quant_mode == "nvfp4"
+
+    def test_a_name_the_api_also_takes_is_left_alone(self):
+        engine = _engine(quantization=_field("fp8"))
+
+        with patch("tools.api_service.app.blis_memory", return_value=self._outcome()) as run:
+            client.post("/memory", json=_body(engine, simulator="blis"))
+
+        assert run.call_args.args[0].gemm_quant_mode == "fp8"
+
     def test_an_unsupported_request_is_refused_with_no_fallback(self):
         with patch(
             "tools.api_service.app.blis_memory",
