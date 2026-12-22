@@ -160,11 +160,15 @@ Published containers:
 ## Bumping the simulation SDK
 
 The `aisimulators` and `aicostings` services install the **aisim** SDK from the
-Red Hat `redhat-performance/aisimulate` fork's GitHub Release assets — not PyPI.
-The distribution is named `aisim`, while the import packages keep their
-historical names: the services import the `aisimulate` / `aisimulate_core`
-namespaces (`aisimulators` directly for sizing; `aicostings` indirectly via
-`configiq.systems` for the GPU catalog). Each service lists one requirement per
+Red Hat `redhat-performance/aisim` fork's GitHub Release assets — not PyPI. (The
+fork was named `redhat-performance/aisimulate` until upstream renamed the
+project; GitHub redirects the old name, which older release tags still pin.)
+The distribution is named `aisim`, and the services import its canonical
+`aisim` / `aisim_core` packages (`aisim_core` directly for sizing; `aicostings`
+indirectly via `configiq.systems` for the GPU catalog). Upstream keeps
+`aisimulate` / `aisimulate_core` only as compatibility aliases, and some
+submodules no longer exist under them, so do not import through the aliases.
+Each service lists one requirement per
 Linux architecture, referenced by **exact download URL** rather than
 `name==version`, because the wheels are published only via the fork's Release
 (never PyPI); a direct URL forces pip to install that exact artifact. The
@@ -195,10 +199,21 @@ so rebuilds are reproducible. The wheels are produced by the fork's
 unless both are present. Bump the two URLs in the same commit whenever the
 release changes, so the architectures never drift.
 
-> **Note:** the aisim wheel pulls in a large JAX/optimization dependency
-> stack (jax, jaxlib, optax, google-vizier, tfp-nightly) as base dependencies,
-> so both service images are substantially larger than under the previous
-> two-wheel aiconfigurator 0.11/0.12 SDK.
+`deploy/api` is deleted and recreated for each SDK bump rather than merged
+forward: start from the upstream `main`, then merge the open upstream pull
+requests the service still depends on (read their heads from
+`refs/pull/<n>/head`, never from a branch that backs the pull request) and the
+fork-only `feat/deployment` workflow, then force-push `deploy/api` to the fork.
+Drop a carried change once upstream merges it. Everything stays in the fork:
+nothing is pushed to the upstream remote, and the pull request branches are not
+updated. Run the SDK's tests with the `pytest` range its `pyproject.toml` pins;
+a newer pytest breaks the SDK's `monkeypatch` isolation and fails dozens of
+memory-estimation tests that pass on the pinned range.
+
+> **Note:** the 0.15 wheel pulled a large JAX/optimization dependency stack
+> (jax, jaxlib, optax, google-vizier, tfp-nightly) in as base dependencies. From
+> 0.16 those are optional extras upstream, so the locks no longer carry them and
+> both service images shrink accordingly. Nothing in the services imports them.
 
 After bumping the SDK, rebuild the `aisimulators` image before assuming the new
 model configs are live. BLIS does not read the wheel's model configs: it prices
