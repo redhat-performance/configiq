@@ -33,6 +33,10 @@ PROVIDER_LABELS = {"ibmcloud": "IBM Cloud"}
 UNSUPPORTED_VARIANTS = {"p4d.24xlarge", "Standard_ND96asr_v4", "Standard_NC80adis_H100_v5"}
 
 
+class IncompleteCollection(ValueError):
+    """A provider collection missed part of its scope, so it must not replace a complete snapshot."""
+
+
 def snapshot(offers: list[RentalOffer], scope: dict) -> dict:
     return {"offers": [offer.model_dump(mode="json") for offer in offers],
             "collected_at": datetime.now(UTC).isoformat(), "scope": scope}
@@ -42,7 +46,7 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
     """The provider is fetched once; this is a second view of the raw records."""
     curated = load_curated_offers().rented
     if any(record.get("collection_partial") for record in records):
-        raise ValueError("Incomplete provider collection; retain the last complete snapshot")
+        raise IncompleteCollection("Incomplete provider collection; retain the last complete snapshot")
     result: dict[tuple, RentalOffer] = {}
     now = datetime.now(UTC)
     managed = set()

@@ -265,13 +265,30 @@ async def test_collection_job_keeps_last_good_on_partial_projection_then_recover
     monkeypatch.setattr(api, 'scrape_coreweave_offers', AsyncMock(side_effect=ValueError('Partial page')))
     await api.job_scrape_cloud_rates()
     assert snapshots['aws'] is last_good
-    store.set_scrape_error.assert_any_call('offers.aws', 'Offer validation failed (ValueError).')
+    store.set_scrape_error.assert_any_call('offers.aws', 'Incomplete collection; retaining the last complete snapshot.')
     # The legacy source health is independent of complete-offer publication.
     assert not any(call.args == ('offers.aws',) for call in store.mark_scrape.call_args_list)
     record.pop('collection_partial')
     await api.job_scrape_cloud_rates()
     assert snapshots['aws']['offers'][0]['hourly_cost'] == 3
     store.mark_scrape.assert_any_call('offers.aws')
+
+
+@pytest.mark.asyncio
+async def test_other_validation_failures_still_report_only_their_type(monkeypatch):
+    from tools.api_service import app as api
+
+    store = MagicMock()
+
+    async def collect(_session, publish_offers):
+        publish_offers("aws", [])  # nothing validated at all, not a partial collection
+        return {}, {"aws": None}
+
+    monkeypatch.setattr(api, 'store', store)
+    monkeypatch.setattr(api, 'scrape_all_cloud_rates', collect)
+    monkeypatch.setattr(api, 'scrape_coreweave_offers', AsyncMock(side_effect=ValueError('x')))
+    await api.job_scrape_cloud_rates()
+    store.set_scrape_error.assert_any_call('offers.aws', 'Offer validation failed (ValueError).')
 
 
 @pytest.mark.asyncio
