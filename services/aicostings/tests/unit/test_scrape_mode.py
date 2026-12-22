@@ -157,7 +157,7 @@ class TestCuratedServesImageDataOnly:
         assert "Collection failed" not in aws["message"]
         # A provider this mode never contacts must not be described as waiting
         # for a credential that would not enable anything.
-        for provider in ("aws", "azure", "coreweave", "gcp"):
+        for provider in ("aws", "azure", "coreweave", "gcp", "ibmcloud"):
             source = offers["sources"][provider]
             assert source["state"] == "unavailable", (provider, source["state"])
             assert "API key" not in source["message"], (provider, source["message"])

@@ -735,7 +735,7 @@ class TestAwsScrapeRegion:
 
 
 _KEY_VARS = ["RUNPOD_API_KEY", "LAMBDA_API_KEY", "GCP_BILLING_API_KEY",
-             "SCALEWAY_SECRET_KEY", "IBMCLOUD_API_KEY"]
+             "SCALEWAY_SECRET_KEY"]
 
 
 class TestActiveScrapers:
@@ -743,7 +743,7 @@ class TestActiveScrapers:
         for var in _KEY_VARS:
             monkeypatch.delenv(var, raising=False)
         names = [name for name, _ in active_scrapers()]
-        assert names == ["azure", "aws", "vastai"]
+        assert names == ["azure", "aws", "vastai", "ibmcloud"]
 
     def test_key_activates_provider(self, monkeypatch):
         for var in _KEY_VARS:
