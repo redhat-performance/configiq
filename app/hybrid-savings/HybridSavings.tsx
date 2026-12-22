@@ -571,10 +571,20 @@ export default function HybridSavings() {
     setCacheInputOfferKey(cacheOfferKey)
   }, [cacheInputOfferKey, cacheOfferKey, hasCacheUsage, effectiveHostedOfferKey, hostedCache])
   React.useEffect(() => {
+    // Prices that have not arrived yet cannot say the choice is gone.
+    if (costings.isLoading) return
     if (selectedHostedOfferKey && !hostedProviderOffers.some(offer => hostedOfferKey(offer) === selectedHostedOfferKey)) {
       setSelectedHostedOfferKey(null)
+      // Counts that came with a link belong to the offer it named. If that offer
+      // is no longer listed they price nothing, so they are not applied to
+      // whichever offer resolves instead.
+      if (linkedCachePending.current) {
+        linkedCachePending.current = false
+        if (hasCacheUsage) setHostedCacheReset(true)
+        setHostedCache({ readTokens: 0, writeTokens: 0 })
+      }
     }
-  }, [hostedProviderOffers, selectedHostedOfferKey])
+  }, [costings.isLoading, hostedProviderOffers, selectedHostedOfferKey, hasCacheUsage])
   const cachePricing = React.useMemo(() => baseHostedPrice
     ? applyHostedCachePricing(baseHostedPrice, monthlyInputTokens, currentHostedCache) : null,
   [baseHostedPrice, monthlyInputTokens, currentHostedCache])
@@ -880,6 +890,10 @@ export default function HybridSavings() {
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
       prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
       selfHostedCacheReadTokens: { read: () => selfCacheReads, write: (value) => setSelfCacheReads(value) },
+      hostedOffer: {
+        read: () => (selectedHostedOfferKey !== null || hasCacheUsage ? effectiveHostedOfferKey ?? undefined : undefined),
+        write: (value) => setSelectedHostedOfferKey(value || null),
+      },
       hostedCacheReadTokens: {
         read: () => currentHostedCache.readTokens,
         write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, readTokens: value })) },
@@ -899,7 +913,7 @@ export default function HybridSavings() {
     ready: hydrated && assumptionsHydrated && !catalogLoading,
     defaults: HYBRID_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0, selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
+    absent: { prefix: 0, hostedOffer: '', selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
