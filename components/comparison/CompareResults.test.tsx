@@ -627,6 +627,30 @@ describe('CompareResults', () => {
       expect(resolveMemory).toHaveBeenCalledTimes(1);
     });
 
+    it('asks again about an imported candidate that reuses an id with different sizing inputs', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn()
+        .mockResolvedValueOnce({ ok: false, reason: 'no' })
+        .mockResolvedValueOnce({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } });
+      await renderSized(resolveMemory);
+      expect(sectionMarks('Memory')).toEqual(['Not estimated']);
+
+      const reused = sizable({ workload: { ...candidateEntry().workload, isl: 4096 } });
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+      if (!input) throw new Error('expected a file input');
+      const file = new File([JSON.stringify(doc([reused]))], 'set.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(resolveMemory).toHaveBeenCalledTimes(2);
+      expect(resolveMemory.mock.calls[1][0].workload.isl).toBe(4096);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+    });
+
     it('does not ask about results, finished candidates, or candidates with no saved engine', async () => {
       const finished = sizable({ id: 'done', candidateId: 'candidate-000002' });
       finished.figures = { ...finished.figures, weightMemoryGb: 38, kvCachePerRequestMb: 400 };

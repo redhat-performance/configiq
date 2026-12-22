@@ -42,6 +42,7 @@ import {
   mergeMemoryFigures,
   missingMemory,
   resolveCandidateMemory,
+  memoryInputsKey,
   type MemoryFigures,
   type MemoryOutcome,
 } from '@/lib/comparison/memory-backfill';
@@ -87,6 +88,14 @@ interface CompareResultsProps {
 }
 
 type MemoryStatus = { kind: 'pending' } | { kind: 'unavailable'; reason: string };
+
+/**
+ * One attempt per saved id and the inputs it was sized from, so an import that
+ * reuses an id for a different configuration is asked about afresh.
+ */
+function memoryAttemptKey(entry: ComparisonCandidateEntry): string {
+  return `${entry.id}\u0000${memoryInputsKey(entry)}`;
+}
 
 function timestamp(date: string): string {
   const parsed = new Date(date);
@@ -326,10 +335,10 @@ export function CompareResults({
     if (!loaded) return;
     const wanted = document.entries.filter(
       (entry): entry is ComparisonCandidateEntry =>
-        missingMemory(entry) && !memoryAttempted.current.has(entry.id),
+        missingMemory(entry) && !memoryAttempted.current.has(memoryAttemptKey(entry)),
     );
     if (wanted.length === 0) return;
-    for (const entry of wanted) memoryAttempted.current.add(entry.id);
+    for (const entry of wanted) memoryAttempted.current.add(memoryAttemptKey(entry));
     setMemoryStatus(previous => ({
       ...previous,
       ...Object.fromEntries(wanted.map(entry => [entry.id, { kind: 'pending' } as const])),

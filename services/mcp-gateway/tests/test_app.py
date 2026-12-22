@@ -176,3 +176,71 @@ def test_deploy_forwards_the_engine_section_and_asks_for_json():
     assert body["namespace"] == "team-a"
     assert body["isl"] == 4000
     assert "format" not in body
+
+
+def test_memory_sends_its_defaults_when_no_engine_section_is_given():
+    app = create_app(transport=httpx.MockTransport(_transport))
+    captured_requests.clear()
+
+    with TestClient(app) as client:
+        response = client.post("/memory", json={"model_path": "Qwen/Qwen3-32B", "system": "h200_sxm"})
+
+    assert response.status_code == 200
+    body = json.loads(captured_requests[-1].content)
+    assert captured_requests[-1].url.path == "/memory"
+    assert body["tp_size"] == 1
+    assert body["max_num_tokens"] == 8192
+    assert body["memory_fraction_value"] == 1.0
+    # The optional engine-mode fields are not sent when they are not used.
+    assert not {"engine", "role", "isl", "osl"} & body.keys()
+
+
+def test_memory_with_an_engine_section_forwards_only_what_the_caller_set():
+    app = create_app(transport=httpx.MockTransport(_transport))
+    captured_requests.clear()
+    engine = {"model": "Qwen/Qwen3-32B", "backend": "vllm", "mode": "agg"}
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/memory",
+            json={
+                "model_path": "Qwen/Qwen3-32B",
+                "system": "h200_sxm",
+                "simulator": "blis",
+                "engine": engine,
+                "role": "agg",
+                "isl": 2048,
+                "osl": 128,
+            },
+        )
+
+    assert response.status_code == 200
+    body = json.loads(captured_requests[-1].content)
+    assert body == {
+        "model_path": "Qwen/Qwen3-32B",
+        "system": "h200_sxm",
+        "simulator": "blis",
+        "engine": engine,
+        "role": "agg",
+        "isl": 2048,
+        "osl": 128,
+    }
+
+
+def test_memory_with_an_engine_section_still_forwards_a_limit_the_caller_chose():
+    app = create_app(transport=httpx.MockTransport(_transport))
+    captured_requests.clear()
+
+    with TestClient(app) as client:
+        client.post(
+            "/memory",
+            json={
+                "model_path": "Qwen/Qwen3-32B",
+                "system": "h200_sxm",
+                "engine": {"model": "Qwen/Qwen3-32B", "backend": "vllm", "mode": "agg"},
+                "tp_size": 4,
+            },
+        )
+
+    # The service decides whether a limit may sit beside a section.
+    assert json.loads(captured_requests[-1].content)["tp_size"] == 4
