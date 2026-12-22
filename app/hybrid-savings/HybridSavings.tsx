@@ -1100,7 +1100,7 @@ export default function HybridSavings() {
         <Card className={styles.inputCard}>
           <CardBody>
             <h2>Model and workload</h2>
-            <div className={styles.inputGrid}>
+            <div className={workloadMode === 'requests' ? `${styles.inputGrid} ${styles.inputGridRequests}` : styles.inputGrid}>
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}

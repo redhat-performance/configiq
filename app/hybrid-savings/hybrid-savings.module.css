@@ -50,11 +50,12 @@
 .concurrencyPresets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .calculateAction { display: flex; justify-content: flex-end; align-self: stretch; }
 .workloadLabel { font: 600 12px var(--gc-font-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); white-space: nowrap; }
+.inputGridRequests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .modelField { min-width: 0; grid-column: 1 / -1; }
 .workloadModeField { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .derivedTotals { margin: 8px 0 0; font-size: 13px; color: var(--gc-text-2, #3c3f42); font-variant-numeric: tabular-nums; }
 .consistency { margin-top: 16px; }
-.consistency p { margin: 0 0 8px; font-size: 14px; }
+.consistency p, .consistencyLine { margin: 0 0 8px; font-size: 14px; }
 .consistencyActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .consistencyLead { font-size: 13px; font-weight: 600; }
 .consistencyOption { display: inline-flex; align-items: center; gap: 2px; }
@@ -224,7 +225,7 @@
 @media (max-width: 480px) {
   .calculationDetailsHeader { flex-direction: column; align-items: flex-start; }
   .page { padding: 20px 16px 40px; }
-  .inputGrid, .workloadGrid, .chartMilestones { grid-template-columns: minmax(0, 1fr); }
+  .inputGrid, .inputGridRequests, .workloadGrid, .chartMilestones { grid-template-columns: minmax(0, 1fr); }
   .workloadBilling { grid-column: auto; }
   .header { flex-wrap: wrap; }
   .calculateAction > button { width: 100%; }

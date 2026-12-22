@@ -33,7 +33,7 @@ export function WorkloadConsistency({ mix, options, onChoose }: {
     <Alert className={styles.consistency} variant="warning" isInline
       title="Your monthly totals and average request sizes do not match."
       data-testid="workload-consistency">
-      <p>
+      <div className={styles.consistencyLine}>
         The input total implies <strong>{count.format(input)}</strong> requests a month
         ({count.format(mix.monthlyInputTokens)} ÷ {count.format(mix.averageInputTokens)}); the output total implies{' '}
         <strong>{count.format(output)}</strong> ({count.format(mix.monthlyOutputTokens)} ÷ {count.format(mix.averageOutputTokens)}).
@@ -41,7 +41,7 @@ export function WorkloadConsistency({ mix, options, onChoose }: {
           <p>Requests a month = monthly tokens ÷ average tokens per request, worked out once from the input side and once from the output side.</p>
           <p>The two agree when they are within {REQUEST_MIX_ALIGNMENT_TOLERANCE * 100}% of each other, so figures that are rounded do not raise this.</p>
         </>} />
-      </p>
+      </div>
       <p>
         <strong>Sizing</strong> uses the larger count, {count.format(sizing)} requests a month (from the {sizedOn} side), so the hardware
         is sized for the heavier of the two. <strong>Hosted billing</strong> uses your monthly totals as entered, so it does not change.
