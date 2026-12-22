@@ -103,5 +103,8 @@ export function totalsForRequests(requests: number, averageInputTokens: number, 
  * that is the count carried into request mode.
  */
 export function requestsOf(workload: HybridWorkload): number {
-  return Math.round(analyzeRequestMix(workload).sizingRequests ?? 0)
+  const requests = analyzeRequestMix(workload).sizingRequests ?? 0
+  // A positive workload is at least one request, so it never reads as zero
+  // requests beside non-zero totals.
+  return requests > 0 ? Math.max(1, Math.round(requests)) : 0
 }

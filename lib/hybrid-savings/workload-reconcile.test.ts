@@ -137,4 +137,10 @@ describe('request mode', () => {
     expect(requestsOf(issueExample)).toBe(100_000)
     expect(requestsOf(workload({ monthlyInputTokens: 0, monthlyOutputTokens: 0 }))).toBe(0)
   })
+
+  it('never reads a positive workload as zero requests', () => {
+    expect(requestsOf(workload({ monthlyInputTokens: 1, monthlyOutputTokens: 1 }))).toBe(1)
+    expect(requestsOf(workload({ monthlyInputTokens: 1, monthlyOutputTokens: 0 }))).toBe(1)
+    expect(requestsOf(workload({ monthlyInputTokens: 0, monthlyOutputTokens: 0 }))).toBe(0)
+  })
 })

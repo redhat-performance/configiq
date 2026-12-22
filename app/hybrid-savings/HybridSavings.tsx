@@ -449,6 +449,9 @@ export default function HybridSavings() {
   const [averageOutputTokens, setAverageOutputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.averageOutputTokens)
   const [workloadMode, setWorkloadMode] = React.useState<'tokens' | 'requests'>('tokens')
   const [workloadChange, setWorkloadChange] = React.useState<{ message: string, undo: () => void } | null>(null)
+  // What the workload looked like once the change landed. Any later edit, from
+  // any control or an applied link, makes Undo stale: it would also revert it.
+  const changeBaseline = React.useRef<{ notice: object, key: string } | null>(null)
   const [targetTtftMs, setTargetTtftMs] = React.useState(1000)
   const [targetTpotMs, setTargetTpotMs] = React.useState(30)
   const [targetConcurrency, setTargetConcurrency] = React.useState(1)
@@ -815,6 +818,14 @@ export default function HybridSavings() {
   )
   const sizedSystemCount = sizedSystemIds.size
 
+  const workloadKey = JSON.stringify([monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, prefixTokens, workloadMode])
+  React.useEffect(() => {
+    if (!workloadChange) { changeBaseline.current = null; return }
+    // A new notice replaces the old one, so the baseline belongs to the notice.
+    if (changeBaseline.current?.notice !== workloadChange) { changeBaseline.current = { notice: workloadChange, key: workloadKey }; return }
+    if (changeBaseline.current.key !== workloadKey) setWorkloadChange(null)
+  }, [workloadChange, workloadKey])
+
   /** Make a change the user did not type, remember how to take it back, and say what happened. */
   const changeWorkload = (message: string, apply: () => void) => {
     const saved = { monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, prefixTokens, workloadMode }
@@ -866,7 +877,7 @@ export default function HybridSavings() {
       return
     }
     changeWorkload(
-      `Monthly tokens now follow ${formatter.format(monthlyRequests)} requests a month, the count sizing already used. ` +
+      `Monthly tokens now follow ${formatter.format(monthlyRequests)} ${monthlyRequests === 1 ? 'request' : 'requests'} a month, the count sizing already used. ` +
       `Input ${formatter.format(monthlyInputTokens)} → ${formatter.format(totals.monthlyInputTokens)}; ` +
       `output ${formatter.format(monthlyOutputTokens)} → ${formatter.format(totals.monthlyOutputTokens)}.`,
       () => {
