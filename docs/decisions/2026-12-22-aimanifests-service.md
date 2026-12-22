@@ -173,13 +173,23 @@ before `submit`.
   `revision`, repeats `recipes/match` for the same model, hardware class and
   project, and reviews the same recipe if it is still listed and deployable. If
   it is not, or the class or project is gone, or the service answers
-  `not_deployable`, the site shows the service's reasons and returns the user to
-  selection. It never substitutes another recipe, class or project on its own.
+  `not_deployable`, the site returns the user to selection. It shows the
+  service's reasons when it returned any. When the recipe is simply absent there
+  are none, so the site says that the selection is no longer offered for this
+  hardware and project, and offers to choose another recipe or to size the model.
+  It never substitutes another recipe, class or project on its own.
 - A deployment `reviewId` belongs to one manifest. Whenever the manifest the user
   is asked to confirm changes, the site calls the deployment `review` operation
   for that manifest and discards the earlier `reviewId`. It sends `submit` only
   with the `reviewId` returned for the manifest the user confirmed. Single-use
   consumption stays with `submit`.
+- A `reviewId` that is discarded without a `submit` stays in the plugin until it
+  expires after five minutes, and the plugin holds at most 20 pending reviews. A
+  recovery needs the catalog or hardware to change during that window, so reaching
+  the limit is unlikely. If it happens, the site shows the plugin's existing
+  message and the user retries after the older reviews expire. An explicit
+  discard action on the deployment operations would remove the wait, and is a
+  later change to those operations, not part of this decision.
 - A small window remains between that check and the create. A guard carried by
   the deployment operation itself would close it, and is a later change to that
   operation, not part of this decision.
