@@ -113,7 +113,7 @@ provider, source-selection and merge-precedence fields remain compatible.
 
 ### Cloud GPU pricing
 
-Credential-free providers (Azure, AWS, Vast.ai) run out of the box. The
+Credential-free providers (Azure, AWS, Vast.ai, IBM Cloud) run out of the box. The
 remaining providers require a per-provider API key and only run when their
 environment variable is set (see [Configuration](#configuration)) — until then
 they're skipped, so `/health` only ever reports providers actually being
@@ -131,7 +131,7 @@ response parsing; validate with a real key before trusting their output.
 | Lambda Labs | Cloud API | Key-gated, parsing TODO |
 | GCP | Cloud Billing Catalog API | Key-gated A2 Ultra on-demand component prices; live-validated in `us-central1` with a real-response regression fixture |
 | Scaleway | Product catalog API | Key-gated, parsing TODO |
-| IBM Cloud | Global Catalog API | Key-gated, parsing TODO |
+| IBM Cloud | Global Catalog pricing (public) | Implemented (no key): on-demand and spot for the reviewed L4, L40S, A100 80 GB PCIe, H100 and H200 profiles in every region the profile is offered |
 
 AWS covers on-demand only; spot pricing needs an AWS account
 (`DescribeSpotPriceHistory`) and is a deliberate follow-up.
@@ -178,6 +178,28 @@ these do not change `new_usd` into a server price.
   repeats product rows and fails as duplicate offers until reviewed. These
   checks cannot detect every possible provider-side omission in an otherwise
   valid page.
+- IBM Cloud reads the public Global Catalog, which needs no API key (do not
+  add `IBMCLOUD_API_KEY` to a deployment: nothing reads it). Each reviewed VPC
+  GPU profile has a pricing plan with one deployment per region, and only the
+  regions the profile itself lists as available are published (a plan can price
+  regions the profile is not offered in); the
+  whole-instance `instance-hours-<profile>` meter is the on-demand price and
+  `spot-<profile>` is the spot price when the catalogue publishes one (A100 has
+  none, so none is invented). Offers are `provider_region: ibmcloud.<region>`,
+  priced per instance, never divided. The profile-to-GPU table
+  (`IBMCLOUD_PROFILES`, checked on every collection against each profile's own
+  catalogue GPU model and count) and `data/gpu-id-mapping.yaml` are reviewed, not
+  inferred from profile names: the A100 profiles are described by the catalogue
+  as A100 PCIe 80 GB and map to the PCIe system, and
+  Gaudi 3, B300 and V100 profiles are excluded because the catalogue does not
+  list them or the SDK has no matching system. A meter that is missing, tiered,
+  non-USD, not one instance-hour, non-positive or outside its effective window
+  (on the price list or on a selected meter) fails the whole collection, retaining the last complete snapshot as stale.
+  Price documents carry an effective window (monthly at the time of writing), so
+  a refresh outside the published window fails rather than serving an expired
+  price. Duplicate catalogue deployments for a region
+  are accepted only when their prices are identical. Throttled and server-error
+  responses are retried with `Retry-After`; other failures are not.
 - GCP currently composes only A2 Ultra on-demand GPU, vCPU, RAM and bundled
   Local SSD charges. Missing, ambiguous or tiered components in any configured
   region fail the whole collection, retaining the last complete snapshot.
@@ -228,7 +250,6 @@ Routing Economics are unchanged.
 | `GCP_BILLING_API_KEY` | _(unset)_ | Backend-only key activating public A2 Ultra catalogue collection; restrict to the Cloud Billing API |
 | `GCP_PRICING_REGIONS` | `us-central1` | Regions for the conservative GCP A2 Ultra component mapping |
 | `SCALEWAY_SECRET_KEY` | _(unset)_ | Activates the Scaleway scraper (parsing TODO) |
-| `IBMCLOUD_API_KEY` | _(unset)_ | Activates the IBM Cloud scraper (parsing TODO) |
 
 ## Architecture
 
