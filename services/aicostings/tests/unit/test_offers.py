@@ -2,6 +2,7 @@
 
 """Complete-offer contract, collectors and snapshot lifecycle."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from tools.api_service.offers import RentalOffer, assemble_offers, load_curated_offers
 from tools.api_service.scrapers.offer_collectors import (
+    CoreWeavePricingParser,
     parse_coreweave_prices,
     parse_gcp_a2_prices,
     snapshot,
@@ -147,6 +149,23 @@ def test_coreweave_complete_page_contract_rejects_truncation_but_allows_delistin
     assert result.rented and all(record.system_id == 'b200_sxm' for record in result.rented)
 
 
+def test_coreweave_reads_every_gpu_row_on_the_captured_page():
+    html = COREWEAVE_FIXTURE.read_text()
+    published = re.findall(r'<div role="listitem" class="table-row-v2[^"]*gpu-pricing[^"]*"', html)
+    parser = CoreWeavePricingParser()
+    parser.feed(html)
+    assert len(published) == len(parser.rows) == 12
+    assert not parser.unrecognized
+
+
+def test_coreweave_rejects_a_gpu_row_class_it_does_not_recognise():
+    row = coreweave_row("NVIDIA HGX H100").replace("kubernetes-gpu-pricing", "gpu-pricing-preview")
+    with pytest.raises(ValueError, match="unrecognised layout"):
+        parse_coreweave_prices(coreweave_row() + row)
+    combined = coreweave_row("NVIDIA HGX H100").replace("kubernetes-gpu-pricing", "gpu-pricing-and-kubernetes-gpu-pricing")
+    assert {record.system_id for record in parse_coreweave_prices(coreweave_row() + combined)} == {"b200_sxm", "h100_sxm"}
+
+
 def test_coreweave_parses_the_captured_single_table_page():
     # Captured 2026-12-22, after the page dropped its regional tables.
     offers = parse_coreweave_prices(COREWEAVE_FIXTURE.read_text(), load_curated_offers().rented, complete_page=True)
@@ -155,6 +174,10 @@ def test_coreweave_parses_the_captured_single_table_page():
     assert by_key[("h200_sxm", 8, "on_demand", "standard")].hourly_cost == 65.12
     assert by_key[("h200_sxm", 8, "spot", "standard")].hourly_cost == 23.68
     assert by_key[("h200_sxm", 1, "on_demand", "inference_platform")].hourly_cost == 8.14
+    # The H100 row carries a combined collection class and must not be skipped.
+    assert by_key[("h100_sxm", 8, "on_demand", "standard")].hourly_cost == 64.56
+    assert by_key[("h100_sxm", 8, "spot", "standard")].hourly_cost == 22.24
+    assert by_key[("h100_sxm", 1, "on_demand", "inference_platform")].hourly_cost == 8.07
     # "Contact sales" is never a zero-price offer, and unmapped GPUs are skipped.
     assert ("gb300", 4, "on_demand", "standard") not in by_key
     assert ("gb300", 4, "spot", "standard") in by_key

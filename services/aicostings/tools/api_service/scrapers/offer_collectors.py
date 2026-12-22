@@ -100,6 +100,7 @@ class CoreWeavePricingParser(HTMLParser):
         self.cell: list[str] = []
         self.cells: list[str] = []
         self.rows: list[list[str]] = []
+        self.unrecognized = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -107,12 +108,18 @@ class CoreWeavePricingParser(HTMLParser):
             return
         self.depth += 1
         classes = attrs.get("class", "").split()
-        if "kubernetes-gpu-pricing" in classes:
+        # A product listed in more than one CMS collection carries a combined
+        # token such as `gpu-pricing-and-kubernetes-gpu-pricing`.
+        if any(token == "kubernetes-gpu-pricing" or token.endswith("-and-kubernetes-gpu-pricing") for token in classes):
             self.row_depth = self.depth
             self.cells = []
         elif self.row_depth is not None and "table-v2-cell" in classes:
             self.cell_depth = self.depth
             self.cell = []
+        elif self.row_depth is None and "table-row-v2" in classes and any("gpu-pricing" in token for token in classes):
+            # Looks like a GPU price row but is not a recognised variant: never
+            # skip it silently, or a listed product would vanish from the snapshot.
+            self.unrecognized += 1
 
     def handle_data(self, data):
         if self.cell_depth is not None:
@@ -145,6 +152,8 @@ def parse_coreweave_prices(
 ) -> list[RentalOffer]:
     parser = CoreWeavePricingParser()
     parser.feed(html)
+    if parser.unrecognized:
+        raise ValueError("CoreWeave GPU pricing rows use an unrecognised layout")
     # The public page publishes one GPU table with no regional split. Validate
     # that contract before replacing the provider snapshot. Do not hardcode
     # prices or demand that delisted GPUs remain. A regional split returning
