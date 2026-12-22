@@ -89,6 +89,37 @@ export function analyzeRequestMix(workload: HybridWorkload): RequestMixAnalysis 
   }
 }
 
+/**
+ * Suggest a cached prefix per request from the cache reads a self-hosted stack
+ * reports each month.
+ *
+ * This is an average, not a shared prefix: the monthly reads divided by the
+ * requests the cost engine sizes for. It is offered as a starting point for the
+ * cached-prefix input and never sent on its own, because the sizing request
+ * treats the prefix as shared by every request while real traffic mixes
+ * requests that hit the cache with requests that miss it. The result is rounded
+ * down so it never models more reuse than the reported volume, and it is capped
+ * at the average input length.
+ */
+export function estimateSelfHostedPrefix(cacheReadTokens: number, mix: RequestMixAnalysis): {
+  prefixTokens: number
+  issue: string | null
+} {
+  if (cacheReadTokens === 0) return { prefixTokens: 0, issue: null }
+  if (!Number.isSafeInteger(cacheReadTokens) || cacheReadTokens < 0) {
+    return { prefixTokens: 0, issue: 'Enter a whole number of cache-read tokens.' }
+  }
+  if (cacheReadTokens > mix.monthlyInputTokens) {
+    return { prefixTokens: 0, issue: 'Cache reads must be included in, and cannot exceed, monthly input tokens.' }
+  }
+  if (mix.sizingRequests === null || !Number.isFinite(mix.sizingRequests) || mix.sizingRequests <= 0) {
+    return { prefixTokens: 0, issue: 'Enter a valid request shape to estimate cache reuse.' }
+  }
+  // The larger implied request count is the one the cost engine sizes for.
+  // Round down to avoid modeling more reuse than the reported volume.
+  return { prefixTokens: Math.min(mix.averageInputTokens, Math.floor(cacheReadTokens / mix.sizingRequests)), issue: null }
+}
+
 export interface RequestMixAlignment {
   /** Deterministic proposal for averageInputTokens; null when not applicable. */
   proposedInputTokens: number | null
