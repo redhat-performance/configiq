@@ -813,6 +813,43 @@ describe('Hybrid page composition', () => {
       expect(field('hybrid-input-tokens')).toBe('100,000,000')
     })
 
+    it('does not let Undo revert a later edit along with the change it undoes', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000'); await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000'); await editNumber('hybrid-average-output', '100')
+      const optionButton = () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="workload-consistency"] button')].find(b => b.textContent?.startsWith('Monthly input tokens'))!
+      await act(async () => optionButton().click())
+      expect(messages()).toContain('Changed monthly input tokens')
+      // A later manual edit to a different value ends the notice, so Undo cannot take it with it.
+      await editNumber('hybrid-output-tokens', '20000000')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(false)
+      expect(field('hybrid-output-tokens')).toBe('20,000,000')
+    })
+
+    it.each([
+      ['the cached prefix', async () => editNumber('hybrid-prefix', '100')],
+      ['the entry mode', async () => click('Monthly requests')],
+      ['a workload preset undone by another preset', async () => click('Coding agent')],
+    ])('ends the Undo notice when %s changes afterwards', async (_name, edit) => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(true)
+      await edit()
+      const undo = [...host.querySelectorAll('button')].filter(b => b.textContent === 'Undo')
+      // Only a notice for the most recent change may remain.
+      expect(messages()).not.toContain('Set to Interactive chat')
+      expect(undo.length).toBeLessThanOrEqual(1)
+    })
+
+    it('treats a tiny positive workload as one request when switching, not zero', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '1'); await editNumber('hybrid-output-tokens', '1')
+      await click('Monthly requests')
+      expect(field('hybrid-requests')).toBe('1')
+      expect(host.textContent).toContain('2,048 input and 128 output tokens a month')
+      expect(messages()).toContain('Monthly tokens now follow 1 request a month')
+    })
+
     it('derives the totals from the requests entered', async () => {
       await render(); await click('Default')
       await toRequests()
