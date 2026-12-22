@@ -17,6 +17,7 @@ import os
 import statistics
 from collections.abc import Callable
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -51,6 +52,20 @@ def _map_gpu_name(name: str, mapping: dict[str, str]) -> str | None:
 # ── Shared fetch with retry ───────────────────────────────────────────────────
 
 
+def _retry_after_seconds(value: str) -> float | None:
+    """Seconds a Retry-After value asks us to wait: a delay or an HTTP date (RFC 9110)."""
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
 async def _get_json(
     session: aiohttp.ClientSession, url: str, *, label: str, attempts: int, backoff_base: float, max_wait: float,
     params: dict | None = None, headers: dict | None = None, gate: asyncio.Semaphore | None = None,
@@ -68,7 +83,7 @@ async def _get_json(
     as complete and no credential can leak through the message.
     """
     for attempt in range(1, attempts + 1):
-        retry_after = ""
+        server_delay: float | None = None
         try:
             async with gate or contextlib.nullcontext(), session.get(
                 url, params=params, headers=headers, allow_redirects=allow_redirects,
@@ -79,9 +94,8 @@ async def _get_json(
                 if response.status == 200:
                     return await response.json()
                 for name in retry_after_headers:
-                    value = str(response.headers.get(name, "")).strip()
-                    if value.isdigit():
-                        retry_after = value
+                    server_delay = _retry_after_seconds(str(response.headers.get(name, "")))
+                    if server_delay is not None:
                         break
                 error: Exception = RuntimeError(f"{label} returned HTTP {response.status}")
                 retryable = response.status == 429 or response.status >= 500
@@ -89,10 +103,10 @@ async def _get_json(
             error, retryable = RuntimeError(f"{label} request failed"), True
         if not retryable or attempt == attempts:
             raise error
-        if retry_after:
-            if int(retry_after) > max_wait:
-                raise RuntimeError(f"{label} asked to retry after {retry_after}s")
-            delay = float(retry_after)
+        if server_delay is not None:
+            if server_delay > max_wait:
+                raise RuntimeError(f"{label} asked to retry after {server_delay:.0f}s")
+            delay = server_delay
         else:
             delay = min(backoff_base * 2 ** (attempt - 1), max_wait)
         logger.warning("%s: %s; retrying in %.0fs (attempt %d of %d)", label, error, delay, attempt, attempts)

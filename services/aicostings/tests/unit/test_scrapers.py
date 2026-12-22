@@ -695,6 +695,59 @@ class TestAzureRetry:
         assert session.requests == 4
         assert [call.args[0] for call in sleep.await_args_list] == [15.0, 30.0, 60.0]
 
+    @pytest.fixture
+    def clock(self):
+        from datetime import UTC, datetime
+        from unittest.mock import MagicMock as Mock
+
+        fixed = datetime(2026, 12, 22, tzinfo=UTC)
+        wrapped = Mock(wraps=datetime)
+        wrapped.now.return_value = fixed
+        with patch("tools.api_service.scrapers.cloud_rates.datetime", wrapped):
+            yield fixed
+
+    @staticmethod
+    def _http_date(moment):
+        from email.utils import format_datetime
+
+        return format_datetime(moment, usegmt=True)
+
+    @pytest.mark.asyncio
+    async def test_an_http_date_retry_after_is_honoured_like_a_delay(self, sleep, clock):
+        from datetime import timedelta
+
+        header = self._http_date(clock + timedelta(seconds=45))
+        session = _Script(_Reply(429, headers={"Retry-After": header}), _Reply(200, {"Items": [_item()]}))
+        assert await _azure_items(session, "Standard_ND96asr_v4") == [_item()]
+        assert [call.args[0] for call in sleep.await_args_list] == [45.0]
+
+    @pytest.mark.asyncio
+    async def test_an_http_date_beyond_the_wait_limit_fails_without_retrying_early(self, sleep, clock):
+        from datetime import timedelta
+
+        header = self._http_date(clock + timedelta(seconds=600))
+        session = _Script(_Reply(429, headers={"Retry-After": header}), _Reply(200, {"Items": []}))
+        with pytest.raises(RuntimeError, match="retry after 600s"):
+            await _azure_items(session, "Standard_ND96asr_v4")
+        assert session.requests == 1
+        sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_http_date_in_the_past_means_no_wait(self, sleep, clock):
+        from datetime import timedelta
+
+        header = self._http_date(clock - timedelta(seconds=30))
+        session = _Script(_Reply(429, headers={"Retry-After": header}), _Reply(200, {"Items": [_item()]}))
+        assert len(await _azure_items(session, "Standard_ND96asr_v4")) == 1
+        assert [call.args[0] for call in sleep.await_args_list] == [0.0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", ["soon", "1.5", "-5", ""])
+    async def test_an_unreadable_retry_after_falls_back_to_backoff(self, sleep, value):
+        session = _Script(_Reply(429, headers={"Retry-After": value}), _Reply(200, {"Items": [_item()]}))
+        assert len(await _azure_items(session, "Standard_ND96asr_v4")) == 1
+        assert [call.args[0] for call in sleep.await_args_list] == [15.0]
+
     @pytest.mark.asyncio
     async def test_client_errors_other_than_throttling_are_not_retried(self, sleep):
         session = _Script(_Reply(403), _Reply(200, {"Items": []}))
