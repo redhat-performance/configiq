@@ -44,7 +44,7 @@ How the assertions find the UI, so a UI change does not break them by accident:
 - A result tile is found by its `data-testid` when its label changes with the request. The Recommend throughput tile is `recommend-throughput`: a demand result labels it "Replay output throughput", the other goals "Throughput", and the value is the same field either way.
 - Pages open through `openPage`, which fails on a 5xx from the host with a message naming the cause. See [A page or a whole shard returns 503](#a-page-or-a-whole-shard-returns-503).
 
-The `backend_version` in these requests is the inference backend version (for example, vLLM 0.27.1). The aisimulate SDK version is a separate server dependency pinned in `services/aisimulators/pyproject.toml`.
+The `backend_version` in these requests is the inference backend version (for example, vLLM 0.27.1). The aisim SDK version is a separate server dependency pinned in `services/aisimulators/pyproject.toml`.
 
 The live Predict performance tests compare displayed weight, KV cache, TTFT, TPOT, and throughput with the real response; KV cache tests compare displayed byte counts with `/api/memory` when supplied. Recommend sizing checks the streamed sizing response. When the API returns an error, the tests check for the corresponding UI error state. These tests compare against the current response rather than fixed performance numbers. Failed runs retain a screenshot, Playwright trace on retry, and request and response JSON where applicable.
 

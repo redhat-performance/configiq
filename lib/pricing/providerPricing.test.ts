@@ -32,7 +32,7 @@ describe('fetchAllProviders', () => {
     )
     expect(providers).toEqual([
       { id: 'aws.us-east-1', label: 'AWS (us-east-1)', gpus: [{ model: 'H100 80GB', price: 1 }] },
-      { id: 'gcp.us-central1', label: 'GCP (us-central1)', gpus: [{ model: 'H100 80GB', price: 3.2 }] },
+      { id: 'gcp.us-central1', label: 'Google Cloud (us-central1)', gpus: [{ model: 'H100 80GB', price: 3.2 }] },
       { id: 'ibmcloud.us-south', label: 'IBM Cloud (us-south)', gpus: [{ model: 'H100 80GB', price: 10.73125 }] },
     ])
   })
