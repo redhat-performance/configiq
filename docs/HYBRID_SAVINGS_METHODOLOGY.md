@@ -183,9 +183,25 @@ The supported tariff is **standard synchronous text** in USD, uncached by defaul
   requested cache rate is missing or has multiple retention prices, show the
   uncached baseline. Both graphs and break-even keep these input shares fixed.
 - Batch, tools, audio/image and other optional modalities are excluded from
-  the hosted calculation. Self-hosted prompt caching enters only through the
-  cached prefix tokens per request used for sizing; it does not change the
-  hosted bill.
+  the hosted calculation.
+- **Self-hosted cache reads suggest a cached prefix; they do not size on their
+  own.** Enter the monthly cache-read tokens your own serving stack reports.
+  They count toward the monthly input total, and they do not change the hosted
+  bill. The page divides them by the larger request count implied by monthly
+  input and output (the count the cost engine sizes for), rounds down, caps the
+  result at the average input length, and shows it as a suggested number of
+  cached tokens per request. **Use as cached prefix** copies it into the
+  *Cached prefix tokens per request* input. That input, not the reads, is what
+  the sizing request carries, so nothing changes until the reader applies it.
+  - *Why a suggestion.* The sizing request treats the prefix as shared by every
+    request. The suggestion is an average over requests that hit the cache and
+    requests that miss it. Prefill work scales with the uncached tokens, so the
+    average is a fair proxy for throughput, but the first-token latency target is
+    set by the slower cold requests, which the average hides. Applying a
+    suggestion can therefore under-size hardware for the latency target when
+    hits are uneven. A measured per-request prefix is a better input.
+  - Self-hosted writes are not a separate input, and the counts do not guarantee
+    hits at the sized load.
 - Offers with unsupported token-pricing conditions (for example time-window
   rates), invalid additional charges or separately priced reasoning tokens are
   not eligible for this comparison. They are not silently charged at base rates.

@@ -126,6 +126,9 @@ export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   tpot: z.coerce.number().min(0.001).max(600_000),
   concurrency: positiveInt(1_000_000),
   prefix: nonNegativeInt(MAX_SEQUENCE_LENGTH),
+  // Cache reads a self-hosted stack reported. They suggest a prefix and are not
+  // sent with the sizing request, so the applied prefix is what a link carries.
+  selfHostedCacheReadTokens: nonNegativeInt(1e15),
   // Hosted prompt-cache volumes price the hosted API offer the view resolves to.
   hostedCacheReadTokens: nonNegativeInt(1e15),
   hostedCacheWriteTokens: nonNegativeInt(1e15),

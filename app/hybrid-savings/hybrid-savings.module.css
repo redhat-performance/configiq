@@ -117,6 +117,11 @@
 .costValue span { font: 400 13px var(--gc-font-sans); white-space: nowrap; color: var(--text-muted); }
 .costPeriod { margin: 4px 0 20px; color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .hostedSelectors { display: grid; gap: 14px; }
+.selfHostedCache { display: grid; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.cacheSuggestion { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; }
+.cacheSuggestion > :global(.pf-v6-c-form__group) { min-width: 220px; }
+.cacheSuggestionText, .cacheIssue { margin: 0 0 6px; font-size: 13px; color: var(--gc-text, #151515); }
+.cacheIssue { color: var(--gc-text, #151515); font-weight: 600; }
 .hostedCacheControl { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .cacheHeading { display: flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 13px; font-weight: 600; }
 .hostedCacheFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
