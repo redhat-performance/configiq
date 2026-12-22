@@ -6,16 +6,16 @@
  * its product spelling, so a page can show "IBM Cloud" while keeping
  * `ibmcloud`; it never changes a key or a match.
  */
-const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  aws: 'AWS',
-  azure: 'Azure',
-  gcp: 'GCP',
-  coreweave: 'CoreWeave',
-  ibmcloud: 'IBM Cloud',
-  vastai: 'Vast.ai',
-}
+const PROVIDER_DISPLAY_NAMES = new Map<string, string>([
+  ['aws', 'AWS'],
+  ['azure', 'Azure'],
+  ['gcp', 'GCP'],
+  ['coreweave', 'CoreWeave'],
+  ['ibmcloud', 'IBM Cloud'],
+  ['vastai', 'Vast.ai'],
+])
 
 /** The name to show for a provider, falling back to its id in capitals. */
 export function providerDisplayName(id: string): string {
-  return PROVIDER_DISPLAY_NAMES[id.toLowerCase()] ?? id.toUpperCase()
+  return PROVIDER_DISPLAY_NAMES.get(id.toLowerCase()) ?? id.toUpperCase()
 }

@@ -18,4 +18,10 @@ describe('providerDisplayName', () => {
   it('falls back to the id in capitals for a provider it does not know', () => {
     expect(providerDisplayName('newcloud')).toBe('NEWCLOUD')
   })
+
+  it('never returns an inherited object member for an id that names one', () => {
+    for (const id of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(providerDisplayName(id)).toBe(id.toUpperCase())
+    }
+  })
 })
