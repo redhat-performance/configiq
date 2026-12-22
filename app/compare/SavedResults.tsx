@@ -4,21 +4,37 @@ import * as React from 'react';
 
 import { CompareResults } from '@/components/comparison/CompareResults';
 import { useSettings } from '@/contexts/SettingsContext';
-import { useCostings } from '@/lib/hooks/useCostings';
+import { useCostAssumptions } from '@/contexts/CostAssumptionsContext';
+import { useCatalog } from '@/lib/hooks/useCatalog';
+import { useInfrastructureOffers } from '@/lib/hooks/useInfrastructureOffers';
+import type { ComparisonCostSources } from '@/lib/comparison/backfill';
 
 /**
- * The saved-results page reads prices whether or not the reader has costings
+ * The saved-results page reads offers whether or not the reader has costings
  * turned on elsewhere: a saved snapshot with no money figure is a gap this page
  * can fill, and it does not need hosted model prices to do it.
+ *
+ * Nothing is priced until the offers, the assumptions and the catalogue have
+ * all arrived, so a half-loaded page cannot fill a gap with a wrong figure.
  */
 export default function SavedResultsPage() {
-  const { pricingSource, preferredCloudProvider } = useSettings();
-  const costings = useCostings(true, pricingSource, 'systems');
-  const costSources = React.useMemo(() => ({
-    gpuCloudRates: costings.gpuCloudRates,
-    gpuHardwareCosts: costings.gpuHardwareCosts,
-    preferredProvider: preferredCloudProvider,
-  }), [costings.gpuCloudRates, costings.gpuHardwareCosts, preferredCloudProvider]);
+  const { preferredCloudProvider } = useSettings();
+  const offers = useInfrastructureOffers(true);
+  const { assumptions, hydrated: assumptionsHydrated } = useCostAssumptions();
+  const { gpuOptions, isLoading: catalogLoading } = useCatalog();
+
+  const ready = assumptionsHydrated && !catalogLoading && !offers.isLoading &&
+    (offers.rented.length > 0 || offers.purchased.length > 0);
+  const costSources = React.useMemo<ComparisonCostSources | null>(() => {
+    if (!ready) return null;
+    return {
+      rentedOffers: offers.rented,
+      purchasedServers: offers.purchased,
+      tdpBySystem: new Map(gpuOptions.map(gpu => [gpu.systemId, gpu.tdpWatts])),
+      assumptions,
+      preferredProvider: preferredCloudProvider,
+    };
+  }, [ready, offers.rented, offers.purchased, gpuOptions, assumptions, preferredCloudProvider]);
 
   return <CompareResults costSources={costSources} />;
 }

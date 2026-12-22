@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { EngineField, EngineRole, EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 import type { Candidate } from '../types/pareto'
-import { buildCandidateEntry } from './candidate-entry'
+import { costingFor } from './__fixtures__/costing'
+import { buildCandidateEntry, candidateDeploymentShape } from './candidate-entry'
 
 const evaluated = (value: boolean | number | string): EngineField => ({ value, source: 'evaluated' })
 const notModeled = (): EngineField => ({ value: null, source: 'not-modeled' })
@@ -73,14 +74,13 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
 const input = {
   link: '/recommend?v=1&model=meta-llama%2FLlama-3.1-70B&system=h200',
   model: 'meta-llama/Llama-3.1-70B',
-  system: 'h200',
+  system: 'h200_sxm',
   systemLabel: 'H200',
   backend: 'vllm',
   backendVersion: '0.9.0',
   workload: { isl: 2048, osl: 128 },
   gpus: 4,
-  cloudRatePerHour: 2.5,
-  hardwareCostUsd: 30_000,
+  costing: costingFor('h200_sxm', 4, 1),
   now: new Date('2026-11-21T00:00:00.000Z'),
   id: 'entry-1',
 }
@@ -117,13 +117,27 @@ describe('buildCandidateEntry', () => {
     })
   })
 
-  it('prices the candidate from its own GPU count', () => {
+  it('records the cost the caller priced for the candidate’s own deployment', () => {
     const entry = buildCandidateEntry({ ...input, candidate: candidate() })
 
-    expect(entry.figures.cloudMonthlyUsd).toBe(4 * 2.5 * 730)
-    expect(entry.figures.cloudFiveYearUsd).toBe(4 * 2.5 * 730 * 60)
-    expect(entry.figures.selfHostedFiveYearUsd).toBe(4 * 30_000)
-    expect(entry.figures.selfHostedMonthlyUsd).toBe((4 * 30_000) / 60)
+    expect(entry.figures.cloudMonthlyUsd).toBe(40 * 730)
+    expect(entry.figures.cloudFiveYearUsd).toBe(40 * 730 * 60)
+    expect(entry.figures.selfHostedMonthlyUsd).toBeGreaterThan(0)
+    expect(entry.costBasis?.rented).toMatchObject({ status: 'priced', billedGpus: 8 })
+  })
+
+  it('has no cost when none was priced', () => {
+    const entry = buildCandidateEntry({ ...input, costing: null, candidate: candidate() })
+    expect(entry.figures.cloudMonthlyUsd).toBeNull()
+    expect(entry.costBasis).toBeNull()
+  })
+
+  it('derives the deployment shape from the topology the sweep reported', () => {
+    expect(candidateDeploymentShape(candidate(), 'h200_sxm', 4)).toEqual({ systemId: 'h200_sxm', gpusPerReplica: 4, replicas: 1 })
+    const replicated = candidate({ topology: { ...candidate().topology, replicas: 2, tp: 2 } })
+    expect(candidateDeploymentShape(replicated, 'h200_sxm', 4)).toEqual({ systemId: 'h200_sxm', gpusPerReplica: 2, replicas: 2 })
+    const unevenReplicas = candidate({ topology: { ...candidate().topology, replicas: 3 } })
+    expect(candidateDeploymentShape(unevenReplicas, 'h200_sxm', 4)).toEqual({ systemId: 'h200_sxm', gpusPerReplica: 4, replicas: 1 })
   })
 
   it('accepts the metric spellings the services publish', () => {

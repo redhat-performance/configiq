@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RecommendResult } from '../api/recommend'
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
+import { costingFor } from './__fixtures__/costing'
 import { buildRecommendEntry, sizingGoalFrom } from './recommend-entry'
 import { sizingGoalLabel, workloadLabel } from './metrics'
 
@@ -97,13 +98,12 @@ function result(overrides: Partial<RecommendResult> = {}): RecommendResult {
 const base = {
   link: '/recommend?model=meta-llama/Llama-3.1-70B&system=h200',
   model: 'meta-llama/Llama-3.1-70B',
-  system: 'h200',
+  system: 'h200_sxm',
   systemLabel: 'H200',
   backend: 'vllm',
   backendVersion: '0.9.0',
   goal: sizingGoalFrom({ sla_mode: 'enforce', ttft: 300, tpot: 30 }),
-  cloudRatePerHour: 2.5,
-  hardwareCostUsd: 30_000,
+  costing: costingFor('h200_sxm', 4, 1),
   now: new Date('2026-11-21T00:00:00.000Z'),
   id: 'entry-1',
 }
@@ -146,15 +146,15 @@ describe('buildRecommendEntry', () => {
       kvCacheUsedGb: 16,
       kvCachePerRequestMb: 250,
       totalVramGb: null,
-      cloudMonthlyUsd: 4 * 2.5 * 730,
+      cloudMonthlyUsd: 40 * 730,
     })
+    expect(entry.costBasis).toMatchObject({ rented: { status: 'priced', instances: 1, billedGpus: 8 } })
   })
 
   it('reports an unreported memory breakdown as unavailable instead of zero', () => {
     const entry = buildRecommendEntry({
       ...base,
-      cloudRatePerHour: null,
-      hardwareCostUsd: null,
+      costing: null,
       result: result({ memoryAvailable: false, memory: { value: 0, unit: 'GB', breakdown: null } }),
     })
 

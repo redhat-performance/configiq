@@ -2,7 +2,8 @@ import type { EngineField, EngineRole } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 import { displayCandidateName } from '../pareto/format'
 import type { Candidate, CandidateTopology } from '../types/pareto'
-import { comparisonCost } from './cost'
+import type { DeploymentShape } from '../deployment-cost/deployment'
+import { costingFigures, deploymentShapeOf, type EntryCosting } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import { quantizationLabel } from './recommend-entry'
 import type {
@@ -96,6 +97,15 @@ function precisionFromEngine(candidate: Candidate): { weightPrecision: string; k
   }
 }
 
+/**
+ * The deployment a sweep row describes, for pricing it. The replica count and
+ * width come from the topology the sweep reported; a row that does not report
+ * them is priced as one replica of every GPU it used.
+ */
+export function candidateDeploymentShape(candidate: Candidate, system: string, gpus: number): DeploymentShape | null {
+  return deploymentShapeOf({ system, topology: comparisonTopology(candidate), figures: { gpus } as ComparisonFigures })
+}
+
 export interface CandidateEntryInput {
   /** Shared-view link of the sweep that produced the row. */
   link: string
@@ -110,8 +120,8 @@ export interface CandidateEntryInput {
   workload: { isl: number; osl: number }
   /** GPUs the candidate reported using; the caller checks it is positive. */
   gpus: number
-  cloudRatePerHour: number | null
-  hardwareCostUsd: number | null
+  /** How the deployment was priced; null when no costing was available. */
+  costing?: EntryCosting | null
   candidate: Candidate
   /** Architecture facts the sweep reported for this model, when requested. */
   modelInfo?: ModelInfo | null
@@ -131,8 +141,7 @@ export function buildCandidateEntry({
   backendVersion,
   workload,
   gpus,
-  cloudRatePerHour,
-  hardwareCostUsd,
+  costing = null,
   candidate,
   modelInfo = null,
   deploymentModelConfigData = null,
@@ -155,7 +164,7 @@ export function buildCandidateEntry({
     kvCachePerRequestMb: null,
     kvCacheUsedGb: null,
     totalVramGb: null,
-    ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
+    ...costingFigures(costing),
   }
 
   const modelName = model.split('/').filter(Boolean).pop() ?? model
@@ -183,6 +192,7 @@ export function buildCandidateEntry({
     },
     topology: comparisonTopology(candidate),
     figures,
+    costBasis: costing?.basis ?? null,
     modelInfo,
     deployment: candidate.engine
       ? { engine: candidate.engine, modelConfigData: deploymentModelConfigData ?? null }

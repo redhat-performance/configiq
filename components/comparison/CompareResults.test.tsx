@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { writeComparison, loadComparison } from '@/lib/comparison/storage';
 import type { ComparisonCostSources } from '@/lib/comparison/backfill';
+import { costSources } from '@/lib/comparison/__fixtures__/costing';
 import {
   COMPARISON_SCHEMA_VERSION,
   type ComparisonCandidateEntry,
@@ -52,7 +53,7 @@ function entry(overrides: Partial<ComparisonResultEntry> = {}): ComparisonEntry 
     name: 'Llama · H200',
     link: '/predict?model=llama&system=h200',
     model: 'meta-llama/Llama-3.1-70B',
-    system: 'h200',
+    system: 'h200_sxm',
     systemLabel: 'H200',
     simulator: 'aisimulate',
     engineVersion: '0.14.0',
@@ -90,7 +91,7 @@ function candidateEntry(overrides: Partial<ComparisonCandidateEntry> = {}): Comp
     name: 'Llama · H200 · candidate-001',
     link: '/recommend?model=llama&system=h200',
     model: 'meta-llama/Llama-3.1-70B',
-    system: 'h200',
+    system: 'h200_sxm',
     systemLabel: 'H200',
     simulator: 'aisimulate',
     engineVersion: '0.14.0',
@@ -119,33 +120,8 @@ function doc(entries: ComparisonEntry[]): ComparisonDocument {
   return { schemaVersion: COMPARISON_SCHEMA_VERSION, entries };
 }
 
-function costSources({ onDemand = 2.5 }: { onDemand?: number } = {}): ComparisonCostSources {
-  return {
-    gpuCloudRates: new Map([['h200', {
-      'aws.us-east-1': {
-        on_demand: onDemand,
-        reserved_1yr: null,
-        reserved_3yr: null,
-        spot_median: null,
-        rate_basis: 'gpu_hour',
-        gpus_per_instance: 1,
-      },
-    }]]),
-    gpuHardwareCosts: new Map([['h200', {
-      new_usd: 20_000,
-      new_usd_low: null,
-      new_usd_high: null,
-      indicative: true,
-      source_label: null,
-      source_url: null,
-      source_date: null,
-    }]]),
-    preferredProvider: null,
-  };
-}
-
 async function render(
-  costSources?: ComparisonCostSources,
+  costSources?: ComparisonCostSources | null,
   load?: () => ReturnType<typeof loadComparison>,
 ) {
   await act(async () => {
@@ -455,29 +431,36 @@ describe('CompareResults', () => {
       selfHostedFiveYearUsd: null,
     } });
 
-    it('fills a missing cost from the catalogue and keeps it saved', async () => {
+    it('prices a result saved without a cost and keeps it saved with its basis', async () => {
       writeComparison(doc([uncosted()]));
 
       await render(costSources());
 
-      expect(cellsFor('Cloud cost / month')).toEqual(['$14.6K']);
-      expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBe(14_600);
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
+      expect(cellsFor('Rented basis')).toEqual(['1 × p5e.48xlarge · AWS · 8 GPUs billed']);
+      expect(cellsFor('Purchased basis')[0]).toContain('1 × 8-GPU server · 8 GPUs installed');
+      const stored = loadComparison().document.entries[0];
+      expect(stored.figures.cloudMonthlyUsd).toBe(29_200);
+      expect(stored.costBasis?.method).toBe('whole-units');
     });
 
-    it('leaves a figure the saved result already had', async () => {
+    it('keeps a figure the saved result already had and says it is the older estimate', async () => {
       writeComparison(doc([entry()]));
 
-      await render(costSources({ onDemand: 9 }));
+      await render(costSources());
 
-      expect(cellsFor('Cloud cost / month')).toEqual(['$14.6K']);
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$14.6K']);
+      expect(cellsFor('Rented basis')).toEqual(['Legacy per-GPU estimate']);
+      expect(host.textContent).toContain('1 saved result uses the older per-GPU cost estimate');
     });
 
     it('keeps a missing figure visible as unavailable when no price is published', async () => {
       writeComparison(doc([uncosted()]));
 
-      await render({ gpuCloudRates: new Map(), gpuHardwareCosts: new Map(), preferredProvider: null });
+      await render(costSources({ rentedOffers: [], purchasedServers: [] }));
 
-      expect(cellsFor('Cloud cost / month')).toEqual(['—']);
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['—']);
+      expect(cellsFor('Rented basis')).toEqual(['—']);
       expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBeNull();
     });
 
@@ -489,7 +472,7 @@ describe('CompareResults', () => {
 
       await render(costSources());
 
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('$14.6K');
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('$29.2K');
     });
 
     it('does not drop a result another tab saved', async () => {
@@ -502,7 +485,7 @@ describe('CompareResults', () => {
 
       expect(loadComparison().document.entries.map(saved => saved.id))
         .toEqual(['a', 'second']);
-      expect(cellsFor('Cloud cost / month')).toHaveLength(2);
+      expect(cellsFor('Rented GPU cost / month')).toHaveLength(2);
     });
 
     it('shows figures but refuses to write when storage cannot be re-read', async () => {
@@ -517,9 +500,32 @@ describe('CompareResults', () => {
 
       await render(costSources(), load);
 
-      expect(cellsFor('Cloud cost / month')).toEqual(['$14.6K']);
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
       expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBeNull();
       expect(host.textContent).toContain('could not be saved');
+    });
+
+    it('reprices older estimates only when asked, and saves the result', async () => {
+      writeComparison(doc([entry()]));
+      await render(costSources());
+      expect(host.textContent).toContain('1 saved result uses the older per-GPU cost estimate');
+
+      await act(async () => buttonByText('Recompute with current prices')?.click());
+
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
+      expect(cellsFor('Rented basis')[0]).toContain('p5e.48xlarge');
+      expect(host.textContent).toContain('Repriced 1 saved result');
+      expect(host.textContent).not.toContain('uses the older per-GPU cost estimate');
+      expect(loadComparison().document.entries[0].costBasis?.method).toBe('whole-units');
+    });
+
+    it('offers no recompute until prices are available', async () => {
+      writeComparison(doc([entry()]));
+
+      await render(null);
+
+      expect(host.textContent).not.toContain('Recompute with current prices');
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$14.6K']);
     });
   });
 });
