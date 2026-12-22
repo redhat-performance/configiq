@@ -58,6 +58,16 @@ export function HybridCostCard({
   const priceStale = option?.key === 'rented' ? candidate?.cloudPriceStale : candidate?.purchasePriceStale
   const unitCost = option?.costPerMillionOutputTokens ?? null
 
+  const basisSummary = lens === 'fully-loaded'
+    ? 'Full TCO: every cost in the breakdown, including hardware or rental, power, operations and setup.'
+    : 'Direct running costs: excludes acquisition, capital, installation, operations and initial implementation.'
+  const drivers = option
+    ? option.breakdown
+      .filter(item => item.monthlyCost > 0 && (lens === 'fully-loaded' || item.includedInMarginal))
+      .sort((a, b) => b.monthlyCost - a.monthlyCost).slice(0, 3)
+    : []
+  const priceKind = !candidate ? null : collectionKind === 'automated' ? 'Automatically collected' : 'Curated estimate'
+
   React.useLayoutEffect(() => {
     if (frontRef.current) frontRef.current.inert = isFlipped
     if (backRef.current) backRef.current.inert = !isFlipped
@@ -75,13 +85,13 @@ export function HybridCostCard({
             }
           }}>
           {option && <Button variant="plain" className={styles.costFlipControl} innerRef={flipControlRef}
-            aria-label={isFlipped ? `Back to ${title} summary` : `View ${title} details`}
+            aria-label={isFlipped ? `Back to ${title} summary` : `View ${title} cost breakdown`}
             aria-controls={detailsId} aria-expanded={isFlipped}
             onClick={() => setFlipped(value => !value)} />}
           <div ref={frontRef} className={`${styles.costFace} ${styles.costFront}${option ? '' : ` ${styles.unpricedFront}`}`} aria-hidden={isFlipped}>
             <div className={styles.resultHeading}>
               <h3>{title}</h3>
-              {cheapest && option && <Label color="green" isCompact>Cheapest</Label>}
+              {cheapest && option && <Label color="green" isCompact>Lowest estimated cost</Label>}
             </div>
             {!option ? <p className={styles.unavailable} role="status">{unavailable}</p> : unitCost === null ? (
               <>
@@ -91,33 +101,54 @@ export function HybridCostCard({
                   : 'Cost per million output tokens is not available.'}</p>
               </>
             ) : (
-              <>
-                <div className={styles.costValue}>{formatCostPerMillionOutputTokens(unitCost)}</div>
-                <div className={styles.costUnit}>
-                  <span>per 1M output tokens</span>
-                  <span className={styles.costUnitHelp}>
-                    <JargonPopover term="Cost per 1M output tokens"
-                      explanation="Selected monthly cost — including input processing and every other item in the selected cost view — divided by the requested monthly output tokens. The same denominator is applied to every option. It is not the provider's output-token tariff."
-                      appendTo={() => document.body} />
-                  </span>
+              <div className={styles.costMetrics}>
+                <div>
+                  <div className={styles.costMonthlyValue}>{formatHybridUsd(option.monthlyCost)}<span> / month</span></div>
+                  <div className={styles.costUnit}><span>Monthly cost</span></div>
                 </div>
-                <p className={styles.costPeriod}>{formatHybridUsd(option.monthlyCost)} / month</p>
-              </>
+                <div>
+                  <div className={styles.costValue}>{formatCostPerMillionOutputTokens(unitCost)}</div>
+                  <div className={styles.costUnit}>
+                    <span>Effective total cost per 1M output tokens</span>
+                    <span className={styles.costUnitHelp}>
+                      <JargonPopover term="Effective total cost per 1M output tokens"
+                        explanation="Selected monthly cost — including input processing and every other item in the selected cost view — divided by the requested monthly output tokens. The same denominator is applied to every option. It is not the provider's output-token tariff."
+                        appendTo={() => document.body} />
+                    </span>
+                  </div>
+                </div>
+              </div>
             )}
+            {option && <p className={styles.costBasis}>{basisSummary}</p>}
+            {option && drivers.length > 0 && <p className={styles.costDrivers}>
+              <span>Main costs</span> {drivers.map(item => `${costLabels[item.label] ?? item.label} ${formatHybridUsd(item.monthlyCost)}`).join(' · ')}
+            </p>}
             {selector && <div className={styles.costSelector} data-no-flip>{selector}</div>}
             {option && children}
             {deployment && <div className={styles.costCapacity}>
-              <p>{whole.format(deployment.wholeUnits)} {option?.key === 'rented' ? 'instance' : 'server'}{deployment.wholeUnits === 1 ? '' : 's'} · {whole.format(deployment.billedGpus)} GPU{deployment.billedGpus === 1 ? '' : 's'}</p>
+              <p>{whole.format(deployment.wholeUnits)} {option?.key === 'rented' ? 'instance' : 'server'}{deployment.wholeUnits === 1 ? '' : 's'} · {whole.format(deployment.billedGpus)} {option?.key === 'rented' ? 'billed' : 'installed'} GPU{deployment.billedGpus === 1 ? '' : 's'}{candidate?.label ? ` · ${candidate.label}` : ''}</p>
               {deployment.planningOutputCapacity > 0 && <>
-                <p className={styles.costCapacityLabel}>Modeled output capacity</p>
+                <p className={styles.costCapacityLabel}>Modeled capacity use
+                  <span className={styles.costUnitHelp}>
+                    <JargonPopover term="Modeled capacity use"
+                      explanation="How much of this deployment's simulated output capacity the workload would use at your planning capacity. It is a planning estimate from the simulator's throughput, not measured GPU utilization."
+                      appendTo={() => document.body} />
+                  </span>
+                </p>
                 <p>{compact.format(deployment.planningOutputCapacity)} tokens/month
                   {deployment.planningCapacityUsedPct !== null && ` · ${formatPlanningCapacityUse(deployment.planningCapacityUsedPct)} used`}</p>
               </>}
               {concurrency > 0 && <p className={styles.costCapacityLabel}>
                 Includes sizing for {whole.format(concurrency)} concurrent {concurrency === 1 ? 'request' : 'requests'}.
               </p>}
+              <p className={styles.costCapacityLabel}>Sized for this workload only: no failover or redundancy reserve is added, and contract costs you have not entered are not included.</p>
             </div>}
-            {option && <span className={styles.costFlipHint} aria-hidden="true">↻ see details</span>}
+            {candidate && priceKind && <p className={styles.costPriceStatus}>
+              <span>{priceKind}</span>
+              {option?.key === 'owned' && candidate.purchasePriceIndicative && <span> · indicative price</span>}
+              {priceStale && <span> · stale price</span>}
+            </p>}
+            {option && <span className={styles.costBreakdownAction} aria-hidden="true">View cost breakdown ›</span>}
           </div>
           {option && <div ref={backRef} id={detailsId} className={`${styles.costFace} ${styles.costBack}`} aria-hidden={!isFlipped}>
             <div className={styles.costBackHeading}>
@@ -146,7 +177,7 @@ export function HybridCostCard({
               <span> · {collectionKind === 'automated' ? 'Automatically collected' : 'Curated estimate'}{priceStale ? ' · stale' : ''}</span>
               {priceDate && <span> · price dated {priceDate}</span>}
             </p>}
-            <span className={styles.costFlipHint} aria-hidden="true">↻ flip back</span>
+            <span className={styles.costBreakdownAction} aria-hidden="true">‹ Back to summary</span>
           </div>}
         </div>
       </CardBody>

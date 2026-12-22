@@ -47,7 +47,7 @@ it('shows the combined monthly workload, its input/output split and matching too
     const plotHeader = host.querySelector('[class*="chartPlotHeader"]')!
     expect([...plotHeader.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Hosted API', 'Rented', 'Purchased'])
     expect(plotHeader.nextElementSibling!.querySelector('[data-domain]')).not.toBeNull()
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Help for Cost per 1M output tokens"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Help for Effective total cost per 1M output tokens"]')!.click())
     expect(document.body.textContent).toContain('including input processing')
     expect(document.body.textContent).toContain('not the provider\'s output-token tariff')
   } finally {
@@ -138,7 +138,7 @@ it('uses total demand on x and output-normalized cost on y without a false zero-
       rentedLowestCostTokens={null} ownedLowestCostTokens={null}
     />))
     expect(host.querySelector('[data-axis="Total tokens per month (input + output)"]')).not.toBeNull()
-    expect(host.textContent).toContain('Cost per 1M output tokens (USD)')
+    expect(host.textContent).toContain('Effective total cost per 1M output tokens (USD)')
     expect(host.textContent).toContain('Rented ≈ 10B total tokens/month')
     expect(host.textContent).toContain('Your total · 4B')
     const domain = JSON.parse(host.querySelector('[data-domain]')!.getAttribute('data-domain')!)
@@ -247,8 +247,8 @@ it('fits the full curves in the displayed range and clearly separates output fro
       .filter((point: { x: number }) => point.x === 2.5e9)
     expect(currentMarkers).toHaveLength(3)
     expect(currentMarkers.every((point: { y: number }) => point.y <= domain.y[1])).toBe(true)
-    expect(host.querySelector('button[aria-label="Help for Cost per 1M output tokens"]')).not.toBeNull()
-    expect(host.textContent).toContain('Hardware scales as demand grows.')
+    expect(host.querySelector('button[aria-label="Help for Effective total cost per 1M output tokens"]')).not.toBeNull()
+    expect(host.textContent).toContain('Hardware scales as demand grows, in whole instances or servers')
     const summary = host.querySelector('[aria-label="Current monthly workload in tokens"]')!
     expect([...summary.querySelectorAll('dd')].map(value => value.textContent)).toEqual(['2.5B', '2B', '500M'])
     expect(host.textContent).toContain('Hosted API stays cheaper than the priced hardware options up to 1T total tokens/month.')
@@ -282,6 +282,29 @@ it('distinguishes unavailable prices, unverified searches and crossovers beyond 
       expect(host.textContent).not.toContain('Cheapest of all options')
       expect(host.querySelector('[aria-label="Chart legend"]')?.textContent).toBe('Hosted APIPurchased')
     }
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
+it('explains that a crossover is a demand threshold, and what each unavailable state means', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CostComparisonChart
+      points={[{ tokens: 1e9, hosted: 10, rented: 20, owned: 30 }, { tokens: 2e9, hosted: 20, rented: 22, owned: 31 }]}
+      currentTokens={1e9} outputShare={0.2}
+      rentedBreakEvenTokens={null} ownedBreakEvenTokens={null} rentedLowestCostTokens={null} ownedLowestCostTokens={null}
+      transitionsVerified
+    />))
+    const note = host.querySelector('[class*="chartScopeNote"]')!.textContent!
+    expect(note).toContain('monthly demand level, in total tokens')
+    expect(note).toContain('not a hardware payback time')
+    expect(note).toContain('Unavailable')
+    expect(note).toContain('Not verified')
+    expect(host.textContent).toContain('vertical axis is the effective total cost per 1M output tokens')
   } finally {
     await act(async () => root.unmount())
     host.remove()

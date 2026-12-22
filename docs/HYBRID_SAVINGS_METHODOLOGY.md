@@ -66,16 +66,155 @@ The entered monthly token totals remain the hosted billing basis. The request
 shape is used for AISimulators sizing and infrastructure capacity. When the
 monthly input/output ratio differs from the representative request ratio, the
 larger of the two implied request counts is used. This is conservative and
-prevents either input or output work from silently disappearing; the UI asks
-the user to align the ratios for a tighter estimate.
+prevents either input or output work from silently disappearing.
+
+#### When the totals and the request shape disagree
+
+The two request counts agree when they are within 0.5% of each other, so rounded
+figures do not raise a warning. Beyond that the page says "Your monthly totals
+and average request sizes do not match", shows both counts and the formula
+(`monthly tokens ÷ average tokens per request`, once per side), and states what
+each side uses: sizing follows the larger count, and hosted token charges follow
+the totals as entered (the request lengths can still change which hosted tariff
+or per-request fee applies). The summary above the results gives the range of counts
+rather than one settled number.
+
+The page never rewrites an input on its own. It offers each single change that
+would make the two sides agree: the average input length, the monthly input
+tokens, the average output length or the monthly output tokens. Each states
+what else it affects. Changing an average length changes the simulated request
+shape, so latency and the GPUs needed can change, and, because hosted tariffs
+can depend on request length, which hosted tariff applies. Changing a monthly
+total changes the hosted bill and leaves the request shape alone. A change that cannot
+be made (a result below one token, shorter than the cached prefix, beyond the 1T
+horizon, or one that rounding keeps outside the tolerance) is not offered and
+the reason is shown. Every change the page makes can be undone.
+
+#### Entering demand as requests
+
+By default demand is entered as monthly input and output tokens, which are kept
+exactly as entered. The alternative is **monthly requests** with the two average
+lengths. The token totals are then derived (`requests × average length`, rounded
+to whole tokens), so the totals and the request shape cannot disagree, and the
+request count entered survives an edit to either average. The derived totals are
+the same quantities the token entry would hold, so the calculation and the
+shared view are identical either way; a link records the entry mode only when it
+is requests.
+
+Switching to request mode carries the request count sizing already uses (the
+larger of the two). If that changes the totals the page says which and offers
+undo.
+
+A workload preset changes the request shape. In token mode the monthly totals
+are kept and the page says whether they still agree with the new shape; in
+request mode the totals are recalculated for the same request count. Both can be
+undone.
+
+Reference concurrency is the number of **simultaneous requests**: how many are in
+flight together while the latency targets hold. It is distinct from the number of
+users and from a demand rate in requests per second. TTFT is time to first token
+in milliseconds and TPOT is time per output token in milliseconds.
 
 Hybrid Savings starts with 2.4B input and 150M output tokens/month (2.55B
 total), matching the shared Default request shape of 2,048 input and 128 output
 tokens. Both monthly volumes imply exactly 1,171,875 requests, so the default
 workload mix is aligned. Selecting a shared preset changes only the input and
 output lengths per request. It leaves monthly volumes, latency targets,
-concurrency, and the entered cache-read total unchanged. The estimated cache
-reuse per request may change when the request lengths change.
+concurrency, and the entered cache-read total unchanged (in request mode the
+volumes follow the request count instead). The estimated cache reuse per request
+may change when the request lengths change.
+
+### Hardware selection and evaluation status
+
+Calculate sizes *new capacity*: for each GPU system the selected simulator and
+backend support, it asks the simulator for the deployment this workload needs
+and compares the lowest-cost priced configuration on each path. The page says
+this, with the number of systems and the simulator and backend in force, before
+anything runs. A fixed deployment you already have is evaluated in the Hardware
+usage chart on the results, not by Calculate.
+
+Hardware is **Automatic** (every eligible system) or **Choose systems** (only the
+ones ticked). A chosen set is never widened: if none of the systems can be
+sized the page keeps the choice, says nothing usable was found, and offers to
+evaluate all eligible systems instead of doing so itself. A shared link carries
+the chosen systems (`hardware`); an automatic view leaves it out, so a link never
+narrows the hardware by accident.
+
+After a run the page leads with what the comparison can use, and counts four
+different things apart: systems attempted, systems sized (the simulator returned
+a configuration meeting the targets), systems sized and priced (those also have
+a complete rented or purchase price, and are the ones in the cost comparison),
+and systems that failed. They add up to the systems attempted, plus any that
+did not finish in a cancelled run. These are counts of GPU *systems*, never of
+GPUs; GPUs, instances and servers are shown on each result.
+
+Excluded systems are listed under "Excluded systems" with the reason, grouped by
+what it means, classified from the API's error code and never its wording:
+
+- **Not supported for this request**: the simulator cannot model the
+  combination;
+- **Model does not fit**: the service found no layout that fits in memory;
+- **Latency targets not met**: no configuration met the targets at the
+  requested concurrency;
+- **Not verified**: a timeout, a busy or unreachable service or an unreadable
+  reply. This verifies nothing either way and is never presented as the hardware
+  being infeasible; it can be retried; and
+- **Sized, not priced**: sized, but without a complete price on either path.
+
+When no system produced a usable result the page shows the full alert with
+the cause instead.
+
+### Reading the results
+
+The page compares a hosted API, rented GPU instances and purchased servers,
+each priced separately at your monthly volume. It does not model splitting
+traffic between them.
+
+Each card shows the **monthly cost** and the **effective total cost per 1M
+output tokens** side by side. The unit cost is the selected monthly cost,
+including input processing and every other item in the cost view, divided by the
+requested monthly output tokens; it is not a provider's output-token tariff. The
+card also shows the selected system, whole instances or servers, billed (rented)
+or installed (purchased) GPUs, and the **modeled capacity use**: a planning
+estimate from the simulator's throughput at the planning capacity, never
+measured GPU utilization. The three largest costs in the current view and the
+price status (automatically collected or curated estimate, indicative, stale)
+are on the front; the full breakdown is one labelled action away.
+
+The cost basis sits above the cards with a link to edit it in Cost sources: the
+cost view, analysis period, planning capacity and the operations allowance.
+**Full TCO** counts every cost in each breakdown. **Direct running costs** leaves
+out acquisition, capital, installation, operations staffing and initial
+implementation. The rule is the same for all three options.
+
+Beside the rented cost the page states the billing policy and the billable
+instance-hours. Under *scale to zero* the instances are assumed to stop between
+workloads and are billed for the serving hours scaled by load plus the runtime
+buffer; under *active window* they are billed for all processing hours; under
+*always on* for the full month. A capacity block is always billed for the whole
+period.
+
+Deployments are sized for the workload only. No failover or redundancy reserve
+is added, and contract costs that have not been entered in the assumptions are
+not included.
+
+A short summary names the lowest estimated monthly cost among the evaluated
+options and, when it states a saving, names its baseline (the hosted API). With no
+hosted price it states no saving. When the hosted model differs from the model
+hardware is sized for, it says quality and capability may differ.
+
+Both charts put the effective total cost per 1M output tokens on the vertical
+axis. In *Growing demand* the horizontal axis is total input + output tokens a
+month, and hardware is sized again at each volume. In *Hardware usage* the
+horizontal axis is the planning capacity used (%), the deployment is fixed as
+sized, and the workload's current use is marked on that scale. The rented and
+purchased lines in *Growing demand* step because hardware is added in whole
+instances or servers, and the configuration can change automatically as demand
+grows. A crossover is a monthly demand threshold, not a hardware payback time,
+and "cheaper than hosted" is a different question from "lowest cost overall". A
+missing crossover is labelled *Unavailable* (no priced estimate), *Not verified*
+(the search could not confirm it) or *Not within 1T* (none up to the planning
+horizon).
 
 ## AISimulators field contract
 

@@ -175,9 +175,9 @@ export default function CostComparisonChart({
       <div className={styles.chartHeader}>
         <div className={styles.chartHeading}>
           <Title headingLevel="h3" size="lg">Cost as demand grows</Title>
-          <p className={styles.chartExplanation}>Input/output mix stays fixed.{(rentedSeries.length > 0 || ownedSeries.length > 0) && (targetConcurrency
-            ? ` Hardware keeps at least the deployment sized for ${targetConcurrency.toLocaleString('en-US')} concurrent ${targetConcurrency === 1 ? 'request' : 'requests'} and scales as demand grows.`
-            : ' Hardware scales as demand grows.')}</p>
+          <p className={styles.chartExplanation}>Input/output mix stays fixed. The horizontal axis is total input + output tokens a month; the vertical axis is the effective total cost per 1M output tokens requested at that volume.{(rentedSeries.length > 0 || ownedSeries.length > 0) && (targetConcurrency
+            ? ` Hardware keeps at least the deployment sized for ${targetConcurrency.toLocaleString('en-US')} concurrent ${targetConcurrency === 1 ? 'request' : 'requests'} and scales as demand grows, in whole instances or servers, so the rented and purchased lines step, and the configuration can change automatically.`
+            : ' Hardware scales as demand grows, in whole instances or servers, so the rented and purchased lines step, and the configuration can change automatically.')}</p>
         </div>
         <DescriptionList isCompact columnModifier={{ default: '3Col' }} className={styles.chartWorkload} aria-label="Current monthly workload in tokens">
           <DescriptionListGroup>
@@ -212,6 +212,12 @@ export default function CostComparisonChart({
           <span className={styles.ownedMilestone}>Purchased {transitionText('owned', ownedLowestCostTokens)}</span>
         </div>}
       </div>}
+      {hasSeries('hosted') && (hasSeries('rented') || hasSeries('owned')) && (
+        <p className={styles.chartScopeNote}>
+          A crossover is a monthly demand level, in total tokens, where one option becomes cheaper than another. It is not a hardware payback time.
+          {' '}Being cheaper than the hosted API and being the lowest-cost option overall are separate questions. <em>Unavailable</em> means no priced estimate exists, <em>Not verified</em> means the search could not confirm a result, and <em>Not within {searchHorizon}</em> means none was found up to that volume.
+        </p>
+      )}
       {!transitionsVerified && (
         <p className={styles.currentMarker}>Crossover points could not be verified. Current-workload costs remain available.</p>
       )}
