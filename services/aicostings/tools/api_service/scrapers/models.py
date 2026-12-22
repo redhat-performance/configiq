@@ -440,5 +440,11 @@ def load_model_catalogue() -> tuple[str | None, list[dict[str, Any]]]:
 def curated_catalog() -> list[dict[str, Any]]:
     """The catalogue servable without any feed: the bundled snapshot, with the
     curated overrides patched onto it."""
-    _, snapshot = load_model_catalogue()
-    return apply_curated_overrides({m["id"]: m for m in snapshot}, load_curated_overrides())
+    as_of, snapshot = load_model_catalogue()
+    catalogue = apply_curated_overrides({m["id"]: m for m in snapshot}, load_curated_overrides())
+    if as_of is None:
+        return catalogue
+    # A full-add override carries no price date of its own. Without one the
+    # catalogue's age could not be read from the dates, so it takes the
+    # snapshot's: the oldest date on the page stays the snapshot's.
+    return [m if isinstance(m.get("updated_at"), str) else {**m, "updated_at": as_of} for m in catalogue]

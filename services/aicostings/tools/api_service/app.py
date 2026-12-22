@@ -397,11 +397,12 @@ def _snapshot_freshness(
     if not dates or not all(isinstance(d, str) for d in dates):
         return updated_at, stale
     try:
-        oldest = min(datetime.fromisoformat(d) for d in dates)
+        parsed = [datetime.fromisoformat(d) for d in dates]
     except ValueError:
         return updated_at, stale
-    if oldest.tzinfo is None:
-        oldest = oldest.replace(tzinfo=UTC)
+    # A date-only snapshot record and an offset-bearing override record must
+    # compare: read every naive time as UTC before choosing the oldest.
+    oldest = min(d if d.tzinfo is not None else d.replace(tzinfo=UTC) for d in parsed)
     age = datetime.now(UTC) - oldest
     return oldest.isoformat(), stale or age.days > SNAPSHOT_MAX_AGE_DAYS
 

@@ -138,6 +138,33 @@ class TestServedFreshness:
         assert body["stale"] is True
 
     @pytest.mark.asyncio
+    async def test_an_undated_override_does_not_make_an_old_snapshot_look_fresh(self, monkeypatch, tmp_path):
+        old_day = (datetime.now(UTC) - timedelta(days=api.SNAPSHOT_MAX_AGE_DAYS + 30)).date().isoformat()
+        overrides = tmp_path / "o.yaml"
+        overrides.write_text(yaml.safe_dump({"models": [
+            {"id": "own/model", "name": "Own", "provider": "Own", "tier": "fast",
+             "price_per_m_input": 1, "price_per_m_output": 2, "context_window": 4096},
+        ]}))
+        monkeypatch.setattr(scrapers, "CURATED_OVERRIDES_PATH", overrides)
+        body = await self.served(monkeypatch, tmp_path, old_day)
+        assert {m["id"] for m in body["models"]} == {"acme/model-1", "own/model"}
+        assert body["updated_at"].startswith(old_day)
+        assert body["stale"] is True
+
+    @pytest.mark.asyncio
+    async def test_dates_with_and_without_an_offset_can_be_compared(self, monkeypatch, tmp_path):
+        day = (datetime.now(UTC) - timedelta(days=10)).date().isoformat()
+        overrides = tmp_path / "o.yaml"
+        overrides.write_text(yaml.safe_dump({"models": [
+            {"id": "acme/model-1", "price_per_m_input": 0.5, "updated_at": f"{day}T12:00:00+02:00"},
+        ]}))
+        monkeypatch.setattr(scrapers, "CURATED_OVERRIDES_PATH", overrides)
+        body = await self.served(monkeypatch, tmp_path, day)
+        assert [m["id"] for m in body["models"]] == ["acme/model-1"]
+        assert body["stale"] is False
+        assert body["updated_at"] is not None
+
+    @pytest.mark.asyncio
     async def test_all_mode_never_ages_a_live_catalogue_by_a_snapshot(self, monkeypatch, tmp_path):
         monkeypatch.setenv(MODE_ENV, "all")
         api.store.set_models([{**RECORD, "source": "openrouter", "updated_at": "2020-01-01"}], source="merged")
