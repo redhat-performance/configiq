@@ -552,6 +552,16 @@ export default function HybridSavings() {
   // resolves to once prices load, so the first offer key they meet is adopted
   // instead of treated as a change of offer.
   const linkedCachePending = React.useRef(false)
+  const [linkedCacheDiscarded, setLinkedCacheDiscarded] = React.useState(false)
+  const applyLinkedCache = (field: 'readTokens' | 'writeTokens', value: number, namesOffer: boolean) => {
+    if (value > 0 && !namesOffer) {
+      setLinkedCacheDiscarded(true)
+      return
+    }
+    if (value > 0) setLinkedCacheDiscarded(false)
+    linkedCachePending.current = true
+    setHostedCache(previous => ({ ...previous, [field]: value }))
+  }
   React.useEffect(() => {
     if (cacheInputOfferKey === cacheOfferKey) {
       // The offer the counts belong to is already the resolved one, so there is
@@ -894,13 +904,15 @@ export default function HybridSavings() {
         read: () => (selectedHostedOfferKey !== null || hasCacheUsage ? effectiveHostedOfferKey ?? undefined : undefined),
         write: (value) => setSelectedHostedOfferKey(value || null),
       },
+      // Counts price a particular offer, so a link that names none cannot say
+      // which tariffs they belong to and they are not applied.
       hostedCacheReadTokens: {
         read: () => currentHostedCache.readTokens,
-        write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, readTokens: value })) },
+        write: (value, linked) => applyLinkedCache('readTokens', value, !!linked.hostedOffer),
       },
       hostedCacheWriteTokens: {
         read: () => currentHostedCache.writeTokens,
-        write: (value) => { linkedCachePending.current = true; setHostedCache(previous => ({ ...previous, writeTokens: value })) },
+        write: (value, linked) => applyLinkedCache('writeTokens', value, !!linked.hostedOffer),
       },
       hours: { read: () => activeHoursPerMonth, write: (value) => setActiveHoursPerMonth(value) },
       peak: { read: () => peakToAverage, write: (value) => setPeakToAverage(value) },
@@ -1185,6 +1197,7 @@ export default function HybridSavings() {
                   })} />
                   : <p className={styles.apiSourceLine}>{hostedModel && hostedOfferLabel(hostedModel)}</p>}
                 {hostedCacheReset && <p role="status" className={styles.calculationNote}>Cache counts were reset because the hosted offer changed.</p>}
+                {linkedCacheDiscarded && <p role="status" className={styles.calculationNote}>Cache counts in the link were not applied because it names no hosted offer. Enter them for the offer you choose.</p>}
                 {baseHostedPrice && (baseHostedPrice.cacheReadPerMillion !== undefined || baseHostedPrice.cacheWritePerMillion !== undefined || hasCacheUsage) && <div className={styles.hostedCacheControl}>
                   <div className={styles.cacheHeading}>
                     <span id="hybrid-hosted-cache-title">Prompt caching · tokens/month</span>
@@ -1194,11 +1207,11 @@ export default function HybridSavings() {
                       <NumberField id="hybrid-hosted-cache-read" label="Cache reads" value={currentHostedCache.readTokens} formatWithCommas
                         unavailable={baseHostedPrice.cacheReadPerMillion === undefined ? 'Rate not listed' : undefined}
                         labelHelp={baseHostedPrice.cacheReadPerMillion === undefined ? undefined : <FieldHelp label="Cache reads" body={`Billed at $${baseHostedPrice.cacheReadPerMillion} per 1M tokens for this offer and request length.`} appendTo={() => document.body} />}
-                        onChange={readTokens => { setHostedCache({ ...currentHostedCache, readTokens }); setHostedCacheReset(false) }} />
+                        onChange={readTokens => { setHostedCache({ ...currentHostedCache, readTokens }); setHostedCacheReset(false); setLinkedCacheDiscarded(false) }} />
                       <NumberField id="hybrid-hosted-cache-write" label="Cache writes" value={currentHostedCache.writeTokens} formatWithCommas
                         unavailable={baseHostedPrice.cacheWritePerMillion === undefined ? 'Rate not listed' : undefined}
                         labelHelp={baseHostedPrice.cacheWritePerMillion === undefined ? undefined : <FieldHelp label="Cache writes" body={`Billed at $${baseHostedPrice.cacheWritePerMillion} per 1M tokens for this offer and request length.`} appendTo={() => document.body} />}
-                        onChange={writeTokens => { setHostedCache({ ...currentHostedCache, writeTokens }); setHostedCacheReset(false) }} />
+                        onChange={writeTokens => { setHostedCache({ ...currentHostedCache, writeTokens }); setHostedCacheReset(false); setLinkedCacheDiscarded(false) }} />
                   </div>
                   {cachePricing?.issue && <Alert variant="warning" isInline title="Showing uncached estimate">{cachePricing.issue}</Alert>}
                 </div>}

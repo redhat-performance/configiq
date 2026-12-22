@@ -1679,7 +1679,7 @@ describe('hybrid savings shared view', () => {
       vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [cachedOffer(), ...models.slice(1)] })
       await render(); await click('Calculate')
       // The offer is already resolved when the link arrives, so its counts belong to it.
-      window.history.replaceState({}, '', `/hybrid-savings?v=1&prefix=${DEFAULT_WORKLOAD.prefix ?? 0}&hostedCacheReadTokens=1000000000`)
+      window.history.replaceState({}, '', `/hybrid-savings?v=1&prefix=${DEFAULT_WORKLOAD.prefix ?? 0}&hostedOffer=${encodeURIComponent(offerKey(0))}&hostedCacheReadTokens=1000000000`)
       navigation.search = window.location.search
       await render()
       expect(readCount()).toBe('1,000,000,000')
@@ -1745,14 +1745,38 @@ describe('hybrid savings shared view', () => {
       expect(host.textContent).toContain('Cache counts were reset because the hosted offer changed.')
     })
 
+    it('does not apply linked counts when the link names no hosted offer, and says so', async () => {
+      withCachedOffers()
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000')
+      navigation.search = window.location.search
+      await render(); await click('Calculate')
+
+      expect(host.textContent).toContain('Cache counts in the link were not applied because it names no hosted offer.')
+      expect(readCount()).toBe('0')
+      expect(writeCount()).toBe('0')
+    })
+
+    it('clears the notice once the reader enters counts for an offer', async () => {
+      withCachedOffers()
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=1000000000')
+      navigation.search = window.location.search
+      await render(); await click('Calculate')
+      expect(host.textContent).toContain('names no hosted offer')
+
+      await editNumber('hybrid-hosted-cache-read', '5000')
+
+      expect(host.textContent).not.toContain('names no hosted offer')
+      expect(readCount()).toBe('5,000')
+    })
+
     it('clears counts the next link leaves out instead of keeping the previous ones', async () => {
       vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [cachedOffer(), ...models.slice(1)] })
-      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000')
+      window.history.replaceState({}, '', `/hybrid-savings?v=1&hostedOffer=${encodeURIComponent(offerKey(0))}&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000`)
       navigation.search = window.location.search
       await render(); await click('Calculate')
       expect(writeCount()).toBe('200,000,000')
 
-      window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=500000000')
+      window.history.replaceState({}, '', `/hybrid-savings?v=1&hostedOffer=${encodeURIComponent(offerKey(0))}&hostedCacheReadTokens=500000000`)
       navigation.search = window.location.search
       await render()
 
@@ -1765,7 +1789,7 @@ describe('hybrid savings shared view', () => {
     const cachedOffer = { ...models[0], billing: { currency: 'USD' as const, request_price: 0,
       input_cache_read_per_million: 0, input_cache_write_per_million: 0.15, overrides: [], unsupported: [] } }
     vi.mocked(useCostings).mockReturnValue({ ...vi.mocked(useCostings)(true), models: [cachedOffer, ...models.slice(1)] })
-    window.history.replaceState({}, '', '/hybrid-savings?v=1&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000')
+    window.history.replaceState({}, '', `/hybrid-savings?v=1&hostedOffer=${encodeURIComponent('first::qwen/qwen3-8b::')}&hostedCacheReadTokens=1000000000&hostedCacheWriteTokens=200000000`)
     navigation.search = window.location.search
     await render(); await click('Calculate')
     expect(host.querySelector<HTMLInputElement>('#hybrid-hosted-cache-read')!.value).toBe('1,000,000,000')
