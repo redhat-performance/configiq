@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useSettings, DEFAULT_PRICING_SOURCE } from '@/contexts/SettingsContext';
 import { useCostings, type SourceStatus } from '@/lib/hooks/useCostings';
+import { providerDisplayName } from '@/lib/provider-labels';
 import { useOnPremProfile, DEFAULT_PROFILE, type OnPremCostProfile } from '@/lib/hooks/useOnPremProfile';
 import styles from './Sources.module.css';
 import CostAssumptionsEditor from './CostAssumptionsEditor';
@@ -374,7 +375,7 @@ export default function Sources() {
                     aria-expanded={expanded}
                   >
                     <span className={`${styles.providerGroupChevron} ${expanded ? styles.providerGroupChevronOpen : ''}`}>▸</span>
-                    <span className={styles.providerGroupName}>{provider}</span>
+                    <span className={styles.providerGroupName}>{providerDisplayName(provider)}</span>
                     <span className={styles.providerGroupCount}>
                       {keys.length} {keys.length === 1 ? 'region' : 'regions'}
                     </span>

@@ -42,6 +42,12 @@ def catalogue_session(*pages, status=200):
     return session
 
 
+def test_collected_offers_name_the_provider_as_google_cloud(catalogue):
+    offers = offer_collectors.parse_gcp_a2_prices(catalogue, ["us-central1"])
+    assert {offer.source.label for offer in offers} == {
+        "Google Cloud public catalogue: GPU + vCPU + RAM + bundled Local SSD"}
+
+
 def test_real_catalogue_uses_shared_a2_rates_and_excludes_nonstandard_skus(catalogue):
     offers = offer_collectors.parse_gcp_a2_prices(catalogue, ["us-central1"])
     # A100 80GB + 12 vCPU + 170 GiB RAM + 375 GiB SSD at the captured public rates.
@@ -69,7 +75,7 @@ async def test_collection_waits_for_all_pages_and_keeps_key_out_of_urls(catalogu
 @pytest.mark.asyncio
 async def test_collection_rejects_repeated_pagination_tokens(catalogue):
     page = {"skus": catalogue, "nextPageToken": "repeated"}
-    with pytest.raises(ValueError, match="Repeated GCP pagination token"):
+    with pytest.raises(ValueError, match="Repeated Google Cloud pagination token"):
         await offer_collectors.scrape_gcp_offers(catalogue_session(page, page))
 
 
@@ -86,14 +92,14 @@ async def test_collection_rejects_malformed_later_pages_instead_of_publishing_pa
 async def test_collection_does_not_expose_credentials_in_transport_errors(catalogue, error):
     session = MagicMock()
     session.get.side_effect = error
-    with pytest.raises(RuntimeError, match="^GCP public catalogue request failed$"):
+    with pytest.raises(RuntimeError, match="^Google Cloud public catalogue request failed$"):
         await offer_collectors.scrape_gcp_offers(session)
 
 
 @pytest.mark.asyncio
 async def test_http_error_is_explicit_without_echoing_response_details(catalogue):
     session = catalogue_session({"error": {"message": "test-catalogue-key"}}, status=403)
-    with pytest.raises(RuntimeError, match="^GCP public catalogue returned HTTP 403$"):
+    with pytest.raises(RuntimeError, match="^Google Cloud public catalogue returned HTTP 403$"):
         await offer_collectors.scrape_gcp_offers(session)
 
 

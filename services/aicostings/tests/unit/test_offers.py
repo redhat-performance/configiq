@@ -100,6 +100,21 @@ def test_rate_projection_retains_whole_instance_and_excludes_wrong_gpu_variants(
 COREWEAVE_FIXTURE = Path(__file__).parents[1] / "fixtures" / "coreweave_pricing_sample.html"
 
 
+@pytest.mark.parametrize("provider,region,instance,label", [
+    ("aws", "aws.us-east-1", "p5.48xlarge", "AWS public instance price"),
+    ("azure", "azure.eastus", "Standard_ND96amsr_A100_v4", "Microsoft Azure public instance price"),
+    ("gcp", "gcp.us-central1", "GCP a2-ultragpu-8g", "Google Cloud public instance price"),
+    ("ibmcloud", "ibmcloud.us-south", "gx3d-160x1792x8h100", "IBM Cloud public instance price"),
+    ("newcloud", "newcloud.mars", "x1", "NEWCLOUD public instance price"),
+])
+def test_price_source_names_the_provider_as_it_brands_itself(provider, region, instance, label):
+    record = {"system_id": "a100_sxm", "provider_region": region, "instance_name": instance,
+              "gpus_per_instance": 8, "instance_hourly_cost": 32, "on_demand": 4,
+              "source_url": "https://example.com/prices", "currency": "USD", "unit": "Hrs"}
+    data = snapshot_from_rates(provider, [record])
+    assert data["offers"][0]["source"]["label"] == label
+
+
 def coreweave_row(name="NVIDIA HGX B200", price="$68.80", inference="$8.60"):
     cells = [name, "8", "180", "128", "2,048", "61.44", price, "$34.11", inference]
     return ('<h5></h5>'

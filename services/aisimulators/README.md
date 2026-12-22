@@ -1,13 +1,15 @@
 # AISimulators REST API
 
-A thin FastAPI wrapper over the [aisimulate](https://github.com/redhat-performance/aisimulate)
+A thin FastAPI wrapper over the [aisim](https://github.com/redhat-performance/aisim)
 SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
 here — it is installed as per-platform wheels published by the Red Hat fork's
 GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
-the `aisimulate` and `aisimulate_core` APIs used by this service.
+the `aisim` and `aisim_core` APIs used by this service (upstream still ships
+`aisimulate` and `aisimulate_core` as compatibility aliases, which this service
+does not import).
 
 ## Endpoints
 
@@ -64,8 +66,8 @@ deployment render gate needs:
 
 BLIS is copied from its published multi-arch release image, pinned by tag and
 index digest in the Containerfile
-(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
-the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
+(`ghcr.io/inference-sim/blis:v0.26.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.26.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine tree and its roles),
@@ -78,9 +80,9 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The release is reported as `v0.25.0` (with the
+(the catalog document schema). The release is reported as `v0.26.0` (with the
 leading `v`) beside the pinned commit
-(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
+(`inference-sim/inference-sim@93da4b49`); the release image is built without VCS
 stamping, so the binary itself reports no release, and the image's OCI
 `version`/`revision` labels (with the tag and digest in the Containerfile) are
 what the pin proves. The service reports the release and commit from
@@ -564,6 +566,22 @@ classification matches the exception type in-process and the supervised worker's
 message when the SDK crosses a process boundary. Any other unexpected failure
 remains a 500.
 
+### Model configs offline
+
+The image runs with `AISIM_DATA_OFFLINE=1`, so the SDK never contacts Hugging
+Face while serving. It reads a model's `config.json` from its data cache, and
+the image build fills that cache once with `aisim data fetch --category
+model-config`, which caches the configs of the SDK's shipped model manifest
+(about 90 models, 50 MB). The build pins each model's `main` branch as it is
+then. Gated repositories (the `meta-llama` ones) are skipped without a Hugging
+Face token and stay unavailable.
+
+A model outside that cache needs its config in the request: send it as
+`model_config` (the ConfigIQ UI does) or the request is refused with a 422 that
+says so. This is a change from the 0.15 SDK, which bundled some configs and
+downloaded the rest at request time. `GET /models` lists what the catalog
+offers.
+
 ### MoE / FFN width resolution
 
 AISim validates that `tp_size * attention_dp_size * cp_size` equals
@@ -572,7 +590,8 @@ including dense variants such as dense Gemma 4. The service therefore resolves
 an omitted width pair per worker to
 `(tp_size * attention_dp_size, 1)`, meaning the FFN or expert block is
 tensor-sharded across the attention group with no expert parallelism. This
-applies to dense and MoE models alike.
+applies to dense and MoE models alike, and to `/memory` as well as `/predict` and
+`/recommend`.
 
 An explicit pair is passed through unchanged. If only one width is supplied,
 the other is inferred when it divides the attention width. Disaggregated
