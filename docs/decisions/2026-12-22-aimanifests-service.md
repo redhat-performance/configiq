@@ -111,7 +111,7 @@ when the service lands.
 | `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `recipes` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
 | `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include. |
 | `POST /recipes/match` | Recipes for a model, hardware class and project. Each result states a decision, reasons, benchmark evidence and whether it can be deployed. |
-| `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedDigest` of a manifest already shown (see [detecting a stale review](#detecting-a-stale-review)). |
+| `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedReviewDigest` of a review already shown (see [detecting a stale review](#detecting-a-stale-review)). |
 
 All routes are read-only toward the cluster. A route for a disabled capability is
 not registered.
@@ -123,7 +123,8 @@ not registered.
 | `source` | Where the manifest came from. `recipe` for this service. |
 | `manifest` | The exact object to review. Clients apply this value and never parse the YAML back into an object. |
 | `yaml` | The display form of that same object. |
-| `digest` | A hash of the canonical manifest. A change to the manifest changes the digest. |
+| `digest` | A hash of the canonical manifest. It identifies the object and ties a created resource back to its review. |
+| `reviewDigest` | A hash of everything the user is shown: the manifest, `facts`, `checks`, `warnings` and `changes`. It excludes provenance timestamps. |
 | `facts` | What the user must see before confirming: a label, a value, a severity and an explanation. |
 | `checks` | Each check the service ran: an id, `passed`, `skipped` or `failed`, and a detail. |
 | `warnings` | Any remaining notices. |
@@ -155,14 +156,17 @@ before `submit`.
 
 - A recipes request carries the `revision` it was made against, which names the
   catalog, the hardware snapshot and the project. A `review` request can also
-  carry the `expectedDigest` of the manifest the user was shown.
+  carry the `expectedReviewDigest` of the review the user was shown.
 - The service answers `snapshot_changed` when the revision no longer matches the
   current catalog and snapshot, and `review_changed` when the revision matches
-  but the rendered manifest's digest differs from `expectedDigest`.
+  but the review's content differs from `expectedReviewDigest`. That digest covers
+  the facts, checks, warnings and changes as well as the manifest, so a new
+  warning from an adapter update is caught even if the rendered object is
+  identical.
 - Immediately before sending `submit`, the site repeats `recipes/review` with
-  the same selection, edits and `expectedDigest`. It proceeds only on success. On
-  either code it shows what changed and requires a new review. Single-use
-  consumption stays with `submit`.
+  the same selection, edits and `expectedReviewDigest`. It proceeds only on
+  success. On either code it shows the new review and requires the user to
+  confirm again. Single-use consumption stays with `submit`.
 - A small window remains between that check and the create. A guard carried by
   the deployment operation itself would close it, and is a later change to that
   operation, not part of this decision.
