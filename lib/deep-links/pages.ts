@@ -129,6 +129,10 @@ export const hybridSavingsLink = withProvenance(defineLink('/hybrid-savings', {
   // Cache reads a self-hosted stack reported. They suggest a prefix and are not
   // sent with the sizing request, so the applied prefix is what a link carries.
   selfHostedCacheReadTokens: nonNegativeInt(1e15),
+  // The hosted offer (provider and source) the hosted price and cache counts
+  // belong to. Written whenever a provider was chosen or counts are present, so
+  // a recipient prices the same offer rather than whichever one resolves first.
+  hostedOffer: text(240),
   // Hosted prompt-cache volumes price the hosted API offer the view resolves to.
   hostedCacheReadTokens: nonNegativeInt(1e15),
   hostedCacheWriteTokens: nonNegativeInt(1e15),
