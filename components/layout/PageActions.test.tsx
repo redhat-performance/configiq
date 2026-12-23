@@ -13,16 +13,25 @@ type ObserverCallback = (entries: Array<{ intersectionRatio: number }>) => void;
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let report: ObserverCallback | null = null;
+let wide = true;
+let onBreakpoint: (() => void) | null = null;
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   report = null;
+  wide = true;
+  onBreakpoint = null;
   vi.stubGlobal('IntersectionObserver', class {
     constructor(callback: ObserverCallback) { report = callback; }
     observe() {}
-    disconnect() {}
+    disconnect() { report = null; }
   });
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return wide; },
+    addEventListener: (_type: string, listener: () => void) => { onBreakpoint = listener; },
+    removeEventListener: () => { onBreakpoint = null; },
+  }));
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -74,6 +83,38 @@ describe('PageActions', () => {
     expect(container.textContent).toContain('Save result');
 
     await act(async () => report?.([{ intersectionRatio: 1 }]));
+    expect(container.textContent).toContain('Take a tour');
+  });
+
+  it('keeps keyboard focus on the tour button when the group pins', async () => {
+    await renderActions();
+    const before = container.querySelector<HTMLButtonElement>('button:last-of-type')!;
+    before.focus();
+    expect(document.activeElement).toBe(before);
+
+    await act(async () => report?.([{ intersectionRatio: 0.9 }]));
+
+    const after = container.querySelector<HTMLButtonElement>('button:last-of-type')!;
+    expect(after).toBe(before);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('does not report pinned below the sticky breakpoint', async () => {
+    wide = false;
+    await renderActions();
+
+    expect(report).toBeNull();
+    expect(container.textContent).toContain('Take a tour');
+  });
+
+  it('clears pinned when the viewport narrows below the breakpoint', async () => {
+    await renderActions();
+    await act(async () => report?.([{ intersectionRatio: 0.9 }]));
+    expect(container.textContent).not.toContain('Take a tour');
+
+    wide = false;
+    await act(async () => onBreakpoint?.());
+
     expect(container.textContent).toContain('Take a tour');
   });
 

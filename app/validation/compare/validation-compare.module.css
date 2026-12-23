@@ -638,7 +638,9 @@
   .assumptionsHead,
   .filterFooter,
   .settingsRow { flex-direction: column; align-items: flex-start; }
-  .headingAside { float: none; max-width: none; margin: 12px 0 0; }
+  .heading { display: flex; }
+  .heading::after { display: none; }
+  .headingAside { order: 1; float: none; max-width: none; margin: 12px 0 0; }
   .resolveStatus { justify-content: flex-start; }
   .flipCard { min-height: 460px; }
 }

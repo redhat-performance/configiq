@@ -17,22 +17,23 @@ export function TourButton() {
   const pinned = usePageActionsPinned();
   if (!tour) return null;
 
-  if (pinned) {
-    return (
-      <Tooltip content="Take a tour">
-        <Button
-          variant="secondary"
-          icon={<CompassIcon />}
-          onClick={startTour}
-          aria-label="Take a tour"
-        />
-      </Tooltip>
-    );
-  }
-
+  // The same Tooltip and Button render in both states, so the button keeps
+  // keyboard focus when the group pins. Only the label and the tooltip change.
   return (
-    <Button variant="secondary" icon={<CompassIcon />} onClick={startTour}>
-      Take a tour
-    </Button>
+    <Tooltip
+      content="Take a tour"
+      aria="none"
+      trigger={pinned ? undefined : 'manual'}
+      isVisible={pinned ? undefined : false}
+    >
+      <Button
+        variant="secondary"
+        icon={<CompassIcon />}
+        onClick={startTour}
+        aria-label={pinned ? 'Take a tour' : undefined}
+      >
+        {pinned ? null : 'Take a tour'}
+      </Button>
+    </Tooltip>
   );
 }
