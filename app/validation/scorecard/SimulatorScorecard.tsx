@@ -17,6 +17,7 @@ import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelCom
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { JargonPopover } from '@/components/ui/JargonPopover';
 import { useCatalog, type GpuOption } from '@/lib/hooks/useCatalog';
 import { useScorecard } from '@/lib/hooks/useScorecard';
@@ -409,7 +410,16 @@ export default function SimulatorScorecard() {
 
   return (
     <PageSection className={styles.page}>
+      <PageActions>
+        <CopyLinkButton getUrl={() => shared.build()} />
+        <TourButton />
+      </PageActions>
       <div className={styles.heading}>
+        {summary && (
+          <div className={styles.headingAside}>
+            <SourceBadges summary={summary} />
+          </div>
+        )}
         <div>
           <h1 className="gc-page-title">Simulator scorecard</h1>
           <p className={styles.intro}>
@@ -418,15 +428,6 @@ export default function SimulatorScorecard() {
             prediction is closer to the benchmarked measurement, indicating higher simulator
             accuracy.
           </p>
-        </div>
-        <div className={styles.headingAside}>
-          {/* Sources first, actions under them: the same order Benchmark
-              comparison uses, so the two validation pages read alike. */}
-          {summary && <SourceBadges summary={summary} />}
-          <div className={styles.headingActions}>
-            <CopyLinkButton getUrl={() => shared.build()} />
-            <TourButton />
-          </div>
         </div>
       </div>
 

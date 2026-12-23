@@ -8,13 +8,14 @@
 }
 
 .heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
   margin-bottom: 20px;
 }
 
+.heading::after {
+  content: '';
+  display: table;
+  clear: both;
+}
 
 .intro {
   margin: 0;
@@ -24,23 +25,12 @@
   color: var(--text-2);
 }
 
-.headingActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Source provenance and the page actions form one cluster in the top-right
-   corner. The badges share a row, as they do on Benchmark comparison, and the
-   actions sit beneath them. The cluster keeps its width and the intro text
-   yields the remaining space, so the measured sources stay side by side. */
+/* Source provenance floats at the right, below the page actions, and the intro
+   wraps around it. */
 .headingAside {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-  margin-left: auto;
+  float: right;
+  clear: right;
+  margin-left: 24px;
 }
 
 /* Two measured sources share the row. The cap sends a third badge — an
@@ -1136,9 +1126,9 @@
 /* Below this width the source cluster and the intro cannot share a line
    without squeezing the intro; stack them and keep the badges side by side. */
 @media (max-width: 1240px) {
-  .heading {
-    flex-direction: column;
-    gap: 12px;
+  .headingAside {
+    float: none;
+    margin: 12px 0 0;
   }
 }
 
