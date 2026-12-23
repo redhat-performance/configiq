@@ -426,7 +426,7 @@ export default function SimulatorScorecard() {
             How closely each simulator&apos;s prediction agrees with a benchmark run,
             across every tested model and GPU.
             <br />
-            A lower percentage indicates higher simulator accuracy (for Bias, closer to zero).
+            A lower error indicates higher simulator accuracy (for Bias, closer to zero).
           </p>
         </div>
       </div>
