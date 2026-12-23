@@ -513,6 +513,31 @@ jobs:
         working-directory: services/aicostings
         run: uv run pytest
 
+  aimanifests:
+    name: aimanifests API — lint and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        working-directory: services/aimanifests
+        run: uv sync --extra dev --extra otel
+
+      - name: Lint
+        working-directory: services/aimanifests
+        run: uv run ruff check .
+
+      - name: Test
+        working-directory: services/aimanifests
+        run: uv run pytest
+
   mcp-gateway:
     name: MCP gateway — lint and test
     runs-on: ubuntu-latest

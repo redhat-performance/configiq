@@ -16,13 +16,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_CATALOG = "/opt/catalog/catalog.json.gz"
-DEFAULT_PROVENANCE = "/opt/catalog/build-provenance.json"
 
 
 @dataclass(frozen=True)
 class Settings:
     catalog_path: Path = Path(DEFAULT_CATALOG)
-    provenance_path: Path = Path(DEFAULT_PROVENANCE)
     snapshot_path: Path | None = None
     inventory_namespace: str | None = None
     target_project: str | None = None
@@ -51,7 +49,6 @@ class Settings:
                 problems.append("ADDITIONAL_PROJECTS must be a JSON list of project names.")
         return cls(
             catalog_path=path("CATALOG_PATH") or Path(DEFAULT_CATALOG),
-            provenance_path=path("CATALOG_PROVENANCE_PATH") or Path(DEFAULT_PROVENANCE),
             snapshot_path=path("HARDWARE_SNAPSHOT_PATH"),
             inventory_namespace=env.get("INVENTORY_NAMESPACE", "").strip() or None,
             target_project=env.get("TARGET_PROJECT", "").strip() or None,

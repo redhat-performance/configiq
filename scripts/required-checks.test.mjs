@@ -107,6 +107,7 @@ permissions:
       { context: 'aisimulators API — lint and test', app_id: 15368 },
       { context: 'aisimulators API — arm64 image', app_id: 15368 },
       { context: 'aicostings API — lint and test', app_id: 15368 },
+      { context: 'aimanifests API — lint and test', app_id: 15368 },
       { context: 'DCO', app_id: 1861 },
     ]
     expect(compare(current).inSync).toBe(true)
