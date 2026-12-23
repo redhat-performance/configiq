@@ -31,7 +31,7 @@ A review is short-lived and held in one page. Test these cases, and record which
 
 ## One vocabulary across pages
 
-Check that every page offering a manifest or a deployment uses the same controls and wording: **Deploy** when framed, **Download** otherwise, accessible names that contain the visible text, no control at all when the deployment cannot act, and no setting that turns them on. Check the recipe pages against the sizing pages, not only against themselves.
+Check that every page offering a manifest or a deployment uses the same controls and wording: **Deploy** on a framed page whose dashboard allows a deployment, **Download** wherever a manifest can be downloaded and a deployment is not offered, accessible names that contain the visible text, no control at all when neither applies, and no setting that turns them on. A framed page that cannot deploy but can download shows **Download**. Check the recipe pages against the sizing pages, not only against themselves.
 
 ## Team checkpoint
 

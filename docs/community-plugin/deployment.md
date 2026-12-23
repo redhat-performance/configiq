@@ -22,9 +22,9 @@ what the deployment can do, never where the page is running.
 
 | Where | Control | What it does |
 |---|---|---|
-| Framed by a dashboard that allows it | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
-| Standalone, and the deployment can render | **Download** | Saves the manifest or bundle. |
-| Neither | none | The control is absent, not disabled. |
+| Framed, and the dashboard allows a deployment | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
+| Otherwise, when a manifest can be downloaded | **Download** | Saves the manifest or bundle: a rendered result, or a recipe's published manifest. |
+| No manifest can be downloaded | none | The control is absent, not disabled. |
 
 There is no setting that turns these on. A recipe's published manifest is offered the same way, and a public
 page never mentions a create, because it has no cluster. The wording and the accessible names are set out in

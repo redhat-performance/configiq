@@ -47,13 +47,28 @@ A review is single-use and held in memory for five minutes in one page. If a cre
 response is lost, the user must not get a second serving, and must not be told it failed.
 
 The proposed approach avoids a receipt store. The candidate already carries a deterministic name and a
-digest. Resubmitting answers `409 AlreadyExists`. Reading the object by name and comparing its digest
-resolves the outcome: the same digest reports the existing object and its UID, a different digest is a
-conflict for the user. What remains is replaying a five-minute review across replicas, which is a
-convenience, not a correctness requirement.
+digest, and a lost response is recovered in two steps.
+
+1. **The refusal.** A successful create consumes its review, so sending the same review again fails at the
+   lookup ("review expired or already submitted") and never reaches the create. The site treats that as
+   "review again", which is the right instruction here too.
+2. **The new review.** The new review's strict dry run is where `409 AlreadyExists` appears, because the
+   object exists. Today that surfaces as a generic failure, so recovery needs a change to the review step:
+   answer `AlreadyExists` by reading the object by name and comparing its digest. The same digest means an
+   object with this content already exists, and the page reports it with its UID. A different digest is a
+   conflict for the user.
+
+A same-digest match proves the content, not the author. Two users who create the same named recipe get the
+same digest, so the second could be shown the first's object. Without a creation receipt the page must say
+that an object with this content exists and that attribution could not be verified. It must not present the
+object as this user's create, and must not link to it as verified.
+
+What remains is replaying a five-minute review across replicas, which is a convenience, not a correctness
+requirement.
 
 **What would settle it:** a test of the decisive case, two users reviewing at once in one project, and a
-demonstration that name determinism plus a digest comparison covers lost responses and restarts.
+demonstration that name determinism plus a digest comparison covers lost responses and restarts without
+claiming another user's object.
 [Qualification](qualification.md#recovery-and-concurrency) lists the cases.
 
 ## Attributing "Deployed with ConfigIQ"
