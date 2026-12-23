@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import extensions from './extensions';
-import { CONSOLE_BASE, FRAME_ENTRIES, TOOLS, consolePath } from './src/tools';
+import { CONSOLE_BASE, TOOLS, consolePath } from './src/tools';
 
 interface Nav {
   id: string;
@@ -58,13 +58,6 @@ describe('console navigation', () => {
       // highlighted while another tool is open.
       expect(href.path).toBe(href.href);
     }
-  });
-
-  it('keeps Recipes in the sidebar and out of the frame navigation offer', () => {
-    expect(hrefs()).toContainEqual(expect.objectContaining({
-      title: 'Recipes', href: '/configiq/recipes', section: 'configiq-tools',
-    }));
-    expect(FRAME_ENTRIES).not.toContain('/recipes');
   });
 
   it('routes every entry at the same path its link opens', () => {

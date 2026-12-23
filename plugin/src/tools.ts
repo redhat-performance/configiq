@@ -15,9 +15,8 @@ export interface ConfigiqTool {
    * would point at different places.
    */
   label: string;
-  /** Relative console path, also the site path for framed tools. */
+  /** The path of that page inside the ConfigIQ site. */
   path: string;
-  native?: boolean;
 }
 
 /** Every console route for this plugin lives under one prefix. */
@@ -25,7 +24,6 @@ export const CONSOLE_BASE = '/configiq';
 
 export const TOOLS: readonly ConfigiqTool[] = [
   { label: 'Overview', path: '/' },
-  { label: 'Recipes', path: '/recipes', native: true },
   { label: 'Recommend sizing', path: '/recommend' },
   { label: 'Predict performance', path: '/predict' },
   { label: 'KV cache calculator', path: '/kv-cache' },
@@ -37,9 +35,6 @@ export const TOOLS: readonly ConfigiqTool[] = [
   { label: 'Cost sources', path: '/sources' },
   { label: 'Documentation', path: '/docs' },
 ];
-
-// Only real site routes belong in the iframe navigation offer.
-export const FRAME_ENTRIES = TOOLS.filter(tool => !tool.native).map(tool => tool.path);
 
 /** The site path the plugin shows when nothing more specific applies. */
 export const HOME: ConfigiqTool = TOOLS[0]!;

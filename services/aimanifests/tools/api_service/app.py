@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import VERSION, hardware
 from .errors import ManifestsError
 from .recipes import Recipes
+from .schemas import Capabilities, Error, Options, Recipe, Review
 from .settings import Settings
 
 try:  # Optional observability from the shared package (configiq[otel]).
@@ -230,27 +231,59 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
             status_code=422,
         )
 
-    @app.get("/health")
+    @app.get("/health", summary="Liveness. Answers whatever the capabilities are.")
     def health():
         return {"status": "ok", "version": _version()}
 
-    @app.get("/capabilities")
+    @app.get(
+        "/capabilities",
+        summary="What this instance can do, and why not when it cannot",
+        description="Each capability is available or unavailable with a reason. A route for an unavailable "
+        "capability is not registered, so a client reads this first rather than trying and failing.",
+        response_model=Capabilities,
+    )
     def capabilities():
         return capabilities_payload(state)
 
     recipes = state.recipes
     if recipes is not None:
-        @app.get("/recipes/options")
+        @app.get(
+            "/recipes/options",
+            summary="Models, approved hardware and projects to choose from",
+            description="Requires `match`. `include` adds recipes for releases older or newer than the cluster's.",
+            response_model=Options,
+        )
         def options(include: Include = []):  # noqa: B006 - FastAPI copies the default per request
             return recipes.options(tuple(include))
 
-        @app.post("/recipes/match")
+        @app.post(
+            "/recipes/match",
+            summary="Recipes for one model on one approved hardware class",
+            description="Requires `match`. Suggested recipes lead. A recipe is `deployable` only when it is suggested, "
+            "targets a release in `deployableTargets`, and live review is on.",
+            response_model=list[Recipe],
+            responses={409: {"model": Error, "description": "`snapshot_changed` or `project_mismatch`"},
+                       422: {"model": Error, "description": "`invalid_request`"}},
+        )
         def match(selection: Selection, include: Include = []):  # noqa: B006
             return recipes.match(selection.as_dict(), tuple(include))
 
         if recipes.live_review:
 
-            @app.post("/recipes/review")
+            @app.post(
+                "/recipes/review",
+                summary="The manifest to review for one recipe, with what a reviewer must see",
+                description="Requires `liveReview`. Returns the adapted manifest, the facts, the checks that ran and the "
+                "provenance of every input. Nothing is created: the caller applies it as the signed-in user. "
+                "Pass the `reviewDigest` the reviewer saw as `expectedReviewDigest` to be refused if anything shown has "
+                "changed.",
+                response_model=Review,
+                responses={
+                    409: {"model": Error, "description": "`snapshot_changed`, `review_changed`, `project_mismatch`, "
+                          "`not_deployable`, `blocked` or `live_review_unavailable`"},
+                    422: {"model": Error, "description": "`invalid_request` or `invalid_deployment_fields`"},
+                },
+            )
             def review(request: ReviewRequest):
                 return recipes.review(
                     request.as_dict(),
