@@ -42,7 +42,9 @@ const extensions = [
         path,
         // Named so the emitted chunk says what it is: this is the largest file
         // the dashboard loads, and it is the page, not a vendor.
-        component: () => import(/* webpackChunkName: "page" */ './ConfigIQPage'),
+        component: tool.native
+          ? () => import(/* webpackChunkName: "recipes" */ './RecipesPage')
+          : () => import(/* webpackChunkName: "page" */ './ConfigIQPage'),
       } },
     ];
   }),

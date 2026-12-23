@@ -68,21 +68,34 @@ describe('ConfigIQPage', () => {
     expect(frame.style.background).toBe('transparent');
   });
 
+  it('puts native Recipes before the framed tools on Overview without a handshake', async () => {
+    window.history.replaceState({}, '', '/configiq');
+    await render();
+
+    const [first, frame] = host.querySelectorAll('a, iframe');
+    expect(first?.getAttribute('href')).toBe('/configiq/recipes');
+    expect(first?.textContent).toContain('Recipes');
+    expect(frame?.getAttribute('src')).toBe('https://configiq.example/');
+  });
+
   it('frames the resolved site at the mounted tool path', async () => {
     window.history.replaceState({}, '', '/configiq/predict');
     await render();
 
     const frame = host.querySelector('iframe') as HTMLIFrameElement;
     expect(frame.src).toBe('https://configiq.example/predict');
+    expect(host.querySelector('a[href="/configiq/recipes"]')).toBeNull();
     // Read beside the bundle, never compiled in: one image serves every install.
     expect(mocks.resolveSiteUrl).toHaveBeenCalledWith('https://dashboard.example/_mf/configiq/');
   });
 
   it('says why it cannot frame anything instead of guessing a site', async () => {
+    window.history.replaceState({}, '', '/configiq/');
     mocks.resolveSiteUrl.mockRejectedValue(new Error('The site configuration at https://dashboard.example/_mf/configiq/site.json returned 404.'));
     await render();
 
     expect(host.querySelector('iframe')).toBeNull();
+    expect(host.querySelector('a[href="/configiq/recipes"]')).not.toBeNull();
     const alert = host.querySelector('[role="alert"]') as HTMLElement;
     expect(alert.textContent).toContain('could not load its site address');
     expect(alert.textContent).toContain('returned 404');

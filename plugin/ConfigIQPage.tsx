@@ -2,9 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { attachConfigiqAdapter } from './src/adapter';
 import { createDeploymentOperations } from './src/operations';
 import { bundlePublicPath, resolveSiteUrl } from './src/site-url';
+import { sizingSearch } from './src/sizing-intent';
 import {
-  HOME, TOOLS, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
+  HOME, FRAME_ENTRIES, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
 } from './src/tools';
+
+// Recipes runs in the dashboard origin, separate from the framed site's storage.
+const RecipeSettings = React.lazy(() => import('./RecipeSettings'));
 
 /** The site this bundle frames, as far as this page knows. */
 type FramedSite =
@@ -15,14 +19,17 @@ type FramedSite =
 /** The tool whose route mounted this page. */
 function mountedTool(): ConfigiqTool {
   if (typeof window === 'undefined') return HOME;
-  return toolFor(sitePath(window.location.pathname));
+  const tool = toolFor(sitePath(window.location.pathname));
+  return tool.path === '/recommend'
+    ? { ...tool, path: tool.path + sizingSearch(window.location.search) }
+    : tool;
 }
 
 /**
  * One tool page: the site, at that tool's path.
  *
- * The console supplies the title and the navigation, so this renders only the
- * frame. The adapter is attached to the frame so the site can ask for
+ * Overview puts the dashboard-only Recipes entry before the site's tools.
+ * The adapter is attached to the frame so the site can ask for
  * deployment operations, and so a cross-tool link inside the page moves the
  * console instead of leaving it behind.
  *
@@ -91,7 +98,7 @@ export default function ConfigIQPage() {
       configiqOrigin: siteUrl,
       getCapabilities: operations.capabilities,
       execute: operations.execute,
-      entries: TOOLS.map(entry => entry.path),
+      entries: FRAME_ENTRIES,
       onNavigate: navigate,
     });
     return () => { detach(); operations.dispose(); };
@@ -110,7 +117,22 @@ export default function ConfigIQPage() {
         minHeight: 480,
       }}
     >
-      {siteUrl ? (
+      {tool.path === HOME.path && (
+        <a
+          className="pf-v6-c-card pf-m-compact pf-m-clickable"
+          href={consolePath('/recipes')}
+          style={{ margin: '16px 24px 0', flexShrink: 0 }}
+        >
+          <span className="pf-v6-c-card__title">
+            <span className="pf-v6-c-card__title-text">Recipes</span>
+          </span>
+          <span className="pf-v6-c-card__body">Browse deployment recipes for your cluster.</span>
+        </a>
+      )}
+      {tool.path === '/settings' && (
+        <React.Suspense fallback={null}><RecipeSettings /></React.Suspense>
+      )}
+      {siteUrl && !tool.native ? (
         <iframe
           ref={frame}
           title={`ConfigIQ — ${tool.label}`}

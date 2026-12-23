@@ -1,3 +1,7 @@
+{{- define "configiq-plugin.recipes" -}}
+{{- printf "%s-recipes" (include "configiq-plugin.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "configiq-plugin.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

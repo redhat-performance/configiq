@@ -14,6 +14,19 @@
 # one the frame sends.
 siteUrl: ""
 
+# Optional separate, read-only Python service, using the Alpha 5 adapter image.
+recipes:
+  enabled: false
+  image: ghcr.io/openshift-psap/inference-hardware-adapter@sha256:ee947ee417940311a4098f416902a52b39b2358eb7dd45849b43c1fd043b3db9
+  # Operator-owned ConfigMap keys: capabilities.yaml and catalog.json.gz.
+  inputs: ""
+  # Leave all three empty for offline suggestions. For live review use a dedicated
+  # existing read-only reviewer account in this release namespace.
+  reviewerServiceAccount: ""
+  inventoryNamespace: ""
+  targetProject: ""
+  additionalProjects: []
+
 image:
   repository: ghcr.io/redhat-performance/configiq-plugin
   # Defaults to .Chart.AppVersion when empty.

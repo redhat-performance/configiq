@@ -266,3 +266,92 @@ shape: the container port stays 8080 when `service.port` moves, the registration
 entry names the port the Service answers on, a digest pins the image,
 `registration.manage=false` renders no registration ConfigMap, and the site is
 mounted from a required `siteUrl` rather than a default.
+## Recipes
+
+The dashboard route `/configiq/recipes` uses a separate optional service.
+Use a plugin image built from this checkout. The service uses the pinned
+[Alpha 5 adapter](https://github.com/openshift-psap/inference-hardware-adapter/releases/tag/v0.1.0-alpha.5).
+Supply a trusted Playbooks site catalog and the corresponding
+[capability export](https://github.com/openshift-psap/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching).
+Do not package raw hardware inventory in the plugin.
+
+```sh
+gzip -c "$PLAYBOOKS/.build/site/catalog.json" > catalog.json.gz
+oc -n "$NS" create configmap recipes-inputs-v1 \
+  --from-file=capabilities.yaml --from-file=catalog.json.gz
+```
+
+From the repository root, check the projection with the Alpha 5 wheel
+installed: `python plugin/scripts/check-recipes.py "$PLAYBOOKS/.build/site/catalog.json" capabilities.yaml "$PROJECT"`.
+This checks every class and entry, simulating a stale live mapping without
+contacting the cluster.
+
+Add these values to the existing site and plugin image configuration:
+
+```yaml
+recipes:
+  enabled: true
+  inputs: recipes-inputs-v1
+```
+
+The operator owns this ConfigMap (1 MiB limit). Use a new name and upgrade
+the chart to load new inputs. Matching reads neither Kubernetes nor the
+sizing service. The gallery and results include only RHOAI targets, matching
+the snapshot's major and minor version by default. Standalone vLLM and
+LeaderWorkerSet recipes are excluded. A missing version yields no matches.
+
+In **ConfigIQ → Settings → Recipes**, each browser can independently include
+older and newer RHOAI targets. Both switches default to off. Newer recipes
+are unsupported: users can inspect and download verified Playbooks source
+YAML, without cluster adaptation. Neither switch enables cross-version
+Quick deploy. The gallery counts distinct recipe IDs and benchmark runs
+among visible entries. Choose **View recipes** to match a model against
+the selected class. Each run shows its own reference values and measured
+concurrency points. Smoke runs and short sweeps retain the table without
+graphs. Model links open Hugging Face; recipe and result links open the
+catalog's base revision on GitHub. Browsing the data works offline.
+Enter the project
+to check its network binding. Only use placement labels in the export:
+
+```yaml
+nodeSelector:
+  topology.kubernetes.io/zone: zone-a
+roleSelectors:
+  worker:
+    example.com/rack: rack-b
+```
+
+`requiredAffinity` accepts a Kubernetes `nodeSelectorTerms` object and
+`roleAffinities` maps role names to those objects. Leave role constraints
+out for other layouts. **Customize** opens Recommend sizing with the
+resolved checkpoint. No credentials, hardware IDs or recipe flags cross
+into the sizing link.
+
+For Quick deploy also set `recipes.inventoryNamespace`, `recipes.targetProject`
+and `recipes.reviewerServiceAccount`. The target is the default namespace.
+List any other permitted namespaces in `recipes.additionalProjects`. Only
+group projects whose users may share the same read-only recipe service.
+The dashboard checks the caller's create permission for the chosen project.
+The account must already exist in
+the release namespace with read-only adapter reviewer rights for that
+inventory and project, including platform discovery. The chart grants
+no RBAC. Keep the recipe service internal and restrict direct network
+access to the API server proxy and probes. Grant only the intended
+project's readers `get` and `create` on `services/proxy` in the release
+namespace for the exact resource name `<recipe-service>:8081` (see
+`site.json` for its service name). Confirm the dashboard permits these
+proxy requests. The static plugin pod remains tokenless.
+
+Quick deploy lets users edit the deployment name, namespace, model URI,
+display name and description. Users supply the model and ensure the target
+namespace can access it. A URI change should point to the same checkpoint.
+Editing after review discards that review and requires another dry run.
+
+The service exposes `GET /options`, `POST /match` and `POST /review`.
+Only review calls the live inventory. It checks the selected entry, project,
+binding and placement pins. The signed-in user needs create access to
+`llminferenceservices.serving.kserve.io` for strict dry run and submission.
+The dashboard displays the changes and reviewed YAML, then revalidates
+before a one-use confirmation. A successful create is not readiness;
+follow the resource in the native dashboard. No automatic retry or
+alternate allocation strategy is used.

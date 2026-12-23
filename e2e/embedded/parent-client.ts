@@ -42,8 +42,8 @@ const site = new URL(frame.src).origin
 
 const requested = new URLSearchParams(window.location.search).get('entries')
 const entries: readonly ConfigiqTool[] = requested === null
-  ? TOOLS
-  : TOOLS.filter(tool => requested.split(',').includes(tool.path))
+  ? TOOLS.filter(tool => !tool.native)
+  : TOOLS.filter(tool => !tool.native && requested.split(',').includes(tool.path))
 
 /** The site path the current console location renders. */
 function currentPath(): string {
