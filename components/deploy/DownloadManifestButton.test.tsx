@@ -34,7 +34,7 @@ import {
 } from '@/lib/api/deploy';
 import type { EngineSection } from '@/lib/api/engine';
 import { resetDeployTargetsCache } from '@/lib/hooks/useDeployTargets';
-import { DeployArtifactButton } from './DeployArtifactButton';
+import { DownloadManifestButton } from './DownloadManifestButton';
 
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
@@ -127,16 +127,23 @@ function buttons(): HTMLButtonElement[] {
     .filter(candidate => candidate.closest('[aria-hidden="true"]') == null);
 }
 
+/** The control under test, found by what it announces rather than its text. */
+function trigger(): HTMLButtonElement {
+  const found = buttons().find(candidate => candidate.getAttribute('aria-label')?.startsWith('Download manifest'));
+  if (!found) throw new Error('expected the Download manifest control');
+  return found;
+}
+
 function buttonNamed(text: string): HTMLButtonElement {
   const found = buttons().find(candidate => candidate.textContent?.includes(text));
   if (!found) throw new Error(`expected a button containing "${text}"`);
   return found;
 }
 
-async function renderButton(props: Partial<React.ComponentProps<typeof DeployArtifactButton>> = {}) {
+async function renderButton(props: Partial<React.ComponentProps<typeof DownloadManifestButton>> = {}) {
   await act(async () => {
     root.render(
-      <DeployArtifactButton
+      <DownloadManifestButton
         engine={engine()}
         system="h200"
         isl={2048}
@@ -150,7 +157,7 @@ async function renderButton(props: Partial<React.ComponentProps<typeof DeployArt
 }
 
 async function openDialog() {
-  await act(async () => buttonNamed('Deploy artifact').click());
+  await act(async () => trigger().click());
   // Resolve the target fetch and let the dialog paint.
   await act(async () => {});
   await act(async () => {});
@@ -176,7 +183,7 @@ afterEach(async () => {
   host.remove();
 });
 
-describe('DeployArtifactButton', () => {
+describe('DownloadManifestButton', () => {
   it('opens the dialog and renders the artifact from the evaluated limits', async () => {
     vi.mocked(renderDeployArtifact).mockResolvedValue(artifact());
     await renderButton();
@@ -392,7 +399,7 @@ describe('DeployArtifactButton', () => {
   it('disables the action while a calculation is running, naming the reason', async () => {
     await renderButton({ disabledReason: 'A calculation is running; render when it finishes.' });
 
-    const action = buttonNamed('Deploy artifact');
+    const action = trigger();
     expect(action.disabled).toBe(true);
     expect(action.getAttribute('aria-label')).toContain('render when it finishes');
   });
@@ -400,38 +407,40 @@ describe('DeployArtifactButton', () => {
   it('names the missing engine limits when nothing else blocks the action', async () => {
     await renderButton({ engine: null });
 
-    expect(buttonNamed('Deploy artifact').getAttribute('aria-label'))
+    expect(trigger().getAttribute('aria-label'))
       .toContain('did not report the engine limits');
   });
 
   it('prefers the stale-input reason when that is why the action is blocked', async () => {
     await renderButton({ engine: null, disabledReason: 'The inputs changed after this result.' });
 
-    expect(buttonNamed('Deploy artifact').getAttribute('aria-label'))
+    expect(trigger().getAttribute('aria-label'))
       .toContain('The inputs changed after this result.');
   });
 
-  it('names a labelled control for the result it deploys', async () => {
+  it('names a labelled control for the result it downloads', async () => {
     // The page can show several configurations; an enabled header action has
     // to say which one it acts on, even though it also shows visible text.
     await renderButton({ accessibleName: 'Llama · H200' });
 
-    expect(buttonNamed('Deploy artifact').getAttribute('aria-label'))
-      .toBe('Deploy artifact for Llama · H200');
+    expect(trigger().getAttribute('aria-label')).toBe('Download manifest for Llama · H200');
   });
 
-  it('leaves an unnamed labelled control to its visible text', async () => {
+  it('shows only "Download" but announces what is downloaded', async () => {
     await renderButton();
 
-    expect(buttonNamed('Deploy artifact').getAttribute('aria-label')).toBeNull();
+    // The visible label is short; the accessible name is longer but still
+    // contains it, so a voice-control user can say what they see.
+    expect(trigger().textContent).toBe('Download');
+    expect(trigger().getAttribute('aria-label')).toBe('Download manifest');
   });
 
   describe('icon-only mode', () => {
-    it('renders a bordered control named for the result it deploys', async () => {
+    it('renders a bordered control named for the result it downloads', async () => {
       await renderButton({ iconOnly: true, accessibleName: 'Llama · H200' });
 
       const action = document.querySelector<HTMLButtonElement>(
-        '[aria-label="Deploy artifact for Llama · H200"]',
+        '[aria-label="Download manifest for Llama · H200"]',
       );
       expect(action).not.toBeNull();
       expect(action?.textContent).toBe('');
@@ -446,7 +455,7 @@ describe('DeployArtifactButton', () => {
       });
 
       const action = document.querySelector<HTMLButtonElement>(
-        '[aria-label^="Deploy artifact unavailable for Llama · H200."]',
+        '[aria-label^="Download manifest unavailable for Llama · H200."]',
       );
       expect(action?.disabled).toBe(true);
       expect(action?.getAttribute('aria-label')).toContain('The inputs changed after this result.');

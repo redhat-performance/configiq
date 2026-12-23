@@ -72,6 +72,7 @@ export async function stubSite(
       else if (pathname === '/api/capabilities') {
         payload = {
           costings: { available: false, reason: 'No pricing service is configured here.' },
+          deploy: { available: true, reason: null },
           hfConfig: { available: false, reason: 'No model hub is configured here.' },
           inferencex: { available: false, reason: 'No benchmark service is configured here.' },
           assistant: { available: false, reason: 'No assistant service is configured here.' },

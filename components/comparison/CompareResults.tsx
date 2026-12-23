@@ -27,10 +27,10 @@ import TimesIcon from '@patternfly/react-icons/dist/esm/icons/times-icon';
 import TrashIcon from '@patternfly/react-icons/dist/esm/icons/trash-icon';
 import Link from 'next/link';
 
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { useEmbed } from '@/contexts/EmbedContext';
-import { useSettings } from '@/contexts/SettingsContext';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
 import {
@@ -158,8 +158,8 @@ interface EntryColumnProps {
   onBaseline: (id: string) => void;
   onDetails: (entry: ComparisonEntry) => void;
   onRemove: (entry: ComparisonEntry) => void;
-  /** Whether deployment artifacts are enabled in Settings. */
-  deploymentEnabled: boolean;
+  /** Whether this deployment can render an artifact to download. */
+  downloadAvailable: boolean;
   /** Why the deploy action is unavailable for this entry, or null. */
   deployDisabledReason: string | null;
 }
@@ -170,7 +170,7 @@ function EntryColumn({
   onBaseline,
   onDetails,
   onRemove,
-  deploymentEnabled,
+  downloadAvailable,
   deployDisabledReason,
 }: EntryColumnProps) {
   const { canDeploy } = useEmbed();
@@ -220,7 +220,7 @@ function EntryColumn({
                 modelConfigData={entry.deployment?.modelConfigData ?? null}
                 disabledReason={deployDisabledReason}
               />
-              : deploymentEnabled && <DeployArtifactButton
+              : downloadAvailable && <DownloadManifestButton
                 iconOnly
                 accessibleName={entry.name}
                 engine={entry.deployment?.engine ?? null}
@@ -254,7 +254,7 @@ export function CompareResults({
   costSources = null,
   resolveMemory = resolveCandidateMemory,
 }: CompareResultsProps) {
-  const { deploymentEnabled } = useSettings();
+  const capabilities = useCapabilities();
   const [document, setDocument] = React.useState<ComparisonDocument>(emptyComparisonDocument);
   const [loaded, setLoaded] = React.useState(false);
   const [baselineId, setBaselineId] = React.useState<string | null>(null);
@@ -639,7 +639,7 @@ export function CompareResults({
                       onBaseline={setBaselineId}
                       onDetails={entry => setDetailsId(entry.id)}
                       onRemove={handleRemove}
-                      deploymentEnabled={deploymentEnabled}
+                      downloadAvailable={capabilities.deploy.available}
                       deployDisabledReason={comparisonDeployDisabledReason(entry)}
                     />
                   ))}

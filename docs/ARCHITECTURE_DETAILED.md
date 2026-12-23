@@ -97,12 +97,12 @@ flowchart LR
 | Plugin entries | `plugin/src/tools.ts`, `plugin/extensions.ts` | One navigation entry and one route per site path |
 | Parent adapter | `plugin/src/adapter.ts` | Frame and origin checks, capability reply, navigation offer, operation dispatch |
 | Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
-| Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
+| Deploy UI | `components/deploy/` | Review dialog and standalone manifest download |
 
 The site imports nothing from `plugin/` in shipped code; its embed tests import
 the adapter on purpose, to prove the seam without a dashboard. The plugin
 imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
-pinned capability reply, not the standalone Deployment artifacts setting. The
+pinned capability reply, not whether the deployment can render a download. The
 object to create is rendered by `POST /deploy` in AISimulators, reviewed through
 the dashboard proxy, and submitted unchanged. See
 [embedded-deployment.md](./embedded-deployment.md) for the message contract and
