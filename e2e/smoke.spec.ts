@@ -669,7 +669,7 @@ test('Recommend submits the serving mode the control shows', async ({ page }) =>
   expect(cleared).not.toHaveProperty('fabric')
 })
 
-test('KV cache submits selected capacity inputs and renders the mocked result', async ({ page }) => {
+test('KV cache shows progress while keeping the capacity inputs open', async ({ page }) => {
   const api = await stubApi(page, {
     '/api/memory': {
       requestId: 'smoke-kv-cache',
@@ -710,6 +710,11 @@ test('KV cache submits selected capacity inputs and renders the mocked result', 
       },
     },
   })
+  const responseGate = Promise.withResolvers<void>()
+  await page.route('**/api/memory', async route => {
+    await responseGate.promise
+    await route.fallback()
+  })
   await page.goto('/kv-cache')
   await selectModel(page, 'kv-model')
   await selectSystem(page, 'kv-gpu')
@@ -721,7 +726,18 @@ test('KV cache submits selected capacity inputs and renders the mocked result', 
   const responsePromise = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/memory' && response.request().method() === 'POST',
   )
-  await page.getByRole('button', { name: 'Calculate', exact: true }).click()
+  const actions = page.locator('[data-tour="calculate"]')
+  const calculate = actions.getByRole('button', { name: 'Calculate', exact: true })
+  try {
+    await calculate.click()
+    await expect(calculate).toBeDisabled()
+    await expect(calculate).toBeFocused()
+    await expect(actions.getByRole('status')).toHaveText('Calculating KV cache requirements…')
+    await expect(actions.getByRole('status')).toBeInViewport()
+    await expect(page.getByLabel('Max batch size')).toBeVisible()
+  } finally {
+    responseGate.resolve()
+  }
   await responsePromise
 
   expect(api.posts['/api/memory']).toMatchObject({
@@ -733,6 +749,10 @@ test('KV cache submits selected capacity inputs and renders the mocked result', 
   })
   await expect(page.getByTestId('kv-total-value')).toHaveText('1 GiB')
   await expect(page.getByTestId('kv-tokens-value')).toHaveText('4,096')
+  await expect(actions.getByRole('status')).toHaveText('Results ready.')
+  await actions.getByRole('link', { name: 'View results' }).click()
+  await expect(page.locator('#kv-cache-results')).toBeFocused()
+  await expect(page.getByLabel('Max batch size')).toHaveValue('8')
 })
 
 test('Predict shows a service error when the estimate request fails', async ({ page }) => {
@@ -756,6 +776,10 @@ test('Predict shows a service error when the estimate request fails', async ({ p
   await responsePromise
 
   expect(api.posts['/api/predict']).toMatchObject({ model_path: 'smoke/model', system: 'smoke-gpu' })
+  const actions = page.locator('[data-tour="calculate"]')
+  await expect(actions.getByRole('status')).toHaveText('Estimate failed.')
+  await actions.getByRole('link', { name: 'View error' }).click()
+  await expect(page.getByTestId('predict-error')).toBeFocused()
   await expect(page.getByRole('heading', { name: 'Sizing service unavailable' })).toBeVisible()
   await expect(page.getByText(
     'The sizing service failed while sizing smoke/model on Smoke GPU — 80 GB with vLLM.',

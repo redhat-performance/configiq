@@ -505,20 +505,18 @@ function isCacheValid(): boolean {
 }
 
 export function useCatalog(): Catalog {
-  const [gpuOptions, setGpuOptions] = useState<GpuOption[]>(isCacheValid() ? cachedGpus! : [])
-  const [modelOptions, setModelOptions] = useState<string[]>(isCacheValid() ? cachedModels! : [])
-  const [modelSpecs, setModelSpecs] = useState<Map<string, ModelSpec>>(isCacheValid() ? cachedModelSpecs! : new Map())
-  const [backendOptions, setBackendOptions] = useState<BackendOption[]>(isCacheValid() ? cachedBackends! : [])
-  const [networkOptions, setNetworkOptions] = useState<string[]>(isCacheValid() ? cachedNetworks! : [])
-  const [simulatorSupport, setSimulatorSupport] = useState<Record<string, SimulatorSupport>>(
-    isCacheValid() ? cachedSimulatorSupport : {},
-  )
-  const [simulators, setSimulators] = useState<SimulatorDescriptor[]>(
-    isCacheValid() ? cachedSimulators : [],
-  )
-  const [objectives, setObjectives] = useState<string[]>(isCacheValid() ? cachedObjectives : [])
-  const [timeoutSeconds, setTimeoutSeconds] = useState<number>(cachedTimeoutSeconds)
-  const [isLoading, setIsLoading] = useState(!isCacheValid())
+  // A layout can populate the browser cache before a nested page hydrates.
+  // Start both renders with the same state and read the cache after mount.
+  const [gpuOptions, setGpuOptions] = useState<GpuOption[]>([])
+  const [modelOptions, setModelOptions] = useState<string[]>([])
+  const [modelSpecs, setModelSpecs] = useState<Map<string, ModelSpec>>(() => new Map())
+  const [backendOptions, setBackendOptions] = useState<BackendOption[]>([])
+  const [networkOptions, setNetworkOptions] = useState<string[]>([])
+  const [simulatorSupport, setSimulatorSupport] = useState<Record<string, SimulatorSupport>>({})
+  const [simulators, setSimulators] = useState<SimulatorDescriptor[]>([])
+  const [objectives, setObjectives] = useState<string[]>([])
+  const [timeoutSeconds, setTimeoutSeconds] = useState(DEFAULT_GATEWAY_TIMEOUT_SECONDS)
+  const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {

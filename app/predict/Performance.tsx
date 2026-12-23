@@ -28,6 +28,7 @@ import { fetchModelConfig, type HFModelConfig } from '@/lib/huggingface/fetch-co
 import { fetchEstimateAsInferenceResult, EstimateError, isMoeConfig, type EstimateAdapterInput } from '@/lib/api/estimate-adapter';
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
 import { FieldHelp } from '@/components/ui/FieldHelp';
+import { CalculationActions, type CalculationStatus } from '@/components/ui/CalculationActions';
 import { WarningPanel } from '@/components/ui/WarningPanel';
 import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
 import { backendDisplayLabel } from '@/lib/backend-labels';
@@ -566,6 +567,13 @@ export default function Performance() {
 
   const [isCalculating, setIsCalculating] = React.useState(false);
   const [inputsDirty, setInputsDirty] = React.useState(false);
+  const calculationStatus: CalculationStatus | undefined = isCalculating
+    ? { state: 'pending', message: 'Calculating performance…' }
+    : testError
+      ? { state: 'error', message: 'Estimate failed.', targetId: 'predict-error-details', linkLabel: 'View error' }
+      : testResult
+        ? { state: 'success', message: inputsDirty ? 'Results ready for submitted inputs.' : 'Results ready.', targetId: 'predict-results', linkLabel: 'View results' }
+        : undefined;
   const markInputsDirty = () => {
     if (testResult || isCalculating) setInputsDirty(true);
   };
@@ -1774,15 +1782,16 @@ export default function Performance() {
           </div>
         )}
 
-        <div data-tour="calculate" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 16 }}>
+        <CalculationActions status={calculationStatus}>
           <Button
             variant="primary"
             onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setTestErrorSubject(null); setCalcTrigger(t => t + 1); }}
-            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpu || !model || modelUnsupported || catalogLoading || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
+            isAriaDisabled={isCalculating}
+            isDisabled={!hydrated || simulatorUnavailable || !gpu || !model || modelUnsupported || catalogLoading || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
           >
-            {isCalculating ? 'Calculating...' : 'Calculate'}
+            Calculate
           </Button>
-        </div>
+        </CalculationActions>
 
       </div>
 
@@ -1884,6 +1893,7 @@ export default function Performance() {
       {/* ---------- error display ---------- */}
       {testError && (
         <ApiErrorAlert
+          id="predict-error-details"
           code={testErrorCode}
           message={testError}
           failureTitle="Estimate failed"
@@ -1957,7 +1967,7 @@ export default function Performance() {
         </div>
       )}
       {(testResult || isCalculating) && (
-      <div className={styles.tilesGrid} style={{ opacity: isCalculating ? 0.5 : 1, transition: 'opacity 0.2s' }}>
+      <div id="predict-results" tabIndex={-1} className={styles.tilesGrid} style={{ opacity: isCalculating ? 0.5 : 1, transition: 'opacity 0.2s' }}>
         <div data-tour="result-tile-gpus">
           <FlipTile
             dark

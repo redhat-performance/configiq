@@ -1,0 +1,50 @@
+.actions {
+  margin-block-start: 16px;
+}
+
+.buttons,
+.feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+.feedback {
+  color: var(--gc-text-2);
+  font-size: var(--gc-fs-body);
+}
+
+.feedback:has(> :not(:empty)) {
+  margin-block-start: 8px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.error {
+  color: var(--gc-danger);
+}
+
+.spinner {
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actions :global(.pf-v6-c-button) {
+    transition: none;
+  }
+
+  .spinner,
+  .spinner :global(.pf-v6-c-spinner__path) {
+    animation: none;
+  }
+
+  .spinner :global(.pf-v6-c-spinner__path) {
+    stroke-dashoffset: 150;
+  }
+}
