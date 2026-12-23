@@ -29,8 +29,19 @@ browsing UI in the plugin bundle. That departs from how the repository is built:
 **A new service, `services/aimanifests`, renders manifests for review and has no
 write access to any cluster.** It does not apply, change or delete cluster
 resources. The dashboard applies a reviewed manifest as the signed-in user, as
-it does today. The service starts with a recipes module. Whether the
-evaluated-configuration renderer moves into it is a separate decision.
+it does today. The service reports each thing it can do as a capability that is
+available or unavailable, with a reason:
+
+- `catalog` browses published recipes and serves their verified source
+  manifests. It needs no cluster and can run on a public site.
+- `match` adapts a recipe to a cluster's approved hardware and reviews the
+  result. It is cluster-local (see below), and `liveReview` is a further
+  capability inside it.
+- `render` turns an evaluated configuration into a deployment artifact. It
+  already exists in AISimulators and moves here under a separate decision
+  ([the deployment renderer](2026-12-23-deployment-render-in-aimanifests.md)).
+
+The service starts with `catalog` and `match`.
 
 **Both sources return one review object** (see the appendix), so the site has one
 review screen. It carries the exact manifest, its digest, the checks and
@@ -38,10 +49,12 @@ assumptions the user must see, and the provenance of its inputs. The service
 reports each fact it knows and states what it does not; it never fills a gap with
 a default.
 
-**It is cluster-local and gated by Kubernetes RBAC.** It is reached only through
-the dashboard's service proxy as the signed-in user, never through the site's
-Route, which is anonymous. It holds a service-account token only when live
-review is enabled, and that account is read-only.
+**Matching is cluster-local and gated by Kubernetes RBAC.** A `match` instance is
+reached only through the dashboard's service proxy as the signed-in user, never
+through the site's Route, which is anonymous. It holds a service-account token
+only when live review is enabled, and that account is read-only. A `catalog`
+instance holds no cluster inputs and no token. It serves only published content,
+so it may sit behind the site like the other services.
 
 **RBAC on the proxy is not enough on its own.** A pod can call a cluster-internal
 Service directly, and that call skips the proxy and its authorization check.
@@ -63,9 +76,20 @@ carries no credential.
 `submit` operations, which dry-run and create as the signed-in user and accept
 only a review the dashboard already validated.
 
-**Inputs are supplied by the operator and checked by the service:** a Playbooks
-catalog and a snapshot of approved hardware. The service never accepts a catalog
-from the browser.
+**The catalog is baked into the image at build time.** The build downloads the
+catalog that Inference Playbooks publishes, with its build provenance, and fails
+if the download is unreachable, is not the expected schema version, comes from a
+dirty build, or has no entries. There is no fallback to an older copy. The image
+records the source revision, and `GET /capabilities` reports it. Air-gapped
+installs need nothing beyond the image. The build passes the published revision
+as a build argument so a cached layer is refreshed when Playbooks changes. An
+operator may instead supply a catalog in a ConfigMap. The service never accepts a
+catalog from the browser. Whether this content later moves into this repository
+is a separate decision, and the fetch step is the only part that would change.
+
+**The hardware snapshot is supplied by the operator.** It is exported from the
+cluster by the adapter and mounted as a ConfigMap. Only `match` needs it. The
+catalog's license notice ships with the image.
 
 **The adapter is a pinned wheel and the image is ours.** The service depends on a
 specific adapter release, locked in `uv.lock`. CI lints and tests the service,
@@ -75,6 +99,26 @@ services.
 **The service reports what it can deploy.** The platform versions a recipe may be
 deployed to come from `GET /capabilities`. Neither the site nor the plugin
 hard-codes one.
+
+**The page adapts to what the deployment can do, never to where it is.** The
+controls follow capabilities, and a control that cannot act is absent, not
+disabled. This is the rule the existing Deploy control already follows.
+
+| Where | Offered |
+|---|---|
+| Public site, `catalog` available | Browse recipes, filtered by the catalog's GPU models and platform versions. View a recipe's manifest. **Download**. A link into sizing. No compatibility verdicts, projects or deploy, because there is no hardware snapshot and no cluster. |
+| Dashboard, `match` available | Approved hardware classes and a project. Compatibility decisions and reasons. Review of the adapted manifest. **Deploy**, with **Download files** in its dialog. |
+| Dashboard, `match` unavailable | The same as the public site, from `catalog`. |
+
+**One vocabulary across pages.** A framed page shows **Deploy**. A standalone page
+shows **Download**, whose accessible name and tooltip say "Download manifest for
+…". Recipes and sizing results use the same controls and the same dialog family,
+the same disabled reasons and the same sentence case. There is no experimental
+setting: availability is a capability, not a preference.
+
+**After a create there is nothing new to show.** The framed dialog keeps its
+receipt and its status refresh. No message is added to open the console's own
+deployment page, and a public page never mentions a create.
 
 ## Consequences
 
@@ -89,8 +133,15 @@ hard-codes one.
   NetworkPolicy limiting ingress, and an optional reviewer account name. It
   creates no RBAC. A chart check asserts that no write permission is rendered and
   that the NetworkPolicy is present.
-- Moving the renderer into this service, which would also give other tools a
-  stable boundary for deployment output, is deferred to its own ADR.
+- The experimental **Deployment artifacts** setting is removed. A `deploy`
+  capability in `/api/capabilities` takes over its job, so the control is hidden
+  when the deployment has no render service. A saved value from the old setting is
+  ignored, and a deployed `embeddedDefaults.deploymentEnabled` is harmless because
+  unknown keys are already ignored.
+- The build needs network access to the published catalog, and two builds of the
+  same commit can carry different catalogs. The recorded revision identifies which
+  one a running service has. Tests use synthetic fixtures, so they stay hermetic.
+- The renderer's move into this service is decided separately.
 
 ## Not decided here
 
@@ -98,6 +149,7 @@ hard-codes one.
 - Whether recipe edits and reviews need durable receipts beyond the existing
   single-use review.
 - The site UI. It is designed with the rest of the flow.
+- Whether the catalog content moves into this repository permanently.
 
 ## Appendix: API sketch
 
@@ -108,19 +160,22 @@ when the service lands.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `recipes` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
+| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
+| `GET /recipes/catalog` | Published models and recipes, filtered by model, GPU model, platform and whether older or newer versions are included. Each carries its maturity, scope, evidence and source link, with no compatibility verdict. |
+| `GET /recipes/manifest` | The verified source manifest of one recipe as YAML, for download. Refused when its image is a private placeholder. |
 | `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include, and the current `revision`. |
 | `POST /recipes/match` | Recipes for a model, hardware class and project. Each result states a decision, reasons, benchmark evidence and whether it can be deployed. |
 | `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedReviewDigest` of a review already shown (see [detecting a stale review](#detecting-a-stale-review)). |
 
-All routes are read-only toward the cluster. A route for a disabled capability is
-not registered.
+All routes are read-only toward the cluster. A route for an unavailable
+capability is not registered. A manifest whose image is a private placeholder is
+never offered as deployable or downloadable, and the service says why.
 
 ### Review object
 
 | Field | Meaning |
 |---|---|
-| `source` | Where the manifest came from. `recipe` for this service. |
+| `source` | Where the manifest came from: `recipe` or `evaluated`. |
 | `manifest` | The exact object to review. Clients apply this value and never parse the YAML back into an object. |
 | `yaml` | The display form of that same object. |
 | `digest` | A hash of the canonical manifest. It identifies the object and ties a created resource back to its review. |
