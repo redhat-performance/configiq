@@ -45,6 +45,7 @@ import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
 import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -71,7 +72,7 @@ import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance';
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { useEmbed } from '@/contexts/EmbedContext';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
@@ -233,11 +234,14 @@ interface AccordionSection {
 }
 
 export default function Performance() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
   const costings = useCostings(costingsEnabled, pricingSource);
+  // The standalone Download control follows whether this deployment can render
+  // artifacts; the framed Deploy control follows the dashboard's reply.
+  const capabilities = useCapabilities();
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
 
   // A simulator may price only a subset of the catalog. Its override narrows
@@ -1711,7 +1715,7 @@ export default function Performance() {
                 disabledReason={deployDisabledReason}
                 modelConfigData={deployModelConfigData}
               />
-              : deploymentEnabled && <DeployArtifactButton
+              : capabilities.deploy.available && <DownloadManifestButton
                 engine={testResult?.engine ?? null}
                 system={gpu}
                 isl={testISL}
