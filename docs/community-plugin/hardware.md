@@ -1,6 +1,6 @@
 # Hardware fit and distributed serving
 
-[Roadmap](README.md) · [Caller permissions](cluster-api.md#inventory-authorization) · [Evaluated configuration](deployment.md#evaluated-configuration)
+[Roadmap](README.md) · [Open questions](open-questions.md) · [Evaluated configuration](deployment.md#evaluated-configuration)
 
 ## Shared hardware adapter
 
@@ -9,7 +9,13 @@ Choose one source for serving behavior:
 - **Quick deploy:** preserve the pinned [Inference Playbooks](https://github.com/openshift-psap/inference-playbooks) platform manifest, including the model revision, runtime, arguments and parallelism. A matching recipe requires no ConfigIQ simulation.
 - **Size with ConfigIQ:** if no suitable recipe exists or the user wants to customize, pass the model and explicit intent. Ask for service-level objectives in ConfigIQ. Use the selected evaluated result and AISimulators renderer without merging recipe flags or treating benchmark results as targets.
 
-The proposed adapter is a reusable library with a CLI and optional REST wrapper. It checks the artifact against the approved class, substitutes site-specific settings and returns the manifest and diff or specific reasons. Only the dashboard performs server dry-run, confirmation and creation as the caller. A missing site binding is not a reason to change the model or rerun sizing.
+The [inference hardware adapter](https://github.com/openshift-psap/inference-hardware-adapter) provides this. It is a reusable library with a CLI and an optional local API. It checks the artifact against the approved class, substitutes site-specific settings and returns the manifest and diff or specific reasons. Only the dashboard performs server dry-run, confirmation and creation as the caller. A missing site binding is not a reason to change the model or rerun sizing.
+
+ConfigIQ consumes the adapter's approved hardware through [the manifests service](../decisions/2026-12-22-aimanifests-service.md) and does not scan clusters itself. Three rules follow:
+
+- **Structural, not live.** The approved capacity is what a cluster can host, never the GPUs free now. The page says "approved hardware", not "available".
+- **The adapter's format is a prerelease.** The service pins one adapter release, reports it and refuses a snapshot it does not understand.
+- **Other scanners may exist.** Another tool can scan a cluster for its own purposes. Which producer is canonical is not ConfigIQ's decision, and all adapter types stay behind one module so a change touches one place.
 
 ### Worked example: two-node Kimi-K3
 
@@ -19,6 +25,8 @@ The service reached Ready and returned a successful inference response. This val
 
 ## Inventory publication
 
+Publication is the adapter's responsibility. ConfigIQ is a consumer, and the requirements below are what publication has to satisfy for ConfigIQ to rely on it.
+
 Start with static administrator-approved mappings. A later passive discovery path in [RHAII Cluster Validation](https://github.com/opendatahub-io/rhaii-cluster-validation) could supply local device and topology observations. Kubernetes describes requestable resources and network attachments. Support ordinary device plugins without requiring Dynamic Resource Allocation (DRA).
 
 Compose a hardware profile with a network profile and, for distributed RDMA, one fabric group. A node can belong to at most one group. Require every participating port to reach every participating port on every other member, in both directions. Accept administrator attestation initially. A known failed pair invalidates that grouping. Do not impose RDMA on independent single-node replicas.
@@ -26,6 +34,27 @@ Compose a hardware profile with a network profile and, for distributed RDMA, one
 Publish a timestamped snapshot. Rerun after cluster changes; require approval for material changes to membership, capabilities or bindings. Suppress affected classes during partial publication. Initial operation requires neither a continuous watcher nor active benchmarking.
 
 For RoCE, require an approved Multus network attachment for each participating interface. Distinguish shared RDMA slots from SR-IOV virtual functions. Eight virtual functions from a pooled resource do not guarantee coverage of eight physical ports. Check per-port demand and use one resource writer per container and key: explicit requests or verified admission injection.
+
+## Who may see hardware information
+
+Signed-in dashboard users may browse the approved, sanitized hardware classes without any node list access. The project check decides who may act on a class. Catalog visibility grants neither deployment rights nor access to raw reports. Later, project permissions and RHOAI hardware profiles may narrow the visible set. Recheck permissions before returning cached responses and on project changes.
+
+| Caller evidence | Visible result |
+|---|---|
+| No project access | Deny the request before projecting data. |
+| Approved catalog available, node list denied | Show approved class choices only. Do not disclose raw node facts or counts. |
+| Project access revoked | Clear cached project results and deny further operations. |
+| Missing, stale, partial or failed publication | Explain the affected classes without disclosing private details. Do not claim an empty catalog or reuse obsolete bindings. |
+
+Test project access while independently granting and revoking profile and node reads. Match audit records to the actual caller. Verify revocation with a warm cache and a pending review, and test expired sessions separately. A denied or partial read means unknown: omit the counts and never render zero.
+
+## What ConfigIQ owns
+
+Whoever supplies the hardware facts, three things stay ConfigIQ's:
+
+- **Product to simulator system.** Map a vendor product name to the catalog's system id, with an unavailable-with-reason path for hardware the catalog does not know. The mapping is not inferred from a similar name.
+- **Inventory is not schedulability.** Quota, limit ranges, taints and device-plugin health are separate refusals. A device-plugin label is desired state, not a health check.
+- **Fabric is not inferred.** There is no inter-node bandwidth in basic node labels. Report unknown and leave the catalog value in place. See also [node shape in sizing](open-questions.md#node-shape-in-sizing).
 
 ## Hardware fit
 

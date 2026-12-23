@@ -23,6 +23,7 @@ This page is the map. Each audience has a closer guide:
 | Install the site and its AISimulators service | [Installing ConfigIQ on Kubernetes](kubernetes-install.md) |
 | Check what the cluster needs before a deployment will succeed | [Kubernetes prerequisites](kubernetes-prerequisites.md) |
 | Prove the seam in a real browser | [e2e/embedded/README.md](../e2e/embedded/README.md) |
+| See what is planned, how it is qualified and what is still open | [Roadmap](community-plugin/README.md) |
 
 ## How it fits together
 
