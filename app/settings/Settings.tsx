@@ -24,6 +24,11 @@ export function Settings() {
   } = useSettings();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
   const capabilities = useCapabilities();
+  // Until the capability probe answers, `deploy` is unknown, which this module
+  // treats as available (see `lib/api/capabilities.ts`). The target request may
+  // therefore start beside the probe. That keeps the list from waiting a round
+  // trip on every visit, and costs one refused request when no renderer exists.
+  // Once the deployment is known to be unable, the request stops being made.
   const {
     targets: deployTargets,
     isLoading: deployTargetsLoading,

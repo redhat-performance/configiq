@@ -215,8 +215,9 @@ describe('deployment target selector', () => {
 
     expect(host.querySelector('#settings-deployment-target')).toBeNull()
     expect(host.textContent).toContain('AISIMULATORS_GATEWAY_URL is unset')
-    // The targets are not requested for a deployment that cannot serve them.
-    expect(vi.mocked(useDeployTargets)).toHaveBeenCalledWith(false)
+    // Once the deployment is known to be unable, the targets are not requested.
+    // The first render, before the probe answers, may still have asked.
+    expect(vi.mocked(useDeployTargets)).toHaveBeenLastCalledWith(false)
   })
 
   it('lists targets in service order and keeps an unavailable one visible with its reason', async () => {
