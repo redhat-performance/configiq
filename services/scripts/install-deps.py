@@ -9,7 +9,7 @@ and dropped a dependency (ijson), crash-looping the container at runtime.
 configiq is the one dep filtered out here: it's the shared library, a path
 dependency installed separately from the source copy at /src/configiq-py (there
 is no `configiq` on PyPI to resolve). Everything else passes straight to pip,
-including the aisimulate SDK + its Rust-compiled core — pyproject.toml pins
+including the aisim SDK + its Rust-compiled core — pyproject.toml pins
 those by exact GitHub-Release download URL (`name @ https://…whl`) so pip installs
 the fork's exact artifacts rather than the same-versioned, numpy-incompatible
 packages NVIDIA ships to PyPI.

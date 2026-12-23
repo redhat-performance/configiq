@@ -386,6 +386,20 @@ paths:
         and tolerance options it does not model are refused with 422 rather
         than mapped onto a different setting.
 
+        A pool can also be described by an `engine` section a previous run
+        reported (`include=engine`, including a Pareto candidate's own
+        `engine`) and a `role` of it: the pool's parallelism, quantization,
+        batch and context limits, and memory fraction are read from that role,
+        so a caller forwards what it saved instead of translating limits into
+        the sizing fields. A section sizes one role per request (a
+        disaggregated one needs `role`, and a client asks once per pool).
+        Sizing fields sent beside `engine` are refused, `model_path` must name
+        the section's model, and a limit the section does not state is never
+        guessed: `tensor_parallel_size` and `max_num_seqs` are required, and the
+        served context falls back only to `isl + osl`. Sending `isl` and `osl`
+        adds `kv_per_request_bytes` to the answer. The answer names the
+        `simulator` that produced it and the `role` it sized.
+
         Use the `include` query parameter to add `debug`, which returns the
         snippet that reproduces this estimate.
       parameters:
@@ -2671,6 +2685,39 @@ components:
           nullable: true
           description: Pre-fetched HuggingFace model config.json. Skips the HF download when supplied.
           default: null
+        engine:
+          nullable: true
+          default: null
+          description: |
+            An engine section a previous run reported. The pool is sized from
+            one role of it. The sizing fields (`backend`, `backend_version`,
+            `max_num_tokens`, `max_batch_size`, `memory_fraction_kind`,
+            `memory_fraction_value`, `tp_size`, `pp_size`, `attention_dp_size`,
+            `moe_tp_size`, `moe_ep_size`, `gemm_quant_mode`, `moe_quant_mode`,
+            `kvcache_quant_mode`, `fmha_quant_mode`, `comm_quant_mode`,
+            `tolerance_fraction`) come from the section and are refused beside
+            it with 422.
+          $ref: '#/components/schemas/EngineSection'
+        role:
+          type: string
+          nullable: true
+          enum: [agg, prefill, decode]
+          default: null
+          description: |
+            Which role of `engine` to size. Optional for an aggregated section;
+            required for a disaggregated one. Refused without `engine`.
+        isl:
+          type: integer
+          nullable: true
+          minimum: 1
+          default: null
+          description: Input length of the workload the pool serves. Send it with `osl`.
+        osl:
+          type: integer
+          nullable: true
+          minimum: 1
+          default: null
+          description: Output length of the workload the pool serves. Send it with `isl`.
 
     MemoryResponse:
       type: object
@@ -2704,6 +2751,20 @@ components:
             for a simulator that reports no per-pool record.
           items:
             $ref: '#/components/schemas/MemoryPool'
+        role:
+          type: string
+          nullable: true
+          enum: [agg, prefill, decode]
+          description: |
+            The role of the request's `engine` section this answer sized. Null
+            when the request described the pool with the sizing fields.
+        kv_per_request_bytes:
+          type: integer
+          nullable: true
+          description: |
+            KV cache one request of `isl + osl` tokens holds on one GPU, which
+            is `kv_size_per_token_bytes` times that length. Null when the
+            request stated no workload.
         warnings:
           type: array
           description: |

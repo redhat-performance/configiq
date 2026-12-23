@@ -1,13 +1,15 @@
 # AISimulators REST API
 
-A thin FastAPI wrapper over the [aisimulate](https://github.com/redhat-performance/aisimulate)
+A thin FastAPI wrapper over the [aisim](https://github.com/redhat-performance/aisim)
 SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
 here — it is installed as per-platform wheels published by the Red Hat fork's
 GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
-the `aisimulate` and `aisimulate_core` APIs used by this service.
+the `aisim` and `aisim_core` APIs used by this service (upstream still ships
+`aisimulate` and `aisimulate_core` as compatibility aliases, which this service
+does not import).
 
 ## Endpoints
 
@@ -64,8 +66,8 @@ deployment render gate needs:
 
 BLIS is copied from its published multi-arch release image, pinned by tag and
 index digest in the Containerfile
-(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
-the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
+(`ghcr.io/inference-sim/blis:v0.26.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.26.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine tree and its roles),
@@ -78,9 +80,9 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The release is reported as `v0.25.0` (with the
+(the catalog document schema). The release is reported as `v0.26.0` (with the
 leading `v`) beside the pinned commit
-(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
+(`inference-sim/inference-sim@93da4b49`); the release image is built without VCS
 stamping, so the binary itself reports no release, and the image's OCI
 `version`/`revision` labels (with the tag and digest in the Containerfile) are
 what the pin proves. The service reports the release and commit from
@@ -187,6 +189,37 @@ value is a 422. A value equal to the model's own checkpoint format (the catalog'
 `weight_dtype`, for example `int4` for `kimi-k2.5`) is not an override and is left
 out of the scenario, because the engine already prices the checkpoint in that
 format; only a different format is applied.
+
+`POST /memory` can also size a pool from an engine section a previous run
+reported instead of from the sizing fields. Send the section as `engine` (a
+sweep row's `candidates[].engine` or a result's `engine`), the `role` to size
+(`agg`, `prefill` or `decode`) and, optionally, the workload's `isl` and `osl`:
+
+- The role's parallelism, quantization and KV dtype, `max_num_seqs`, and memory
+  fraction are read from the section, so a client forwards what it saved and
+  never translates a limit into a memory-request field. A fraction the section
+  does not state falls back to the backend's documented default for AISim and to
+  the engine's own for BLIS.
+- A disaggregated section is sized one role per request, so a client asks once
+  per pool and reads each answer's `role`. A disaggregated section with no `role`
+  is a 422.
+- Sizing fields sent beside `engine` (`backend`, `backend_version`,
+  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths, the
+  quantization modes and `tolerance_fraction`) are a 422, as is a `model_path` that
+  is not the section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
+  the served context is the section's `max_model_len` or else `isl + osl`; a
+  limit the section leaves unmodeled is never guessed. A pipeline or data width it
+  does not model is one, and the two MoE widths are forwarded only as a pair.
+- `isl` and `osl` together add `kv_per_request_bytes` to the answer:
+  `kv_size_per_token_bytes` (one rank's bytes per token) times `isl + osl`, so it
+  is one GPU's share of one request's KV cache.
+- The answer names the `simulator` and the `role` it sized, and a simulator
+  without the memory capability is refused as below.
+
+A Pareto sweep's `candidates[]` carry no memory block of their own (`configs[]`
+reports pool memory only for the rows it sizes, under `include=memory`); a client
+that needs a candidate's memory asks `POST /memory` with that candidate's
+`engine`, when it needs it.
 
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
@@ -564,6 +597,22 @@ classification matches the exception type in-process and the supervised worker's
 message when the SDK crosses a process boundary. Any other unexpected failure
 remains a 500.
 
+### Model configs offline
+
+The image runs with `AISIM_DATA_OFFLINE=1`, so the SDK never contacts Hugging
+Face while serving. It reads a model's `config.json` from its data cache, and
+the image build fills that cache once with `aisim data fetch --category
+model-config`, which caches the configs of the SDK's shipped model manifest
+(about 90 models, 50 MB). The build pins each model's `main` branch as it is
+then. Gated repositories (the `meta-llama` ones) are skipped without a Hugging
+Face token and stay unavailable.
+
+A model outside that cache needs its config in the request: send it as
+`model_config` (the ConfigIQ UI does) or the request is refused with a 422 that
+says so. This is a change from the 0.15 SDK, which bundled some configs and
+downloaded the rest at request time. `GET /models` lists what the catalog
+offers.
+
 ### MoE / FFN width resolution
 
 AISim validates that `tp_size * attention_dp_size * cp_size` equals
@@ -572,7 +621,8 @@ including dense variants such as dense Gemma 4. The service therefore resolves
 an omitted width pair per worker to
 `(tp_size * attention_dp_size, 1)`, meaning the FFN or expert block is
 tensor-sharded across the attention group with no expert parallelism. This
-applies to dense and MoE models alike.
+applies to dense and MoE models alike, and to `/memory` as well as `/predict` and
+`/recommend`.
 
 An explicit pair is passed through unchanged. If only one width is supplied,
 the other is inferred when it divides the attention width. Disaggregated

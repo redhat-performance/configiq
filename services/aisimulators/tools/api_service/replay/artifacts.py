@@ -96,7 +96,7 @@ def prediction_invocation(
 
     invocation_notes = list(notes)
     invocation_notes.append(
-        "Equivalent CLI invocation: the service calls the aisimulate Python API "
+        "Equivalent CLI invocation: the service calls the aisim Python API "
         "directly, so this command repeats the same work rather than the same "
         "process."
     )
@@ -125,7 +125,7 @@ def recommendation_invocation(
     filename = _filename(id)
     invocation_notes = list(notes)
     invocation_notes.append(
-        "Equivalent CLI invocation: the service calls the aisimulate Python API "
+        "Equivalent CLI invocation: the service calls the aisim Python API "
         "directly. This config carries the window's own trial budget, so a "
         "re-run explores the same range with the same sample size."
     )
@@ -217,7 +217,7 @@ def memory_snippet_invocation(
         f"    {name}={value!r}" for name, value in sorted(kwargs.items())
     )
     script = (
-        "from aisimulate_core.sdk.memory import estimate_kv_cache\n\n"
+        "from aisim_core.sdk.memory import estimate_kv_cache\n\n"
         "result = estimate_kv_cache(\n"
         f"{arguments},\n"
         ")\n"
@@ -226,7 +226,7 @@ def memory_snippet_invocation(
     filename = f"{id}.py"
     invocation_notes = list(notes)
     invocation_notes.append(
-        "Computed in process by the memory model; aisimulate has no CLI verb "
+        "Computed in process by the memory model; aisim has no CLI verb "
         "for it, so this snippet is the replay."
     )
     return ReplayInvocation(

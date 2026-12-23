@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from aisimulate_core.sdk.perf_database import load_system_spec
+from aisim_core.sdk.perf_database import load_system_spec
 
 from ..demand_metrics import ConcurrencyBasis, demand_replay_metrics
 from ..replay.capture import active_recorder, capture_blis_run

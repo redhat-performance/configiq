@@ -69,6 +69,24 @@ class MemoryRequest(BaseModel):
     tp_size: int = 1
     pp_size: int = 1
     attention_dp_size: int = 1
+    engine: dict | None = Field(
+        default=None,
+        description=(
+            "An `engine` section a prediction or recommendation returned with "
+            "`include=engine`. The pool is sized from one role of it, so the sizing "
+            "fields above are not sent unless set, and the service refuses any that "
+            "are set beside it."
+        ),
+    )
+    role: Literal["agg", "prefill", "decode"] | None = Field(
+        default=None,
+        description="Which role of `engine` to size; a disaggregated section needs one.",
+    )
+    isl: int | None = Field(
+        default=None,
+        description="Input tokens per request. With `osl`, adds `kv_per_request_bytes` to the answer.",
+    )
+    osl: int | None = Field(default=None, description="Output tokens per request; see `isl`.")
 
 
 class DeployRequest(BaseModel):
@@ -144,10 +162,16 @@ def create_app(
         body: BaseModel | None = None,
         include_as_query: bool = False,
         forced_params: dict[str, str] | None = None,
+        only_set_fields: bool = False,
+        omit: set[str] | None = None,
     ) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
         params = dict(request.query_params)
-        payload = body.model_dump(mode="json") if body is not None else None
+        payload = (
+            body.model_dump(mode="json", exclude_unset=only_set_fields, exclude=omit)
+            if body is not None
+            else None
+        )
         if include_as_query and payload is not None:
             include = payload.pop("include", None)
             if include is not None and "include" not in params:
@@ -193,7 +217,17 @@ def create_app(
     @app.post("/memory", operation_id="memory", tags=["inference"])
     async def memory(request: Request, body: MemoryRequest) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
-        return await proxy(request, base_url=clients.aisimulators_url, path="/memory", body=body)
+        # A pool described by an engine section takes every sizing limit from it.
+        # The defaults above would arrive as limits the caller chose, and the
+        # service refuses a limit sent beside the section, so only what the caller
+        # set is forwarded. Without a section the defaults are sent as before.
+        return await proxy(
+            request, base_url=clients.aisimulators_url, path="/memory", body=body,
+            only_set_fields=body.engine is not None,
+            # The engine-mode fields are optional additions: a request that does
+            # not use them is forwarded exactly as it was before they existed.
+            omit={name for name in ("engine", "role", "isl", "osl") if getattr(body, name) is None},
+        )
 
     @app.get("/backends", operation_id="backends", tags=["catalog"])
     async def backends(request: Request) -> Response:

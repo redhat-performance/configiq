@@ -238,6 +238,14 @@
   color: var(--blue);
 }
 
+.memoryStatus {
+  display: block;
+  font: 400 11.5px var(--mono);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--t2);
+}
+
 /* Direction only: no success/danger colour, because "higher" is not "better". */
 .delta {
   display: block;

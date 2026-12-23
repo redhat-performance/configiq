@@ -3,7 +3,7 @@
 
 """AISimulators REST API.
 
-Minimal service wrapping the aisimulate SDK for GPU recommendation,
+Minimal service wrapping the aisim SDK for GPU recommendation,
 single-point performance estimation, and memory estimation.
 See docs/api/openapi.yaml for the full spec.
 """
@@ -37,16 +37,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from aisimulate_core.sdk.backends.factory import get_backend
-from aisimulate_core.sdk.common import get_default_models
-from aisimulate_core.sdk.errors import (
+from aisim_core.sdk.backends.factory import get_backend
+from aisim_core.sdk.common import get_default_models
+from aisim_core.sdk.errors import (
     InsufficientMemoryError,
     KVCacheCapacityError,
     NoFeasibleConfigError,
 )
-from aisimulate_core.sdk.memory import estimate_kv_cache
-from aisimulate_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
-from aisimulate_core.sdk.utils import get_model_config_from_model_path
+from aisim_core.sdk.memory import estimate_kv_cache
+from aisim_core.sdk.perf_database import get_supported_databases, get_version_slots, load_system_spec
+from aisim_core.sdk.utils import get_model_config_from_model_path
 
 from .blis.catalog import CatalogChip, load_catalog
 from .blis.engines import BlisEngine, cached_engines
@@ -54,6 +54,8 @@ from .blis.errors import BlisCatalogError, BlisUnsupportedRequest
 from .blis.memory import PoolMemory as BlisPoolMemory
 from .blis.runner import BlisExecutionError, BlisTimeoutError
 from .blis.runtime import blis_commit, blis_release, resolve_runtime
+from .blis.scenario import api_kv_cache_dtype as blis_api_kv_cache_dtype
+from .blis.scenario import api_weight_quantization as blis_api_weight_quantization
 from .blis.service import EstimateInput as BlisEstimateInput
 from .blis.service import MemoryInput as BlisMemoryInput
 from .blis.service import RecommendInput as BlisRecommendInput
@@ -83,6 +85,9 @@ from .deploy import (
 from .deploy import (
     render_llmisvc as render_llmisvc_artifact,
 )
+from .engine_memory import EngineMemoryError
+from .engine_memory import read_role as read_engine_role
+from .engine_memory import resolve_role as resolve_engine_role
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
@@ -119,13 +124,13 @@ def _installed_aisimulate_version() -> str | None:
     instead of presenting a placeholder such as "unknown" as a release.
     """
     try:
-        from aisimulate import __version__
+        from aisim import __version__
 
         if isinstance(__version__, str) and __version__.strip():
             return _with_v_prefix(__version__)
     except Exception:  # pragma: no cover - the wheel ships __version__
         logger.debug(
-            "aisimulate.__version__ unavailable; using package metadata",
+            "aisim.__version__ unavailable; using package metadata",
             exc_info=True,
         )
     from importlib.metadata import version as distribution_version
@@ -378,8 +383,9 @@ class RecommendRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     fabric: str | None = Field(
         default=None,
@@ -652,8 +658,9 @@ class EstimateRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     fabric: str | None = Field(
         default=None,
@@ -1231,8 +1238,8 @@ class MemoryRequest(BaseModel):
     tp_size: int = Field(default=1)
     pp_size: int = Field(default=1)
     attention_dp_size: int = Field(default=1)
-    moe_tp_size: int | None = Field(default=None)
-    moe_ep_size: int | None = Field(default=None)
+    moe_tp_size: int | None = Field(default=None, gt=0)
+    moe_ep_size: int | None = Field(default=None, gt=0)
     gemm_quant_mode: str | None = Field(default=None)
     moe_quant_mode: str | None = Field(default=None)
     kvcache_quant_mode: str | None = Field(default=None)
@@ -1243,15 +1250,85 @@ class MemoryRequest(BaseModel):
         default=None,
         alias="model_config",
         examples=[None],
-        description="Pre-fetched HuggingFace model config.json. Skips HF download. "
-        "Leave null to let the service resolve the model from HuggingFace.",
+        description="Pre-fetched HuggingFace model config.json, used instead of the deployment's "
+        "offline model cache. Leave null to use that cache; a model it does not hold "
+        "needs its config sent here.",
     )
     simulator: str = Field(
         default="aisim",
         description="Simulator to use. Only simulators that report a memory capability accept this endpoint.",
     )
+    engine: EngineSection | None = Field(
+        default=None,
+        description=(
+            "An engine section a previous run reported (`include=engine`). The pool is sized "
+            "from the limits of one role of that section, so a caller forwards what it saved "
+            "instead of translating limits into the sizing fields above. The sizing fields "
+            "(parallelism, quantization, batch and token limits, memory fraction, backend and "
+            "its version, and the tolerance margin) come from the section and are refused beside "
+            "it; `model_path` must "
+            "name the section's model. A limit the section does not state is never guessed: "
+            "`tensor_parallel_size` and `max_num_seqs` are required, and the served context "
+            "falls back only to `isl + osl`."
+        ),
+    )
+    role: Literal["agg", "prefill", "decode"] | None = Field(
+        default=None,
+        description=(
+            "Which role of `engine` to size. Optional for an aggregated section; a "
+            "disaggregated one is sized one role per request. Refused without `engine`."
+        ),
+    )
+    isl: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Input length of the workload the pool serves. With `osl`, the response reports "
+            "the KV cache one request of that length holds as `kv_per_request_bytes`."
+        ),
+    )
+    osl: int | None = Field(default=None, gt=0, description="Output length; see `isl`.")
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _check_engine_fields(self) -> "MemoryRequest":
+        if (self.isl is None) != (self.osl is None):
+            raise ValueError("isl and osl describe one workload; send both or neither")
+        if self.engine is None:
+            if self.role is not None:
+                raise ValueError("role names a role of an engine section; send `engine` with it")
+            return self
+        supplied = sorted(self.model_fields_set & _ENGINE_SUPPLIED_MEMORY_FIELDS)
+        if supplied:
+            raise ValueError(
+                "engine supplies " + ", ".join(supplied)
+                + "; send them only when sizing without an engine section"
+            )
+        return self
+
+
+#: Request fields an engine section decides. Naming one beside `engine` would
+#: describe a mix of two configurations, so the request is refused instead.
+_ENGINE_SUPPLIED_MEMORY_FIELDS = frozenset({
+    "backend",
+    "backend_version",
+    "max_num_tokens",
+    "max_batch_size",
+    "memory_fraction_kind",
+    "memory_fraction_value",
+    "tp_size",
+    "pp_size",
+    "attention_dp_size",
+    "moe_tp_size",
+    "moe_ep_size",
+    "gemm_quant_mode",
+    "moe_quant_mode",
+    "kvcache_quant_mode",
+    "fmha_quant_mode",
+    "comm_quant_mode",
+    "tolerance_fraction",
+})
 
 
 class MemoryResponse(BaseModel):
@@ -1265,6 +1342,13 @@ class MemoryResponse(BaseModel):
     simulator: str = "aisim"
     #: The pool's own memory record, when the simulator reports one.
     pools: list[MemoryPool] = Field(default_factory=list)
+    #: The role of the request's `engine` section this answer sized; null when
+    #: the request described the pool with the sizing fields directly.
+    role: Literal["agg", "prefill", "decode"] | None = None
+    #: The KV cache one request of the stated `isl + osl` holds on one GPU
+    #: (`kv_size_per_token_bytes` times that length). Null when the request
+    #: stated no workload.
+    kv_per_request_bytes: int | None = None
     #: Things the caller must know about the answer, such as an input that was
     #: not applied. Empty when there is nothing to report.
     warnings: list[str] = Field(default_factory=list)
@@ -1339,14 +1423,14 @@ def _sdk_backend_id(backend: str) -> str:
 
 
 def _backend_memory_fraction(backend: str, backend_version: str | None = None) -> float:
-    from aisimulate_core.sdk.backends.factory import get_backend
+    from aisim_core.sdk.backends.factory import get_backend
 
     value = get_backend(_sdk_backend_id(backend)).get_default_free_gpu_memory_fraction(backend_version)
     return value if value is not None else _DEFAULT_GPU_MEMORY_UTILIZATION
 
 
 def _backend_memory_fraction_kind(backend: str) -> str:
-    from aisimulate_core.sdk.backends.factory import get_backend
+    from aisim_core.sdk.backends.factory import get_backend
 
     return "of_free" if get_backend(_sdk_backend_id(backend)).memory_fraction_of_free() else "of_total"
 
@@ -1502,7 +1586,7 @@ def _inclusive_tpot(ttft: float | None, tpot: float | None, osl: int) -> float |
 
 
 def _aisimulate_runner_factory():
-    from aisimulate.stack import resolve_runner_factory
+    from aisim.stack import resolve_runner_factory
 
     return resolve_runner_factory("engine")
 
@@ -1958,7 +2042,7 @@ def _aisimulate_recommendation_config(
     parallelism_override: int | None = None,
     candidate_timeout_override: int | None = None,
 ) -> Any:
-    from aisimulate.config.cli import CoreRecommendationConfig
+    from aisim.config.cli import CoreRecommendationConfig
 
     context_length = req.max_seq_len or req.isl + req.osl
     window_min_gpus, window_max_gpus = window or _effective_gpu_window(req)
@@ -2161,7 +2245,7 @@ def _validate_quant_modes(req: EstimateRequest) -> None:
     the field and the values the SDK accepts instead of letting the lookup
     fail.
     """
-    from aisimulate_core.quantization import (
+    from aisim_core.quantization import (
         GEMMQuantMode,
         KVCacheQuantMode,
         MoEQuantMode,
@@ -2188,7 +2272,7 @@ def _validate_quant_modes(req: EstimateRequest) -> None:
 def _aisimulate_prediction_config(req: EstimateRequest) -> dict[str, Any]:
     _validate_quant_modes(req)
 
-    from aisimulate.config.cli import CorePredictionConfig
+    from aisim.config.cli import CorePredictionConfig
 
     def worker(role: str) -> dict[str, Any]:
         if role == "agg":
@@ -3446,9 +3530,9 @@ def _capacity_shapes(
     each pool, so it cannot need fewer GPUs to hold weights plus KV than an
     aggregated deployment with the same worker shape.
     """
-    from aisimulate.sweeper.kv_estimate import feasible_shape_tokens
-    from aisimulate.sweeper.model_hw import resolve_model_hardware
-    from aisimulate.sweeper.parallel_enum import enumerate_parallel_configs
+    from aisim.sweeper.kv_estimate import feasible_shape_tokens
+    from aisim.sweeper.model_hw import resolve_model_hardware
+    from aisim.sweeper.parallel_enum import enumerate_parallel_configs
 
     facts = resolve_model_hardware(model_path, req.system, backend=backend)
     replica_configs = enumerate_parallel_configs(
@@ -3686,9 +3770,9 @@ def _capacity_disagg_candidates(
     estimated at batch size 1. Weights are replicated per pool, so a P/D pair is
     only offered as an option larger than the aggregated minimum.
     """
-    from aisimulate.sweeper.kv_estimate import feasible_shape_tokens
-    from aisimulate.sweeper.model_hw import resolve_model_hardware
-    from aisimulate.sweeper.parallel_enum import enumerate_disagg_configs
+    from aisim.sweeper.kv_estimate import feasible_shape_tokens
+    from aisim.sweeper.model_hw import resolve_model_hardware
+    from aisim.sweeper.parallel_enum import enumerate_disagg_configs
 
     try:
         facts = resolve_model_hardware(model_path, req.system, backend=backend)
@@ -4518,7 +4602,7 @@ def _run_capacity_recommendation(
     ``configs[0]`` remains the primary recommendation; the comparison set is
     returned separately as ``capacity_options``.
     """
-    from aisimulate.sweeper.kv_estimate import resolve_backend_version
+    from aisim.sweeper.kv_estimate import resolve_backend_version
 
     backend = _sdk_backend_id(req.backend)
     target_concurrency = int(req.target_concurrency or 0)
@@ -4705,7 +4789,7 @@ def _run_aisimulate_recommendation(
     candidate_timeout_override: int | None = None,
     effective_path: str | None = None,
 ):
-    from aisimulate.recommend import run_recommendation
+    from aisim.recommend import run_recommendation
 
     with _model_config_context(req, effective_path) as model_path:
         return run_recommendation(
@@ -4744,8 +4828,8 @@ def _run_pareto_recommendation(
 def _run_aisimulate_prediction(
     req: EstimateRequest, include: set[str], *, effective_path: str | None = None
 ):
-    from aisimulate.compiler import prediction_to_replay_spec
-    from aisimulate.sweeper.replay import ReplayOutputRequirements
+    from aisim.compiler import prediction_to_replay_spec
+    from aisim.sweeper.replay import ReplayOutputRequirements
 
     with _model_config_context(req, effective_path) as model_path:
         prediction_req = req.model_copy(update={"model_path": model_path})
@@ -5244,8 +5328,8 @@ def _engine_section_from_config(raw: dict[str, Any] | None, *, model: str) -> En
     """
     if not raw:
         return None
-    from aisimulate.compiler import prediction_to_replay_spec
-    from aisimulate.config.cli import CorePredictionConfig
+    from aisim.compiler import prediction_to_replay_spec
+    from aisim.config.cli import CorePredictionConfig
 
     try:
         config = CorePredictionConfig.model_validate(raw)
@@ -5539,6 +5623,25 @@ def _resource_refusal(e: Exception) -> _ClientError:
     )
 
 
+#: The SDK's offline refusal, which a ValueError wrapper or the supervised
+#: process boundary can carry as text without the exception's name.
+_MODEL_CONFIG_UNAVAILABLE_MESSAGE = re.compile(
+    r"ModelFileMissingError|offline \(AISIM_DATA_OFFLINE=1\):.*?(?:has no pinned commit|is not cached)"
+)
+
+
+def _is_model_config_unavailable(e: BaseException) -> bool:
+    """Whether the SDK refused for want of a model config in its offline cache.
+
+    The refusal crosses the supervised-process boundary as text, so match the
+    exception's name through its chain as well as its type.
+    """
+    return (
+        any(cls.__name__ == "ModelFileMissingError" for cls in type(e).__mro__)
+        or _MODEL_CONFIG_UNAVAILABLE_MESSAGE.search(_exception_chain_text(e)) is not None
+    )
+
+
 def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, system: str) -> None:
     # A handler that already chose a status and detail (for example the
     # capacity enumeration's no-fit 422) must keep it; re-wrapping it as a 500
@@ -5550,6 +5653,19 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
     # version that no declared version can serve. Both are client-actionable.
     if isinstance(e, _PerfDataGap):
         raise HTTPException(status_code=422, detail=e.detail())
+    # The deployment reads model configs from an offline cache, so a model it
+    # did not cache is the caller's to resolve: send the config with the request
+    # or choose a model the catalog lists. The SDK's own hint (a fetch command)
+    # is for an operator, so name the caller's options instead.
+    if _is_model_config_unavailable(e):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The Hugging Face config for model={model_path} is not available in this "
+                "deployment's offline model cache. Send it as model_config, or choose a model "
+                f"the catalog lists. SDK detail: {_unwrapped_detail(msg)}"
+            ),
+        )
     # The model does not fit in GPU memory for any parallel config, or the
     # requested batch exceeds KV-cache capacity for all of them. Both are
     # expected `NoResultsError` outcomes that more GPUs or a smaller batch can
@@ -5558,7 +5674,7 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
         _RESOURCE_REFUSAL_MESSAGE.search(_exception_chain_text(e))
     ):
         raise _resource_refusal(e)
-    # aisimulate's recommendation stack uses NoViableParallelConfig when a
+    # aisim's recommendation stack uses NoViableParallelConfig when a
     # bounded GPU window is too small to hold the model. That is an expected
     # no-result response (the caller may try a larger window), not a server
     # failure. Avoid a hard import of this optimizer-internal exception so the
@@ -5597,7 +5713,8 @@ def _common_error_handler(e: Exception, op: str, model_path: str, backend: str, 
         # incomplete (e.g. missing 'architectures'); str(KeyError('x')) is "'x'".
         detail = (
             f"Invalid or incomplete model_config for model={model_path}: missing key {msg}. "
-            "Omit model_config (or send null) to resolve the model from HuggingFace."
+            "Send a complete model_config, or omit it (or send null) to use the deployment's "
+            "offline model cache; a model the cache does not hold needs a valid inline config."
         )
         raise HTTPException(status_code=422, detail=detail)
     if isinstance(e, (ValueError, AttributeError)):
@@ -5617,7 +5734,7 @@ def _architecture_from_sm(sm_version: int) -> str:
 
 
 # Cache of system_id -> vendor device name, populated at startup from the
-# aisimulate SDK (via configiq.systems). aicostings loads the same map from
+# aisim SDK (via configiq.systems). aicostings loads the same map from
 # the same source so the two services never drift on GPU naming.
 # Only systems with genuine perf-data display names appear here; systems without
 # perf data are absent and get hidden from /systems (see get_systems). Startup
@@ -5767,7 +5884,7 @@ def _bundled_model_ids() -> set[str]:
     pinned. This is the SDK's own set: ``get_model_config_from_model_path`` uses
     it to choose the packaged file, so the gate cannot drift from the loader.
     """
-    from aisimulate_core.sdk.utils import DefaultHFModels
+    from aisim_core.sdk.utils import DefaultHFModels
 
     return DefaultHFModels
 
@@ -6108,7 +6225,7 @@ def get_backends(
 
 @app.on_event("startup")
 def startup_event():
-    """Load GPU display names from the aisimulate SDK at startup.
+    """Load GPU display names from the aisim SDK at startup.
 
     Systems without a loaded display name (no perf benchmark data) are excluded
     from /systems responses (see get_systems). If no display names load at all,
@@ -7054,6 +7171,9 @@ def post_memory(
             detail=f"The {simulator!r} simulator does not provide a KV-cache memory breakdown.",
         )
     includes = _parse_include(include)
+    role: Literal["agg", "prefill", "decode"] | None = None
+    if req.engine is not None:
+        req, role = _memory_request_from_engine(req, simulator)
     recorder = (
         _new_recorder(req, endpoint="/memory", simulator=simulator)
         if "debug" in includes
@@ -7107,6 +7227,8 @@ def post_memory(
             memory_breakdown=_blis_pool_breakdown(pool),
             pools=[pool],
             simulator="blis",
+            role=role,
+            kv_per_request_bytes=_kv_per_request_bytes(pool.kv.per_token_bytes, req),
             warnings=list(outcome.warnings),
             debug=_replay_record(recorder),
         )
@@ -7115,6 +7237,9 @@ def post_memory(
             capture_into(recorder),
             _with_model_config(req.model_path, req.model_config_data) as effective_path,
         ):
+            moe_tp_size, moe_ep_size = _resolve_moe_widths(
+                req.tp_size, req.attention_dp_size, req.moe_tp_size, req.moe_ep_size
+            )
             kwargs = {
                 "model_path": effective_path,
                 "system": req.system,
@@ -7132,8 +7257,8 @@ def post_memory(
                 "tp_size": req.tp_size,
                 "pp_size": req.pp_size,
                 "attention_dp_size": req.attention_dp_size,
-                "moe_tp_size": req.moe_tp_size,
-                "moe_ep_size": req.moe_ep_size,
+                "moe_tp_size": moe_tp_size,
+                "moe_ep_size": moe_ep_size,
                 "gemm_quant_mode": req.gemm_quant_mode,
                 "moe_quant_mode": req.moe_quant_mode,
                 "kvcache_quant_mode": req.kvcache_quant_mode,
@@ -7163,8 +7288,91 @@ def post_memory(
         ),
         tolerance_adjusted=raw.get("tolerance_adjusted"),
         simulator=simulator,
+        role=role,
+        kv_per_request_bytes=_kv_per_request_bytes(raw["kv_size_per_token_bytes"], req),
         debug=_replay_record(recorder),
     )
+
+
+def _kv_per_request_bytes(per_token_bytes: float, req: MemoryRequest) -> int | None:
+    """The KV cache one request of the stated workload holds on one GPU."""
+    if req.isl is None or req.osl is None:
+        return None
+    return int(per_token_bytes) * (req.isl + req.osl)
+
+
+def _memory_request_from_engine(
+    req: MemoryRequest, simulator: str
+) -> tuple[MemoryRequest, Literal["agg", "prefill", "decode"]]:
+    """The sizing request one role of the request's engine section describes.
+
+    The limits are read from the section, not re-derived: a caller that saved a
+    sweep row's engine asks about exactly the configuration that was evaluated.
+    A limit the section cannot state refuses the request with a 422 that names
+    it, rather than being filled in.
+    """
+    engine = req.engine
+    assert engine is not None
+    if req.model_path != engine.model:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"model_path {req.model_path!r} is not the engine section's model "
+                f"{engine.model!r}; the section describes one model."
+            ),
+        )
+    try:
+        inputs = read_engine_role(engine, resolve_engine_role(engine, req.role))
+    except EngineMemoryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    max_num_tokens = inputs.max_model_len
+    if max_num_tokens is None and req.isl is not None and req.osl is not None:
+        max_num_tokens = req.isl + req.osl
+    if max_num_tokens is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The {inputs.role} role states no max_model_len and the request states no "
+                "isl and osl, so the served context is unknown."
+            ),
+        )
+
+    if simulator == "blis":
+        # BLIS keeps its engine's own fraction unless one is stated, and sizes
+        # only from the device's total memory.
+        fraction_kind = "of_total"
+        fraction_value = inputs.memory_fraction
+        # The section states the engine's own names for these, and the request
+        # takes the API's.
+        gemm_quant_mode = blis_api_weight_quantization(inputs.gemm_quant_mode)
+        kvcache_quant_mode = blis_api_kv_cache_dtype(inputs.kvcache_quant_mode)
+    else:
+        fraction_kind = _backend_memory_fraction_kind(inputs.backend)
+        fraction_value = inputs.memory_fraction or _backend_memory_fraction(
+            inputs.backend, inputs.backend_version
+        )
+        gemm_quant_mode = inputs.gemm_quant_mode
+        kvcache_quant_mode = inputs.kvcache_quant_mode
+
+    resolved = req.model_copy(update={
+        "backend": inputs.backend,
+        "backend_version": inputs.backend_version,
+        "max_num_tokens": max_num_tokens,
+        "max_batch_size": inputs.max_num_seqs,
+        "memory_fraction_kind": fraction_kind,
+        "memory_fraction_value": fraction_value,
+        "tp_size": inputs.tp_size,
+        "pp_size": inputs.pp_size,
+        "attention_dp_size": inputs.attention_dp_size,
+        "moe_tp_size": inputs.moe_tp_size,
+        "moe_ep_size": inputs.moe_ep_size,
+        "gemm_quant_mode": gemm_quant_mode,
+        "kvcache_quant_mode": kvcache_quant_mode,
+        "engine": None,
+        "role": None,
+    })
+    return resolved, inputs.role
 
 
 def _model_specs(model_id: str) -> dict:
