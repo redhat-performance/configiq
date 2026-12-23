@@ -298,6 +298,13 @@ class TestStartup:
         assert state.recipes is not None and not state.recipes.live_review
         assert "INVENTORY_NAMESPACE, TARGET_PROJECT and KUBECONFIG" in state.live_reason
 
+    def test_an_invalid_target_project_names_that_setting_and_does_not_blame_the_snapshot(self, tmp_path):
+        catalog, snapshot = self.write(tmp_path)
+        state = build_state(self.settings(catalog, snapshot, TARGET_PROJECT="Team_A"))
+
+        assert state.recipes is None
+        assert "TARGET_PROJECT" in state.match_reason and "snapshot" not in state.match_reason
+
     def test_a_malformed_project_list_turns_matching_off(self, tmp_path):
         catalog, snapshot = self.write(tmp_path)
         state = build_state(self.settings(catalog, snapshot, ADDITIONAL_PROJECTS="not json"))

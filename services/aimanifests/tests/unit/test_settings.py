@@ -29,3 +29,12 @@ def test_a_malformed_project_list_is_a_reported_problem_not_a_crash():
         assert Settings.from_env({"ADDITIONAL_PROJECTS": raw}).problems == (
             "ADDITIONAL_PROJECTS must be a JSON list of project names.",
         )
+
+
+def test_a_project_name_that_is_not_valid_is_a_problem_with_that_setting():
+    assert Settings.from_env({"TARGET_PROJECT": "Team_A"}).problems == (
+        "TARGET_PROJECT must be a project name: lowercase letters, digits and hyphens, up to 63.",
+    )
+    (problem,) = Settings.from_env({"ADDITIONAL_PROJECTS": '["ok", "Bad Name"]'}).problems
+    assert "ADDITIONAL_PROJECTS" in problem and "Bad Name" in problem
+    assert Settings.from_env({"TARGET_PROJECT": "team", "ADDITIONAL_PROJECTS": '["a-b"]'}).problems == ()

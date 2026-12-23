@@ -15,6 +15,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .customize import NAME
+
 DEFAULT_CATALOG = "/opt/catalog/catalog.json.gz"
 
 
@@ -47,11 +49,18 @@ class Settings:
                 projects = tuple(parsed)
             except ValueError:
                 problems.append("ADDITIONAL_PROJECTS must be a JSON list of project names.")
+        target = env.get("TARGET_PROJECT", "").strip() or None
+        if target is not None and not NAME.fullmatch(target):
+            problems.append("TARGET_PROJECT must be a project name: lowercase letters, digits and hyphens, up to 63.")
+        for name in projects:
+            if not NAME.fullmatch(name):
+                problems.append(f"ADDITIONAL_PROJECTS names {name!r}, which is not a valid project name.")
+                break
         return cls(
             catalog_path=path("CATALOG_PATH") or Path(DEFAULT_CATALOG),
             snapshot_path=path("HARDWARE_SNAPSHOT_PATH"),
             inventory_namespace=env.get("INVENTORY_NAMESPACE", "").strip() or None,
-            target_project=env.get("TARGET_PROJECT", "").strip() or None,
+            target_project=target,
             additional_projects=projects,
             kubeconfig=path("KUBECONFIG"),
             problems=tuple(problems),

@@ -319,6 +319,23 @@ recipes:
 The chart creates **no RBAC**. CI asserts that, along with the other properties in
 [Checks](#checks).
 
+**Turning it on for an existing release.** `helm upgrade --reuse-values` keeps only
+the values the release stored and does not add the chart's newer defaults, so
+setting just `recipes.enabled` fails to render, with an error about a missing key
+that is not the cause. Use `--reset-then-reuse-values` (Helm 3.14 or later), which
+applies the new defaults and keeps what you set:
+
+```bash
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version <chart version> -n configiq --reset-then-reuse-values \
+  --set recipes.enabled=true \
+  --set recipes.image.tag=<aimanifests release> \
+  --set recipes.inputs=recipes-inputs
+```
+
+A release that never enables it is unaffected: an upgrade with `--reuse-values`
+still renders, with the service off.
+
 ### Inputs
 
 Two inputs, both supplied by you:
