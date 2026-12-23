@@ -50,6 +50,7 @@ def node(monkeypatch, catalog):  # noqa: F811
         "BLIS_PARETO_BUDGET_SECONDS",
         "BLIS_PARETO_SCREENING",
         "BLIS_PARETO_SCREEN_TOLERANCE",
+        "BLIS_RUN_TIMEOUT_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -378,6 +379,9 @@ class TestBounds:
 
         monkeypatch.setattr(blis_service, "run_blis", cut)
         monkeypatch.setenv("BLIS_PARETO_BUDGET_SECONDS", "20")
+        # The run's own limit is longer than the search budget, so it is the
+        # budget that supplies the shorter timeout.
+        monkeypatch.setenv("BLIS_RUN_TIMEOUT_SECONDS", "60")
 
         result = _sweep()
 
