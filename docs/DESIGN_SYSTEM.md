@@ -778,8 +778,8 @@ offers a ready-made manifest):
 
 | Where | Control | What it does |
 |---|---|---|
-| Framed by a dashboard that allows it | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
-| Standalone, the deployment can render | **Download** | Saves the manifest or bundle. |
+| Framed, and the dashboard allows a deployment | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
+| Otherwise, when the deployment can render | **Download** | Saves the manifest or bundle. A framed page the dashboard does not allow to deploy shows this too. |
 | Neither | nothing | The control is absent. |
 
 - The visible label stays one word. The accessible name and the tooltip carry the
