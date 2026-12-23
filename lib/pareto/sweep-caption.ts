@@ -8,24 +8,37 @@ const NON_FEASIBLE_STATUSES = [
   'resource_limited',
 ] as const
 
+type CoverageSweep = Pick<FrontierSweep, 'algorithm' | 'evaluated' | 'budgetExhausted'> &
+  Partial<Pick<FrontierSweep, 'maxTrials' | 'skippedExact' | 'skippedScreened' | 'skippedUnrun' | 'anchorConcurrency'>>
+
+function plural(count: number, noun: string): string {
+  return `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
+}
+
 /**
  * Describe how much of the search space a Pareto sweep covered.
  *
  * An enumerated sweep evaluates a known grid, so it can be called exhaustive;
- * a sampled sweep cannot. The caption must not confuse the two, and a spent
- * budget always makes the result non-exhaustive.
+ * a sampled sweep cannot. A planned sweep chose which points of a grid to run
+ * and says what it left out and why. The caption must not confuse the three,
+ * and a spent budget always makes the result non-exhaustive.
  */
 export function describeSweepCoverage(
-  sweep: Pick<FrontierSweep, 'algorithm' | 'evaluated' | 'budgetExhausted'> | null | undefined,
+  sweep: CoverageSweep | null | undefined,
   candidates: Pick<Candidate, 'status'>[],
 ): string {
   const evaluated = sweep?.evaluated ?? candidates.length
+  const planned = sweep?.skippedScreened != null
   const enumerated = sweep?.algorithm === 'enumerate'
   const budgetExhausted = sweep?.budgetExhausted === true
   const feasible = candidates.filter(candidate => candidate.status === 'feasible').length
 
   const parts = [
-    enumerated ? `${evaluated} evaluated` : `${evaluated} sampled`,
+    planned && sweep?.maxTrials != null
+      ? `${evaluated.toLocaleString('en-US')} of ${plural(sweep.maxTrials, 'grid point')} evaluated`
+      : enumerated || planned
+        ? `${evaluated} evaluated`
+        : `${evaluated} sampled`,
     `${feasible} feasible`,
   ]
   for (const status of NON_FEASIBLE_STATUSES) {
@@ -33,8 +46,12 @@ export function describeSweepCoverage(
     if (count > 0) parts.push(`${count} ${status.replace('_', ' ')}`)
   }
 
-  // An enumerated sweep is bounded by wall-clock search time (BLIS), while a
-  // sampled sweep is bounded by its trial count (AISim). Trial spend is
+  if (planned) {
+    return `${parts.join(' · ')} — ${describePlan(sweep, budgetExhausted)}`
+  }
+
+  // An enumerated sweep is bounded by wall-clock search time, while a
+  // sampled sweep is bounded by its trial count. Trial spend is
   // already visible in the counts above, so `budgetExhausted` means a
   // wall-clock budget stopped the search; say that rather than calling both a
   // "trial" budget.
@@ -47,6 +64,23 @@ export function describeSweepCoverage(
       : 'not exhaustive.'
 
   return `${parts.join(' · ')} — ${coverage}`
+}
+
+function describePlan(sweep: CoverageSweep | null | undefined, budgetExhausted: boolean): string {
+  const exact = sweep?.skippedExact ?? 0
+  const screened = sweep?.skippedScreened ?? 0
+  const unrun = sweep?.skippedUnrun ?? 0
+  if (budgetExhausted) {
+    return `the search time budget stopped it before the plan finished (${plural(unrun, 'planned point')} did not run).`
+  }
+  if (unrun > 0) {
+    return `the run limit stopped it before the plan finished (${plural(unrun, 'planned point')} did not run).`
+  }
+  const anchors = sweep?.anchorConcurrency?.length ? ` at ${sweep.anchorConcurrency.join(' and ')} concurrent requests` : ''
+  if (screened > 0) {
+    return `screened, not exhaustive: ${plural(exact, 'point')} that cannot change the frontier and ${plural(screened, 'point')} of topologies beaten at the anchor loads${anchors} were not run.`
+  }
+  return `${plural(exact, 'point')} that cannot change the frontier were not run; every other point ran.`
 }
 
 /**

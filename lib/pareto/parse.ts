@@ -300,6 +300,12 @@ export function parseSweep(value: unknown): FrontierSweep | null {
           (mode): mode is 'agg' | 'disagg' => mode === 'agg' || mode === 'disagg',
         )
       : null,
+    skippedExact: number(value.skipped_exact),
+    skippedScreened: number(value.skipped_screened),
+    skippedUnrun: number(value.skipped_unrun),
+    anchorConcurrency: Array.isArray(value.anchor_concurrency)
+      ? value.anchor_concurrency.filter((level): level is number => typeof level === 'number')
+      : null,
   }
 }
 

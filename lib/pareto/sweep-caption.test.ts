@@ -42,6 +42,57 @@ describe('describeSweepCoverage', () => {
     ).toBe('20 sampled · 1 feasible — not exhaustive: the search time budget was reached.')
   })
 
+  describe('a planned sweep', () => {
+    const planned = {
+      algorithm: 'screened_enumeration',
+      evaluated: 252,
+      maxTrials: 728,
+      budgetExhausted: false,
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    }
+
+    it('says what it chose from, what ran, and what it left out', () => {
+      expect(describeSweepCoverage(planned, [feasible, feasible, infeasible])).toBe(
+        '252 of 728 grid points evaluated · 2 feasible · 1 infeasible — screened, not exhaustive: ' +
+          '165 points that cannot change the frontier and 311 points of topologies beaten at the anchor loads ' +
+          'at 4 and 32 concurrent requests were not run.',
+      )
+    })
+
+    it('does not call a sweep with nothing screened out screened', () => {
+      expect(
+        describeSweepCoverage({ ...planned, evaluated: 574, skippedExact: 154, skippedScreened: 0 }, [feasible]),
+      ).toBe(
+        '574 of 728 grid points evaluated · 1 feasible — 154 points that cannot change the frontier were not run; every other point ran.',
+      )
+    })
+
+    it('reports the time budget stopping the plan', () => {
+      expect(
+        describeSweepCoverage({ ...planned, budgetExhausted: true, skippedUnrun: 109 }, [feasible]),
+      ).toBe(
+        '252 of 728 grid points evaluated · 1 feasible — the search time budget stopped it before the plan finished (109 planned points did not run).',
+      )
+    })
+
+    it('reports the run limit stopping the plan, which is not the time budget', () => {
+      expect(
+        describeSweepCoverage({ ...planned, skippedUnrun: 1 }, [feasible]),
+      ).toBe(
+        '252 of 728 grid points evaluated · 1 feasible — the run limit stopped it before the plan finished (1 planned point did not run).',
+      )
+    })
+
+    it('never calls a planned sweep exhaustive', () => {
+      for (const sweep of [planned, { ...planned, skippedScreened: 0 }]) {
+        expect(describeSweepCoverage(sweep, [feasible])).not.toMatch(/exhaustive over/)
+      }
+    })
+  })
+
   it('falls back to the ledger length when the sweep did not report a count', () => {
     expect(describeSweepCoverage(null, [feasible, feasible])).toBe(
       '2 sampled · 2 feasible — not exhaustive.',

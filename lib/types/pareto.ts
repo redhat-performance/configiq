@@ -205,6 +205,19 @@ export interface FrontierSweep {
    * assume both modes were searched.
    */
   modesSearched: ('agg' | 'disagg')[] | null
+  /**
+   * A sweep that plans its points reports the grid it chose from
+   * (`maxTrials`), what ran (`evaluated`), and why the rest did not. `skippedExact`
+   * counts points that could not change the frontier, `skippedScreened` points
+   * of topologies another beat at every anchor load (a heuristic), and
+   * `skippedUnrun` points the plan meant to run that a cap or the time budget
+   * stopped. All three are absent for a sampled or fully enumerated sweep.
+   */
+  skippedExact?: number | null
+  skippedScreened?: number | null
+  skippedUnrun?: number | null
+  /** The loads every topology was screened at. */
+  anchorConcurrency?: number[] | null
 }
 
 /** State of the Pareto companion sweep that runs alongside a sizing request. */
