@@ -106,6 +106,20 @@ they pin the cluster to an older one. `manual` upgrades it only from the chart
 `plugin.chartRef` names, and logs that it left the release alone when that is
 unset.
 
+If the plugin release has the recipes service on, the updater manages that too:
+its Role covers every kind the plugin chart renders in that case, and
+`scripts/check-fleet-chart.mjs` fails when it stops doing so. The service's image
+is not moved. The updater drops only the plugin's own `image.*` pins, so
+`recipes.image.tag` or `recipes.image.digest` stays what the install set, by
+design: a moving tag would change what the console offers to deploy without a
+change to the install. Move it by changing that value.
+
+**Upgrade this release first.** An existing fleet release keeps its old Role until
+it is upgraded, and that Role cannot create the service's NetworkPolicy. Set
+`recipes.enabled` in the plugin values only after the `deploy/fleet` release has
+been upgraded to a version that has the rule, or the updater's plugin upgrade
+fails and rolls back.
+
 Two things stay outside what the updater may do:
 
 - The chart's `registration.manage=true` writes `community-plugins-config` in

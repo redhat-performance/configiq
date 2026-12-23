@@ -101,6 +101,8 @@ services/               # Backend Python microservices (FastAPI), built as
                         # Consumed by the services below as a uv path dependency.
   aisimulators/        # FastAPI boundary for AISim and BLIS simulator APIs
   aicostings/           # GPU + LLM pricing API (scrapes providers into Valkey)
+  aimanifests/          # Read-only recipe matching and manifest review. Cluster-local,
+                        # no write access; the hardware adapter is imported in one module
 ```
 
 The `services/` tree is Python (FastAPI + uv), separate from the Next.js

@@ -46,6 +46,8 @@ export const REQUIRED_CHECKS = [
   'aisimulators API — lint and test',
   'aisimulators API — arm64 image',
   'aicostings API — lint and test',
+  'aimanifests API — lint and test',
+  'aimanifests API — image',
   ...Object.keys(EXTERNAL_CHECKS),
 ]
 

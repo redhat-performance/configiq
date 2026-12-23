@@ -111,6 +111,16 @@ nothing.
   request may fail while an upgrade completes.
 - The experimental setting is removed as part of the control's change, described in
   the service ADR.
+- The hosted sites are not Kubernetes installs. They run each image as a Podman
+  quadlet from the deployment repository (`configiq-deploy`), so the move is
+  also a change there: an `aimanifests` quadlet beside `aicostings`, the new
+  gateway URL in the site's and the MCP gateway's quadlets, and the service in
+  the deploy script's unit lists and its CI. The service is reached over the
+  host's container network like the others, so no hostname, certificate or
+  domain change is needed. **The host changes first.** A site release that
+  requires the URL must not reach a host that has no service to call, because
+  the host follows the release tag on its own. See
+  [the roadmap](../community-plugin/README.md).
 
 ## Not decided here
 

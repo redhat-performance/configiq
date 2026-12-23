@@ -41,6 +41,7 @@ flowchart LR
 
   subgraph relns["ConfigIQ release namespace"]
     plugin["configiq-plugin<br/>static bundle :8080"]
+    rec["configiq-recipes<br/>aimanifests :8080<br/>optional, cluster-local"]
     site["configiq-site<br/>Next.js :3000"]
     aisi["configiq-aisimulators<br/>:7860"]
     aic["configiq-aicostings<br/>:8080"]
@@ -52,6 +53,7 @@ flowchart LR
   console --> dash
   cm -. "registration entry" .-> dash
   dash -- "/_mf/configiq" --> plugin
+  dash -. "service proxy<br/>signed-in user" .-> rec
   console -- "renders" --> frame
   frame -- "HTTPS Route" --> site
   site -- "same-origin /api/*" --> aisi
@@ -75,6 +77,17 @@ Three boundaries matter:
    plugin imports only `shared/` from the site repository. (The site's embed
    tests import the plugin adapter on purpose, to prove the seam without a
    dashboard.) That is why the channel lives outside both.
+
+The optional **recipes service** is a second, read-only workload that the plugin
+chart can install beside the bundle. It matches published deployment recipes to
+the hardware an operator approved and returns a manifest to review; it creates
+nothing and holds no write access. It is reached only through the dashboard's
+service proxy, as the signed-in user, never through the site's anonymous Route,
+and a NetworkPolicy limits who can call it. The plugin itself stays a tokenless
+static bundle. See [the service](../services/aimanifests/README.md) and
+[the chart](../plugin/chart/README.md#recipes); the site experience and the
+plugin relay that connect them are separate changes, tracked in the
+[roadmap](community-plugin/README.md).
 
 ## What the dashboard adds
 
@@ -150,6 +163,7 @@ sequenceDiagram
 | `components/embed/` | Site, browser | Chrome hiding and restoration, navigation handset |
 | `components/deploy/` | Site, browser | The review dialog and the standalone artifact button |
 | `deploy/chart/` | Cluster | The site, its Service and Route, and the AISimulators service |
+| `services/aimanifests/` | Cluster | Optional read-only recipe matching and manifest review, installed by the plugin chart |
 
 ```mermaid
 flowchart LR

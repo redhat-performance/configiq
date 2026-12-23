@@ -1,0 +1,44 @@
+# Golden hardware snapshot for the contract test. It is in the format the pinned
+# adapter release reads (hardware.inference.openshift.io/v1alpha1). When a newer
+# adapter changes that format, tests/unit/test_contract.py fails first; regenerate this
+# file only as part of a deliberate move to the new release.
+apiVersion: hardware.inference.openshift.io/v1alpha1
+kind: HardwareCapabilitySnapshot
+capturedAt: '2026-12-22T00:00:00Z'
+publicationRevision: null
+rhoai:
+  version: '3.6'
+labelKeys:
+- nvidia.com/gpu.product
+outsideLabels: []
+classes:
+- nodeType: h200-8
+  classId: sha256:0889113e04d3203f0c401c17c0fd8b352b740dc607433779d3edcaa13320b001
+  revision: sha256:2b214ddf3326016519afcb268f63623b80b91a65265277668e4d020d87dd9078
+  decisionId: sha256:86ae35d58a6aa3b5742df94ef9d7162219f0106a911ae1954c1f0604aaec805d
+  selector:
+    nvidia.com/gpu.product: NVIDIA-H200
+  hardware:
+    product: NVIDIA-H200
+    architecture: hopper
+    gpusPerNode: 8
+    domainSizes:
+    - 8
+    rdmaPorts: null
+  infrastructure: null
+  formFactor: SXM
+  gpuResource: nvidia.com/gpu
+  network: null
+  schedulingTaints: false
+  members:
+  - token: sha256:ba3790e06fa4524e56d2f223576013c73a660055439f9046b17c621c6c1df9a3
+    labels:
+      nvidia.com/gpu.product: NVIDIA-H200
+    allocatableMilliCPU: 96000
+    allocatableBytes: 1000000000000
+  - token: sha256:9811fb1b3afa5a096ae6fe9541b1fa61bfd00018b9ee9b7f8111a47f287848e2
+    labels:
+      nvidia.com/gpu.product: NVIDIA-H200
+    allocatableMilliCPU: 96000
+    allocatableBytes: 1000000000000
+snapshotRevision: sha256:012664b952fe67995d81fbc035b2f364f4373fd4cdd8255eb32c62e1508e50dd

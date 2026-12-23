@@ -1,0 +1,57 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: glm-5-3-flash-h200-x8-mtp3
+spec:
+  model:
+    name: zai-org/GLM-5.3-Flash
+    uri: pvc://glm53-flash-model/GLM-5.3-Flash
+  parallelism:
+    tensor: 8
+  replicas: 1
+  router:
+    gateway: {}
+    route: {}
+  storageInitializer:
+    enabled: true
+  template:
+    containers:
+    - env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            key: HF_TOKEN
+            name: hf-token
+      - name: VLLM_ADDITIONAL_ARGS
+        value: --revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c --dtype bfloat16
+          --kv-cache-dtype fp8 --limit-mm-per-prompt '{"image":0,"video":0}' --enable-auto-tool-choice
+          --tool-call-parser glm47 --reasoning-parser glm47 --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
+      - name: HOME
+        value: /tmp
+      - name: HF_HOME
+        value: /home/nobody/.cache/huggingface
+      - name: VLLM_USE_RUST_FRONTEND
+        value: "0"
+      - name: VLLM_ENGINE_READY_TIMEOUT_S
+        value: "1800"
+      name: main
+      resources:
+        limits:
+          cpu: "32"
+          memory: 384Gi
+          nvidia.com/gpu: "8"
+        requests:
+          cpu: "32"
+          memory: 384Gi
+          nvidia.com/gpu: "8"
+      startupProbe:
+        failureThreshold: 240
+        periodSeconds: 10
+      volumeMounts:
+      - mountPath: /dev/shm
+        name: dshm
+    volumes:
+    - emptyDir:
+        medium: Memory
+        sizeLimit: 4Gi
+      name: dshm
