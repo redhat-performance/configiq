@@ -47,8 +47,9 @@ test('starts a framed settings page on the deployment profile', async ({ page })
   const site = await openFramedSettings(page)
 
   await expect(site.locator('#settings-simulator')).toHaveValue('blis')
-  await site.getByRole('button', { name: /Deployment artifacts/ }).click()
-  await expect(site.locator('#settings-deployment-enabled')).toBeChecked()
+  await site.getByRole('button', { name: /Deployment target/ }).click()
+  // There is no switch to turn deployment on: availability is a capability.
+  await expect(site.locator('#settings-deployment-enabled')).toHaveCount(0)
   // The configured target is a default, not a saved override, so the select
   // stays on its empty option and names the target it will use.
   await expect(site.locator('#settings-deployment-target')).toHaveValue('')
@@ -62,6 +63,9 @@ test('leaves a direct visit on the site defaults', async ({ page }) => {
 
   // Same deployment, same saved preferences, no frame: the site's own defaults.
   await expect(page.locator('#settings-simulator')).toHaveValue('aisim')
-  await page.getByRole('button', { name: /Deployment artifacts/ }).click()
-  await expect(page.locator('#settings-deployment-enabled')).not.toBeChecked()
+  await page.getByRole('button', { name: /Deployment target/ }).click()
+  // No deployment default applies outside the frame, and the service's own
+  // default is unavailable here, so the select names no configured target.
+  await expect(page.locator('#settings-deployment-target option').first())
+    .toHaveText('First available target')
 })

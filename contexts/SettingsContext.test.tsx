@@ -334,10 +334,10 @@ describe('Default system persistence', () => {
 
 /** The settings a deployment's embedded profile can change. */
 function EmbeddedConsumer() {
-  const { hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget,
+  const { hydrated, simulator, backendVersion, deploymentTarget,
     defaultDeploymentTarget } = useSettings()
   return <output>{JSON.stringify({
-    hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget, defaultDeploymentTarget,
+    hydrated, simulator, backendVersion, deploymentTarget, defaultDeploymentTarget,
   })}</output>
 }
 
@@ -346,13 +346,11 @@ async function renderEmbedded() {
 }
 
 describe('Embedded defaults', () => {
-  const DEPLOYMENT_ENABLED_KEY = 'settings_deployment_enabled'
   const DEPLOYMENT_TARGET_KEY = 'settings_deployment_target'
 
   beforeEach(() => {
     configuration.embeddedDefaults = {
       simulator: 'blis',
-      deploymentEnabled: true,
       deploymentTarget: 'llminferenceservice',
     }
   })
@@ -366,11 +364,9 @@ describe('Embedded defaults', () => {
 
     expect(state()).toMatchObject({
       simulator: 'blis',
-      deploymentEnabled: true,
       defaultDeploymentTarget: 'llminferenceservice',
     })
     expect(localStorage.getItem(SIMULATOR_KEY)).toBeNull()
-    expect(localStorage.getItem(DEPLOYMENT_ENABLED_KEY)).toBeNull()
     expect(localStorage.getItem(DEPLOYMENT_TARGET_KEY)).toBeNull()
   })
 
@@ -379,7 +375,6 @@ describe('Embedded defaults', () => {
 
     expect(state()).toMatchObject({
       simulator: 'aisim',
-      deploymentEnabled: false,
       defaultDeploymentTarget: null,
     })
   })
@@ -387,7 +382,6 @@ describe('Embedded defaults', () => {
   it('keeps what the reader saved', async () => {
     frame.framed = true
     localStorage.setItem(SIMULATOR_KEY, 'aisim')
-    localStorage.setItem(DEPLOYMENT_ENABLED_KEY, 'false')
     localStorage.setItem(DEPLOYMENT_TARGET_KEY, 'llm-d')
     await renderEmbedded()
 
@@ -395,10 +389,17 @@ describe('Embedded defaults', () => {
     // default when a dialog resolves one, but does not erase it.
     expect(state()).toMatchObject({
       simulator: 'aisim',
-      deploymentEnabled: false,
       deploymentTarget: 'llm-d',
       defaultDeploymentTarget: 'llminferenceservice',
     })
+  })
+
+  it('removes a value the retired deployment switch saved', async () => {
+    // Availability is a capability now, so a saved switch is only stale state.
+    localStorage.setItem('settings_deployment_enabled', 'true')
+    await renderEmbedded()
+
+    expect(localStorage.getItem('settings_deployment_enabled')).toBeNull()
   })
 
   it('drops a profile simulator the catalogue does not offer', async () => {

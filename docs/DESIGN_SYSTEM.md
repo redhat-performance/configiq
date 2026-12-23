@@ -771,6 +771,28 @@ states from the global tokens), and keep the box square:
   with extra inline space, so a destructive control never reads as one more
   information or deployment action.
 
+### Deploy and download controls
+One action vocabulary covers every page that can turn a result into something
+runnable (Recommend sizing, Predict performance, Saved results, and any page that
+offers a ready-made manifest):
+
+| Where | Control | What it does |
+|---|---|---|
+| Framed, and the dashboard allows a deployment | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
+| Otherwise, when the deployment can render | **Download** | Saves the manifest or bundle. A framed page the dashboard does not allow to deploy shows this too. |
+| Neither | nothing | The control is absent. |
+
+- The visible label stays one word. The accessible name and the tooltip carry the
+  rest and always contain the visible text: `Download manifest`, or
+  `Download manifest for <result>` where a page shows several results.
+- A control that cannot act in this deployment is absent, never disabled. A
+  control that is unavailable for this result (a calculation in flight, stale
+  inputs) is disabled with its reason, following *Icon-only actions* above.
+- Availability is a capability read from `/api/capabilities` (`deploy`) or the
+  dashboard's reply, never a preference and never inferred from where the page
+  is running. There is no setting that turns these controls on.
+- Framed and standalone controls never render together.
+
 ### Color Usage
 - **Blue (#0066cc)**: Primary actions, links, selected states, tour highlights
 - **Red is destructive only**: `--gc-danger` (#c9190b) is for removing or

@@ -37,3 +37,22 @@ it('ignores a malformed payload instead of throwing', () => {
   expect(parseCapabilities('nope')).toEqual(UNKNOWN_CAPABILITIES)
   expect(parseCapabilities({ costings: 'nope' })).toEqual(UNKNOWN_CAPABILITIES)
 })
+
+it('reads a render service that is not configured, with the variable to set', () => {
+  const capabilities = parseCapabilities({
+    deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+  })
+
+  expect(capabilities.deploy).toEqual({
+    available: false,
+    reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).',
+  })
+  // One feature being unavailable says nothing about the others.
+  expect(capabilities.costings).toEqual({ available: true, reason: null })
+})
+
+it('treats a payload without a deploy entry as able to render', () => {
+  // A probe that omits the field has not established anything about it.
+  expect(parseCapabilities({ costings: { available: true, reason: null } }).deploy)
+    .toEqual({ available: true, reason: null })
+})

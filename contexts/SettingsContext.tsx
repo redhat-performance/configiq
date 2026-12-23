@@ -56,7 +56,8 @@ const STORAGE_KEYS = {
   // on every system. Dropping it clears those stale literal pins.
   backendVersion: 'settings_backend_version_v2',
   costingsEnabled: 'settings_costings_enabled',
-  deploymentEnabled: 'settings_deployment_enabled',
+  /** Retired setting. Read only to delete a value an earlier version saved. */
+  retiredDeploymentEnabled: 'settings_deployment_enabled',
   deploymentTarget: 'settings_deployment_target',
   preferredCloudProvider: 'settings_preferred_cloud_provider',
   pricingSource: 'settings_pricing_source',
@@ -117,11 +118,6 @@ interface SettingsState {
   backendVersion: string;
   costingsEnabled: boolean;
   /**
-   * Show the experimental deployment-artifact controls. The REST and MCP
-   * endpoints are always available; this toggle only gates the UI.
-   */
-  deploymentEnabled: boolean;
-  /**
    * Deployment target saved by the reader, or null to use a default. The
    * service owns which target is its default; this is only an override.
    */
@@ -146,7 +142,6 @@ interface SettingsState {
    */
   applyViewForSession: (view: SessionViewOverride) => void;
   setCostingsEnabled: (v: boolean) => void;
-  setDeploymentEnabled: (v: boolean) => void;
   setDeploymentTarget: (v: string | null) => void;
   setPreferredCloudProvider: (v: string | null) => void;
   setPricingSource: (v: PricingSource) => void;
@@ -161,7 +156,6 @@ const SettingsContext = React.createContext<SettingsState>({
   simulator: NO_SIMULATOR,
   backendVersion: '',
   costingsEnabled: false,
-  deploymentEnabled: false,
   deploymentTarget: null,
   defaultDeploymentTarget: null,
   preferredCloudProvider: null,
@@ -174,7 +168,6 @@ const SettingsContext = React.createContext<SettingsState>({
   setBackendVersion: () => {},
   applyViewForSession: () => {},
   setCostingsEnabled: () => {},
-  setDeploymentEnabled: () => {},
   setDeploymentTarget: () => {},
   setPreferredCloudProvider: () => {},
   setPricingSource: () => {},
@@ -198,7 +191,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const backendVersion = sessionOverride?.backendVersion ?? backendVersionState;
   const inferenceBackend = sessionOverride?.backend ?? inferenceBackendState;
   const [costingsEnabled, setCostingsEnabledState] = React.useState(false);
-  const [deploymentEnabled, setDeploymentEnabledState] = React.useState(false);
   const [deploymentTarget, setDeploymentTargetState] = React.useState<string | null>(null);
   const [defaultDeploymentTarget, setDefaultDeploymentTargetState] = React.useState<string | null>(null);
   const [preferredCloudProvider, setPreferredCloudProviderState] = React.useState<string | null>(null);
@@ -281,10 +273,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       const savedCostings = localStorage.getItem(STORAGE_KEYS.costingsEnabled);
       setCostingsEnabledState(savedCostings === 'true');
 
-      const savedDeployment = localStorage.getItem(STORAGE_KEYS.deploymentEnabled);
-      setDeploymentEnabledState(savedDeployment !== null
-        ? savedDeployment === 'true'
-        : embedded?.deploymentEnabled === true);
+      // The experimental switch this key held is gone: availability is a
+      // capability now, so a saved value would only be a stale preference.
+      localStorage.removeItem(STORAGE_KEYS.retiredDeploymentEnabled);
 
       // An absent key means "no saved override"; do not persist a resolved id.
       setDeploymentTargetState(localStorage.getItem(STORAGE_KEYS.deploymentTarget));
@@ -366,11 +357,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(STORAGE_KEYS.costingsEnabled, String(v));
   }, []);
 
-  const setDeploymentEnabled = React.useCallback((v: boolean) => {
-    setDeploymentEnabledState(v);
-    localStorage.setItem(STORAGE_KEYS.deploymentEnabled, String(v));
-  }, []);
-
   const setDeploymentTarget = React.useCallback((v: string | null) => {
     setDeploymentTargetState(v);
     if (v) {
@@ -397,16 +383,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<SettingsState>(
     () => ({
       hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-      costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
+      costingsEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
       setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
       applyViewForSession,
-      setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
+      setCostingsEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
     }),
     [hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
-     costingsEnabled, deploymentEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
+     costingsEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
      setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
      applyViewForSession,
-     setCostingsEnabled, setDeploymentEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],
+     setCostingsEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],
   );
 
   return (
