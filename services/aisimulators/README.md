@@ -1169,11 +1169,11 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier. BLIS enumerates topology and closed-loop concurrency combinations,
-runs each through BLIS, and computes the measured non-dominated set over
+frontier. BLIS plans which topology and closed-loop concurrency combinations
+to run, runs them through BLIS, and computes the measured non-dominated set over
 throughput per user and throughput per GPU from those Results. That measured
 frontier is authoritative, and the response records `simulator="blis"` and
-`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+`sweep.algorithm="screened_enumeration"`. Neither simulator ever falls back to the other,
 because a frontier computed by another simulator would be misattributed.
 
 BLIS additionally carries its fitted decision stage over the same Results. When

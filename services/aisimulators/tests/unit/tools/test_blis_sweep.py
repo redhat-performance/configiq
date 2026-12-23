@@ -22,10 +22,24 @@ class TestIdleWorkers:
             ((4, 2), 4, False),
             ((4, 2), 2, True),
             ((8, 8), 64, False),
+            # Loads that are not powers of two: halving the pool must still hold
+            # every request, so four workers are kept for three requests.
+            ((4,), 3, False),
+            ((4,), 2, True),
+            ((8,), 5, False),
+            ((8,), 4, True),
+            ((2,), 3, False),
         ],
     )
-    def test_a_pool_with_more_workers_than_requests_is_idle(self, workers, concurrency, idle):
+    def test_a_pool_that_could_lose_half_its_workers_and_hold_every_request_is_idle(
+        self, workers, concurrency, idle
+    ):
         assert is_idle(workers, concurrency) is idle
+
+    @pytest.mark.parametrize("concurrency", [1, 2, 4, 8, 16, 32, 64])
+    @pytest.mark.parametrize("count", [1, 2, 4, 8])
+    def test_it_is_more_workers_than_requests_for_the_default_ladder(self, count, concurrency):
+        assert is_idle((count,), concurrency) is (count > concurrency)
 
 
 class TestAnchors:

@@ -5,9 +5,12 @@ at several closed-loop loads. The full grid is large and most of it cannot
 reach the frontier, so the sweep is planned rather than enumerated blindly:
 
 1. **Idle workers (exact).** A pool cannot be busier than the requests in
-   flight, so a point with more workers than concurrent requests measures the
-   same throughput as the same topology with the surplus workers removed, on
-   more GPUs. It is strictly dominated and is not run.
+   flight, so a point whose pool could lose half its workers and still hold
+   every request measures the same throughput as that smaller topology, on more
+   GPUs. It is strictly dominated and is not run. Worker counts in the grid are
+   powers of two, so halving is the next smaller shape; at a load that is not a
+   power of two, a pool that would need the larger shape (four workers for three
+   requests) is kept.
 2. **Anchors, then refinement.** Every remaining topology runs at two anchor
    loads. A topology that another topology beats by more than the tolerance in
    both objectives, at every anchor, is screened out; the rest run the other
@@ -42,8 +45,14 @@ RESERVE_FRACTION = 0.10
 
 
 def is_idle(workers: Sequence[int], concurrency: int) -> bool:
-    """True when a pool has more workers than there are requests in flight."""
-    return any(count > concurrency for count in workers)
+    """True when a pool could lose half its workers and still hold every request.
+
+    Such a point is strictly dominated by the same topology with the halved pool.
+    For the power-of-two loads of the default ladder this is the same as having
+    more workers than requests; for other loads it keeps a pool the next smaller
+    shape would not hold.
+    """
+    return any(count // 2 >= concurrency for count in workers)
 
 
 def anchor_indices(level_count: int) -> tuple[int, ...]:

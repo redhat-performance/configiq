@@ -10,7 +10,9 @@ import pytest
 import yaml
 
 from tests.unit.tools.test_blis import _capacity_input, _result, catalog  # noqa: F401
+from tools.api_service import host_limits
 from tools.api_service.blis import service as blis_service
+from tools.api_service.blis.runner import BlisExecutionError, BlisTimeoutError
 from tools.api_service.blis.runtime import BlisRuntime
 
 GRID = json.loads((Path(__file__).parent / "data" / "blis_pareto_grid.json").read_text())
@@ -38,6 +40,10 @@ def node(monkeypatch, catalog):  # noqa: F811
         blis_service, "load_system_spec", lambda _system: {"node": {"num_gpus_per_node": 8}}
     )
     monkeypatch.setattr(blis_service, "_pareto_concurrency_levels", lambda: list(LEVELS))
+    # The sweep reads the container's own CPU and memory limits; a test host with
+    # a quota must not change how many runs go at once.
+    monkeypatch.setattr(host_limits, "cpu_quota_cores", lambda *_a: None)
+    monkeypatch.setattr(host_limits, "memory_limit_bytes", lambda *_a: None)
     for name in (
         "BLIS_PARETO_PARALLELISM",
         "BLIS_PARETO_MAX_RUNS",
@@ -339,6 +345,64 @@ class TestBounds:
         assert result.search_summary["budget_exhausted"] is False
         assert result.search_summary["skipped_unrun"] > 0
 
+    def test_a_run_cap_that_cuts_refinement_is_unrun_not_screened_when_screening_is_off(self, node, monkeypatch):
+        calls: list[tuple[str, int]] = []
+        _replay_recorded_grid(monkeypatch, calls)
+        monkeypatch.setenv("BLIS_PARETO_SCREENING", "off")
+        # The anchors (189 points) fit; the refinement of the other loads does not.
+        monkeypatch.setenv("BLIS_PARETO_MAX_RUNS", "300")
+
+        result = _sweep(**GOAL_REQUESTS["throughput demand, no SLA"])
+
+        summary = result.search_summary
+        assert len(calls) < 574
+        assert summary["skipped_screened"] == 0
+        assert summary["skipped_unrun"] == 574 - len(calls)
+        assert summary["budget_exhausted"] is False
+        accounted = (
+            summary["evaluated_configurations"]
+            + summary["skipped_idle_workers"]
+            + summary["skipped_sla_ladder"]
+            + summary["skipped_screened"]
+            + summary["skipped_unrun"]
+        )
+        assert accounted == summary["candidate_configurations"]
+
+    def test_a_run_cut_short_by_the_search_budget_says_the_budget_stopped_the_sweep(self, node, monkeypatch):
+        def cut(_runtime, run_request, *, timeout_seconds):
+            topology, concurrency = _topology(run_request)
+            if (topology, concurrency) == ("agg-tp1", 4):
+                raise BlisTimeoutError("cut off by the remaining search time")
+            tokens, ttft, itl, e2e = GRID["rows"][topology][str(concurrency)]
+            return _result(completed=concurrency, tok_s=tokens, ttft=ttft, itl=itl, e2e=e2e)
+
+        monkeypatch.setattr(blis_service, "run_blis", cut)
+        monkeypatch.setenv("BLIS_PARETO_BUDGET_SECONDS", "20")
+
+        result = _sweep()
+
+        assert result.search_summary["budget_exhausted"] is True
+        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-c4")
+        assert row["status"] == "timed_out"
+
+    def test_a_run_that_reaches_its_own_limit_is_not_a_budget_stop(self, node, monkeypatch):
+        def slow_one(_runtime, run_request, *, timeout_seconds):
+            topology, concurrency = _topology(run_request)
+            if (topology, concurrency) == ("agg-tp1", 4):
+                raise BlisTimeoutError("the run's own limit")
+            tokens, ttft, itl, e2e = GRID["rows"][topology][str(concurrency)]
+            return _result(completed=concurrency, tok_s=tokens, ttft=ttft, itl=itl, e2e=e2e)
+
+        monkeypatch.setattr(blis_service, "run_blis", slow_one)
+        # The run limit is below the time left, so the run was cut by its own limit.
+        monkeypatch.setenv("BLIS_RUN_TIMEOUT_SECONDS", "5")
+
+        result = _sweep()
+
+        assert result.search_summary["budget_exhausted"] is False
+        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-c4")
+        assert row["status"] == "timed_out"
+
     def test_the_time_budget_stops_new_runs_and_says_so(self, node, monkeypatch):
         def slow(_runtime, run_request, *, timeout_seconds):
             time.sleep(0.4)
@@ -406,6 +470,33 @@ class TestReplayArtifacts:
 
         assert recorded == [row["candidate_id"] for row in result.candidates]
         assert all(label for label in recorded)
+
+    def test_a_failed_or_timed_out_run_is_still_recorded(self, node, monkeypatch):
+        def fail(_runtime, run_request, *, timeout_seconds):
+            topology, concurrency = _topology(run_request)
+            if (topology, concurrency) == ("agg-tp1", 4):
+                raise BlisExecutionError("the run failed")
+            if (topology, concurrency) == ("agg-tp2", 4):
+                raise BlisTimeoutError("the run timed out")
+            tokens, ttft, itl, e2e = GRID["rows"][topology][str(concurrency)]
+            return _result(completed=concurrency, tok_s=tokens, ttft=ttft, itl=itl, e2e=e2e)
+
+        monkeypatch.setattr(blis_service, "run_blis", fail)
+        recorded: list[str] = []
+        monkeypatch.setattr(blis_service, "active_recorder", lambda: object())
+        monkeypatch.setattr(
+            blis_service, "capture_blis_run", lambda **artifact: recorded.append(artifact["label"])
+        )
+
+        result = _sweep()
+
+        by_id = {row["candidate_id"]: row["status"] for row in result.candidates}
+        assert by_id["agg-tp1-c4"] == "failed"
+        assert by_id["agg-tp2-c4"] == "timed_out"
+        # A debug request keeps the command of the runs that need diagnosing.
+        assert "agg-tp1-c4" in recorded
+        assert "agg-tp2-c4" in recorded
+        assert recorded == [row["candidate_id"] for row in result.candidates]
 
     def test_nothing_is_collected_when_nothing_is_recording(self, node, monkeypatch):
         _replay_recorded_grid(monkeypatch)

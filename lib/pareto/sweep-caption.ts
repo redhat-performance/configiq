@@ -71,7 +71,11 @@ function describePlan(sweep: CoverageSweep | null | undefined, budgetExhausted: 
   const screened = sweep?.skippedScreened ?? 0
   const unrun = sweep?.skippedUnrun ?? 0
   if (budgetExhausted) {
-    return `the search time budget stopped it before the plan finished (${plural(unrun, 'planned point')} did not run).`
+    // A run the budget cut short is in the ledger as timed out, so no planned
+    // point may be left unrun and the sweep is still unfinished.
+    return unrun > 0
+      ? `the search time budget stopped it before the plan finished (${plural(unrun, 'planned point')} did not run).`
+      : 'the search time budget stopped it before the plan finished.'
   }
   if (unrun > 0) {
     return `the run limit stopped it before the plan finished (${plural(unrun, 'planned point')} did not run).`

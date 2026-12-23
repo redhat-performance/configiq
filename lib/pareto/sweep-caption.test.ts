@@ -78,6 +78,14 @@ describe('describeSweepCoverage', () => {
       )
     })
 
+    it('reports the time budget even when it cut a run short and left no point unrun', () => {
+      expect(
+        describeSweepCoverage({ ...planned, budgetExhausted: true, skippedUnrun: 0 }, [feasible]),
+      ).toBe(
+        '252 of 728 grid points evaluated · 1 feasible — the search time budget stopped it before the plan finished.',
+      )
+    })
+
     it('reports the run limit stopping the plan, which is not the time budget', () => {
       expect(
         describeSweepCoverage({ ...planned, skippedUnrun: 1 }, [feasible]),

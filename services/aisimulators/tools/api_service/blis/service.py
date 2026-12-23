@@ -2459,12 +2459,13 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             scenario, prefill_instances, decode_instances = _candidate_scenario(
                 resolved, request, candidate, concurrency=concurrency, fabric=fabric,
             )
+            remaining = max(hard_deadline - time.monotonic(), 0.001)
             try:
                 result = _run_scenario(
                     resolved,
                     scenario,
                     prefix=request.prefix,
-                    timeout_seconds=min(_run_timeout_seconds(), max(hard_deadline - time.monotonic(), 0.001)),
+                    timeout_seconds=min(_run_timeout_seconds(), remaining),
                     prefill_instances=prefill_instances,
                     decode_instances=decode_instances,
                     num_requests=concurrency,
@@ -2472,12 +2473,20 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     capture_sink=captured.append if recording else None,
                 )
             except BlisTimeoutError:
+                # The artifact is captured before the run starts, so a debug
+                # request keeps the command of the run that needs diagnosing.
+                if remaining < _run_timeout_seconds():
+                    # The search budget cut this run short, not its own limit,
+                    # so the sweep stopped on time and the frontier may lack it.
+                    budget_stopped = True
                 return _ParetoOutcome(
                     row=_pareto_failure_row(candidate, candidate_id, topology, status="timed_out", reason="timeout"),
+                    capture=captured[0] if captured else None,
                 )
             except BlisExecutionError:
                 return _ParetoOutcome(
                     row=_pareto_failure_row(candidate, candidate_id, topology, status="failed", reason="execution_error"),
+                    capture=captured[0] if captured else None,
                 )
         raw = normalize_result(result)
         pools = pool_memory_from_result(result) if request.include_memory else ()
@@ -2577,7 +2586,8 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             if not rungs:
                 continue
             if len(rungs) > budget_left:
-                kept.discard(index)
+                # Screening kept this topology; the run cap is what stops it,
+                # so its points are counted as unrun, not as screened out.
                 continue
             budget_left -= len(rungs)
             ladders.append((index, rungs))
