@@ -23,6 +23,7 @@ import {
 } from '@patternfly/react-charts/victory';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
 import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 import { FieldHelp } from '@/components/ui/FieldHelp';
@@ -58,12 +59,19 @@ interface FrontierPanelProps {
   /** Gateway timeout the sweep must finish inside, when known. */
   timeoutSeconds?: number | null;
   /**
-   * Show the per-row deploy action. The page decides: framed by a dashboard
-   * whose capability reply allows a deployment, or standalone with the
-   * experimental setting on. False means no column at all.
+   * Show the per-row action. The page decides: framed by a dashboard whose
+   * capability reply allows a deployment, or standalone where the deployment can
+   * render a manifest. False means no column at all.
    */
   deployEnabled?: boolean;
-  /** Open the deployment action for a row. */
+  /**
+   * What the row action does. `deploy` creates the serving resource in a
+   * dashboard; `download` offers the rendered manifest where there is no cluster
+   * to create into. The page passes the same choice its header control follows,
+   * so a row and the header never name different actions.
+   */
+  deployAction?: DeployAction;
+  /** Open the row's action for a candidate. */
   onDeploy?: (candidate: Candidate) => void;
   /**
    * Build the comparison snapshot for a row. The save control lives here so a
@@ -364,14 +372,37 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
   );
 }
 
+export type DeployAction = 'deploy' | 'download';
+
+const ROW_ACTION = {
+  deploy: {
+    column: 'Deploy',
+    icon: <CubesIcon />,
+    label: (name: string) => `Deploy ${name}`,
+    unavailable: (name: string, reason: string) => `Deploy unavailable for ${name}. ${reason}`,
+    tooltip: "Deploy from this candidate's evaluated limits.",
+    noHandler: 'Deployment is unavailable here.',
+  },
+  download: {
+    column: 'Download',
+    icon: <DownloadIcon />,
+    // The header control's accessible name, so one action has one name.
+    label: (name: string) => `Download manifest for ${name}`,
+    unavailable: (name: string, reason: string) => `Download manifest unavailable for ${name}. ${reason}`,
+    tooltip: "Download this candidate's manifest, rendered from its evaluated limits.",
+    noHandler: 'Download is unavailable here.',
+  },
+} as const;
+
 interface CandidateTableProps {
   candidates: Candidate[];
   frontierIds: Set<string>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   caption: string;
-  /** Show the deploy column when the page offers a deployment action here. */
+  /** Show the action column when the page offers a deployment action here. */
   deployEnabled?: boolean;
+  deployAction?: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   /** Build a comparison snapshot for a row; the control decides when it saves. */
   buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
@@ -385,17 +416,20 @@ interface CandidateTableProps {
 
 function DeployControl({
   candidate,
+  action,
   onDeploy,
   blockedReason,
 }: {
   candidate: Candidate;
+  action: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   blockedReason?: string | null;
 }) {
   const name = displayCandidateName(candidate);
+  const words = ROW_ACTION[action];
   const reason = blockedReason
     ?? candidateDeployBlock(candidate)
-    ?? (onDeploy == null ? 'Deployment is unavailable here.' : null);
+    ?? (onDeploy == null ? words.noHandler : null);
 
   if (reason != null) {
     return (
@@ -403,21 +437,21 @@ function DeployControl({
         <span
           className={styles.actionUnavailable}
           tabIndex={0}
-          aria-label={`Deploy unavailable for ${name}. ${reason}`}
+          aria-label={words.unavailable(name, reason)}
         >
-          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={<CubesIcon />} />
+          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={words.icon} />
         </span>
       </Tooltip>
     );
   }
 
   return (
-    <Tooltip content="Deploy from this candidate's evaluated limits.">
+    <Tooltip content={words.tooltip}>
       <Button
         variant="plain"
         size="sm"
-        aria-label={`Deploy ${name}`}
-        icon={<CubesIcon />}
+        aria-label={words.label(name)}
+        icon={words.icon}
         onClick={event => {
           event.stopPropagation();
           onDeploy?.(candidate);
@@ -466,6 +500,7 @@ function CandidateTable({
   onSelect,
   caption,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason,
@@ -500,7 +535,7 @@ function CandidateTable({
             <th scope="col" className={styles.numeric}>TPOT</th>
             <th scope="col">Topology</th>
             {buildEntryFor != null && <th scope="col">Save</th>}
-            {deployEnabled && <th scope="col">Deploy</th>}
+            {deployEnabled && <th scope="col">{ROW_ACTION[deployAction].column}</th>}
           </tr>
         </thead>
         <tbody>
@@ -556,6 +591,7 @@ function CandidateTable({
                   <td className={styles.actionCell}>
                     <DeployControl
                       candidate={candidate}
+                      action={deployAction}
                       onDeploy={onDeploy}
                       blockedReason={deployBlockedReason}
                     />
@@ -859,6 +895,7 @@ export function FrontierPanel({
   elapsed = 0,
   timeoutSeconds = null,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason = null,
@@ -965,6 +1002,7 @@ export function FrontierPanel({
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
           deployEnabled={deployEnabled}
+          deployAction={deployAction}
           onDeploy={onDeploy}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -1108,6 +1146,7 @@ export function FrontierPanel({
                     : `Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`
                 }
                 deployEnabled={deployEnabled}
+                deployAction={deployAction}
                 onDeploy={onDeploy}
                 buildEntryFor={buildEntryFor}
                 deployBlockedReason={deployBlockedReason}
