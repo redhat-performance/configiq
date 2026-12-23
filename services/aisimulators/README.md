@@ -190,6 +190,37 @@ value is a 422. A value equal to the model's own checkpoint format (the catalog'
 out of the scenario, because the engine already prices the checkpoint in that
 format; only a different format is applied.
 
+`POST /memory` can also size a pool from an engine section a previous run
+reported instead of from the sizing fields. Send the section as `engine` (a
+sweep row's `candidates[].engine` or a result's `engine`), the `role` to size
+(`agg`, `prefill` or `decode`) and, optionally, the workload's `isl` and `osl`:
+
+- The role's parallelism, quantization and KV dtype, `max_num_seqs`, and memory
+  fraction are read from the section, so a client forwards what it saved and
+  never translates a limit into a memory-request field. A fraction the section
+  does not state falls back to the backend's documented default for AISim and to
+  the engine's own for BLIS.
+- A disaggregated section is sized one role per request, so a client asks once
+  per pool and reads each answer's `role`. A disaggregated section with no `role`
+  is a 422.
+- Sizing fields sent beside `engine` (`backend`, `backend_version`,
+  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths, the
+  quantization modes and `tolerance_fraction`) are a 422, as is a `model_path` that
+  is not the section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
+  the served context is the section's `max_model_len` or else `isl + osl`; a
+  limit the section leaves unmodeled is never guessed. A pipeline or data width it
+  does not model is one, and the two MoE widths are forwarded only as a pair.
+- `isl` and `osl` together add `kv_per_request_bytes` to the answer:
+  `kv_size_per_token_bytes` (one rank's bytes per token) times `isl + osl`, so it
+  is one GPU's share of one request's KV cache.
+- The answer names the `simulator` and the `role` it sized, and a simulator
+  without the memory capability is refused as below.
+
+A Pareto sweep's `candidates[]` carry no memory block of their own (`configs[]`
+reports pool memory only for the rows it sizes, under `include=memory`); a client
+that needs a candidate's memory asks `POST /memory` with that candidate's
+`engine`, when it needs it.
+
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
 record answers with an empty `pools` list, and `warnings` carries anything the

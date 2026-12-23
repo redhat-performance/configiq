@@ -47,8 +47,8 @@ interface SaveToComparisonButtonProps {
 /**
  * Save the current result to the browser-local comparison set.
  *
- * The snapshot is written on this device only; nothing is sent to a ConfigIQ
- * service. Feedback is the control's own label, so the header never grows a
+ * The snapshot is written on this device only; saving sends nothing to a
+ * ConfigIQ service. Feedback is the control's own label, so the header never grows a
  * status sentence and the neighbouring actions do not move. A refusal is
  * announced in a hidden live region and its reason is available on the button
  * itself, rather than printed inline where it would reflow the toolbar.
