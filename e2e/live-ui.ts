@@ -6,7 +6,6 @@ import type { WorkloadPreset } from '../lib/workload-presets'
 import type { ConcurrencyPreset } from '../lib/concurrency-presets'
 import { formatApiError, parseFrontierBody } from '../lib/pareto/parse'
 import { describeSweepCoverage } from '../lib/pareto/sweep-caption'
-import { COLLAPSE_THRESHOLD } from '../lib/pareto/table-rows'
 import { readSimulatorCatalog, type LiveSimulatorCatalog } from './live-catalog'
 import { matrixDemandRate } from './test-matrix'
 
@@ -843,10 +842,10 @@ export async function checkRecommend(
     const failed = parsed!.candidates.filter(candidate => candidate.status !== 'feasible')
     if (feasible.length > 0) {
       // A long table opens on the frontier, the best rows and the
-      // recommendation; the rest are behind a disclosure.
+      // recommendation, with the rest behind a disclosure. The panel renders
+      // that disclosure only when a row is hidden, so open it when it is there.
       const others = frontier.getByRole('button', { name: /^Show \d+ other evaluated candidates?$/ })
-      if (feasible.length > COLLAPSE_THRESHOLD) {
-        await expect(others).toBeVisible()
+      if (await others.count() > 0) {
         await others.click()
       }
       const table = frontier.getByRole('table', { name: /Feasible candidates/ })
