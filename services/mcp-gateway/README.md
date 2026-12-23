@@ -13,11 +13,7 @@ process, separate from the horizontally-scaled AISimulators REST service.
 
 ## Tools
 
-- `recommend`, `predict`, `estimate`, `memory`. `memory` can size one role of an
-  `engine` section a previous answer returned (`include=engine`): send `engine`,
-  `role`, and optionally `isl` and `osl`. Only the fields the caller sets are
-  forwarded in that form, because the service refuses sizing limits beside the
-  section; without `engine` the documented defaults are sent as before.
+- `recommend`, `predict`, `estimate`, `memory`
 - `backends`, `models`, `systems`
 - `pricing_sources`, `pricing_models`, `pricing_systems`
 

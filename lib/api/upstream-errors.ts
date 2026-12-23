@@ -78,3 +78,28 @@ export function classifyUpstreamStatus(
   if (status >= 400) return 'INVALID_REQUEST'
   return 'AISIM_INVALID_RESPONSE'
 }
+
+/**
+ * The HTTP status a same-origin route answers with for each error code the
+ * AISimulators clients produce. A code no client emits is a fault in this app,
+ * so it answers 500. A `Map` keeps the lookup to declared entries.
+ */
+const ERROR_STATUS = new Map<string, number>([
+  ['INVALID_REQUEST', 400],
+  ['AISIM_NOT_CONFIGURED', 503],
+  ['AISIM_UNAVAILABLE', 502],
+  ['AISIM_TIMEOUT', 504],
+  ['AISIM_INVALID_RESPONSE', 502],
+  ['AISIM_NO_CONFIGURATION', 422],
+  ['AISIM_BUSY', 429],
+  ['AISIM_UNSUPPORTED', 422],
+  ['OOM', 422],
+  ['OOM_MODEL', 422],
+  ['OOM_KV_CACHE', 422],
+  ['SIMULATOR_MISMATCH', 502],
+  ['INTERNAL_ERROR', 500],
+])
+
+export function errorStatusFor(code: string): number {
+  return ERROR_STATUS.get(code) ?? 500
+}
