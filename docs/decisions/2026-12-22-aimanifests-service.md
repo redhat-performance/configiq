@@ -87,9 +87,38 @@ operator may instead supply a catalog in a ConfigMap. The service never accepts 
 catalog from the browser. Whether this content later moves into this repository
 is a separate decision, and the fetch step is the only part that would change.
 
-**The hardware snapshot is supplied by the operator.** It is exported from the
-cluster by the adapter and mounted as a ConfigMap. Only `match` needs it. The
-catalog's license notice ships with the image.
+**The hardware snapshot is supplied by the operator.** Only `match` needs it. The
+catalog's license notice ships with the image. See the next section for where it
+comes from.
+
+**ConfigIQ does not scan clusters.** `match` consumes hardware information that
+another component produces. Today that is the inference hardware adapter: its
+capability export, mounted as a ConfigMap, for offline matching, and its shared
+inventory for live review. The service delegates matching and the adaptation of a
+manifest to that adapter and adds no discovery of its own. Three consequences
+shape the design.
+
+- **Structural, not live.** The adapter describes approved capacity: node types,
+  GPUs per node, form factor and placement. It deliberately does not report which
+  GPUs are free now. The page says "approved hardware", never "available", and
+  nothing here depends on live availability.
+- **The adapter's format is a prerelease.** Its snapshot is `v1alpha1` and may
+  change. The service pins one exact adapter release, reports that release and the
+  snapshot's version in `GET /capabilities`, and refuses a snapshot it does not
+  understand with an explicit error. It does not guess. Tests run against a
+  committed snapshot fixture, and the image build checks that the pinned adapter
+  loads the catalog it fetched. Moving to a newer adapter is a deliberate change.
+- **One seam.** Every adapter type stays inside one module of the service. The
+  API and the page speak ConfigIQ's vocabulary (hardware, project, placement
+  constraints) and carry opaque revisions, and a test fails if adapter imports
+  appear elsewhere. Another producer of hardware information, such as a different
+  scanner, could be supported by changing that module, or by producing the same
+  snapshot. Which producer is canonical is not decided here.
+
+**Live review needs a read-only account, and the operator grants it.** The account
+reads the shared inventory the adapter publishes and the platform's version, as
+the adapter documents for its reviewers. The chart creates none of these grants.
+The offline snapshot path needs no cluster access at all.
 
 **The adapter is a pinned wheel and the image is ours.** The service depends on a
 specific adapter release, locked in `uv.lock`. CI lints and tests the service,
@@ -143,6 +172,24 @@ deployment page, and a public page never mentions a create.
   one a running service has. Tests use synthetic fixtures, so they stay hermetic.
 - The renderer's move into this service is decided separately.
 
+## Alternatives considered
+
+- **A dashboard-side cluster API that carries the caller's credential and keeps
+  durable receipts.** It was proposed in the roadmap draft. It doubles the trust
+  surface, leaves open how the caller's identity reaches the service, and moves
+  the hardest security work first. A read-only service behind the proxy and RBAC,
+  with writes left on the user's own session, meets the need. It is worth
+  revisiting only for a concrete requirement the simpler design cannot meet.
+- **Reading Node labels and `HardwareProfile` objects as the user through the
+  proxy.** Not chosen for matching: a recipe's fit depends on network bindings,
+  form factor, placement and administrator approval, which labels do not carry.
+  The labels may later supply "what exists" facts and are compatible with this
+  decision.
+- **A scanner of our own.** Rejected. Discovery is already being built in more than
+  one place, and reconciling them is not ConfigIQ's job.
+- **Matching against live availability.** Rejected. Free GPUs are transient, and a
+  match has to be about what a cluster can structurally host.
+
 ## Not decided here
 
 - Final route, message and field names. The appendix is a sketch for review.
@@ -150,6 +197,9 @@ deployment page, and a public page never mentions a create.
   single-use review.
 - The site UI. It is designed with the rest of the flow.
 - Whether the catalog content moves into this repository permanently.
+- Which producer of hardware information is canonical in the long run, and how
+  the sizing pages later use the same facts, such as mapping a product to a
+  simulator system.
 
 ## Appendix: API sketch
 
