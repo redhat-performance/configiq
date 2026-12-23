@@ -168,7 +168,7 @@ async def job_load_curated_models() -> None:
     else:
         store.set_scrape_error(
             "models.curated",
-            "No curated model prices are bundled: supply model-overrides.yaml or "
+            "No curated model prices are bundled: supply model-catalogue.yaml or "
             "enable the live pricing feeds.",
         )
     logger.info("Loaded %d curated models", len(models))
@@ -383,6 +383,30 @@ _MODE_MODEL_FEEDS = {
 }
 
 
+# A curated catalogue is a dated snapshot, so it ages from the date its prices
+# were taken, not from the last time it was loaded. Hosted prices move slowly
+# enough that a snapshot is useful for months, and the date is always shown.
+SNAPSHOT_MAX_AGE_DAYS = 120
+
+
+def _snapshot_freshness(
+    models: list[dict[str, Any]], updated_at: str | None, stale: bool,
+) -> tuple[str | None, bool]:
+    """The age of the oldest dated record, when every record carries a date."""
+    dates = [m.get("updated_at") for m in models]
+    if not dates or not all(isinstance(d, str) for d in dates):
+        return updated_at, stale
+    try:
+        parsed = [datetime.fromisoformat(d) for d in dates]
+    except ValueError:
+        return updated_at, stale
+    # A date-only snapshot record and an offset-bearing override record must
+    # compare: read every naive time as UTC before choosing the oldest.
+    oldest = min(d if d.tzinfo is not None else d.replace(tzinfo=UTC) for d in parsed)
+    age = datetime.now(UTC) - oldest
+    return oldest.isoformat(), stale or age.days > SNAPSHOT_MAX_AGE_DAYS
+
+
 def _max_age(source: str) -> int:
     return _REFRESH_INTERVALS.get(source, 25 * 3600)
 
@@ -512,6 +536,8 @@ def get_models(
     else:
         stale = _stale_flag(f"models.{source}")
         updated_at = scrape_times.get(f"models.{source}")
+    if source == "merged" and scrape_mode() == "curated":
+        updated_at, stale = _snapshot_freshness(models, updated_at, stale)
     return {
         "models": models,
         "source": source,

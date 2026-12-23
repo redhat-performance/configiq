@@ -261,11 +261,13 @@ in-cluster services or leave them unset:
   an in-memory cache. Price feeds do need egress, so an install without it sets
   `aicostings.scrapers=curated`: the service then makes no outbound request and
   serves only what ships in the image — the hardware cost seed, the curated offer
-  catalogue and any bundled model overrides. It replaces the catalogue, cloud
+  catalogue and the bundled hosted-model price snapshot (with any model
+  overrides patched onto it). It replaces the catalogue, cloud
   rates and provider offers a previous mode left in the store rather than
-  serving them alongside, because it cannot refresh them. Model prices are empty
-  in that mode unless the image carries a `model-overrides.yaml`, and the pricing
-  page says so rather than waiting on a feed. `aicostings.scrapers=none` goes
+  serving them alongside, because it cannot refresh them. Hosted-model prices
+  in that mode are the snapshot in `data/model-catalogue.yaml`, which carries the
+  date its prices were taken and is reported stale after 120 days; the pricing
+  page shows that date rather than implying the prices are live. `aicostings.scrapers=none` goes
   further: nothing is refreshed and the service serves whatever its store already
   holds. That is useful only when the store already has data — an external one
   named by `aicostings.valkeyUrl` or by `VALKEY_URL` in

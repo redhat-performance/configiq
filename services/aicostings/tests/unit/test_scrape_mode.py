@@ -16,6 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tools.api_service import app as api
 from tools.api_service.scrape_mode import MODE_ENV, scrape_mode
+from tools.api_service.scrapers import models as scrapers
 
 FEED = {
     "id": "acme/model-1",
@@ -82,11 +83,13 @@ class TestCuratedModelsJob:
         assert health["sources"]["models.curated"]["last_error"] is None
 
     @pytest.mark.asyncio
-    async def test_an_empty_catalogue_is_a_reason_not_a_success(self, monkeypatch):
-        # The image ships no model-overrides.yaml, so a deployment in curated
-        # mode has no model prices; /health must say why rather than show a
-        # fresh source with nothing behind it.
+    async def test_an_empty_catalogue_is_a_reason_not_a_success(self, monkeypatch, tmp_path):
+        # An image with neither a price snapshot nor overrides has no model
+        # prices in curated mode; /health must say why rather than show a fresh
+        # source with nothing behind it.
         monkeypatch.setenv(MODE_ENV, "curated")
+        monkeypatch.setattr(scrapers, "MODEL_CATALOGUE_PATH", tmp_path / "absent.yaml")
+        monkeypatch.setattr(scrapers, "CURATED_OVERRIDES_PATH", tmp_path / "absent-too.yaml")
         await api.job_load_curated_models()
 
         async with AsyncClient(transport=ASGITransport(app=api.app), base_url="http://test") as client:
@@ -94,8 +97,7 @@ class TestCuratedModelsJob:
 
         source = health["sources"]["models.curated"]
         assert source["last_success"] is None
-        assert "model-overrides.yaml" in source["last_error"]["message"]
-
+        assert "model-catalogue.yaml" in source["last_error"]["message"]
 
     @pytest.mark.asyncio
     async def test_replaces_a_catalogue_a_previous_mode_left(self, monkeypatch):
