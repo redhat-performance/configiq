@@ -140,6 +140,40 @@ describe('parseSweep', () => {
     expect(sweep?.anchorConcurrency).toBeNull();
   });
 
+  it('reads the camelCase sweep the same-origin proxy forwards', () => {
+    expect(
+      parseSweep({
+        maxTrials: 728,
+        evaluated: 252,
+        budgetExhausted: true,
+        strictSla: true,
+        algorithm: 'screened_enumeration',
+        seed: 7,
+        windowMinGpus: 1,
+        windowMaxGpus: 8,
+        modesSearched: ['agg', 'disagg', 'pd'],
+        skippedExact: 165,
+        skippedScreened: 311,
+        skippedUnrun: 0,
+        anchorConcurrency: [4, 32, 'x'],
+      }),
+    ).toEqual({
+      maxTrials: 728,
+      evaluated: 252,
+      budgetExhausted: true,
+      strictSla: true,
+      algorithm: 'screened_enumeration',
+      seed: 7,
+      windowMinGpus: 1,
+      windowMaxGpus: 8,
+      modesSearched: ['agg', 'disagg'],
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    });
+  });
+
   it('returns no sweep facts when the service sent none', () => {
     expect(parseSweep(null)).toBeNull();
   });
