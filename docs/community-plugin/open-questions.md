@@ -58,6 +58,12 @@ digest, and a lost response is recovered in two steps.
    object with this content already exists, and the page reports it with its UID. A different digest is a
    conflict for the user.
 
+The digest used for this comparison covers the manifest without per-attempt identifiers. The run identifier
+the roadmap adds for attribution (`configiq.io/run-id`) is different on every review. If it were hashed, a
+restarted page would build a new review with a new digest and would never recognise the object it had already
+created, so it would report a conflict for the same deployment. Excluding it keeps the comparison about
+content. It also means the run identifier cannot tell two authors apart by itself, which is the next point.
+
 A same-digest match proves the content, not the author. Two users who create the same named recipe get the
 same digest, so the second could be shown the first's object. Without a creation receipt the page must say
 that an object with this content exists and that attribution could not be verified. It must not present the
