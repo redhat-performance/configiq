@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
+from tools.api_service.app import DecisionFrontReport
 from tools.api_service.blis import front as front_module
 from tools.api_service.blis.front import build_front, parse_front_report
 from tools.api_service.blis.runner import BlisExecutionError, BlisTimeoutError
@@ -451,9 +453,6 @@ def test_parse_front_report_refuses_a_report_outside_its_contract(
 def test_the_response_model_carries_the_reason_code_and_matches_the_documented_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import yaml
-    from tools.api_service.app import DecisionFrontReport
-
     monkeypatch.setattr(front_module, "run_blis_command", _raising(BlisExecutionError(_NOT_COVERED_STDERR)))
     unavailable = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
 
