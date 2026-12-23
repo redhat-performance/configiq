@@ -44,7 +44,7 @@ is needed to size, to download a manifest or to create a deployment.
 | --- | --- | --- |
 | An approved-hardware export in a ConfigMap you own (`recipes.inputs`) | The service matches recipes only to hardware an operator approved; ConfigIQ does not scan the cluster | Matching reports itself unavailable, and the reply says the export is missing or in a format the pinned adapter does not read |
 | For live review: the adapter's shared inventory, and an existing read-only reviewer account in the release namespace | Live review checks the adapted manifest against the inventory | Recipes are shown as published and none is offered for deployment; the reply says why |
-| `get` and `create` on `services/proxy` in the release namespace, for `<release>-recipes:8080`, for each user who may match | The Dashboard proxies the call as that user, and a POST needs `create` | The call is refused with 403 |
+| `get` and `create` on `services/proxy` in the release namespace, for the recipes Service's exact name and `:8080` (read it from `site.json` or `kubectl get svc`), for each user who may match | The Dashboard proxies the call as that user, and a POST needs `create` | The call is refused with 403 |
 | A Dashboard that proxies to Services in the release namespace | The browser never reaches the service directly | The call fails at the proxy |
 | A NetworkPolicy peer that matches how your network plugin presents the API server | The service admits only that traffic, because it does not authenticate callers | Calls through the proxy time out |
 | The serving CRD, as for any deployment | A reviewed recipe is created like any other | As for [creating a deployment](#creating-a-deployment-from-a-result) |

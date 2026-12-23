@@ -249,7 +249,10 @@ The updater can manage a plugin release that has the recipes service on: its
 Role covers the objects that service adds. It does not move the service's image,
 because the install names it (`recipes.image.tag` or `digest`) and the updater
 keeps what the release stores. Change that value to move it, and see the
-[fleet README](../deploy/fleet/README.md#the-plugin-release).
+[fleet README](../deploy/fleet/README.md#the-plugin-release). Upgrade the fleet
+release before you turn the service on in the plugin values: an older release's
+Role cannot create the service's NetworkPolicy, and the plugin upgrade would fail
+and roll back.
 
 `release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
 plugin chart must leave `registration.manage=false`: the registration ConfigMap

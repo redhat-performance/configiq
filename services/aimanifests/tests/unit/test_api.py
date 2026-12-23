@@ -162,6 +162,47 @@ class TestErrors:
 
         assert (response.status_code, response.json()["code"]) == (422, "invalid_deployment_fields")
 
+    def test_refuses_an_oversized_chunked_body_that_states_no_length(self):
+        # A chunked request has no Content-Length, so only counting the bytes
+        # received can stop it. The selection is valid; the padding is not.
+        http = client()
+        body = json.dumps(selection(http)).encode() + b" " * 64 * 1024
+
+        def chunks():
+            for start in range(0, len(body), 4096):
+                yield body[start:start + 4096]
+
+        response = http.post("/recipes/match", content=chunks(), headers={"content-type": "application/json"})
+
+        assert response.status_code == 413
+        assert response.json()["code"] == "invalid_request"
+        assert response.headers["cache-control"] == "no-store"
+        assert http.get("/health").status_code == 200, "the service survives the refusal"
+
+    def test_accepts_a_small_chunked_body(self):
+        http = client()
+        body = json.dumps(selection(http)).encode()
+
+        def chunks():
+            yield body[:20]
+            yield body[20:]
+
+        response = http.post("/recipes/match", content=chunks(), headers={"content-type": "application/json"})
+
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+
+    def test_a_refused_body_is_never_cached(self):
+        response = client().post(
+            "/recipes/match", content=b"x" * 40_000, headers={"content-type": "application/json"}
+        )
+        assert response.status_code == 413 and response.headers["cache-control"] == "no-store"
+
+    def test_an_unknown_include_is_a_coded_refusal_on_the_options_route(self):
+        response = client().get("/recipes/options?include=unexpected")
+
+        assert response.status_code == 422 and response.json()["code"] == "invalid_request"
+
     def test_refuses_an_oversized_body(self):
         http = client()
         response = http.post(
@@ -206,6 +247,24 @@ class TestStartup:
 
         assert state.recipes is None
         assert "schema version 3" in capabilities_payload(state)["match"]["reason"]
+
+    def test_a_catalog_with_a_corrupt_compressed_stream_turns_matching_off_instead_of_stopping(self, tmp_path):
+        # A valid gzip header over an invalid DEFLATE block raises zlib.error, not OSError.
+        _, snapshot = self.write(tmp_path)
+        broken = tmp_path / "broken.json.gz"
+        broken.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" + b"\xff" * 32)
+
+        state = build_state(self.settings(broken, snapshot))
+
+        assert state.recipes is None
+        assert "not valid JSON" in capabilities_payload(state)["match"]["reason"]
+
+    def test_a_build_record_that_is_not_an_object_is_an_unusable_catalog_not_an_error(self, tmp_path):
+        catalog, snapshot = self.write(tmp_path, catalog={**CATALOG, "build": "invalid"})
+        state = build_state(self.settings(catalog, snapshot))
+
+        assert state.catalog is None and "build record" in state.catalog_reason
+        assert capabilities_payload(state)["inputs"]["catalog"] is None
 
     def test_an_empty_catalog_is_refused(self, tmp_path):
         catalog, snapshot = self.write(tmp_path, catalog={**CATALOG, "entries": []})

@@ -310,10 +310,10 @@ recipes:
 
 | Object | Created when | Purpose |
 | --- | --- | --- |
-| Deployment `<release>-recipes` | `recipes.enabled` | The aimanifests container, non-root with a read-only root filesystem |
-| Service `<release>-recipes` | `recipes.enabled` | Port 8080, reached only through the dashboard's service proxy |
+| Deployment `<fullname>-recipes` | `recipes.enabled` | The aimanifests container, non-root with a read-only root filesystem |
+| Service `<fullname>-recipes` | `recipes.enabled` | Port 8080, reached only through the dashboard's service proxy |
 | NetworkPolicy | `recipes.enabled` | Limits ingress to the API server's proxy traffic and the probes |
-| ConfigMap `<release>-recipes-kubeconfig` | Live review | Points the pod at its own read-only token |
+| ConfigMap `<fullname>-recipes-kubeconfig` | Live review | Points the pod at its own read-only token |
 | `site.json` key `recipes` | `recipes.enabled` | The namespace and Service name the plugin relays to |
 
 The chart creates **no RBAC**. CI asserts that, along with the other properties in
@@ -377,8 +377,11 @@ The dashboard checks the caller's create permission for the project they choose,
 and strict dry run and creation are the signed-in user's, through the dashboard's
 `/api/k8s` proxy. Grant only the intended project's readers `get` and `create` on
 `services/proxy` in the release namespace, for the exact resource name
-`<release>-recipes:8080` (`site.json` carries the Service name), and confirm the
-dashboard permits those proxy requests.
+the Service's exact name followed by `:8080`, and confirm the dashboard permits
+those proxy requests. The name is the chart's full name with `-recipes` added. The
+full name is the release name, with the chart name added unless the release name
+already contains it, or `fullnameOverride` when that is set. Do not work it out:
+read it from `site.json` or `kubectl -n <namespace> get svc`.
 
 ### Network access
 

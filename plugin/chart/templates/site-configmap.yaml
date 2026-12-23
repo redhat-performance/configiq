@@ -1,6 +1,6 @@
 {{- $site := include "configiq-plugin.siteUrl" . -}}
 {{- $config := dict "url" $site -}}
-{{- if .Values.recipes.enabled -}}
+{{- if (.Values.recipes).enabled -}}
 {{- $_ := set $config "recipes" (dict "namespace" .Release.Namespace "service" (include "configiq-plugin.recipes" .)) -}}
 {{- end -}}
 apiVersion: v1

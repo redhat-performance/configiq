@@ -36,7 +36,8 @@ def test_accepts_a_clean_verified_catalog():
     [
         (lambda p: p["sha256"].update({"catalog.json": "0" * 64}), "provenance records"),
         (lambda p: p["build"].update({"source_sha": "b" * 40}), "same source revision"),
-        (lambda p: p["build"].update({"dirty": True}), "modified tree"),
+        (lambda p: p["build"].update({"dirty": True}), "state that the tree was clean"),
+        (lambda p: p["build"].pop("dirty"), "state that the tree was clean"),
     ],
 )
 def test_rejects_a_catalog_its_provenance_does_not_vouch_for(mutate, reason):
@@ -46,6 +47,24 @@ def test_rejects_a_catalog_its_provenance_does_not_vouch_for(mutate, reason):
 
     with pytest.raises(CatalogRejected, match=reason):
         validate(raw, json.dumps(record).encode())
+
+
+def test_a_catalog_that_is_silent_about_its_tree_is_not_clean():
+    # The provenance says clean, but the catalog's own record does not, and
+    # a record that is silent proves nothing.
+    catalog = b.make_catalog()
+    del catalog["build"]["dirty"]
+    raw, provenance = publish(catalog)
+
+    with pytest.raises(CatalogRejected, match="state that the tree was clean"):
+        validate(raw, provenance)
+
+
+def test_a_build_record_that_is_not_an_object_is_rejected_not_crashed_on():
+    raw, provenance = publish({**b.make_catalog(), "build": "invalid"})
+
+    with pytest.raises(CatalogRejected, match="build record"):
+        validate(raw, provenance)
 
 
 def test_rejects_another_revision_than_the_one_asked_for():
@@ -75,6 +94,15 @@ def test_rejects_a_manifest_that_does_not_match_its_recorded_digest():
     raw, provenance = publish(catalog)
 
     with pytest.raises(CatalogRejected, match="fail verification"):
+        validate(raw, provenance)
+
+
+def test_an_entry_that_is_not_an_object_is_rejected_not_skipped():
+    catalog = b.make_catalog()
+    catalog["entries"].append(None)
+    raw, provenance = publish(catalog)
+
+    with pytest.raises(CatalogRejected, match="must be an object"):
         validate(raw, provenance)
 
 

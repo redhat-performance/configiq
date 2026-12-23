@@ -39,6 +39,32 @@ RUN pip install --no-cache-dir "/src/configiq-py[otel]"
 COPY services/scripts/install-deps.py services/aimanifests/pyproject.toml /tmp/
 RUN python /tmp/install-deps.py /tmp/pyproject.toml
 
+# The hardware adapter reads the shared inventory by running `oc get --raw`, so
+# live review cannot work without it: every review would refuse while
+# /capabilities reported live review as available. Pin the release and its
+# checksum per architecture, so the client does not depend on whatever a mirror
+# serves that day. The architecture comes from the machine the step runs on, not
+# from TARGETARCH, which a cross-platform build does not reliably set. The RHEL 9
+# build matches this image's libc. `oc version --client` runs here, so a binary
+# that cannot start on this image fails the build.
+ARG OC_VERSION=4.18.62
+ARG OC_SHA256_AMD64=2de451aa48121a308d3dad8a9e91dbebf5b4d427118915688b72b28019d16c87
+ARG OC_SHA256_ARM64=c13620c3d84476fb73e271a87d85293895d38b1042f1bf34ae5b7ac63536ff21
+RUN case "$(uname -m)" in \
+        x86_64) arch=amd64; sum="${OC_SHA256_AMD64}" ;; \
+        aarch64) arch=arm64; sum="${OC_SHA256_ARM64}" ;; \
+        *) echo "no oc build is pinned for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/oc.tar.gz \
+        "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OC_VERSION}/openshift-client-linux-${arch}-rhel9-${OC_VERSION}.tar.gz" \
+    && echo "${sum}  /tmp/oc.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/oc.tar.gz -C /usr/local/bin oc \
+    && rm /tmp/oc.tar.gz \
+    && oc version --client
+# `oc` keeps a discovery cache under the home directory, which is not writable
+# when the pod runs with a read-only root filesystem.
+ENV KUBECACHEDIR=/tmp/kube-cache
+
 COPY services/aimanifests /app
 
 # The published catalog, verified with the adapter just installed. Docker caches a

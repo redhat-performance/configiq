@@ -63,12 +63,16 @@ def validate(raw: bytes, provenance_raw: bytes, expect_revision: str | None = No
     if recorded != actual:
         raise CatalogRejected(f"catalog.json hashes to {actual}, but its provenance records {recorded}.")
 
-    build = catalog.get("build") or {}
-    revision = (provenance.get("build") or {}).get("source_sha")
+    build = catalog.get("build")
+    recorded_build = provenance.get("build")
+    if not isinstance(build, dict) or not isinstance(recorded_build, dict):
+        raise CatalogRejected("The catalog and its provenance must each carry a build record.")
+    revision = recorded_build.get("source_sha")
     if not revision or build.get("source_sha") != revision:
         raise CatalogRejected("The catalog and its provenance do not name the same source revision.")
-    if build.get("dirty") or (provenance.get("build") or {}).get("dirty"):
-        raise CatalogRejected("The catalog was built from a modified tree.")
+    # A clean tree is stated, not assumed: a record that is silent proves nothing.
+    if build.get("dirty") is not False or recorded_build.get("dirty") is not False:
+        raise CatalogRejected("The catalog and its provenance must each state that the tree was clean.")
     if expect_revision and revision != expect_revision:
         raise CatalogRejected(
             f"The published catalog is revision {revision}, not the requested {expect_revision}."
@@ -82,9 +86,11 @@ def validate(raw: bytes, provenance_raw: bytes, expect_revision: str | None = No
     if not isinstance(entries, list) or not entries:
         raise CatalogRejected("The catalog has no entries.")
 
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise CatalogRejected("Every catalog entry must be an object.")
     failures = []
     for entry in entries:
-        if not isinstance(entry, dict) or entry.get("blocked"):
+        if entry.get("blocked"):
             continue
         try:
             hardware.verified_entry(entry)

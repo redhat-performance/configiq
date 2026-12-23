@@ -74,6 +74,13 @@ def main() -> None:
         next(d for d in of_kind(off, "ConfigMap") if "site.json" in d.get("data", {}))["data"]["site.json"]
     )
 
+    # A release installed before this service existed has no `recipes` key, and
+    # `helm upgrade --reuse-values` does not add the new defaults. That must read
+    # as disabled, not fail to render.
+    absent = render("siteUrl=" + SITE, "recipes=null")
+    assert not [d for d in absent if d["metadata"]["name"].endswith("-recipes")]
+    assert not of_kind(absent, "NetworkPolicy")
+
     # Matching without live review.
     docs = render(*BASE)
     assert not [d["kind"] for d in docs if d["kind"] in RBAC], "the chart must create no RBAC"

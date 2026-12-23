@@ -641,6 +641,35 @@ jobs:
           assert options["classes"] and options["models"], options
           '
 
+      # Live review reads the shared inventory by running `oc`, and every review
+      # refuses without it while /capabilities still says live review is available.
+      # The fake API stands in for the cluster, so this runs the real client, as the
+      # chart's pod does: non-root, a read-only filesystem and a token-style kubeconfig.
+      - name: Check the image can read an inventory
+        run: |
+          set -euo pipefail
+          python3 services/aimanifests/tests/fake_kube_api.py 18099 &
+          api=$!
+          trap 'kill "$api"' EXIT
+          sleep 1
+          cat > "$RUNNER_TEMP/kubeconfig" <<'EOF'
+          apiVersion: v1
+          kind: Config
+          clusters: [{name: c, cluster: {server: "http://127.0.0.1:18099"}}]
+          users: [{name: u, user: {token: abc}}]
+          contexts: [{name: x, context: {cluster: c, user: u}}]
+          current-context: x
+          EOF
+          docker run --rm --network host --read-only --tmpfs /tmp --user 1001:0 \
+            -v "$RUNNER_TEMP/kubeconfig:/etc/k/kubeconfig:ro" aimanifests:ci \
+            python -c "
+          from pathlib import Path
+          from inference_hardware_adapter import Kubernetes
+          reply = Kubernetes(Path('/etc/k/kubeconfig')).get('/api/v1/nodes?limit=1')
+          assert reply['kind'] == 'NodeList', reply
+          print('the image read the API with oc')
+          "
+
       - name: Container logs
         if: always()
         run: docker logs smoke-aimanifests || true

@@ -17,6 +17,7 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import VERSION, hardware
 from .errors import ManifestsError
+from .limits import BodyLimit
 from .recipes import Recipes
 from .schemas import Capabilities, Error, Options, Recipe, Review
 from .settings import Settings
@@ -110,10 +112,12 @@ def load_catalog(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, f"No recipe catalog could be read from {path} ({exc.strerror or type(exc).__name__})."
     try:
         catalog = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-    except (OSError, ValueError, EOFError):
+    except (OSError, ValueError, EOFError, zlib.error):
         return None, f"The recipe catalog at {path} is not valid JSON."
     if not isinstance(catalog, dict) or not isinstance(catalog.get("entries"), list) or not catalog["entries"]:
         return None, "The recipe catalog has no entries."
+    if "build" in catalog and not isinstance(catalog["build"], dict):
+        return None, "The recipe catalog's build record is not an object."
     if catalog.get("schema_version") != CATALOG_SCHEMA_VERSION:
         return None, (
             f"The recipe catalog is schema version {catalog.get('schema_version')!r}, "
@@ -208,16 +212,7 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
         except Exception:
             logger.warning("observability could not be enabled", exc_info=True)
 
-    @app.middleware("http")
-    async def limit_and_cache(request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
-            return JSONResponse(
-                {"code": "invalid_request", "message": "The request is too large."}, status_code=413
-            )
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        return response
+    app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
 
     @app.exception_handler(ManifestsError)
     async def _manifests_error(_: Request, exc: ManifestsError):
@@ -252,6 +247,7 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
             summary="Models, approved hardware and projects to choose from",
             description="Requires `match`. `include` adds recipes for releases older or newer than the cluster's.",
             response_model=Options,
+            responses={422: {"model": Error, "description": "`invalid_request`"}},
         )
         def options(include: Include = []):  # noqa: B006 - FastAPI copies the default per request
             return recipes.options(tuple(include))

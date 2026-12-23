@@ -1,4 +1,4 @@
-{{- if .Values.recipes.enabled }}
+{{- if (.Values.recipes).enabled }}
 {{- $r := .Values.recipes }}
 {{- $name := include "configiq-plugin.recipes" . }}
 {{- $live := not (empty $r.inventoryNamespace) }}

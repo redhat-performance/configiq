@@ -162,6 +162,13 @@ has moved. It also changes the layer's inputs, so a cached build does not keep a
 old catalog. CI passes it on every build. The image runs as a non-root user and
 serves on port 8080.
 
+The image also carries a pinned `oc`, with its checksum per architecture. The
+adapter reads the shared inventory by running `oc get --raw`, so without it every
+live review would refuse while `/capabilities` still said live review was
+available. The build runs `oc version --client`, and CI starts the image as the
+chart does and reads a stand-in API with it. Move the pin by changing
+`OC_VERSION` and both checksums in the Containerfile.
+
 The service is deployed by the [plugin chart](../../plugin/chart/README.md#recipes).
 It is cluster-local and is reached through the dashboard's service proxy as the
 signed-in user, never through the site's Route.
