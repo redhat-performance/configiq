@@ -68,7 +68,7 @@ release.
 | [H1 · Hosted compatibility](qualification.md#hosted-compatibility) | Partial | Check hosted catalog coverage, runtime versions, proxy trust and failures. |
 | [U1 · Dashboard usability](qualification.md#team-checkpoint) | Partial | The dashboard owns navigation and the page follows light and dark schemes. Test the complete journey with participants, and desktop scaling. |
 | [D2 · Release qualification](qualification.md#release-evidence) | Partial | Record supported versions, exclusions and integrated results. Site and plugin release separately. |
-| [R1 · Recipes](hardware.md#hardware-fit) | Outstanding | Browse and match published recipes to approved hardware, and review the adapted manifest, through the [manifests service](../decisions/2026-12-22-aimanifests-service.md). |
+| [R1 · Recipes](hardware.md#hardware-fit) | Partial | The [manifests service](../../services/aimanifests/README.md) matches published recipes to approved hardware and returns the adapted manifest to review, and the plugin chart installs it. Remaining: the plugin relay, the site page with its three modes, and a hosted catalog with a standalone **Download**. [What became of each behaviour in the original draft](recipes-ui-inventory.md) is the page's checklist. |
 | [M1 · Manifest download](deployment.md#download-and-deploy) | Outstanding | Offer the rendered manifest as a **Download** wherever a deployment can render one, with no setting, and extend it to recipes' source manifests. |
 
 ### Security requirements and authorization isolation
@@ -77,7 +77,7 @@ release.
 |---|---|---|
 | [A1 · Caller identity](open-questions.md#requirements-that-hold-whatever-the-design) | Partial | Operations run on the user's own dashboard session with access reviews at review, submit and status, and no credential reaches a service. Verify audit attribution, denied requests and revocation with a live restricted user. |
 | [A3 · Review integrity and recovery](open-questions.md#recovering-from-a-lost-response) | Partial | Recover after a restart or a lost response without duplicating a serving. The proposed approach is a deterministic name with a digest comparison, not a receipt store. |
-| [C1 · Inventory permissions](hardware.md#who-may-see-hardware-information) | Outstanding | The manifests ADR decides the direction: approved, sanitized hardware through a read-only service behind the proxy, with no raw node access for ordinary users. Build it and verify it with a restricted user. |
+| [C1 · Inventory permissions](hardware.md#who-may-see-hardware-information) | Outstanding | The manifests ADR decides the direction: approved, sanitized hardware through a read-only service behind the proxy, with no raw node access for ordinary users. The service and its chart exist (no RBAC, a token only for live review, a NetworkPolicy). Verify them with a restricted user, including a direct call that skips the proxy. |
 
 ### Advanced deployment capabilities
 

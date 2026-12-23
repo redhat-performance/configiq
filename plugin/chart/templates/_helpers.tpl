@@ -2,6 +2,20 @@
 {{- printf "%s-recipes" (include "configiq-plugin.fullname" . | trunc 55 | trimSuffix "-") -}}
 {{- end -}}
 
+{{/*
+The recipes image, stated by the install. Nothing here is inherited: see values.
+*/}}
+{{- define "configiq-plugin.recipesImage" -}}
+{{- $image := .Values.recipes.image -}}
+{{- if $image.digest -}}
+{{- printf "%s@%s" $image.repository $image.digest -}}
+{{- else if $image.tag -}}
+{{- printf "%s:%s" $image.repository $image.tag -}}
+{{- else -}}
+{{- fail "recipes.image.tag or recipes.image.digest is required when recipes.enabled is true: name the aimanifests release this console may offer deployments from" -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "configiq-plugin.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

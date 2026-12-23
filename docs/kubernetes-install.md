@@ -250,6 +250,11 @@ still supported; the updater is a convenience, not a second contract.
 Mirror the images and pin them by digest, then point the optional features at
 in-cluster services or leave them unset:
 
+- The optional recipes service (`ghcr.io/redhat-performance/aimanifests`, installed
+  by the [plugin chart](../plugin/chart/README.md#recipes)) needs only its image.
+  It carries the published recipe catalog from when it was built and reads nothing
+  from the network at run time. Mirror it, set `recipes.image.repository`, and name
+  a tag or digest.
 - `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
   to its own Service; an air-gapped install that uses a shared one sets
   `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports

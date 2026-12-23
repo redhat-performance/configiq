@@ -1,17 +1,24 @@
 {{- if .Values.recipes.enabled }}
 {{- $r := .Values.recipes }}
 {{- $name := include "configiq-plugin.recipes" . }}
-{{- if or (ne (not $r.inventoryNamespace) (not $r.reviewerServiceAccount)) (ne (not $r.inventoryNamespace) (not $r.targetProject)) }}
-{{- fail "Set recipes.inventoryNamespace, recipes.targetProject and recipes.reviewerServiceAccount together" }}
+{{- $live := not (empty $r.inventoryNamespace) }}
+{{- if not $r.inputs }}
+{{- fail "recipes.inputs is required when recipes.enabled is true: name the ConfigMap that holds capabilities.yaml" }}
 {{- end }}
+{{- if or (ne $live (not (empty $r.targetProject))) (ne $live (not (empty $r.reviewerServiceAccount))) }}
+{{- fail "Set recipes.inventoryNamespace, recipes.targetProject and recipes.reviewerServiceAccount together, or none of them" }}
+{{- end }}
+{{- if empty $r.networkPolicy.ingressFrom }}
+{{- fail "recipes.networkPolicy.ingressFrom must name at least one peer: an empty list would admit every pod, and the service does not authenticate callers" }}
+{{- end }}
+{{- if $live }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $name }}
+  name: {{ $name }}-kubeconfig
+  labels:
+    {{- include "configiq-plugin.labels" . | nindent 4 }}
 data:
-  recipes.py: |
-{{ .Files.Get "files/recipes.py" | indent 4 }}
-  {{- if $r.inventoryNamespace }}
   kubeconfig: |
     apiVersion: v1
     kind: Config
@@ -30,23 +37,28 @@ data:
           cluster: local
           user: reviewer
     current-context: local
-  {{- end }}
 ---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
+  labels:
+    {{- include "configiq-plugin.labels" . | nindent 4 }}
 spec:
   selector:
     app.kubernetes.io/name: {{ $name }}
   ports:
-    - port: 8081
-      targetPort: 8081
+    - name: http
+      port: 8080
+      targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels:
+    {{- include "configiq-plugin.labels" . | nindent 4 }}
 spec:
   replicas: 1
   selector:
@@ -56,27 +68,45 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ $name }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
-        checksum/recipes: {{ .Files.Get "files/recipes.py" | sha256sum }}
+        checksum/recipes: {{ $r | toJson | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
-      automountServiceAccountToken: {{ not (empty $r.inventoryNamespace) }}
-      {{- if $r.inventoryNamespace }}
+      # A token exists in this pod only for live review, and then it is the
+      # read-only reviewer account's. Without live review the pod holds none.
+      automountServiceAccountToken: {{ $live }}
+      {{- if $live }}
       serviceAccountName: {{ $r.reviewerServiceAccount | quote }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: recipes
-          image: {{ $r.image | quote }}
-          command: ["/opt/adapter/.venv/bin/python", "/app/recipes.py"]
+          image: {{ include "configiq-plugin.recipesImage" . | quote }}
+          imagePullPolicy: {{ $r.image.pullPolicy }}
           ports:
-            - containerPort: 8081
+            - name: http
+              containerPort: 8080
+              protocol: TCP
           env:
-            - name: BIND
-              value: "0.0.0.0"
-            - name: CATALOG
-              value: /inputs/catalog.json.gz
-            - name: CAPABILITIES
+            - name: HARDWARE_SNAPSHOT_PATH
               value: /inputs/capabilities.yaml
-            {{- if $r.inventoryNamespace }}
+            {{- if $r.catalogFromInputs }}
+            - name: CATALOG_PATH
+              value: /inputs/catalog.json.gz
+            {{- end }}
+            {{- if $live }}
             - name: INVENTORY_NAMESPACE
               value: {{ $r.inventoryNamespace | quote }}
             - name: TARGET_PROJECT
@@ -84,7 +114,7 @@ spec:
             - name: ADDITIONAL_PROJECTS
               value: {{ $r.additionalProjects | default list | toJson | quote }}
             - name: KUBECONFIG
-              value: /app/kubeconfig
+              value: /etc/aimanifests/kubeconfig
             {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -96,30 +126,68 @@ spec:
               type: RuntimeDefault
           readinessProbe:
             httpGet:
-              path: /options
-              port: 8081
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
           resources:
-            requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              memory: 512Mi
+            {{- toYaml $r.resources | nindent 12 }}
           volumeMounts:
-            - name: app
-              mountPath: /app
-              readOnly: true
             - name: inputs
               mountPath: /inputs
               readOnly: true
+            {{- if $live }}
+            - name: kubeconfig
+              mountPath: /etc/aimanifests
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: app
-          configMap:
-            name: {{ $name }}
         - name: inputs
           configMap:
-            name: {{ required "Set recipes.inputs to the snapshot and catalog ConfigMap" $r.inputs | quote }}
+            name: {{ $r.inputs | quote }}
+        {{- if $live }}
+        - name: kubeconfig
+          configMap:
+            name: {{ $name }}-kubeconfig
+        {{- end }}
         - name: tmp
           emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "configiq-plugin.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml $r.networkPolicy.ingressFrom | nindent 8 }}
+      ports:
+        - port: http
+          protocol: TCP
 {{- end }}

@@ -179,6 +179,16 @@ jobs:
           print("the plugin chart renders the ports, image, entry and site it documents")
           PY
 
+      # The recipes service is optional, so none of this renders by default. When
+      # it does, the chart must create no RBAC, give the pod a token only for live
+      # review, keep its ingress limited, and pass scheduling and pull secrets
+      # through. Each is a safety property of a read-only service, so each is a
+      # failing assertion rather than a review comment.
+      - name: Assert the recipes service chart's rendered invariants
+        run: |
+          pip install --quiet pyyaml
+          python3 plugin/scripts/check-recipes-chart.py
+
       # The site chart has its own invariants: the workload names stay distinct
       # at the name limit, the probes outlast the health handler's upstream
       # budget, and an install without a service is not pointed at one it never

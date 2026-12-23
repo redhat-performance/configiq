@@ -249,9 +249,18 @@ there so the updater never writes the registration entry. See
 | `registration.remoteName` | `configiq` | ConfigMap key, remote name and route prefix |
 | `registration.remoteEntryPath` | `/remoteEntry.js` | Bundle path inside the image |
 | `registration.authorize` | `false` | Forward the caller's token to the static pod |
+| `recipes.enabled` | `false` | Install the recipes service beside the bundle |
+| `recipes.image.repository` | `ghcr.io/redhat-performance/aimanifests` | Mirror this for an air-gapped install |
+| `recipes.image.tag`, `recipes.image.digest` | — (one required) | The release this console may offer deployments from; a digest wins |
+| `recipes.inputs` | — (required) | Your ConfigMap holding `capabilities.yaml` |
+| `recipes.catalogFromInputs` | `false` | Read `catalog.json.gz` from that ConfigMap instead of the image |
+| `recipes.inventoryNamespace`, `recipes.targetProject`, `recipes.reviewerServiceAccount` | — | Set all three, or none: they turn live review on |
+| `recipes.additionalProjects` | `[]` | Further projects live review may serve |
+| `recipes.networkPolicy.ingressFrom` | OpenShift host-network peers | Who may call the Service; cannot be empty |
 
 `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`,
-`podLabels`, `podSecurityContext` and `imagePullSecrets` are passed through.
+`podLabels`, `podSecurityContext` and `imagePullSecrets` are passed through to the
+plugin pod and, when it is enabled, the recipes pod.
 
 ## Checks
 
@@ -266,92 +275,132 @@ shape: the container port stays 8080 when `service.port` moves, the registration
 entry names the port the Service answers on, a digest pins the image,
 `registration.manage=false` renders no registration ConfigMap, and the site is
 mounted from a required `siteUrl` rather than a default.
+
+When the recipes service is enabled, `plugin/scripts/check-recipes-chart.py`
+asserts that the chart renders no RBAC at all, gives the pod a token only for live
+review, keeps the NetworkPolicy present and non-empty, passes scheduling and pull
+secrets through, requires the install to name the image, and writes the Service
+name that `site.json` points at:
+
+```bash
+python3 plugin/scripts/check-recipes-chart.py   # needs helm and PyYAML
+```
 ## Recipes
 
-The dashboard route `/configiq/recipes` uses a separate optional service.
-Use a plugin image built from this checkout. The service uses the pinned
-[Alpha 5 adapter](https://github.com/openshift-psap/inference-hardware-adapter/releases/tag/v0.1.0-alpha.5).
-Supply a trusted Playbooks site catalog and the corresponding
-[capability export](https://github.com/openshift-psap/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching).
-Do not package raw hardware inventory in the plugin.
+An optional second workload: the [aimanifests](../../services/aimanifests/README.md)
+service, which matches published deployment recipes to the hardware you have
+approved and returns the manifest to review. It is read-only and holds no write
+access to any cluster. The plugin itself stays a tokenless static bundle; this is
+a separate Deployment, Service and NetworkPolicy beside it.
 
-```sh
-gzip -c "$PLAYBOOKS/.build/site/catalog.json" > catalog.json.gz
-oc -n "$NS" create configmap recipes-inputs-v1 \
-  --from-file=capabilities.yaml --from-file=catalog.json.gz
-```
-
-From the repository root, check the projection with the Alpha 5 wheel
-installed: `python plugin/scripts/check-recipes.py "$PLAYBOOKS/.build/site/catalog.json" capabilities.yaml "$PROJECT"`.
-This checks every class and entry, simulating a stale live mapping without
-contacting the cluster.
-
-Add these values to the existing site and plugin image configuration:
+The recipes experience belongs on the ConfigIQ site, not in this bundle, and this
+service is its back end. The site page and the plugin's relay, which forwards the
+site's recipe requests through the dashboard's own service proxy as the signed-in
+user, are separate changes that are not part of this release. Until they land,
+installing this adds no page and no navigation entry, and nothing in the console
+calls the service; it can be exercised through the proxy by hand.
 
 ```yaml
 recipes:
   enabled: true
-  inputs: recipes-inputs-v1
+  image:
+    tag: 0.1.0               # or digest: sha256:...; one of them is required
+  inputs: recipes-inputs     # your ConfigMap, see below
 ```
 
-The operator owns this ConfigMap (1 MiB limit). Use a new name and upgrade
-the chart to load new inputs. Matching reads neither Kubernetes nor the
-sizing service. The gallery and results include only RHOAI targets, matching
-the snapshot's major and minor version by default. Standalone vLLM and
-LeaderWorkerSet recipes are excluded. A missing version yields no matches.
+| Object | Created when | Purpose |
+| --- | --- | --- |
+| Deployment `<release>-recipes` | `recipes.enabled` | The aimanifests container, non-root with a read-only root filesystem |
+| Service `<release>-recipes` | `recipes.enabled` | Port 8080, reached only through the dashboard's service proxy |
+| NetworkPolicy | `recipes.enabled` | Limits ingress to the API server's proxy traffic and the probes |
+| ConfigMap `<release>-recipes-kubeconfig` | Live review | Points the pod at its own read-only token |
+| `site.json` key `recipes` | `recipes.enabled` | The namespace and Service name the plugin relays to |
 
-In **ConfigIQ → Settings → Recipes**, each browser can independently include
-older and newer RHOAI targets. Both switches default to off. Newer recipes
-are unsupported: users can inspect and download verified Playbooks source
-YAML, without cluster adaptation. Neither switch enables cross-version
-Quick deploy. The gallery counts distinct recipe IDs and benchmark runs
-among visible entries. Choose **View recipes** to match a model against
-the selected class. Each run shows its own reference values and measured
-concurrency points. Smoke runs and short sweeps retain the table without
-graphs. Model links open Hugging Face; recipe and result links open the
-catalog's base revision on GitHub. Browsing the data works offline.
-Enter the project
-to check its network binding. Only use placement labels in the export:
+The chart creates **no RBAC**. CI asserts that, along with the other properties in
+[Checks](#checks).
+
+### Inputs
+
+Two inputs, both supplied by you:
+
+- **The image.** There is no default tag: the install names a release tag or a
+  digest, because a moving tag would change what the console offers to deploy
+  without any change to the install. For an air-gapped install, mirror the image
+  and set `recipes.image.repository`. The recipe catalog is inside the image, so
+  nothing else needs mirroring.
+- **The approved hardware.** Export it with the
+  [inference hardware adapter](https://github.com/openshift-psap/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching)
+  and put it in a ConfigMap you own. Do not package raw node inventory.
+
+```sh
+oc -n "$NS" create configmap recipes-inputs --from-file=capabilities.yaml
+```
+
+The ConfigMap is limited to 1 MiB. It is read when the pod starts, so give an
+updated export a new name and upgrade the release to load it. The service
+refuses an export in a format its pinned adapter does not read, and says so in its
+`/capabilities` reply instead of failing.
+
+To use your own catalog in place of the one in the image, add a `catalog.json.gz`
+key and set `recipes.catalogFromInputs=true`. The catalog is an
+[Inference Playbooks](https://github.com/openshift-psap/inference-playbooks)
+site build; the service verifies every manifest against its recorded digest.
+
+Check an export against a catalog before installing, without touching the cluster:
+
+```sh
+cd services/aimanifests
+uv run python -m tools.check_catalog catalog.json.gz capabilities.yaml "$PROJECT"
+```
+
+### Live review
+
+Without live review the service matches recipes and shows the manifest as
+published. Live review adds the adapted manifest for one project, checked against
+the shared inventory. For it, set all three of:
 
 ```yaml
-nodeSelector:
-  topology.kubernetes.io/zone: zone-a
-roleSelectors:
-  worker:
-    example.com/rack: rack-b
+recipes:
+  inventoryNamespace: inventory       # where the adapter publishes the shared inventory
+  targetProject: team                 # the default project, and the one it is fixed to
+  reviewerServiceAccount: recipes-reader
+  additionalProjects: [other]         # optional; only group projects whose users
+                                      # may share one read-only service
 ```
 
-`requiredAffinity` accepts a Kubernetes `nodeSelectorTerms` object and
-`roleAffinities` maps role names to those objects. Leave role constraints
-out for other layouts. **Customize** opens Recommend sizing with the
-resolved checkpoint. No credentials, hardware IDs or recipe flags cross
-into the sizing link.
+The account must already exist in the release namespace with the adapter's
+read-only reviewer rights for that inventory and project, including platform
+discovery. The chart grants nothing and mounts that account's token only in this
+mode. Without live review the pod holds no token.
 
-For Quick deploy also set `recipes.inventoryNamespace`, `recipes.targetProject`
-and `recipes.reviewerServiceAccount`. The target is the default namespace.
-List any other permitted namespaces in `recipes.additionalProjects`. Only
-group projects whose users may share the same read-only recipe service.
-The dashboard checks the caller's create permission for the chosen project.
-The account must already exist in
-the release namespace with read-only adapter reviewer rights for that
-inventory and project, including platform discovery. The chart grants
-no RBAC. Keep the recipe service internal and restrict direct network
-access to the API server proxy and probes. Grant only the intended
-project's readers `get` and `create` on `services/proxy` in the release
-namespace for the exact resource name `<recipe-service>:8081` (see
-`site.json` for its service name). Confirm the dashboard permits these
-proxy requests. The static plugin pod remains tokenless.
+The dashboard checks the caller's create permission for the project they choose,
+and strict dry run and creation are the signed-in user's, through the dashboard's
+`/api/k8s` proxy. Grant only the intended project's readers `get` and `create` on
+`services/proxy` in the release namespace, for the exact resource name
+`<release>-recipes:8080` (`site.json` carries the Service name), and confirm the
+dashboard permits those proxy requests.
 
-Quick deploy lets users edit the deployment name, namespace, model URI,
-display name and description. Users supply the model and ensure the target
-namespace can access it. A URI change should point to the same checkpoint.
-Editing after review discards that review and requires another dry run.
+### Network access
 
-The service exposes `GET /options`, `POST /match` and `POST /review`.
-Only review calls the live inventory. It checks the selected entry, project,
-binding and placement pins. The signed-in user needs create access to
-`llminferenceservices.serving.kserve.io` for strict dry run and submission.
-The dashboard displays the changes and reviewed YAML, then revalidates
-before a one-use confirmation. A successful create is not readiness;
-follow the resource in the native dashboard. No automatic retry or
-alternate allocation strategy is used.
+Calling the Service directly skips the dashboard's proxy and the authorization
+check on it, and the service does not authenticate callers. The NetworkPolicy
+therefore admits only host-network peers (the API server's proxy traffic and the
+kubelet's probes), using the OpenShift selector
+`policy-group.network.openshift.io/host-network`. On another network plugin
+replace `recipes.networkPolicy.ingressFrom`; an empty list is refused, because it
+would admit every pod. Egress is not restricted, so live review can reach the
+Kubernetes API.
+
+A cluster whose network plugin does not enforce NetworkPolicy still gets a
+service that is safe by construction: it returns the same read-only data to every
+caller. See the [security model](../../services/aimanifests/README.md#security-model).
+
+### Troubleshooting
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| `helm` refuses to render | No image tag or digest, no `recipes.inputs`, only some of the live-review values, or an empty `ingressFrom` | The message names the value |
+| Pod runs, matching is off | The export is missing, or in a format the pinned adapter does not read | `GET /capabilities` through the proxy: `match.reason` says which |
+| Pod runs, live review is off | A live-review value is unset, or the account cannot read the inventory | `liveReview.reason`; the pod log; the reviewer account's rights |
+| Proxy requests time out | The NetworkPolicy does not match this network plugin's source for the API server | Replace `recipes.networkPolicy.ingressFrom` |
+| `403` from the proxy | The user lacks `get` and `create` on `services/proxy` for this Service | Grant them for the exact resource name |
