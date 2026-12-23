@@ -882,10 +882,16 @@ class DecisionFrontReport(BaseModel):
     This is separate from the measured frontier in ``views.pareto_front``. It
     predicts placement from a fitted artifact; its scores are uncalibrated and
     its pairs are certified only where the artifact's bound is exceeded. When
-    the build or the artifact cannot answer, ``available`` is false and
-    ``reason`` says why.
+    the build or the artifact cannot answer, ``available`` is false,
+    ``reason_code`` classifies why and ``reason`` says so in plain language.
     """
     available: bool
+    #: Machine-readable classification of an unavailable report; None when
+    #: available. ``case_not_covered`` means the stage holds no figures for this
+    #: model or chip, so it declines rather than invent them.
+    reason_code: Literal[
+        "case_not_covered", "no_candidates", "out_of_budget", "timeout", "failed"
+    ] | None = None
     reason: str | None = None
     epsilon: float | None = None
     points: list[DecisionFrontPoint] = Field(default_factory=list)
