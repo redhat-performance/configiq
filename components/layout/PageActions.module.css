@@ -1,0 +1,54 @@
+/* Page header actions, variant B (overlay).
+
+   At rest the group sits at the right of the title row and the title text wraps
+   around it (it is a float). Once the page scrolls it stays pinned near the top
+   of the pane and picks up a pill surface so it reads over the content beneath.
+   Sticky positioning is limited to the parent's box, so PageActions must be a
+   direct child of the page container, not of the header row. */
+
+.root {
+  --pin-clip: 2px;      /* sticks this far above the edge so clipping marks "pinned" */
+  --pin-gap: 12px;      /* pill edge to pane edge while pinned */
+  --pill-pad: 7px;      /* pill border + padding, reserved at rest so nothing shifts */
+
+  position: sticky;
+  top: calc(var(--pin-clip) * -1);
+  float: right;
+  z-index: var(--pf-t--global--z-index--md, 200);
+  margin: calc(-1 * (var(--pin-gap) + var(--pin-clip) + var(--pill-pad)))
+    calc(-1 * var(--pill-pad)) 8px 16px;
+  padding-top: calc(var(--pin-gap) + var(--pin-clip));
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(var(--pill-pad) - 1px);
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+@media (min-width: 768px) {
+  .pinned .group {
+    background: var(--gc-bg, #ffffff);
+    border-color: var(--gc-border, #d2d2d2);
+    box-shadow: var(--pf-t--global--box-shadow--md, 0 4px 12px rgba(0, 0, 0, 0.15));
+  }
+}
+
+/* A narrow pane has no room to float the group beside the title. */
+@media (max-width: 767px) {
+  .root {
+    position: static;
+    float: none;
+    margin: 0 0 12px;
+    padding-top: 0;
+  }
+
+  .group {
+    flex-wrap: wrap;
+    padding: 0;
+    border: 0;
+  }
+}

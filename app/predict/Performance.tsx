@@ -20,6 +20,7 @@ import EyeSlashIcon from '@patternfly/react-icons/dist/esm/icons/eye-slash-icon'
 import styles from './Performance.module.css';
 import { Term, FlipTile, Sparkline, useCountUp } from './performanceHelpers';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
 import type { GlossaryId } from '@/lib/help/glossary';
@@ -1690,41 +1691,37 @@ export default function Performance() {
   return (
     <div className={styles.page}>
       {/* ---------- header ---------- */}
+      <PageActions>
+        <SaveToComparisonButton
+          buildEntry={buildComparisonEntry}
+          disabledReason={comparisonDisabledReason}
+        />
+        {canDeploy
+          ? <ClusterDeployButton
+            engine={testResult?.engine ?? null}
+            system={gpu}
+            isl={testISL}
+            osl={testOSL}
+            concurrency={testConcurrentUsers}
+            disabledReason={deployDisabledReason}
+            modelConfigData={deployModelConfigData}
+          />
+          : deploymentEnabled && <DeployArtifactButton
+            engine={testResult?.engine ?? null}
+            system={gpu}
+            isl={testISL}
+            osl={testOSL}
+            concurrency={testConcurrentUsers}
+            modelConfigData={deployModelConfigData}
+            disabledReason={deployDisabledReason}
+          />
+        }
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.header}>
-        <div className={styles.headRow}>
-          <div>
-            <h1 className="gc-page-title">Predict performance</h1>
-            <p className={styles.subtitle}>See time to first token, throughput, and memory estimates in seconds — refine as needed.</p>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <SaveToComparisonButton
-              buildEntry={buildComparisonEntry}
-              disabledReason={comparisonDisabledReason}
-            />
-            {canDeploy
-              ? <ClusterDeployButton
-                engine={testResult?.engine ?? null}
-                system={gpu}
-                isl={testISL}
-                osl={testOSL}
-                concurrency={testConcurrentUsers}
-                disabledReason={deployDisabledReason}
-                modelConfigData={deployModelConfigData}
-              />
-              : deploymentEnabled && <DeployArtifactButton
-                engine={testResult?.engine ?? null}
-                system={gpu}
-                isl={testISL}
-                osl={testOSL}
-                concurrency={testConcurrentUsers}
-                modelConfigData={deployModelConfigData}
-                disabledReason={deployDisabledReason}
-              />
-            }
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">Predict performance</h1>
+        <p className={styles.subtitle}>See time to first token, throughput, and memory estimates in seconds — refine as needed.</p>
       </div>
 
 

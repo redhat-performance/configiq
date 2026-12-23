@@ -60,6 +60,7 @@ import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-
 import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { FABRIC_NONE } from '@/lib/deep-links/common';
 import { recommendLink, type RecommendLinkValues } from '@/lib/deep-links/pages';
 import { defineAccessors } from '@/lib/deep-links/shared-view';
@@ -1241,46 +1242,42 @@ export default function Sizing() {
   return (
     <div className={styles.page}>
       {/* ─── Header ─── */}
+      <PageActions>
+        <SaveToComparisonButton
+          buildEntry={buildSavedEntry}
+          disabledReason={save.disabledReason}
+          accessibleName={save.accessibleName ?? undefined}
+        />
+        {canDeploy
+          ? <ClusterDeployButton
+            engine={deploy.target?.engine ?? null}
+            system={deploy.target?.system ?? ''}
+            isl={deploy.target?.isl ?? 0}
+            osl={deploy.target?.osl ?? 0}
+            concurrency={deploy.target?.concurrency ?? null}
+            disabledReason={deploy.disabledReason}
+            modelConfigData={deploy.target?.modelConfigData ?? null}
+            accessibleName={deploy.target?.accessibleName ?? undefined}
+          />
+          : deploymentEnabled && <DeployArtifactButton
+            engine={deploy.target?.engine ?? null}
+            system={deploy.target?.system ?? ''}
+            isl={deploy.target?.isl ?? 0}
+            osl={deploy.target?.osl ?? 0}
+            concurrency={deploy.target?.concurrency ?? null}
+            modelConfigData={deploy.target?.modelConfigData ?? null}
+            disabledReason={deploy.disabledReason}
+            accessibleName={deploy.target?.accessibleName ?? undefined}
+          />
+        }
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-          <div>
-            <h1 className="gc-page-title">Recommend sizing</h1>
-            <p className={styles.subtitle}>
-              Start with just a model name — we fill the rest, then let you tune every assumption.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-            <SaveToComparisonButton
-              buildEntry={buildSavedEntry}
-              disabledReason={save.disabledReason}
-              accessibleName={save.accessibleName ?? undefined}
-            />
-            {canDeploy
-              ? <ClusterDeployButton
-                engine={deploy.target?.engine ?? null}
-                system={deploy.target?.system ?? ''}
-                isl={deploy.target?.isl ?? 0}
-                osl={deploy.target?.osl ?? 0}
-                concurrency={deploy.target?.concurrency ?? null}
-                disabledReason={deploy.disabledReason}
-                modelConfigData={deploy.target?.modelConfigData ?? null}
-                accessibleName={deploy.target?.accessibleName ?? undefined}
-              />
-              : deploymentEnabled && <DeployArtifactButton
-                engine={deploy.target?.engine ?? null}
-                system={deploy.target?.system ?? ''}
-                isl={deploy.target?.isl ?? 0}
-                osl={deploy.target?.osl ?? 0}
-                concurrency={deploy.target?.concurrency ?? null}
-                modelConfigData={deploy.target?.modelConfigData ?? null}
-                disabledReason={deploy.disabledReason}
-                accessibleName={deploy.target?.accessibleName ?? undefined}
-              />
-            }
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">Recommend sizing</h1>
+        <p className={styles.subtitle}>
+          Start with just a model name — we fill the rest, then let you tune every assumption.
+        </p>
       </div>
 
       {linkWarnings.length > 0 && <WarningPanel warnings={linkWarnings} />}
