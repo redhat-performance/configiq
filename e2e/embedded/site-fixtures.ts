@@ -104,11 +104,13 @@ export const predictResponse = {
 }
 
 /**
- * Two targets on purpose: the default one is unavailable.
+ * Two targets on purpose: the one this catalog marks as default is unavailable.
  *
  * That is what a deployment looks like when the service marks a target it
  * cannot reach here, and it is the case where a client must fall back to an
- * available target instead of offering the default's button.
+ * available target instead of offering the default's button. Which target a
+ * real service marks as default is its own choice; this catalog is a fixture
+ * for the fallback and says nothing about it.
  */
 export const deployTargets = {
   targets: [
