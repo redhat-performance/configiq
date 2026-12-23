@@ -582,10 +582,9 @@ export function CompareResults({
         <div>
           <h1 className="gc-page-title">Saved results</h1>
           <p className={styles.subtitle}>
-            Results you saved from a result page, side by side. The set lives in this
-            browser only and is never stored by a ConfigIQ service. Opening it sends a
-            saved sweep result&apos;s model, GPU, and engine limits to ConfigIQ to estimate
-            its memory.
+            Results you saved from a result page, side by side.
+            <br />
+            The set lives in this browser only and is never stored by a ConfigIQ service.
           </p>
         </div>
       </div>

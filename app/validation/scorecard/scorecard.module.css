@@ -19,7 +19,6 @@
 
 .intro {
   margin: 0;
-  max-width: 68ch;
   font-size: 14px;
   line-height: 1.5;
   color: var(--text-2);
