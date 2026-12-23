@@ -844,12 +844,16 @@ export async function checkRecommend(
       // A long table opens on the frontier, the best rows and the
       // recommendation, with the rest behind a disclosure. The panel renders
       // that disclosure only when a row is hidden, so open it when it is there.
+      // The sizing recommendation can merge into the table after the sweep
+      // renders and hide a row that was visible, so look again until the table
+      // holds every feasible row. Once opened the disclosure stays open.
       const others = frontier.getByRole('button', { name: /^Show \d+ other evaluated candidates?$/ })
-      if (await others.count() > 0) {
-        await others.click()
-      }
       const table = frontier.getByRole('table', { name: /Feasible candidates/ })
-      expect(await table.locator('tbody tr').count()).toBeGreaterThanOrEqual(feasible.length)
+      await expect.poll(async () => {
+        if (await others.count() > 0) await others.click()
+        return table.locator('tbody tr').count()
+      }, { message: 'The candidate table must list every feasible row the sweep returned' })
+        .toBeGreaterThanOrEqual(feasible.length)
     }
     if (failed.length > 0) {
       await frontier.getByRole('button', { name: `Show failed attempts (${failed.length})` }).click()
