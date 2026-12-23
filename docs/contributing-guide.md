@@ -115,7 +115,7 @@ results. Do not add new sizing formulas to `lib/gpu-math/`.
 
 The `main` branch is protected. Nobody can push to it directly — all changes go through a pull request that requires:
 
-- Every required check to pass: `Frontend — test, type-check, lint, and build`, `Plugin bundle — arm64 image`, `aisimulators API — lint and test`, `aisimulators API — arm64 image`, `aicostings API — lint and test`, `aimanifests API — lint and test`, and `DCO`
+- Every required check to pass: `Frontend — test, type-check, lint, and build`, `Plugin bundle — arm64 image`, `aisimulators API — lint and test`, `aisimulators API — arm64 image`, `aicostings API — lint and test`, `aimanifests API — lint and test`, `aimanifests API — image`, and `DCO`
 - At least one approving review from another engineer
 
 Those checks are a repository setting, not a file, so nothing in a pull request

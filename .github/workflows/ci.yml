@@ -548,6 +548,103 @@ jobs:
         working-directory: services/aimanifests
         run: uv run pytest
 
+  # Build the image the release builds and start it the way the chart runs it.
+  # The release workflow builds this image only after a merge, and the catalog is
+  # fetched during that build, so without this job a broken Containerfile, an
+  # unreachable or rejected catalog or an adapter that does not install would
+  # first show up on main.
+  aimanifests-image:
+    name: aimanifests API — image
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # The same resolution the release does, so the build is pinned to one
+      # published revision and a cached layer can never hide a newer catalog.
+      - name: Resolve the published catalog revision
+        id: catalog
+        run: |
+          set -euo pipefail
+          revision="$(curl --fail --silent --show-error --max-time 30 \
+            https://openshift-psap.github.io/inference-playbooks/build-provenance.json \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"]["source_sha"])')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No catalog revision published"; exit 1; }
+          echo "Catalog revision: $revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      # Build only, nothing is pushed. The build stops if the catalog does not
+      # match its provenance or any manifest fails its recorded digest.
+      - name: Build the image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/aimanifests/Containerfile
+          load: true
+          tags: aimanifests:ci
+          build-args: |
+            CATALOG_REVISION=${{ steps.catalog.outputs.revision }}
+          cache-from: type=gha,scope=aimanifests-ci
+          cache-to: type=gha,mode=max,scope=aimanifests-ci
+
+      # Run it as the chart does: non-root, a read-only root filesystem and a
+      # writable /tmp only, with the golden hardware snapshot mounted where the
+      # chart mounts the operator's export. /health alone would pass with
+      # matching switched off, so this reads what the service says it can do.
+      - name: Smoke test the image
+        env:
+          REVISION: ${{ steps.catalog.outputs.revision }}
+        run: |
+          set -euo pipefail
+          docker run --detach --name smoke-aimanifests --network host \
+            --read-only --tmpfs /tmp --user 1001:0 \
+            -e HARDWARE_SNAPSHOT_PATH=/inputs/capabilities.yaml \
+            -v "$PWD/services/aimanifests/tests/fixtures/hardware-snapshot.yaml:/inputs/capabilities.yaml:ro" \
+            aimanifests:ci
+          url="http://127.0.0.1:8080/health"
+          for attempt in $(seq 1 60); do
+            if ! docker inspect --format '{{.State.Running}}' smoke-aimanifests 2>/dev/null | grep -q true; then
+              echo "::error::the image exited before it answered $url"
+              docker logs smoke-aimanifests || true
+              exit 1
+            fi
+            if curl --fail --silent --show-error --max-time 5 "$url" >/dev/null; then
+              echo "the image answered $url after ${attempt} attempt(s)"
+              break
+            fi
+            sleep 2
+            if [ "$attempt" = 60 ]; then
+              echo "::error::the image never answered $url"
+              docker logs smoke-aimanifests || true
+              exit 1
+            fi
+          done
+          curl --fail --silent --show-error http://127.0.0.1:8080/capabilities | python3 -c '
+          import json, os, sys
+          capabilities = json.load(sys.stdin)
+          catalog = capabilities["inputs"]["catalog"]
+          assert catalog["revision"] == os.environ["REVISION"], catalog
+          assert catalog["entries"] > 0, catalog
+          assert catalog["dirty"] is False, catalog
+          assert capabilities["match"] == {"available": True, "reason": None}, capabilities["match"]
+          # No inventory is configured here, so live review must say why it is off.
+          assert capabilities["liveReview"]["available"] is False and capabilities["liveReview"]["reason"]
+          assert capabilities["deployableTargets"], capabilities
+          print("the image reports catalog", catalog["revision"][:12], "with", catalog["entries"], "entries and matching on")
+          '
+          curl --fail --silent --show-error http://127.0.0.1:8080/recipes/options | python3 -c '
+          import json, sys
+          options = json.load(sys.stdin)
+          assert options["classes"] and options["models"], options
+          '
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke-aimanifests || true
+
   mcp-gateway:
     name: MCP gateway — lint and test
     runs-on: ubuntu-latest
