@@ -66,7 +66,9 @@ about 30 s and at most 40 s. The SDK already reads the CPU quota and memory limi
 among many callers: BLIS 30 s and 8 at once, AISim 40 trials. The chart's
 defaults assume a deployment with more room and customers who want accuracy: BLIS
 60 s and 16 at once, AISim 80 trials, and a CPU request of one core (it was
-200m). Screening can be switched off to run every point that can be busy.
+200m). Screening can be switched off; running every point that can be busy then
+also needs a run cap of at least 574 and the time to do it, which the chart's
+defaults allow.
 
 ## Validation
 

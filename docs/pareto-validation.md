@@ -265,7 +265,7 @@ over the anchor loads only.
 | `BLIS_PARETO_BUDGET_SECONDS` | 30 | Time budget; the smaller of this, the request's `search_budget_seconds` and 60 applies |
 | `BLIS_PARETO_PARALLELISM` | 8 | Simulator processes at once, lowered to the container's CPU quota and to what half its memory limit holds at `BLIS_RUN_PEAK_BYTES` each |
 | `BLIS_PARETO_MAX_RUNS` | 400 | Most runs one sweep starts; the plan is normally about 250 |
-| `BLIS_PARETO_SCREENING` | `on` | `off` runs every point that can be busy, 574 of 728, for deployments with CPU to spare |
+| `BLIS_PARETO_SCREENING` | `on` | `off` stops screening topologies out. The run cap and time budget still apply, so running every point that can be busy (574 of 728 on this grid, fewer under a strict SLA) also needs `BLIS_PARETO_MAX_RUNS` of at least that and time for it |
 | `BLIS_PARETO_SCREEN_TOLERANCE` | 0.10 | How far a topology must be beaten in both objectives to be screened out |
 | `BLIS_RUN_PEAK_BYTES` | 268435456 | Memory one simulator process may use (measured peaks are about 125 MiB) |
 

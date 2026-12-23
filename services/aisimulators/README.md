@@ -1284,7 +1284,8 @@ holds), never from the machine's load or core count, and the ledger comes back
 in the grid's order. It takes `BLIS_PARETO_BUDGET_SECONDS` (default 30; the
 request's `search_budget_seconds` and 60 are also ceilings),
 `BLIS_PARETO_PARALLELISM` (default 8), `BLIS_PARETO_MAX_RUNS` (default 400),
-`BLIS_PARETO_SCREENING` (`on`, or `off` to run every point that can be busy) and
+`BLIS_PARETO_SCREENING` (`on`, or `off` to stop screening topologies out; the run
+cap and time budget still apply, so raise both to run every point that can be busy) and
 `BLIS_PARETO_SCREEN_TOLERANCE` (default 0.10). A plan is about 250 simulator
 runs, roughly fifty CPU-seconds, so a container limited to one CPU cannot finish
 one in the default budget: it returns the anchor loads only, with

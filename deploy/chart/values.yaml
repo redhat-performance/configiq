@@ -93,8 +93,9 @@ aisimulators:
     blisParallelism: 16
     blisMaxRuns: 640
     # "on" screens out topologies another topology beats at the anchor loads and
-    # runs about a third of the grid; "off" runs every point that can be busy
-    # (574 of 728 for a one-node grid) when the CPU is there to spare.
+    # runs about a third of the grid. "off" stops screening, so every point that
+    # can be busy runs (574 of 728 for a one-node grid), as long as blisMaxRuns
+    # and blisBudgetSeconds leave room and the CPU is there to spare.
     blisScreening: "on"
     # AISim: trials in the sweep and how many run at once. A trial takes about
     # six seconds, so 80 trials at 16 at a time is five waves.
