@@ -2,6 +2,9 @@
 import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const charts = vi.hoisted(() => ({
@@ -196,6 +199,7 @@ async function render(
   state: FrontierState,
   props: {
     deployEnabled?: boolean;
+    deployAction?: 'deploy' | 'download';
     onDeploy?: (candidate: Candidate) => void;
     buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
     deployBlockedReason?: string | null;
@@ -220,6 +224,14 @@ function deployButtons(): HTMLButtonElement[] {
     .filter(candidate =>
       candidate.getAttribute('aria-label')?.startsWith('Deploy ') === true
       || candidate.closest('[aria-label^="Deploy unavailable"]') != null,
+    );
+}
+
+function downloadButtons(): HTMLButtonElement[] {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    .filter(candidate =>
+      candidate.getAttribute('aria-label')?.startsWith('Download manifest for ') === true
+      || candidate.closest('[aria-label^="Download manifest unavailable"]') != null,
     );
 }
 
@@ -424,6 +436,79 @@ describe('FrontierPanel per-row deploy', () => {
     expect(buttons[0].disabled).toBe(true);
     const labelled = host.querySelector('[aria-label^="Deploy unavailable"]');
     expect(labelled?.getAttribute('aria-label')).toContain('A calculation is running');
+  });
+});
+
+describe('FrontierPanel row action follows the page action', () => {
+  const iconPath = (node: Element | null) => node?.querySelector('svg path')?.getAttribute('d');
+  const iconOf = (icon: React.ReactElement) =>
+    /d="([^"]+)"/.exec(renderToStaticMarkup(icon))?.[1];
+
+  async function tooltipFor(target: Element) {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        target.dispatchEvent(new MouseEvent('mouseenter'));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      return document.querySelector('[role="tooltip"]')?.textContent ?? null;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  const header = () => Array.from(host.querySelectorAll('th'))
+    .map(cell => cell.textContent)
+    .filter(text => text === 'Deploy' || text === 'Download');
+
+  it('keeps the dashboard look when nothing says otherwise', async () => {
+    await render(ready([candidate({ engine: ENGINE })]), { deployEnabled: true, onDeploy: vi.fn() });
+
+    expect(header()).toEqual(['Deploy']);
+    const [button] = deployButtons();
+    expect(button.getAttribute('aria-label')).toMatch(/^Deploy /);
+    expect(iconPath(button)).toBe(iconOf(<CubesIcon />));
+    expect(await tooltipFor(button)).toBe("Deploy from this candidate's evaluated limits.");
+  });
+
+  it('is a Download column with the header control\'s icon, name and wording when asked', async () => {
+    const onDeploy = vi.fn();
+    const row = candidate({ engine: ENGINE });
+    await render(ready([row]), { deployEnabled: true, deployAction: 'download', onDeploy });
+
+    expect(header()).toEqual(['Download']);
+    const [button] = downloadButtons();
+    expect(button.getAttribute('aria-label')).toMatch(/^Download manifest for /);
+    expect(iconPath(button)).toBe(iconOf(<DownloadIcon />));
+    expect(await tooltipFor(button)).toBe(
+      "Download this candidate's manifest, rendered from its evaluated limits.",
+    );
+    expect(host.textContent).not.toMatch(/Deploy/);
+
+    await act(async () => button.click());
+    expect(onDeploy).toHaveBeenCalledWith(row);
+  });
+
+  it('names the download in an unavailable row, with the same icon and the reason', async () => {
+    await render(ready([candidate()]), { deployEnabled: true, deployAction: 'download', onDeploy: vi.fn() });
+
+    const labelled = host.querySelector('[aria-label^="Download manifest unavailable for "]');
+    expect(labelled?.getAttribute('aria-label')).toContain('did not report the engine limits');
+    expect(iconPath(labelled)).toBe(iconOf(<DownloadIcon />));
+    expect(host.querySelector('[aria-label^="Deploy"]')).toBeNull();
+  });
+
+  it('applies to the failed-attempts table as well', async () => {
+    await render(
+      ready([candidate({ status: 'timed_out', engine: ENGINE })]),
+      { deployEnabled: true, deployAction: 'download', onDeploy: vi.fn() },
+    );
+    const disclosure = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('Show failed attempts'));
+    await act(async () => disclosure?.click());
+
+    expect(header()).toEqual(['Download']);
+    expect(host.querySelector('[aria-label^="Download manifest unavailable for "]')).not.toBeNull();
   });
 });
 
