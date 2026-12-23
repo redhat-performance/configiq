@@ -61,6 +61,8 @@ const STORAGE_KEYS = {
   deploymentTarget: 'settings_deployment_target',
   preferredCloudProvider: 'settings_preferred_cloud_provider',
   pricingSource: 'settings_pricing_source',
+  recipesIncludeOlder: 'settings_recipes_include_older',
+  recipesIncludeNewer: 'settings_recipes_include_newer',
 } as const;
 
 /**
@@ -130,6 +132,14 @@ interface SettingsState {
   defaultDeploymentTarget: string | null;
   preferredCloudProvider: string | null;
   pricingSource: PricingSource;
+  /**
+   * Whether the Recipes page also lists recipes for releases older or newer than
+   * the cluster's. Both start off. A recipe for a newer release can be inspected
+   * and downloaded as published, never deployed, so turning this on adds nothing
+   * a reader could deploy by mistake.
+   */
+  recipesIncludeOlder: boolean;
+  recipesIncludeNewer: boolean;
   setDefaultModel: (v: string) => void;
   setDefaultSystem: (v: string) => void;
   setHfToken: (v: string) => void;
@@ -145,6 +155,8 @@ interface SettingsState {
   setDeploymentTarget: (v: string | null) => void;
   setPreferredCloudProvider: (v: string | null) => void;
   setPricingSource: (v: PricingSource) => void;
+  setRecipesIncludeOlder: (v: boolean) => void;
+  setRecipesIncludeNewer: (v: boolean) => void;
 }
 
 const SettingsContext = React.createContext<SettingsState>({
@@ -160,6 +172,8 @@ const SettingsContext = React.createContext<SettingsState>({
   defaultDeploymentTarget: null,
   preferredCloudProvider: null,
   pricingSource: 'merged',
+  recipesIncludeOlder: false,
+  recipesIncludeNewer: false,
   setDefaultModel: () => {},
   setDefaultSystem: () => {},
   setHfToken: () => {},
@@ -171,6 +185,8 @@ const SettingsContext = React.createContext<SettingsState>({
   setDeploymentTarget: () => {},
   setPreferredCloudProvider: () => {},
   setPricingSource: () => {},
+  setRecipesIncludeOlder: () => {},
+  setRecipesIncludeNewer: () => {},
 });
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -195,6 +211,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [defaultDeploymentTarget, setDefaultDeploymentTargetState] = React.useState<string | null>(null);
   const [preferredCloudProvider, setPreferredCloudProviderState] = React.useState<string | null>(null);
   const [pricingSource, setPricingSourceState] = React.useState<PricingSource>(DEFAULT_PRICING_SOURCE);
+  const [recipesIncludeOlder, setRecipesIncludeOlderState] = React.useState(false);
+  const [recipesIncludeNewer, setRecipesIncludeNewerState] = React.useState(false);
 
   const initialized = React.useRef(false);
   React.useEffect(() => {
@@ -293,6 +311,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         setPricingSourceState(savedPricingSource);
       }
 
+      setRecipesIncludeOlderState(localStorage.getItem(STORAGE_KEYS.recipesIncludeOlder) === 'true');
+      setRecipesIncludeNewerState(localStorage.getItem(STORAGE_KEYS.recipesIncludeNewer) === 'true');
+
       setHydrated(true);
     }
     init();
@@ -380,19 +401,33 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(STORAGE_KEYS.pricingSource, v);
   }, []);
 
+  const setRecipesIncludeOlder = React.useCallback((v: boolean) => {
+    setRecipesIncludeOlderState(v);
+    localStorage.setItem(STORAGE_KEYS.recipesIncludeOlder, String(v));
+  }, []);
+
+  const setRecipesIncludeNewer = React.useCallback((v: boolean) => {
+    setRecipesIncludeNewerState(v);
+    localStorage.setItem(STORAGE_KEYS.recipesIncludeNewer, String(v));
+  }, []);
+
   const value = React.useMemo<SettingsState>(
     () => ({
       hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
       costingsEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
+      recipesIncludeOlder, recipesIncludeNewer,
       setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
       applyViewForSession,
       setCostingsEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
+      setRecipesIncludeOlder, setRecipesIncludeNewer,
     }),
     [hydrated, defaultModel, defaultSystem, hfToken, inferenceBackend, simulator, backendVersion,
      costingsEnabled, deploymentTarget, defaultDeploymentTarget, preferredCloudProvider, pricingSource,
+     recipesIncludeOlder, recipesIncludeNewer,
      setDefaultModel, setDefaultSystem, setHfToken, setInferenceBackend, setSimulator, setBackendVersion,
      applyViewForSession,
-     setCostingsEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource],
+     setCostingsEnabled, setDeploymentTarget, setPreferredCloudProvider, setPricingSource,
+     setRecipesIncludeOlder, setRecipesIncludeNewer],
   );
 
   return (

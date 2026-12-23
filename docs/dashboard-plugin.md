@@ -7,7 +7,7 @@ who supplies the navigation and whether the page can reach a cluster.
 ## Navigation
 
 The dashboard owns the navigation. ConfigIQ appears under **Community plugins →
-ConfigIQ**, with one entry per tool: Home, Recommend sizing, Predict
+ConfigIQ**, with one entry per tool: Home, Recommend sizing, Recipes, Predict
 performance, KV cache calculator, Saved results, Simulator scorecard, Hybrid
 savings, GPU explorer, Settings, Cost sources and Documentation.
 

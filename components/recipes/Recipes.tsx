@@ -1,0 +1,385 @@
+'use client';
+
+import * as React from 'react';
+import {
+  Alert, AlertActionLink, Button, Card, CardBody, Form, FormGroup, FormSelect, FormSelectOption, SearchInput,
+  Spinner, TextArea,
+} from '@patternfly/react-core';
+import { z } from 'zod';
+
+import { FieldHelp } from '@/components/ui/FieldHelp';
+import { useEmbed } from '@/contexts/EmbedContext';
+import { useSettings } from '@/contexts/SettingsContext';
+import { RecipesRequestError } from '@/lib/embed/bridge';
+import { recommendLink } from '@/lib/deep-links/pages';
+import {
+  bareCard, classLabel, searchModels, searchTarget,
+} from '@/lib/recipes/format';
+import type { DeploymentOperation } from '@/shared/embed-protocol/protocol';
+import {
+  recipeMatchSchema, recipeOptionsSchema, type Recipe, type RecipeOptions, type RecipeSelection,
+  type RecipesOperation,
+} from '@/shared/embed-protocol/recipes';
+
+import { ModelGallery, ModelHeading, type ModelCard } from './ModelGallery';
+import { RecipeCard } from './RecipeCard';
+import { RecipeDeployDialog } from './RecipeDeployDialog';
+import styles from './Recipes.module.css';
+
+/** How long to wait for the console to say it has recipes before saying it does not. */
+const OFFER_GRACE_MS = 8_000;
+
+const message = (error: unknown) => (error instanceof Error ? error.message : 'The request failed.');
+
+/** Hold the "not available" verdict back until the console has had time to offer. */
+function useWaitedLong(started: boolean): boolean {
+  const [waited, setWaited] = React.useState(false);
+  React.useEffect(() => {
+    if (!started) return;
+    const timer = setTimeout(() => setWaited(true), OFFER_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [started]);
+  return waited;
+}
+
+/** The sizing page, opened on a checkpoint, through the page's own link contract. */
+function sizingHref(checkpoint: string): string | undefined {
+  return recommendLink.fields.model.safeParse(checkpoint).success
+    ? recommendLink.build({ model: checkpoint })
+    : undefined;
+}
+
+export default function Recipes() {
+  const { recipes: offer, answered } = useEmbed();
+  const waited = useWaitedLong(answered && offer === null);
+
+  return (
+    <div className={styles.page}>
+      <div>
+        <h1 className="gc-page-title">Recipes</h1>
+        <p className={styles.subtitle}>
+          Choose a model to see benchmark results and the recipes that match your cluster&apos;s approved hardware.
+        </p>
+      </div>
+      {offer ? (
+        <Browser />
+      ) : answered && waited ? (
+        <Alert isInline variant="info" title="Recipes are not available here">
+          This page matches published recipes to the hardware your cluster administrator has approved. It needs the
+          recipes service installed beside the dashboard plugin, and access to it for your account. Ask your
+          administrator, or see the recipes section of the documentation.
+        </Alert>
+      ) : (
+        <div className={styles.status} role="status">
+          <Spinner size="md" aria-label="Looking for the recipes service" /> Looking for the recipes service…
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Browser() {
+  const embed = useEmbed();
+  const { recipes: offer, canDeploy } = embed;
+  // The console is probed every 15 seconds and each answer replaces the context
+  // value. The page must not reload what it shows each time, so it reaches the
+  // channel through a function whose identity never changes and which always
+  // uses the latest session.
+  const latest = React.useRef(embed);
+  latest.current = embed;
+  const requestRecipes = React.useCallback((operation: RecipesOperation) => latest.current.requestRecipes(operation), []);
+  const request = React.useCallback((operation: DeploymentOperation) => latest.current.request(operation), []);
+  const { recipesIncludeOlder, recipesIncludeNewer } = useSettings();
+  const include = React.useMemo(
+    () => [...(recipesIncludeOlder ? ['older' as const] : []), ...(recipesIncludeNewer ? ['newer' as const] : [])],
+    [recipesIncludeOlder, recipesIncludeNewer],
+  );
+
+  const [options, setOptions] = React.useState<RecipeOptions | null>(null);
+  const [loadError, setLoadError] = React.useState('');
+  const [permitted, setPermitted] = React.useState<string[]>([]);
+  const [query, setQuery] = React.useState('');
+  const [nodeType, setNodeType] = React.useState('');
+  const [project, setProject] = React.useState('');
+  const [placement, setPlacement] = React.useState('');
+  const [model, setModel] = React.useState('');
+  const [rows, setRows] = React.useState<Recipe[] | null>(null);
+  const [busy, setBusy] = React.useState('');
+  const [error, setError] = React.useState('');
+  const [stale, setStale] = React.useState(false);
+  const [deploying, setDeploying] = React.useState<Recipe | null>(null);
+  const results = React.useRef<HTMLDivElement>(null);
+  const locked = React.useRef(false);
+
+  const liveReview = offer?.liveReview.available === true;
+  const includeKey = include.join(',');
+
+  const loadOptions = React.useCallback(async (signal?: AbortSignal) => {
+    setLoadError('');
+    try {
+      const loaded = recipeOptionsSchema.parse(await requestRecipes({ action: 'options', include }));
+      if (signal?.aborted) return;
+      setOptions(loaded);
+      setStale(false);
+      setNodeType(current => (loaded.classes.some(c => c.name === current)
+        ? current
+        : loaded.classes.length === 1 ? loaded.classes[0].name : ''));
+    } catch (caught) {
+      if (!signal?.aborted) setLoadError(message(caught));
+    }
+    // `include` is read through `includeKey`, so the callback changes with its content only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [includeKey]);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    setRows(null);
+    void loadOptions(controller.signal);
+    return () => controller.abort();
+  }, [loadOptions]);
+
+  // The projects this user may create in. Deploying needs both that and a service
+  // that reviews against a live inventory; without either there is no control.
+  React.useEffect(() => {
+    if (!liveReview || !canDeploy) { setPermitted([]); return; }
+    let active = true;
+    request({ action: 'projects' }).then(
+      result => { if (active) setPermitted(z.object({ projects: z.array(z.string()) }).parse(result).projects); },
+      () => { if (active) setPermitted([]); },
+    );
+    return () => { active = false; };
+  }, [liveReview, canDeploy, request]);
+
+  const deployProjects = React.useMemo(
+    () => (options?.projects ?? []).filter(name => permitted.includes(name)),
+    [options, permitted],
+  );
+  React.useEffect(() => {
+    setProject(current => (deployProjects.includes(current) ? current : (deployProjects[0] ?? '')));
+  }, [deployProjects]);
+
+  const cards: ModelCard[] = React.useMemo(
+    () => (options?.models ?? []).map(id => options?.cards.find(card => card.id === id) ?? bareCard(id)),
+    [options],
+  );
+  const matches = searchModels(cards, query);
+  const selected = cards.find(card => card.id === model);
+  const target = selected ?? searchTarget(cards, query);
+
+  function selectionFor(id: string): RecipeSelection {
+    return { model: id, project, nodeType, placement, revision: options!.revision };
+  }
+
+  async function perform(label: string, action: () => Promise<void>) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(label);
+    setError('');
+    try { await action(); }
+    catch (caught) {
+      if (caught instanceof RecipesRequestError && caught.code === 'snapshot_changed') setStale(true);
+      setError(message(caught));
+    } finally { locked.current = false; setBusy(''); }
+  }
+
+  function reset(change: () => void) {
+    change();
+    setRows(null);
+    setError('');
+    setDeploying(null);
+  }
+
+  function find(id: string) {
+    if (locked.current || !options || !nodeType) return;
+    setQuery(cards.find(card => card.id === id)?.name ?? id);
+    reset(() => setModel(id));
+    void perform('Matching recipes', async () => {
+      setRows(recipeMatchSchema.parse(await requestRecipes({
+        action: 'match', selection: selectionFor(id), include,
+      })));
+      requestAnimationFrame(() => results.current?.focus());
+    });
+  }
+
+  if (loadError) {
+    return (
+      <Alert isInline variant="danger" title="Could not load recipes">
+        {loadError}{' '}
+        <Button variant="link" isInline onClick={() => void loadOptions()}>Try again</Button>
+      </Alert>
+    );
+  }
+  if (!options) {
+    return <div className={styles.status} role="status"><Spinner size="md" aria-label="Loading recipes" /> Loading recipes…</div>;
+  }
+
+  const recommended = rows?.filter(row => row.suggested) ?? [];
+  const other = rows?.filter(row => !row.suggested) ?? [];
+  const canStartDeploy = liveReview && deployProjects.length > 0;
+  const card = (recipe: Recipe) => (
+    <RecipeCard
+      key={recipe.entryId}
+      recipe={recipe}
+      busy={!!busy}
+      customizeHref={sizingHref(recipe.checkpoint)}
+      onDeploy={canStartDeploy ? () => setDeploying(recipe) : undefined}
+    />
+  );
+
+  return (
+    <>
+      <Card isCompact>
+        <CardBody>
+          <Form onSubmit={event => { event.preventDefault(); if (target && nodeType) find(target.id); }}>
+            <div className={styles.controls}>
+              <FormGroup label="Model" fieldId="recipe-model-search">
+                <SearchInput
+                  id="recipe-model-search"
+                  aria-label="Search models"
+                  placeholder="Search by model name or tag"
+                  resetButtonLabel="Clear model search"
+                  value={query}
+                  isDisabled={!!busy}
+                  onChange={(_, value) => { setQuery(value); reset(() => setModel('')); }}
+                  onClear={() => { setQuery(''); reset(() => setModel('')); }}
+                  onSearch={() => { if (target && nodeType) find(target.id); }}
+                />
+              </FormGroup>
+              <FormGroup
+                label="Approved hardware"
+                fieldId="recipe-hardware"
+                isRequired
+                labelHelp={(
+                  <FieldHelp
+                    label="Approved hardware"
+                    body="A class of nodes your administrator approved for deployments. Recipes are matched to the class you choose, never to hardware that was not approved."
+                  />
+                )}
+              >
+                <FormSelect
+                  id="recipe-hardware"
+                  value={nodeType}
+                  isDisabled={!!busy}
+                  onChange={(_, value) => reset(() => setNodeType(value))}
+                >
+                  <FormSelectOption value="" label="Select a hardware class" isPlaceholder />
+                  {options.classes.map(c => (
+                    <FormSelectOption key={c.name} value={c.name} label={classLabel(c, options.classes.length > 1)} />
+                  ))}
+                </FormSelect>
+              </FormGroup>
+              {canStartDeploy && (
+                <FormGroup label="Target project" fieldId="recipe-target-project">
+                  <FormSelect
+                    id="recipe-target-project"
+                    value={project}
+                    isDisabled={!!busy}
+                    onChange={(_, value) => reset(() => setProject(value))}
+                  >
+                    {deployProjects.map(name => <FormSelectOption key={name} value={name} label={name} />)}
+                  </FormSelect>
+                </FormGroup>
+              )}
+            </div>
+            <div className={styles.actions}>
+              {target && <Button type="submit" isDisabled={!!busy || !nodeType}>Find recipes</Button>}
+              <Link href="/recommend" label="Size another model" />
+              <details className={styles.placement}>
+                <summary>Placement constraints{placement.trim() && ' · Custom'}</summary>
+                <p>{nodeType || 'No hardware class selected'} · platform {options.platform ?? 'unknown'} · hardware
+                  captured {new Date(options.capturedAt).toLocaleString()}</p>
+                <p>Labels in the approved hardware export: {options.labels.join(', ') || 'none'}</p>
+                <TextArea
+                  aria-label="Placement YAML"
+                  rows={6}
+                  value={placement}
+                  isDisabled={!!busy}
+                  placeholder={'nodeSelector:\n  topology.kubernetes.io/zone: zone-a\n# Also: roleSelectors, requiredAffinity, roleAffinities'}
+                  onChange={(_, value) => reset(() => setPlacement(value))}
+                />
+              </details>
+            </div>
+          </Form>
+        </CardBody>
+      </Card>
+
+      {!liveReview && (
+        <Alert isInline variant="info" title="You can browse and download here, but not deploy">
+          {offer?.liveReview.reason ?? 'Live review of a deployment is not configured.'}
+        </Alert>
+      )}
+      {liveReview && canDeploy && permitted.length > 0 && deployProjects.length === 0 && (
+        <Alert isInline variant="info" title="No project this service covers lets you create deployments">
+          Recipes are listed, and their manifests can be downloaded, but none can be deployed from this account.
+        </Alert>
+      )}
+      {options.classes.length === 0 && (
+        <Alert isInline variant="warning" title="No approved hardware classes in this export." />
+      )}
+      {busy && <div className={styles.status} role="status"><Spinner size="md" aria-label={busy} /> {busy}…</div>}
+      {stale && (
+        <Alert
+          isInline
+          variant="warning"
+          title="The approved hardware or the recipes changed"
+          actionLinks={<AlertActionLink onClick={() => { reset(() => setModel('')); void loadOptions(); }}>Reload</AlertActionLink>}
+        >
+          What you were looking at is out of date. Reload and choose again.
+        </Alert>
+      )}
+      {error && !stale && !deploying && <Alert isInline variant="danger" title={error} />}
+
+      {!rows && !busy && (
+        <section aria-labelledby="models-heading">
+          <h2 id="models-heading" className={styles.sectionTitle} aria-live="polite">Models ({matches.length})</h2>
+          {matches.length > 0 ? (
+            <ModelGallery cards={matches} disabled={!nodeType} onSelect={find} />
+          ) : (
+            <p>{query.trim()
+              ? `No models match “${query.trim()}”.`
+              : options.platform
+                ? `No recipes match release ${options.platform}. You can include other releases in Settings.`
+                : 'The approved hardware export reports no platform release.'}
+            </p>
+          )}
+        </section>
+      )}
+
+      {rows && (
+        <div ref={results} tabIndex={-1} className={styles.recipe}>
+          <div>
+            <Button variant="link" isInline isDisabled={!!busy} onClick={() => { setQuery(''); reset(() => setModel('')); }}>
+              ← All models
+            </Button>
+          </div>
+          {selected && <ModelHeading model={selected} />}
+          <h2 className={styles.sectionTitle}>Recommended recipes ({recommended.length})</h2>
+          {recommended.length === 0 && (
+            <Alert
+              isInline
+              variant="info"
+              title="No compatible recipe for this selection. Read the reasons below, or customize sizing."
+            />
+          )}
+          {recommended.map(card)}
+          {other.length > 0 && <h2 className={styles.sectionTitle}>Other recipes ({other.length})</h2>}
+          {other.map(card)}
+        </div>
+      )}
+
+      {deploying && (
+        <RecipeDeployDialog
+          recipe={deploying}
+          selection={selectionFor(model)}
+          projects={deployProjects}
+          onClose={() => setDeploying(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** A plain link in a row of actions. */
+function Link({ href, label }: { href: string; label: string }) {
+  return <Button variant="link" isInline component="a" href={href}>{label}</Button>;
+}

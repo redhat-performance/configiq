@@ -57,6 +57,7 @@ app/                    # Next.js App Router pages
   gpu-explorer/         # GPU Explorer tool
   hybrid-savings/       # Hybrid Savings tool
   routing/              # Routing Economics tool
+  recipes/              # Recipes tool: matched to approved hardware; only where a dashboard offers it
   settings/             # App settings
   api/                  # Next.js API routes — same-origin proxies and app APIs
     recommend/          # POST — GPU sizing
