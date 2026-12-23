@@ -2247,6 +2247,50 @@ class TestRunDemandWindows:
         assert sweep.window_max_gpus == 8
 
 
+class TestParetoTrialBudget:
+    """A Pareto sweep's trial budget, and that it leaves the other goals' budgets alone."""
+
+    def test_the_default_is_five_waves_of_eight_trials(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        monkeypatch.delenv("PARETO_PARALLELISM", raising=False)
+        monkeypatch.delenv("PARETO_CANDIDATE_TIMEOUT_S", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 16) == (40, 8, 8)
+
+    def test_the_budget_is_env_configurable(self, monkeypatch):
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "80")
+        monkeypatch.setenv("PARETO_PARALLELISM", "16")
+        monkeypatch.setenv("PARETO_CANDIDATE_TIMEOUT_S", "10")
+
+        assert app_module._recommendation_trial_budget("pareto", 16) == (80, 16, 10)
+
+    def test_a_one_gpu_window_needs_one_trial(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 1)[:2] == (1, 1)
+
+    def test_the_pareto_settings_do_not_change_the_other_goals(self, monkeypatch):
+        for name in (
+            "MIN_GPUS_MAX_TRIALS", "MIN_GPUS_PARALLELISM", "MIN_GPUS_CANDIDATE_TIMEOUT_S",
+            "DEMAND_MAX_TRIALS", "DEMAND_PARALLELISM", "DEMAND_CANDIDATE_TIMEOUT_S",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        before = {
+            objective: app_module._recommendation_trial_budget(objective, 16)
+            for objective in ("min_gpus", "throughput_demand", "concurrency_capacity")
+        }
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "77")
+        monkeypatch.setenv("PARETO_PARALLELISM", "3")
+        monkeypatch.setenv("PARETO_CANDIDATE_TIMEOUT_S", "2")
+
+        after = {
+            objective: app_module._recommendation_trial_budget(objective, 16)
+            for objective in ("min_gpus", "throughput_demand", "concurrency_capacity")
+        }
+
+        assert after == before
+
+
 class TestMinGpusTrialBudget:
     """A min_gpus window budget comes from that window's upper bound."""
 

@@ -229,8 +229,9 @@ render fails: the artifact would deploy a router the prediction never priced. A
 section that reports no router, or a target that installs none, skips the check
 with the reason instead of pretending the artifact matches.
 
-The browser never assembles manifests and the UI toggle only hides the deploy
-action; the REST and MCP endpoints are always available.
+The browser never assembles manifests. The page offers **Download** whenever the
+deployment has a service that renders one, and `/api/capabilities` reports that
+as `deploy`; the REST and MCP endpoints do not depend on it.
 
 ## Run the service locally
 

@@ -35,6 +35,7 @@ import type { SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
 import { useSettings } from '@/contexts/SettingsContext'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
+import { PageActions } from '@/components/layout/PageActions'
 import { WarningPanel } from '@/components/ui/WarningPanel'
 import { hybridSavingsLink, type HybridSavingsLinkValues } from '@/lib/deep-links/pages'
 import { defineAccessors } from '@/lib/deep-links/shared-view'
@@ -945,19 +946,15 @@ export default function HybridSavings() {
 
   return (
     <div className={styles.page}>
+      <PageActions>
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <header className={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-          <div>
-            <h1 className="gc-page-title">Hybrid savings</h1>
-            <p className={styles.subtitle}>
-              Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">Hybrid savings</h1>
+        <p className={styles.subtitle}>
+          Compare hosted API, rented GPU and purchased hardware costs per million output tokens.
+        </p>
       </header>
 
       {linkWarnings.length > 0 && <WarningPanel warnings={linkWarnings} />}

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GET } from './route'
 
 beforeEach(() => {
+  vi.stubEnv('AISIMULATORS_GATEWAY_URL', '')
   vi.stubEnv('AICOSTINGS_GATEWAY_URL', '')
   vi.stubEnv('HF_BASE_URL', '')
   vi.stubEnv('INFERENCEX_HF_TOKEN', '')
@@ -19,16 +20,19 @@ it('reports every optional service as unavailable when nothing is configured', a
   expect(response.status).toBe(200)
   const body = await response.json()
   expect(body.costings.available).toBe(false)
+  expect(body.deploy.available).toBe(false)
   expect(body.hfConfig.available).toBe(false)
   expect(body.inferencex.available).toBe(false)
   expect(body.assistant.available).toBe(false)
   // Each reason names the variable an operator has to set.
   expect(body.costings.reason).toContain('AICOSTINGS_GATEWAY_URL')
+  expect(body.deploy.reason).toContain('AISIMULATORS_GATEWAY_URL')
   expect(body.hfConfig.reason).toContain('HF_BASE_URL')
   expect(body.inferencex.reason).toContain('INFERENCEX_HF_TOKEN')
 })
 
 it('reports a service as available from configuration alone', async () => {
+  vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://simulators.example')
   vi.stubEnv('AICOSTINGS_GATEWAY_URL', 'https://pricing.example')
   vi.stubEnv('HF_BASE_URL', 'https://hub.example')
   vi.stubEnv('INFERENCEX_HF_TOKEN', 'hf_read_token')
@@ -36,6 +40,7 @@ it('reports a service as available from configuration alone', async () => {
   const body = await (await GET()).json()
 
   expect(body.costings).toEqual({ available: true, reason: null })
+  expect(body.deploy).toEqual({ available: true, reason: null })
   expect(body.hfConfig).toEqual({ available: true, reason: null })
   expect(body.inferencex).toEqual({ available: true, reason: null })
 })

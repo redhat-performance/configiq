@@ -1,5 +1,8 @@
 # Embedded deployment
 
+For the roadmap, acceptance criteria and open design questions, see the
+[community plugin roadmap](community-plugin/README.md).
+
 > **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
 > `manifest`, and `services/aisimulators/README.md` is the contract for it. The
@@ -176,7 +179,6 @@ block:
 ```json
 "embeddedDefaults": {
   "simulator": "blis",
-  "deploymentEnabled": true,
   "deploymentTarget": "llminferenceservice"
 }
 ```
@@ -190,9 +192,10 @@ never starts on a value it cannot select or that the service would refuse. The
 site does not write a profile value to storage, so visiting it directly
 afterwards still starts from the site's own defaults.
 
-The block is initial input, not authority. The deployment-artifact switch is a
-preference; the control that reaches a cluster still renders nothing without
-the pinned capability handshake below, whatever this block says.
+The block is initial input, not authority. The control that reaches a cluster
+still renders nothing without the pinned capability handshake below, whatever
+this block says. An older block that still names `deploymentEnabled` keeps
+working: unknown keys are ignored, and that setting no longer exists.
 
 ## Rendering rule
 
@@ -215,11 +218,12 @@ Recommend sizing and Predict performance show one **Deploy** control in the
 result header, and Recommend sizing repeats it per frontier row. Framed by a
 dashboard, Deploy opens the dialog below and creates the serving resource over
 the dashboard's proxy; the capability reply is what allows it, independently of
-the experimental Deployment artifacts setting. A standalone page has no cluster to
-create into, so the same position offers **Deploy artifact** when that setting
-is on, which downloads the bundle; the dialog's **Download files** action
-produces the same bundle for a framed reader who would rather apply it
-themselves. The two controls never render together.
+whether the deployment can render a download. A standalone page has no cluster to
+create into, so the same position offers **Download**, which saves the bundle,
+whenever this deployment can render one (`deploy` in `/api/capabilities`); the
+dialog's **Download files** action produces the same bundle for a framed reader
+who would rather apply it themselves. The two controls never render together.
+A control that cannot act is absent, not disabled.
 
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the

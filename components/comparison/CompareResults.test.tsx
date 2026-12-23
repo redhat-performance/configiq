@@ -17,9 +17,16 @@ import type { EngineSection } from '@/lib/api/engine';
 import type { MemoryOutcome } from '@/lib/comparison/memory-backfill';
 import { CompareResults } from './CompareResults';
 
-const settings = vi.hoisted(() => ({ deploymentEnabled: false }));
-vi.mock('@/contexts/SettingsContext', () => ({
-  useSettings: () => settings,
+// Whether this deployment can render an artifact to download.
+const renderCapability = vi.hoisted(() => ({ available: false }));
+vi.mock('@/lib/hooks/useCapabilities', () => ({
+  useCapabilities: () => {
+    const available = { available: true, reason: null };
+    return {
+      costings: available, hfConfig: available, inferencex: available, assistant: available,
+      deploy: { available: renderCapability.available, reason: null },
+    };
+  },
 }));
 
 const embed = vi.hoisted(() => ({ canDeploy: false }));
@@ -180,7 +187,7 @@ function sectionMarks(label: string): string[] {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('localStorage', memoryStorage());
-  settings.deploymentEnabled = false;
+  renderCapability.available = false;
   embed.canDeploy = false;
   host = document.createElement('div');
   document.body.append(host);
@@ -389,19 +396,19 @@ describe('CompareResults', () => {
     expect(remove?.textContent).toBe('');
   });
 
-  it('offers the deployment action only when deployments are enabled', async () => {
+  it('offers the download only when this deployment can render an artifact', async () => {
     writeComparison(doc([entry(), entry({ id: 'b', name: 'Llama · H100', link: '/predict?n=2' })]));
     await render();
-    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Download manifest"]')).toBeNull();
 
-    settings.deploymentEnabled = true;
+    renderCapability.available = true;
     await render();
 
     // These snapshots predate deployment artifacts, so each control names its
     // column as well as the reason it cannot render one; two disabled controls
     // must not share a name.
     const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
-      '[aria-label^="Deploy artifact unavailable for "]',
+      '[aria-label^="Download manifest unavailable for "]',
     ));
     expect(deploy).toHaveLength(2);
     expect(deploy.map(button => button.textContent)).toEqual(['', '']);
@@ -414,15 +421,15 @@ describe('CompareResults', () => {
 
   it('replaces the download with the cluster action when a dashboard frames the page', async () => {
     writeComparison(doc([entry()]));
-    // The capability reply is what allows a framed deployment; the artifact
-    // setting controls the standalone download.
-    settings.deploymentEnabled = false;
+    // The capability reply is what allows a framed deployment; whether this
+    // deployment can render an artifact decides the standalone download.
+    renderCapability.available = false;
     embed.canDeploy = true;
     await render();
 
     // The console's own adapter creates the resource, so the row offers Deploy
     // and never the standalone download.
-    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Download manifest"]')).toBeNull();
     const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
       '[aria-label^="Deploy unavailable for "]',
     ));
