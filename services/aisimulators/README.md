@@ -1338,8 +1338,9 @@ one in the default budget: it returns the anchor loads only, with
 `budget_exhausted=true` and the points it did not reach in `skipped_unrun`. Give
 the pod at least two CPUs, or raise the budget.
 
-Pareto sweeps use `PARETO_MAX_TRIALS` (default 40: five waves of eight trials,
-about 30 seconds), `PARETO_PARALLELISM`
+Pareto sweeps use `PARETO_MAX_TRIALS` (default 30 when the request enforces a
+latency bound, about 24 seconds; 40 when it does not, about 30 seconds, in waves of
+eight trials), `PARETO_PARALLELISM`
 (default 8), `PARETO_CANDIDATE_TIMEOUT_S` (default 8), and
 `PARETO_MAX_CONCURRENCY` (default 2 concurrent sweeps per worker, returning 429
 when exceeded). `PARETO_ALGORITHM` selects `random` (default) or `bayesian`; the

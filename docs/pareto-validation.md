@@ -184,7 +184,7 @@ maximum; it does not resolve a model-aware floor.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `PARETO_MAX_TRIALS` | 40 | Total trial budget, split across searched deployment modes |
+| `PARETO_MAX_TRIALS` | 30 with a latency bound, 40 without | Total trial budget, split across searched deployment modes. A value set here applies to both |
 | `PARETO_PARALLELISM` | 8 | Concurrent candidate evaluations. The SDK lowers it to the container's CPU quota and memory limit. |
 | `PARETO_CANDIDATE_TIMEOUT_S` | 8 | Per-wave wall budget (applied per evaluation wave, not per candidate) |
 | `PARETO_MAX_CONCURRENCY` | 2 | Concurrent sweeps per worker; excess returns 429 |
@@ -359,6 +359,6 @@ output — not cached or constant values.
 
 The pareto per-candidate wall budget is env-configurable:
 `PARETO_CANDIDATE_TIMEOUT_S` (default 8, which fits the production gateway) and
-`PARETO_MAX_TRIALS` (default 40). Raise them for slow hosts (e.g. the emulated
+`PARETO_MAX_TRIALS` (default 30 with a latency bound, 40 without). Raise them for slow hosts (e.g. the emulated
 local container used here) so heavy candidates complete instead of being marked
 `resource_limited`. Production behavior is unchanged at the defaults.

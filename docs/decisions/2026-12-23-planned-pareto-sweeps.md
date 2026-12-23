@@ -59,11 +59,12 @@ depending on what else the host is doing. Results do not depend on timing either
 the plan and the ledger order are fixed, and the time budget is only a ceiling
 that the response reports when it is reached.
 
-**AISim keeps its sampler** and runs 40 trials, five waves of eight, which is
-about 30 s and at most 40 s. The SDK already reads the CPU quota and memory limit.
+**AISim keeps its sampler.** The SDK already reads the CPU quota and memory limit.
+The trial count and the load range it samples are set in
+[AISim samples a log-scale load under a latency bound](2026-12-24-aisim-pareto-log-load.md).
 
 **Two profiles.** The image defaults suit the public host, which shares 16 vCPUs
-among many callers: BLIS 30 s and 8 at once, AISim 40 trials. The chart's
+among many callers: BLIS 30 s and 8 at once, AISim 30 or 40 trials. The chart's
 defaults assume a deployment with more room and customers who want accuracy: BLIS
 60 s and 16 at once, AISim 80 trials, and a CPU request of one core (it was
 200m). Screening can be switched off; running every point that can be busy then
