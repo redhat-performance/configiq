@@ -112,9 +112,9 @@ its checklist.
 
 | Draft behaviour | Status | Notes |
 | --- | --- | --- |
-| The browser reaches the service through the dashboard's service proxy as the user, at the address in `site.json` | Relay | The relay does this, not the framed page, because the iframe holds no credential |
-| Every response is validated with a schema before use | Relay, Site | `shared/embed-protocol` carries the schemas, so both sides validate |
-| A review's manifest must be in the requested project, and must keep the requested name and model URI | Relay | The relay, which holds the dashboard-side authority, checks this before the dry run, in addition to the service's own checks |
+| The browser reaches the service through the dashboard's service proxy as the user, at the address in `site.json` | Done | `plugin/src/recipes.ts` does this, not the framed page, because the iframe holds no credential |
+| Every response is validated with a schema before use | Done | `shared/embed-protocol/recipes.ts` carries the schemas, so both sides validate, and they are tested against the service's real responses |
+| A review's manifest must be in the requested project, and must keep the requested name and model URI | Done | The relay, which holds the dashboard-side authority, checks this before the dry run, in addition to the service's own checks |
 | The review is dry-run strictly under the user's credentials, kept for one use, and confirmed separately | Relay | The existing `review` and `submit` operations, unchanged |
 | Before creating, the review is revalidated, and a changed hardware revision refuses even when the YAML is identical | Relay | `expectedReviewDigest` does this at the service |
 | Creating the same review twice creates once | Relay | The existing operations, unchanged |

@@ -13,12 +13,15 @@
  * byte for byte, and the dashboard is already served over HTTPS.
  */
 
+import { recipesServiceFrom, type RecipesService } from './recipes';
+
 declare const __webpack_public_path__: string | undefined;
 
 export const SITE_CONFIG_FILE = 'site.json';
 
 interface SiteConfig {
   url?: unknown;
+  recipes?: unknown;
 }
 
 /** The path this bundle was loaded from, as webpack recorded it. */
@@ -59,11 +62,30 @@ export function siteConfigUrl(publicPath: string): string {
   return new URL(SITE_CONFIG_FILE, base).toString();
 }
 
+/** What `site.json` tells this bundle: the site it frames, and optionally where recipes run. */
+export interface SiteSettings {
+  url: string;
+  /** The recipes service's namespace and name, validated, or null when absent or malformed. */
+  recipes: RecipesService | null;
+}
+
 /** Read and validate the site this bundle should frame. */
 export async function resolveSiteUrl(
   publicPath: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
+  return (await resolveSiteSettings(publicPath, fetchImpl)).url;
+}
+
+/**
+ * The same file, with the optional recipes block. A malformed block is ignored,
+ * because a page that cannot trust it is a page without recipes, not a page that
+ * cannot frame its site.
+ */
+export async function resolveSiteSettings(
+  publicPath: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SiteSettings> {
   const url = siteConfigUrl(publicPath);
   const response = await fetchImpl(url, {
     cache: 'no-store',
@@ -79,5 +101,5 @@ export async function resolveSiteUrl(
       `The site configuration at ${url} does not name an exact HTTPS origin.`,
     );
   }
-  return site;
+  return { url: site, recipes: recipesServiceFrom(body.recipes) };
 }

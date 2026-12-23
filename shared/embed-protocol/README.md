@@ -14,6 +14,7 @@ the message reference.
 | File | Contents |
 | --- | --- |
 | `protocol.ts` | Channel name, message schemas, rendered-manifest and operation schemas, review TTL |
+| `recipes.ts` | The recipes messages, and the shapes of what the recipes service returns |
 | `origin.ts` | The exact-HTTPS-origin rule both sides validate with |
 | `config.ts` | `/api/integration` shape and the allow-list limits |
 | `protocol.test.ts` | Accepted and rejected shapes for every message |
@@ -29,6 +30,9 @@ by the request's UUID; a mismatch is ignored.
 | `capabilities:response` | console → site | After the console resolves the user's permissions | `requestId`, `capabilities: { deploy: boolean }` |
 | `navigation:offer` | console → site | Immediately after the reply, never inside it | `paths` (at most 32 site paths) |
 | `plugin:identity` | console → site | Immediately after the reply, never inside it | `version` (the bundle's own version) |
+| `recipes:offer` | console → site | After the reply, only when the recipes service can match for this user | `capabilities`: `match`, `liveReview` (each available or unavailable with a reason) and `deployableTargets` |
+| `recipes:request` | site → console | Browsing, matching or reviewing a recipe | `requestId`, `operation` |
+| `recipes:response` | console → site | After the relay has called the service and checked the answer | `requestId`, `result` or `error` (`code`, `message`, and for `blocked` the `reasons`) |
 | `navigate:request` | site → console | When a same-origin link targets an offered path | `path` |
 | `deployment:request` | site → console | Review, submit or status | `requestId`, `operation` |
 | `deployment:response` | console → site | After the dashboard's proxy answers | `requestId`, `result` or `error` |
@@ -40,6 +44,37 @@ by the request's UUID; a mismatch is ignored.
 - `submit` — create from a review the dashboard still holds; there is no
   "create this manifest" action.
 - `status` — read conditions and the URL for the created UID.
+
+### Recipes
+
+A recipes `operation` is one of three strictly validated shapes. None carries a
+manifest, a catalog or a hardware description, so the page can only select what
+the service already holds:
+
+- `options` — the models, approved hardware classes and projects to choose from.
+- `match` — the recipes for one model on one hardware class, pinned to the
+  `revision` the page read.
+- `review` — the adapted manifest for one recipe, with the four fields a reviewer
+  may edit and, optionally, the `expectedReviewDigest` they saw.
+
+The console relays each through the dashboard's service proxy as the signed-in
+user and answers with data that passed the schemas in `recipes.ts`. It also checks
+that a review's manifest is for the project that was selected and carries the name
+and model location the reviewer set. Nothing here creates anything: a reviewed
+recipe goes through the `review` and `submit` deployment operations above, which
+dry-run and create as the user. `recipes:offer` is sent only when there is
+something to offer, so a page that receives none shows no recipes control.
+
+The result schemas mirror the service's OpenAPI document and are tested against
+real service responses; see `recipes.test.ts`.
+
+**A refusal is recognised by its body, not its status.** Through the Dashboard's
+`/api/k8s` proxy, a service answer that is not a success (a 409, a 422, a 404)
+arrives with status 200 and the service's own body; only the API server's own
+refusals keep their status. The relay therefore reads the body: the service's
+errors carry a known `code`, its answers never have a top-level one, and a
+Kubernetes refusal is a `Status`. Do not decide that a request succeeded from the
+status line.
 
 ## Rules to preserve
 

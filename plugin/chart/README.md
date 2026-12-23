@@ -294,11 +294,12 @@ access to any cluster. The plugin itself stays a tokenless static bundle; this i
 a separate Deployment, Service and NetworkPolicy beside it.
 
 The recipes experience belongs on the ConfigIQ site, not in this bundle, and this
-service is its back end. The site page and the plugin's relay, which forwards the
-site's recipe requests through the dashboard's own service proxy as the signed-in
-user, are separate changes that are not part of this release. Until they land,
-installing this adds no page and no navigation entry, and nothing in the console
-calls the service; it can be exercised through the proxy by hand.
+service is its back end. The plugin relays: it reads the service's namespace and
+name from `site.json`, forwards the framed site's recipe requests through the
+dashboard's own service proxy as the signed-in user, checks each answer, and tells
+the site the service is available only when it answered that user. The site page
+that uses it is a separate change, so installing this adds no page and no
+navigation entry yet.
 
 ```yaml
 recipes:

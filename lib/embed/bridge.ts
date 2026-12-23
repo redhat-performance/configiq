@@ -4,6 +4,9 @@ import {
   navigateRequestSchema, pluginIdentitySchema, CHANNEL, type EmbedCapabilities,
 } from '../../shared/embed-protocol/protocol';
 import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
+import {
+  recipesOfferSchema, recipesResponseSchema, type RecipesError, type RecipesOperation,
+} from '../../shared/embed-protocol/recipes';
 
 /**
  * Ask the pinned dashboard to run one deployment operation.
@@ -32,6 +35,53 @@ export function requestDeployment(dashboardOrigin: string, operation: Deployment
     }, 60_000);
     window.addEventListener('message', receive);
     parent.postMessage({ channel: CHANNEL, type: 'deployment:request', requestId, operation }, dashboardOrigin);
+  });
+}
+
+type RecipesCapabilitiesValue = NonNullable<EmbedCapabilities['recipes']>;
+
+/** A refusal from the recipes relay, with a code the page can act on. */
+export class RecipesRequestError extends Error {
+  constructor(readonly detail: RecipesError) {
+    super(detail.message);
+  }
+
+  get code() { return this.detail.code; }
+}
+
+/**
+ * Ask the pinned dashboard to run one recipes operation as the signed-in user.
+ *
+ * Like a deployment request, the origin comes from the handshake and never from
+ * this call, and a page that is not framed has nowhere to send it. The answer is
+ * data or a coded error; no credential crosses the channel in either direction.
+ */
+export function requestRecipes(
+  dashboardOrigin: string,
+  operation: RecipesOperation,
+  hostWindow: Window = window,
+): Promise<unknown> {
+  httpsOrigin.parse(dashboardOrigin);
+  const parent = hostWindow.parent;
+  if (parent === hostWindow) return Promise.reject(new Error('Dashboard adapter is unavailable.'));
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const finish = () => { clearTimeout(timeout); hostWindow.removeEventListener('message', receive); };
+    const receive = (event: Event) => {
+      const message = event as MessageEvent<unknown>;
+      if (message.origin !== dashboardOrigin || message.source !== parent) return;
+      const parsed = recipesResponseSchema.safeParse(message.data);
+      if (!parsed.success || parsed.data.requestId !== requestId) return;
+      finish();
+      if (parsed.data.error) reject(new RecipesRequestError(parsed.data.error));
+      else resolve(parsed.data.result);
+    };
+    const timeout = setTimeout(() => {
+      finish();
+      reject(new RecipesRequestError({ code: 'recipes_unavailable', message: 'The recipes request timed out.' }));
+    }, 90_000);
+    hostWindow.addEventListener('message', receive);
+    parent.postMessage({ channel: CHANNEL, type: 'recipes:request', requestId, operation }, dashboardOrigin);
   });
 }
 
@@ -95,6 +145,9 @@ export function connectDashboard(
   let offered: { origin: string; paths: readonly string[] } | null = null;
   // The bundle's version arrives the same way, and belongs to the same session.
   let identity: { origin: string; version: string } | null = null;
+  // And so does the recipes offer: the console sends it when it has something to
+  // offer, and never when it does not.
+  let recipes: { origin: string; capabilities: RecipesCapabilitiesValue } | null = null;
   let timeout: ReturnType<typeof setTimeout>;
 
   const deliver = () => {
@@ -105,6 +158,7 @@ export function connectDashboard(
         ...session.capabilities,
         ...(offered?.origin === session.origin ? { paths: offered.paths } : {}),
         ...(identity?.origin === session.origin ? { pluginVersion: identity.version } : {}),
+        ...(recipes?.origin === session.origin ? { recipes: recipes.capabilities } : {}),
       },
     });
   };
@@ -138,6 +192,15 @@ export function connectDashboard(
       if (pinned === null || pinned !== event.origin) return;
       identity = { origin: event.origin, version: plugin.data.version };
       deliver();
+      return;
+    }
+    const offerOfRecipes = recipesOfferSchema.safeParse(event.data);
+    if (offerOfRecipes.success) {
+      // The same rule again: an offer describes the pinned session, it does not
+      // open one.
+      if (pinned === null || pinned !== event.origin) return;
+      recipes = { origin: event.origin, capabilities: offerOfRecipes.data.capabilities };
+      deliver();
     }
   };
   const probe = () => {
@@ -153,6 +216,7 @@ export function connectDashboard(
       // keeping a list a now-silent console was responsible for.
       offered = null;
       identity = null;
+      recipes = null;
       onSession(null);
     }, CAPABILITY_TIMEOUT_MS);
     // An origin that is not the parent's is not delivered to anyone, so this

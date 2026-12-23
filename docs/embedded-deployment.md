@@ -89,6 +89,7 @@ sequenceDiagram
   D-->>S: capabilities:response {deploy}
   D-->>S: navigation:offer(paths)
   D-->>S: plugin:identity(version)
+  D-->>S: recipes:offer(capabilities) when the service can match
   Note over S: first valid capability reply pins the origin
   S->>D: navigate:request(path)
   S->>D: deployment:request(review | submit | status)
@@ -121,6 +122,18 @@ The console also announces the version of the bundle it is running, in a
 page folds it into the session and names it below the site's own version. A
 console that does not send one — or a page that predates it — simply shows no
 plugin line; the site never substitutes its own version for the bundle's.
+
+When the plugin chart has installed the recipes service, the console can also
+relay recipe requests. It announces that in a `recipes:offer` message after the
+reply, and only when the service answered the signed-in user's own request and can
+match, so a page that receives none shows no recipes control. The page then sends
+`recipes:request` messages, and the console calls the service through the
+dashboard's service proxy as the user, checks the answer against the shared
+schemas and replies with data or a coded error. The service is cluster-local and
+the page never reaches it, so the iframe still holds no credential. A reviewed
+recipe is created through the same `review` and `submit` operations as any other
+deployment. The messages are in
+[`shared/embed-protocol`](../shared/embed-protocol/README.md#recipes).
 
 `attachConfigiqAdapter` is the parent-side entry point.
 `createDeploymentOperations` discovers v1alpha2 support and projects where the
