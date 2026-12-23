@@ -323,10 +323,12 @@ configuration, not a starting point for a new one.
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
 | `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
 
-`llm-d` is the service default: its catalog entry carries `is_default: true`
-so a client with no saved choice does not have to infer one from catalog order.
-A default the deployment marks unavailable is not usable, and a client falls
-back to the first available target.
+`llminferenceservice` is the service default: its catalog entry carries
+`is_default: true` so a client with no saved choice does not have to infer one
+from catalog order. It needs no vendored tree and no `kustomize`, so it is
+available wherever the service runs. A choice a reader has saved, such as
+`llm-d`, is kept. A default the deployment marks unavailable is not usable, and a
+client falls back to the first available target.
 
 ### Serving resources (`llminferenceservice`)
 

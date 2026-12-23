@@ -147,7 +147,8 @@ test('uses the available target when the catalog default is unavailable', async 
   await site.getByRole('button', { name: 'Review deployment' }).click()
   await expect(site.locator('pre').first()).toContainText('LLMInferenceService')
 
-  // `llm-d` is the catalog's default and is unavailable, so the dialog must
-  // choose the available target rather than falling back to catalog order.
+  // This fixture's catalog marks `llm-d` as the default and as unavailable, so
+  // the dialog must choose the available target rather than falling back to
+  // catalog order.
   expect(api.posts['/api/deploy']?.target).toBe('llminferenceservice')
 })
