@@ -9,13 +9,16 @@ stays authoritative, so this report is carried beside it and never replaces it.
 The stage is fitted on a fixed case context. A model or chip that context does
 not hold cannot be given figures, and a figure this command cannot fill is an
 error rather than a guessed value. That error is reported as an unavailable
-front with its reason, so a caller sees why no prediction exists instead of a
-fabricated one.
+front with a machine-readable `reason_code` and a plain-language `reason`, so a
+caller sees why no prediction exists instead of a fabricated one. The command's
+own diagnostic is written for an operator at a terminal; it is logged, and the
+public reason never repeats it or advises a flag a caller cannot pass.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import tempfile
 import time
@@ -23,8 +26,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .runner import BlisExecutionError, run_blis_command
+from .runner import BlisExecutionError, BlisTimeoutError, run_blis_command
 from .runtime import BlisRuntime
+
+logger = logging.getLogger(__name__)
 
 #: The report generation this module reads. A newer report may add fields, but
 #: a different generation can change what `fronts` and `front_score` mean.
@@ -59,10 +64,35 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _unavailable(reason: str) -> dict[str, Any]:
+#: Why a front is unavailable. The set is closed so a client can word each case
+#: without reading `reason`:
+#: - `case_not_covered`: the artifact's case context holds no figures for this
+#:   model or chip, so none can be given without inventing them.
+#: - `no_candidates`: the sweep produced no Result to predict from.
+#: - `out_of_budget`: no time remained in the sweep's budget for the prediction.
+#: - `timeout`: the prediction ran past its time limit.
+#: - `failed`: the prediction could not be produced or read.
+REASON_CODES = frozenset({"case_not_covered", "no_candidates", "out_of_budget", "timeout", "failed"})
+
+#: What the command's diagnostic says when the artifact's case context lacks a
+#: model or a chip. The wording is the binary's; a change there falls through to
+#: `failed` (a generic reason) rather than being guessed at.
+_NOT_COVERED_MARKERS = ("cannot be filled", "is not in the artifact's case context")
+
+_REASONS = {
+    "case_not_covered": "The predicted frontier does not cover this model on this GPU.",
+    "timeout": "The predicted frontier took too long to compute for this sweep and was skipped.",
+    "failed": "The predicted frontier could not be computed for this sweep.",
+}
+
+
+def _unavailable(reason_code: str, reason: str | None = None) -> dict[str, Any]:
+    if reason_code not in REASON_CODES:
+        raise ValueError(f"unknown front reason code: {reason_code}")
     return {
         "available": False,
-        "reason": reason,
+        "reason_code": reason_code,
+        "reason": reason if reason is not None else _REASONS[reason_code],
         "epsilon": None,
         "points": [],
         "certification": None,
@@ -259,6 +289,7 @@ def parse_front_report(document: Any) -> dict[str, Any] | None:
     front_basis = "simulator" if document.get("front_basis") == "simulator" else None
     return {
         "available": True,
+        "reason_code": None,
         "reason": None,
         "epsilon": epsilon,
         "points": points,
@@ -326,15 +357,15 @@ def build_front(
 
     The report is optional. A build without the decision stage, a case the
     artifact does not cover, or a malformed report yields `available: false`
-    with the reason, never a substitute prediction.
+    with a `reason_code` and a plain reason, never a substitute prediction.
     """
     collected = [(name, result) for name, result in results if name and isinstance(result, dict)]
     if not collected:
-        return _unavailable("BLIS did not simulate any candidate to predict a front from.")
+        return _unavailable("no_candidates", "BLIS did not simulate any candidate to predict a front from.")
     if timeout_seconds <= 0:
         # The prediction is optional; it must never push the measured answer
         # past the caller's deadline.
-        return _unavailable("No time remained in the Pareto budget to predict a front.")
+        return _unavailable("out_of_budget", "No time remained in the Pareto budget to predict a front.")
     deadline = time.monotonic() + timeout_seconds
     try:
         stdout = _run_front(
@@ -345,23 +376,24 @@ def build_front(
             deadline=deadline,
         )
     except BlisExecutionError as exc:
+        # The diagnostic names a scratch file and advises a flag; it is for the
+        # operator's log, not for the response.
         detail = str(exc).strip()
-        marker = "front: "
-        index = detail.find(marker)
-        if index >= 0:
-            detail = detail[index + len(marker) :]
-        # The command names the temporary Result file the point came from; the
-        # point and its case, not this process's scratch path, are the reason.
-        if ".json: " in detail:
-            detail = detail.split(".json: ", 1)[1]
-        return _unavailable(f"BLIS front could not predict this case: {detail}")
+        logger.warning("blis front could not predict this case: %s", detail)
+        if isinstance(exc, BlisTimeoutError):
+            return _unavailable("timeout")
+        if all(marker in detail for marker in _NOT_COVERED_MARKERS):
+            return _unavailable("case_not_covered")
+        return _unavailable("failed")
     if stdout is None:
-        return _unavailable("No time remained in the Pareto budget to prepare the front prediction.")
+        return _unavailable("out_of_budget", "No time remained in the Pareto budget to prepare the front prediction.")
     try:
         document = json.loads(stdout)
     except json.JSONDecodeError:
-        return _unavailable("BLIS front printed a report that was not JSON.")
+        logger.warning("blis front printed a report that was not JSON")
+        return _unavailable("failed")
     parsed = parse_front_report(document)
     if parsed is None:
-        return _unavailable("BLIS front printed a report this adapter cannot read.")
+        logger.warning("blis front printed a report this adapter cannot read")
+        return _unavailable("failed")
     return parsed

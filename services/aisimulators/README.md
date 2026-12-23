@@ -1186,9 +1186,53 @@ The prediction is rendered beside the measured frontier and never replaces it.
 `blis front` reads existing Results rather than running or measuring
 candidates; a model or chip outside the artifact's case context, or a figure
 the stage cannot fill, makes the whole report unavailable. The service then
-returns `front.available=false` with the named reason rather than a substituted
-or fabricated prediction. A point the simulator did not simulate can still be
-placed by the artifact's fallback and is marked `estimated`.
+returns `front.available=false` with a `reason_code` and a one-sentence
+`reason` rather than a substituted or fabricated prediction. A point the
+simulator did not simulate can still be placed by the artifact's fallback and is
+marked `estimated`.
+
+`front.reason_code` is a closed set, and `reason` is plain language for it with
+no command-line flags (the command's own diagnostic is logged, never returned):
+
+| `reason_code` | Meaning |
+|---|---|
+| `case_not_covered` | The artifact holds no figures for this model or this chip. The service does not supply them: the stage was fitted on those figures, so any value given for a model it never saw would be an invented extrapolation. |
+| `no_candidates` | The sweep produced no Result to predict from. |
+| `out_of_budget` | No time remained in the sweep's budget for the prediction. |
+| `timeout` | The prediction ran past its time limit. |
+| `failed` | The prediction could not be produced or read. |
+
+`reason_code` is null when the report is available, and a client that receives
+a code it does not know treats it as `failed`. The decision-stage artifact in the
+pinned BLIS build (commit `93da4b49`, `substrate/decision/artifact/artifact.json`)
+covers these catalog model names, on the chips `b200`, `b300`, `gb200`
+(`gb200-nvl72`), `gb300`, `h100`, and `h200`:
+
+| Family | Model names |
+|---|---|
+| DeepSeek-R1 | `deepseek-r1-0528`, `deepseek-r1-0528-fp4-v2`, `deepseek-r1-0528-nvfp4-v2` |
+| DeepSeek-V4-Pro | `deepseek-v4-pro`, `deepseek-v4-pro-0813`, `deepseek-v4-pro-nvfp4` |
+| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` |
+| GLM-5 | `glm-5`, `glm-5-nvfp4` |
+| GLM-5.1 | `glm-5.1-fp8`, `glm-5.1-nvfp4` |
+| GLM-5.2 | `glm-5.2`, `glm-5.2-fp8`, `glm-5.2-nvfp4`, `glm-5.2-nvfp4-fp8` |
+| GLM-5.3 | `glm-5.3`, `glm-5.3-mxfp4`, `glm-5.3-nvfp4` |
+| GLM-5.3-Flash | `glm-5.3-flash`, `glm-5.3-flash-nvfp4` |
+| gpt-oss-120b | `gpt-oss-120b` |
+| Kimi-K2.5 | `kimi-k2.5`, `kimi-k2.5-nvfp4` |
+| Kimi-K3 | `kimi-k3`, `kimi-k3-dspark` |
+| Kimi-K3.1 | `kimi-k3.1`, `kimi-k3.1-dspark` |
+| MiniMax-M2.5 | `minimax-m2.5`, `minimax-m2.5-nvfp4` |
+| MiniMax-M3 | `minimax-m3`, `minimax-m3-eagle3`, `minimax-m3-eagle3-gqa`, `minimax-m3-mxfp8`, `minimax-m3-nvfp4` |
+| MiniMax-M3.1-Flash | `minimax-m3.1-flash`, `minimax-m3.1-flash-dspark` |
+| Muse Spark | `muse-spark-open-816b-a42b`, `muse-spark-open-816b-a42b-nvfp4`, `muse-spark-open-dflash2`, `muse-spark-open-dspark` |
+| Qwen3.5-397B | `qwen3.5-397b-a17b`, `qwen3.5-397b-a17b-fp8`, `qwen3.5-397b-a17b-nvfp4`, `qwen3.5-397b-a17b-nvfp4-v2` |
+
+Every other model (Llama, Gemma, Qwen3-32B, and so on) and every other chip
+reports `case_not_covered`. A covered case can still be `extrapolated`: the
+artifact's certification coverage for it is then low, and a client must say so.
+Regenerate the table from the artifact's `case_context.models[*].names` when the
+pinned BLIS commit changes.
 
 The decision-stage artifact records the configuration dimensions its training
 varied.
@@ -1244,7 +1288,7 @@ For a Pareto result:
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
 - `front` is the optional decision-stage prediction over the same Results
-  (`available`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
+  (`available`, `reason_code`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
   `dimensions`, `front_basis`). Its `front_score` ranks points within one report
   and is not a probability. Read `basis` on each point before presenting a
   placement: `estimated` means the artifact's fallback answered because the

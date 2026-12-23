@@ -94,5 +94,6 @@ tests replay a recorded grid through the service.
   response says how many points it skipped, so a deployment that wants certainty
   turns screening off.
 - The decision-stage prediction remains unavailable for models outside the
-  pinned build's fitted artifact, whatever the budget; that is reported in
-  `front.reason`.
+  pinned build's fitted artifact, whatever the budget; that is reported as
+  `front.reason_code = case_not_covered` with a plain `front.reason`, and the
+  site shows it as a quiet note under the measured frontier.

@@ -203,15 +203,17 @@ describe('parseDecisionFront', () => {
     expect(front!.artifact?.writer_commit).toBe('519a9d96');
   });
 
-  it('keeps an unavailable report and the reason instead of inventing a prediction', () => {
+  it('keeps an unavailable report, its code and its reason instead of inventing a prediction', () => {
     const front = parseDecisionFront({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
     });
 
     expect(front).toEqual({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
       epsilon: null,
       points: [],
       certification: null,
@@ -220,6 +222,39 @@ describe('parseDecisionFront', () => {
       dimensions: [],
       front_basis: null,
     });
+  });
+
+  it.each(['no_candidates', 'out_of_budget', 'timeout', 'failed'])(
+    'reads the %s reason code',
+    code => {
+      expect(parseDecisionFront({ available: false, reason_code: code, reason: 'x' })?.reason_code)
+        .toBe(code);
+    },
+  );
+
+  it('tolerates a service that predates the reason code', () => {
+    const front = parseDecisionFront({ available: false, reason: 'No prediction.' });
+
+    expect(front).toMatchObject({ available: false, reason_code: 'failed', reason: 'No prediction.' });
+  });
+
+  it('reads a reason code it does not know as a generic failure', () => {
+    expect(parseDecisionFront({ available: false, reason_code: 'quota_exceeded', reason: 'x' })?.reason_code)
+      .toBe('failed');
+    expect(parseDecisionFront({ available: false, reason_code: 7, reason: 'x' })?.reason_code)
+      .toBe('failed');
+  });
+
+  it('carries no reason code on an available report', () => {
+    const front = parseDecisionFront({
+      available: true,
+      reason_code: 'failed',
+      epsilon: 0.05,
+      points: [],
+    });
+
+    expect(front?.available).toBe(true);
+    expect(front?.reason_code).toBeNull();
   });
 
   it('keeps the training-support caveat and dimension classes the service reported', () => {

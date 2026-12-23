@@ -256,4 +256,44 @@ assert.match(code, /if has\("image"\) then/)
 // not create a release.
 assert.ok(!/upgrade "\$plugin_release"/.test(code), 'a plugin upgrade can create the release')
 
+// The updater also upgrades the plugin chart, and that chart renders more when
+// its recipes service is on. A kind the Role cannot write fails the upgrade half
+// way, so render the largest case (live review on, which adds a kubeconfig) and
+// require a rule for every kind. An unknown kind fails here too, so a new kind
+// cannot be added to the chart without deciding what the updater may do with it.
+const WRITABLE = new Map([
+  ['ConfigMap', 'configmaps'],
+  ['Deployment', 'deployments'],
+  ['NetworkPolicy', 'networkpolicies'],
+  ['Service', 'services'],
+])
+const pluginRender = execFileSync(
+  'helm',
+  [
+    'template', 'configiq-plugin', 'plugin/chart', '--namespace', 'configiq',
+    '--set', 'siteUrl=https://configiq.example.com',
+    '--set', 'registration.manage=false',
+    '--set', 'recipes.enabled=true',
+    '--set', 'recipes.inputs=recipes-inputs',
+    '--set', 'recipes.image.tag=0.1.0',
+    '--set', 'recipes.inventoryNamespace=inventory',
+    '--set', 'recipes.targetProject=team',
+    '--set', 'recipes.reviewerServiceAccount=reviewer',
+  ],
+  { encoding: 'utf8', stdio: 'pipe' },
+)
+const pluginKinds = new Set(
+  [...pluginRender.matchAll(/^kind: (\S+)$/gm)].map((match) => match[1]),
+)
+const fleetRole = documents(render(VALUES)).get('Role')
+for (const kind of pluginKinds) {
+  const resource = WRITABLE.get(kind)
+  assert.ok(resource, `the plugin chart renders a ${kind}, which this check has no rule for`)
+  assert.ok(
+    fleetRole.includes(`resources: ["${resource}"]`),
+    `the updater's Role cannot write ${resource}, which the plugin chart renders with recipes on`,
+  )
+}
+assert.ok(pluginKinds.has('NetworkPolicy'), 'the recipes service no longer renders its NetworkPolicy')
+
 console.log('the fleet chart renders one namespace and the channels it documents')

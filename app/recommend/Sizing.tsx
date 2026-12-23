@@ -2432,6 +2432,7 @@ export default function Sizing() {
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
           deployEnabled={deployEnabled}
+          deployAction={canDeploy ? 'deploy' : 'download'}
           onDeploy={setDeployCandidate}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}

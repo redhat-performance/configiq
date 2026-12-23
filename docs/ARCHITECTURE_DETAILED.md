@@ -336,16 +336,27 @@ services/
   configiq-py/       Shared Python library: catalog, OpenTelemetry, MCP
   aisimulators/      FastAPI wrapper around the aisim SDK
   aicostings/        FastAPI pricing service with scheduled scrapers and Valkey
+  aimanifests/       Read-only FastAPI service: matches published recipes to approved
+                     hardware and returns the manifest to review
 ```
 
 The aisimulators wrapper does not reimplement GPU math. The SDK is installed as
 an external wheel in the service container. The aicostings service uses the
 shared `configiq` package for GPU system identity and display names.
 
+The aimanifests service is different in kind. It is cluster-local, has no write
+access and is reached through the dashboard's service proxy as the signed-in user,
+never through the site's anonymous Route. It reports what it can do as
+capabilities, each available or unavailable with a reason, and it imports the
+hardware adapter in one module. See its
+[README](../services/aimanifests/README.md) and the
+[decision](decisions/2026-12-22-aimanifests-service.md).
+
 ## Design constraints
 
 - Keep sizing and performance formulas in AISimulators.
 - Keep pricing collection and normalization in aicostings.
+- Keep recipe matching and manifest review in aimanifests, and never give it write access.
 - Keep browser calls same-origin; resolve gateway URLs on the server.
 - Define request and response interfaces in `lib/api/` rather than using `any`.
 - Use server components by default and add client components only for browser

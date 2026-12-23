@@ -303,14 +303,23 @@ vi.mock('@/components/deploy/ClusterDeployButton', () => ({
 
 // The panel owns candidate selection; this suite checks that the page wires
 // that selection into its header actions.
+const rowAction = vi.hoisted(() => ({
+  enabled: undefined as boolean | undefined,
+  action: undefined as string | undefined,
+}));
+
 vi.mock('@/components/frontier/FrontierPanel', async () => {
   const React = await import('react');
   return {
-    FrontierPanel: ({ state, onSelectionChange, onDeploy }: {
+    FrontierPanel: ({ state, onSelectionChange, onDeploy, deployEnabled, deployAction }: {
       state: { status: string; candidates?: Array<{ candidate_id: string; engine?: EngineSection | null }> };
       onSelectionChange?: (candidateId: string | null) => void;
       onDeploy?: (candidate: unknown) => void;
+      deployEnabled?: boolean;
+      deployAction?: string;
     }) => {
+      rowAction.enabled = deployEnabled;
+      rowAction.action = deployAction;
       const row = state.status === 'ready' ? state.candidates?.[0] ?? null : null;
       React.useEffect(() => {
         onSelectionChange?.(row?.candidate_id ?? null);
@@ -346,6 +355,8 @@ beforeEach(() => {
   deployControl.accessibleName = undefined;
   deployControl.disabledReason = null;
   embed.canDeploy = false;
+  rowAction.enabled = undefined;
+  rowAction.action = undefined;
   candidateDialog.engine = null;
   candidateDialog.concurrency = null;
   renderCapability.available = false;
@@ -656,6 +667,23 @@ describe('recommend sizing shared views', () => {
     expect(deployControl.disabledReason).toBeNull();
     expect(deployControl.engine).toEqual(ENGINE);
     expect(deployControl.accessibleName).toBe('candidate-001');
+  })
+
+  it('names the table action as the header control does: Download standalone, Deploy when framed', async () => {
+    renderCapability.available = true;
+    await finishPareto();
+    expect(rowAction).toEqual({ enabled: true, action: 'download' });
+
+    embed.canDeploy = true;
+    await finishPareto();
+    expect(rowAction).toEqual({ enabled: true, action: 'deploy' });
+  })
+
+  it('offers the table no action at all when nothing can render and nothing is framed', async () => {
+    renderCapability.available = false;
+    await finishPareto();
+
+    expect(rowAction.enabled).toBe(false);
   })
 
   it('opens the candidate deployment when framed, even when no service renders artifacts', async () => {

@@ -6,11 +6,14 @@ ConfigIQ uses semantic versioning with git tags to version the UI and its
 container images. The image build workflows are stored in this repository under
 `.github/workflows/`.
 
-The deployment contract consists of seven container images:
+The deployment contract consists of eight container images:
 
 - `ghcr.io/redhat-performance/configiq` (Next.js webapp)
 - `ghcr.io/redhat-performance/aisimulators` (GPU sizing / estimation API)
 - `ghcr.io/redhat-performance/aicostings` (GPU / LLM pricing API)
+- `ghcr.io/redhat-performance/aimanifests` (read-only recipe matching and manifest
+  review, installed by the plugin chart; carries the published recipe catalog as of
+  its build)
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
 - `ghcr.io/redhat-performance/configiq-fleet` (in-cluster upgrade Job for the
   site release; see [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current))
@@ -59,9 +62,9 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
 
 3. Build, publish, and deploy the images using the workflows in
    `.github/workflows/build.yml` and `.github/workflows/tritonserver.yml`.
-   A release tag builds matching tags for the five `build.yml` images:
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+   A release tag builds matching tags for the six `build.yml` images:
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:X.Y.Z`
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:latest`
 
 4. **Confirm the release site rolled.** The release hosts follow `:latest` with
    `podman auto-update` and do not move at the same moment. The version checker
@@ -155,7 +158,30 @@ Published containers:
 - https://github.com/redhat-performance/configiq/pkgs/container/configiq
 - https://github.com/redhat-performance/configiq/pkgs/container/aisimulators
 - https://github.com/redhat-performance/configiq/pkgs/container/aicostings
+- https://github.com/redhat-performance/configiq/pkgs/container/aimanifests
 - https://github.com/redhat-performance/configiq/pkgs/container/tritonserver
+
+## The recipe catalog and the hardware adapter
+
+The `aimanifests` image fetches the recipe catalog that Inference Playbooks
+publishes while it builds, so **two builds of the same commit can carry different
+catalogs**. The image's `/capabilities` reports the catalog revision. CI passes
+that revision to the build so a new catalog is never masked by a cached layer, and
+the build fails, with no fallback, if the catalog is unreachable, does not match
+its provenance, comes from a modified tree or fails its digests. A release rebuilds
+with whatever is published at that moment. To ship a particular catalog, pass
+`--build-arg CATALOG_REVISION=<sha>`.
+
+The plugin chart's `recipes.image` names an image tag or digest and has no default.
+A release's `X.Y.Z` tag is the one to name. The plugin's own `plugin-v*` tags do not
+move it.
+
+The service pins the hardware adapter to one release asset with its hash in
+`services/aimanifests/pyproject.toml`. To move to a newer adapter, change the pin,
+update `DEPLOYABLE_TARGETS` in `tools/api_service/hardware.py` to the releases that
+adapter renders, and run the service tests, where the golden snapshot fails first if
+the adapter's snapshot format changed. Details are in the
+[service README](../services/aimanifests/README.md#the-adapter-seam).
 
 ## Bumping the simulation SDK
 

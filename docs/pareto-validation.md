@@ -271,8 +271,9 @@ over the anchor loads only.
 
 The last 10% of the time budget is kept for the decision-stage prediction. That
 prediction is a separate limit: the pinned build's fitted artifact covers a small
-set of models, and for a model outside it the response says so in
-`front.reason`.
+set of models, and for a model outside it the response says so with
+`front.reason_code = case_not_covered` and a plain `front.reason`. The covered
+models are listed in the service README.
 
 - BLIS includes P/D topologies only when the request names a supported `fabric`.
   The web client sends the simulator's announced default fabric. Without one,

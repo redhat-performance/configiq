@@ -9,10 +9,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
+from tools.api_service.app import DecisionFrontReport
 from tools.api_service.blis import front as front_module
 from tools.api_service.blis.front import build_front, parse_front_report
-from tools.api_service.blis.runner import BlisExecutionError
+from tools.api_service.blis.runner import BlisExecutionError, BlisTimeoutError
 from tools.api_service.blis.runtime import BlisRuntime
 
 RUNTIME = BlisRuntime("/opt/blis")
@@ -113,31 +115,135 @@ def test_the_front_reads_the_sweeps_results_under_their_candidate_ids(
     assert report["points"][0]["name"] == "agg-tp8-c1"
 
 
-def test_a_case_the_artifact_does_not_cover_is_unavailable_with_its_reason(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def fail(*_args: Any, **_kwargs: Any) -> str:
-        raise BlisExecutionError(
-            "BLIS exited with status 1: Error: front: /tmp/results/result-0.json: "
-            "the case figures c_hbm, c_bw, c_fp8 cannot be filled for point "
-            '"agg-tp8-c1" (chip "a100-sxm" is not in the artifact\'s case context)'
-        )
+#: The diagnostic `blis front` prints for a model or chip its artifact does not
+#: hold, as read from the pinned binary.
+_NOT_COVERED_STDERR = (
+    "BLIS exited with status 1: Error: front: /tmp/results/result-0.json: "
+    'the case figures m_tot, m_act cannot be filled for point "agg-tp8-c1" '
+    '(model "meta-llama/Llama-3.1-70B" is not in the artifact\'s case context); '
+    "the stage was fitted with them, so give them with --context "
+    '({"<name or *>": {"m_tot": ..., "c_hbm": ...}}: logs of billions of parameters '
+    "for the model, GB, TB/s and PFLOP/s for the chip, logs of tokens for the lengths)"
+)
 
-    monkeypatch.setattr(front_module, "run_blis_command", fail)
+
+def _raising(exc: Exception):
+    def fail(*_args: Any, **_kwargs: Any) -> str:
+        raise exc
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    "diagnostic",
+    [
+        _NOT_COVERED_STDERR,
+        _NOT_COVERED_STDERR.replace('model "meta-llama/Llama-3.1-70B"', 'chip "a100-sxm"'),
+        _NOT_COVERED_STDERR.replace(
+            'model "meta-llama/Llama-3.1-70B" is',
+            'model "m" is not in the artifact\'s case context; chip "c" is',
+        ),
+    ],
+)
+def test_a_case_the_artifact_does_not_cover_is_classified_with_a_plain_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    diagnostic: str,
+) -> None:
+    monkeypatch.setattr(front_module, "run_blis_command", _raising(BlisExecutionError(diagnostic)))
 
     report = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
 
     assert report["available"] is False
+    assert report["reason_code"] == "case_not_covered"
     assert report["points"] == []
-    # The scratch path is not part of the reason the caller can act on.
-    assert "/tmp/results" not in report["reason"]
-    assert 'chip "a100-sxm" is not in the artifact\'s case context' in report["reason"]
+    assert report["reason"] == "The predicted frontier does not cover this model on this GPU."
+    # Nothing of the command's own diagnostic is repeated to the caller.
+    for leaked in ("--context", "/tmp/results", "cannot be filled", "m_tot", "case context", "Llama"):
+        assert leaked not in report["reason"]
+
+
+def test_a_case_the_artifact_does_not_cover_is_given_no_invented_figures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contexts: list[dict[str, Any]] = []
+
+    def fail(command: list[str], **_kwargs: Any) -> str:
+        contexts.append(json.loads(Path(command[3]).read_text()))
+        raise BlisExecutionError(_NOT_COVERED_STDERR)
+
+    monkeypatch.setattr(front_module, "run_blis_command", fail)
+
+    build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=2048, osl=128)
+
+    # Only the workload lengths the request states are supplied; the model and
+    # chip figures stay the artifact's to give or decline.
+    assert contexts == [{"*": {"lisl": math.log(2048), "losl": math.log(128)}}]
+
+
+def test_the_commands_diagnostic_is_logged_not_returned(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(front_module, "run_blis_command", _raising(BlisExecutionError(_NOT_COVERED_STDERR)))
+
+    with caplog.at_level("WARNING", logger=front_module.logger.name):
+        build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
+
+    assert "is not in the artifact's case context" in caplog.text
+
+
+def test_a_failure_that_is_not_a_coverage_gap_is_a_generic_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        front_module,
+        "run_blis_command",
+        _raising(BlisExecutionError("BLIS exited with status 2: Error: front: --epsilon 0.1 disagrees with the artifact")),
+    )
+
+    report = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
+
+    assert report["available"] is False
+    assert report["reason_code"] == "failed"
+    assert report["reason"] == "The predicted frontier could not be computed for this sweep."
+    assert "--epsilon" not in report["reason"]
+
+
+def test_a_front_that_runs_out_of_time_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        front_module,
+        "run_blis_command",
+        _raising(BlisTimeoutError("BLIS front timed out after 60s")),
+    )
+
+    report = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
+
+    assert report["reason_code"] == "timeout"
+    assert "60s" not in report["reason"]
+
+
+def test_a_report_that_is_not_json_is_a_generic_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(front_module, "run_blis_command", lambda *_a, **_k: "not json")
+
+    report = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
+
+    assert report["reason_code"] == "failed"
+    assert "BLIS" not in report["reason"]
+
+
+def test_an_available_front_carries_no_reason_code() -> None:
+    report = parse_front_report(_report())
+
+    assert report is not None
+    assert report["reason_code"] is None
+    assert report["reason"] is None
 
 
 def test_a_sweep_with_no_simulated_result_reports_why_it_has_no_prediction() -> None:
     report = build_front(RUNTIME, [], isl=128, osl=8)
 
     assert report["available"] is False
+    assert report["reason_code"] == "no_candidates"
     assert report["reason"] == "BLIS did not simulate any candidate to predict a front from."
 
 
@@ -153,7 +259,7 @@ def test_a_malformed_or_newer_report_is_not_read_as_a_prediction(
     report = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
 
     assert report["available"] is False
-    assert "cannot read" in report["reason"]
+    assert report["reason_code"] == "failed"
 
 
 @pytest.mark.parametrize(
@@ -241,6 +347,7 @@ def test_build_front_spends_no_time_when_the_budget_is_gone(
     )
 
     assert report["available"] is False
+    assert report["reason_code"] == "out_of_budget"
     assert "No time remained in the Pareto budget" in report["reason"]
 
 
@@ -269,6 +376,7 @@ def test_build_front_spends_no_time_preparing_when_the_budget_runs_out(
     )
 
     assert report["available"] is False
+    assert report["reason_code"] == "out_of_budget"
     assert "No time remained in the Pareto budget" in report["reason"]
 
 
@@ -340,3 +448,27 @@ def test_parse_front_report_refuses_a_report_outside_its_contract(
     overrides: dict[str, Any],
 ) -> None:
     assert parse_front_report(_report(**overrides)) is None
+
+
+def test_the_response_model_carries_the_reason_code_and_matches_the_documented_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(front_module, "run_blis_command", _raising(BlisExecutionError(_NOT_COVERED_STDERR)))
+    unavailable = build_front(RUNTIME, [("agg-tp8-c1", _result())], isl=128, osl=8)
+
+    payload = DecisionFrontReport.model_validate(unavailable).model_dump(mode="json", by_alias=True)
+    assert payload["available"] is False
+    assert payload["reason_code"] == "case_not_covered"
+    assert payload["reason"] == "The predicted frontier does not cover this model on this GPU."
+
+    # An older report without the field, or a covered one, still validates.
+    assert DecisionFrontReport.model_validate({"available": False, "reason": "x"}).reason_code is None
+
+    spec = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / "docs" / "api" / "openapi.yaml").read_text(encoding="utf-8")
+    )
+    documented = spec["components"]["schemas"]["DecisionFrontReport"]["properties"]["reason_code"]["enum"]
+    assert {code for code in documented if code is not None} == front_module.REASON_CODES
+    assert set(DecisionFrontReport.model_json_schema()["properties"]["reason_code"]["anyOf"][0]["enum"]) == (
+        front_module.REASON_CODES
+    )

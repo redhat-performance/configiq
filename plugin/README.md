@@ -42,6 +42,12 @@ title, the navigation and the Kubernetes proxy.
 | Deploy | A **Deploy** control after a pinned capability reply: review, dry run, create, status |
 | Download | **Download files** inside the same dialog for a reader who will apply the bundle themselves |
 
+The chart can also install an optional read-only recipes service,
+[aimanifests](../services/aimanifests/README.md), beside the bundle. It is the
+back end for recipe matching and review, reached through the dashboard's service
+proxy. The bundle does not call it in this release, and it gains no token: see
+[the chart](chart/README.md#recipes).
+
 The full map — site, plugin, charts, protocol and troubleshooting — is
 [`docs/community-plugin.md`](../docs/community-plugin.md).
 
