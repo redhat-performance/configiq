@@ -62,9 +62,8 @@ No schema change is needed: the figures were already nullable.
 nothing. But the page now sends a saved sweep candidate's model, GPU system,
 simulator, workload, and engine limits (and its model config, when it kept one)
 to the same-origin memory proxy, and from there to the AISimulators service, so
-the page and the ADR it amends no longer say "nothing is sent". The page's
-subtitle says so. Nothing identifying the reader, and no credential, is part of
-the request.
+"nothing is sent" in the ADR it amends no longer holds. Nothing identifying the
+reader, and no credential, is part of the request.
 
 ## Consequences
 

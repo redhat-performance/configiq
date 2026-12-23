@@ -25,6 +25,7 @@ import { useCostings } from '@/lib/hooks/useCostings';
 import { GpuBubbleChart } from './GpuBubbleChart';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { WarningPanel } from '@/components/ui/WarningPanel';
 import { gpuExplorerLink, type GpuExplorerLinkValues } from '@/lib/deep-links/pages';
 import { defineAccessors } from '@/lib/deep-links/shared-view';
@@ -214,25 +215,14 @@ export default function GpuExplorerPage() {
   }));
 
   return (
-    <>
-      <div style={{ padding: '20px 24px 0' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: 16,
-          }}
-        >
-          <div>
-            <h1 className="gc-page-title">GPU explorer</h1>
-            <p className={styles.subtitle}>LLM inference planning — compare GPU generations by memory, bandwidth, and cost efficiency</p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+    <div style={{ '--page-actions-inset-x': '24px', '--page-actions-inset-y': '24px' } as React.CSSProperties}>
+      <PageActions>
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
+      <div style={{ padding: '24px 24px 0' }}>
+        <h1 className="gc-page-title">GPU explorer</h1>
+        <p className={styles.subtitle}>LLM inference planning — compare GPU generations by memory, bandwidth, and cost efficiency</p>
       </div>
 
       {warnings.length > 0 && (
@@ -370,6 +360,6 @@ export default function GpuExplorerPage() {
           </CardBody>
         </Card>
       </PageSection>
-    </>
+    </div>
   );
 }
