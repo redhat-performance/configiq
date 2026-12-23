@@ -199,7 +199,10 @@ export function connectDashboard(
       // The same rule again: an offer describes the pinned session, it does not
       // open one.
       if (pinned === null || pinned !== event.origin) return;
-      recipes = { origin: event.origin, capabilities: offerOfRecipes.data.capabilities };
+      // `null` withdraws what the console offered before.
+      recipes = offerOfRecipes.data.capabilities
+        ? { origin: event.origin, capabilities: offerOfRecipes.data.capabilities }
+        : null;
       deliver();
     }
   };

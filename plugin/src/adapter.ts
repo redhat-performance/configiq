@@ -49,6 +49,8 @@ export function attachConfigiqAdapter({
 }): () => void {
   httpsOrigin.parse(configiqOrigin);
   let active = true;
+  // Whether the page was last told it has recipes, which is what a withdrawal undoes.
+  let offered = false;
   const receive = async (event: MessageEvent<unknown>) => {
     const child = frame.contentWindow;
     if (!child || event.source !== child || event.origin !== configiqOrigin) return;
@@ -118,8 +120,12 @@ export function attachConfigiqAdapter({
     // when there is nothing to offer, so the page shows no recipes control.
     if (recipes) {
       const offer = await recipes.offer().catch(() => null);
-      if (offer && active && frame.contentWindow === child) {
+      if (active && frame.contentWindow === child && (offer || offered)) {
+        // An offer that is no longer true is withdrawn once, because a page keeps
+        // the last thing it was told and silence would leave it standing. A
+        // console that never offered says nothing, as before.
         child.postMessage({ channel: CHANNEL, type: 'recipes:offer', capabilities: offer }, configiqOrigin);
+        offered = offer !== null;
       }
     }
   };

@@ -30,7 +30,7 @@ by the request's UUID; a mismatch is ignored.
 | `capabilities:response` | console → site | After the console resolves the user's permissions | `requestId`, `capabilities: { deploy: boolean }` |
 | `navigation:offer` | console → site | Immediately after the reply, never inside it | `paths` (at most 32 site paths) |
 | `plugin:identity` | console → site | Immediately after the reply, never inside it | `version` (the bundle's own version) |
-| `recipes:offer` | console → site | After the reply, only when the recipes service can match for this user | `capabilities`: `match`, `liveReview` (each available or unavailable with a reason) and `deployableTargets` |
+| `recipes:offer` | console → site | After the reply, only when the recipes service can match for this user; once more, with `capabilities: null`, if it then stops being able to | `capabilities`: `match`, `liveReview` (each available or unavailable with a reason) and `deployableTargets`, or `null` to withdraw the offer |
 | `recipes:request` | site → console | Browsing, matching or reviewing a recipe | `requestId`, `operation` |
 | `recipes:response` | console → site | After the relay has called the service and checked the answer | `requestId`, `result` or `error` (`code`, `message`, and for `blocked` the `reasons`) |
 | `navigate:request` | site → console | When a same-origin link targets an offered path | `path` |
@@ -63,7 +63,10 @@ that a review's manifest is for the project that was selected and carries the na
 and model location the reviewer set. Nothing here creates anything: a reviewed
 recipe goes through the `review` and `submit` deployment operations above, which
 dry-run and create as the user. `recipes:offer` is sent only when there is
-something to offer, so a page that receives none shows no recipes control.
+something to offer, so a page that receives none shows no recipes control. A page
+keeps the last thing it was told, so an offer that stops being true is withdrawn
+once with `capabilities: null`; the console never sends the withdrawal to a page
+it did not offer to.
 
 The result schemas mirror the service's OpenAPI document and are tested against
 real service responses; see `recipes.test.ts`.

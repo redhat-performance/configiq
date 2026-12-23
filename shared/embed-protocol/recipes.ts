@@ -121,11 +121,22 @@ export const recipesResponseSchema = z.object({
   error: recipesErrorSchema.optional(),
 }).strict();
 
-/** One capability of the service: available, or unavailable with a reason. */
+/**
+ * One capability of the service: available, or unavailable with a reason.
+ *
+ * Strict where the console is the author, in the offer it sends. What the service
+ * says is read by `serviceAvailabilitySchema`, which ignores a field it does not
+ * know, so a newer service can say more without making this bundle refuse it.
+ */
 export const recipesAvailabilitySchema = z.object({
   available: z.boolean(),
   reason: z.string().max(1024).nullable(),
 }).strict();
+
+const serviceAvailabilitySchema = z.object({
+  available: z.boolean(),
+  reason: z.string().max(1024).nullable(),
+});
 
 /**
  * What the console tells the site about the recipes service.
@@ -135,31 +146,46 @@ export const recipesAvailabilitySchema = z.object({
  * answered the signed-in user's request and can match, so a site that receives
  * none shows no recipes controls at all, and never a disabled placeholder.
  */
+export const recipesCapabilitiesSchema = z.object({
+  match: recipesAvailabilitySchema,
+  liveReview: recipesAvailabilitySchema,
+  deployableTargets: z.array(z.object({
+    platform: z.string().max(64), version: z.string().max(64),
+  }).strict()).max(16),
+}).strict();
+
+export type RecipesCapabilities = z.infer<typeof recipesCapabilitiesSchema>;
+
+/**
+ * What the console tells the site about the recipes service, or that it no longer
+ * offers it.
+ *
+ * `capabilities: null` withdraws an earlier offer. Silence cannot do that, because
+ * a page keeps the last thing it was told; a console that stops being able to
+ * offer says so once, and then says nothing, as before.
+ */
 export const recipesOfferSchema = z.object({
   channel: z.literal(CHANNEL),
   type: z.literal('recipes:offer'),
-  capabilities: z.object({
-    match: recipesAvailabilitySchema,
-    liveReview: recipesAvailabilitySchema,
-    deployableTargets: z.array(z.object({
-      platform: z.string().max(64), version: z.string().max(64),
-    }).strict()).max(16),
-  }).strict(),
+  capabilities: recipesCapabilitiesSchema.nullable(),
 }).strict();
-
-export type RecipesCapabilities = z.infer<typeof recipesOfferSchema>['capabilities'];
 
 // ── What the service returns ──────────────────────────────────────────────
 
 /** `GET /capabilities`, as far as the relay needs it. */
 export const serviceCapabilitiesSchema = z.object({
-  catalog: recipesAvailabilitySchema,
-  match: recipesAvailabilitySchema,
-  liveReview: recipesAvailabilitySchema,
+  catalog: serviceAvailabilitySchema,
+  match: serviceAvailabilitySchema,
+  liveReview: serviceAvailabilitySchema,
   deployableTargets: z.array(z.object({ platform: z.string(), version: z.string() })),
 });
 
 const nullableNumber = z.number().nullable();
+
+/** The editable fields as the service reports its defaults: tolerant, unlike an edit we send. */
+const serviceDefaultsSchema = z.object({
+  name: z.string(), uri: z.string(), displayName: z.string(), description: z.string(),
+});
 
 export const recipeCardSchema = z.object({
   id: z.string(),
@@ -234,7 +260,7 @@ export const recipeSchema = z.object({
   configuration: z.string(),
   servingArgs: z.string(),
   sourceManifest: z.string().nullable(),
-  defaults: deploymentFieldsSchema.nullable(),
+  defaults: serviceDefaultsSchema.nullable(),
   notes: z.string(),
   benchmarks: z.array(benchmarkSchema),
 });

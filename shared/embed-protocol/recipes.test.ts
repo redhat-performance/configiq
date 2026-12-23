@@ -7,7 +7,7 @@ import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
 import { capabilityResponseSchema, CHANNEL } from './protocol';
 import {
   benchmarkSchema, deploymentFieldsSchema, recipeCardSchema, recipeMatchSchema, recipeOptionsSchema,
-  recipeReviewSchema, recipeSchema, recipesErrorCodeSchema, recipesOfferSchema, recipesOperationSchema,
+  recipeReviewSchema, recipeSchema, recipesAvailabilitySchema, recipesErrorCodeSchema, recipesOfferSchema, recipesOperationSchema,
   recipesRequestSchema, recipesResponseSchema, recipeSelectionSchema, reviewCheckSchema,
   reviewFactSchema, serviceCapabilitiesSchema, sweepPointSchema,
 } from './recipes';
@@ -116,6 +116,12 @@ describe('recipes offer', () => {
     }).success).toBe(false);
   });
 
+  it('can be withdrawn, once, with a null that says the console no longer offers recipes', () => {
+    expect(recipesOfferSchema.parse({ channel: CHANNEL, type: 'recipes:offer', capabilities: null }))
+      .toEqual({ channel: CHANNEL, type: 'recipes:offer', capabilities: null });
+    expect(recipesOfferSchema.safeParse({ channel: CHANNEL, type: 'recipes:offer' }).success).toBe(false);
+  });
+
   it('is strict: no field the console has not agreed to say', () => {
     expect(recipesOfferSchema.safeParse({ ...offer, capabilities: { ...offer.capabilities, namespace: 'x' } }).success)
       .toBe(false);
@@ -153,6 +159,22 @@ describe('what the service returns', () => {
   it('ignores a field it does not know, because the service and the bundle release separately', () => {
     const options = { ...response('options'), addedLater: true };
     expect(recipeOptionsSchema.parse(options)).not.toHaveProperty('addedLater');
+  });
+
+  it('ignores an added field at any depth, so a newer service can say more', () => {
+    const capabilities = response('capabilities') as { match: object };
+    const grown = serviceCapabilitiesSchema.parse({ ...capabilities, match: { ...capabilities.match, reasonCode: 'x' } });
+    expect(grown.match).toEqual({ available: true, reason: null });
+
+    const [row] = response('match') as unknown as { defaults: object }[];
+    const recipes = recipeMatchSchema.parse([{ ...row, defaults: { ...row.defaults, helpText: 'new' } }]);
+    expect(recipes[0].defaults).not.toHaveProperty('helpText');
+  });
+
+  it('stays strict about what the console sends and what a reviewer edits', () => {
+    expect(recipesAvailabilitySchema.safeParse({ available: true, reason: null, extra: 1 }).success).toBe(false);
+    expect(deploymentFieldsSchema.safeParse({ name: 'a', uri: 'b', displayName: '', description: '', extra: 1 }).success)
+      .toBe(false);
   });
 
   it('refuses a missing or mistyped field instead of guessing', () => {

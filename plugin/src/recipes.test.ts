@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { recipesErrorSchema } from '../../shared/embed-protocol/recipes';
+
 import { RecipesFailure, createRecipesRelay, recipesServiceFrom } from './recipes';
 
 const fixture = <T = Record<string, unknown>>(name: string): T => JSON.parse(
@@ -67,6 +69,19 @@ describe('what the console offers the site', () => {
     expect(calls[0].init.credentials).toBe('same-origin');
     // The relay holds no credential: the user's own session is what authorizes the call.
     expect(JSON.stringify(calls[0].init.headers)).not.toMatch(/authorization|token/i);
+  });
+
+  it('reads a service that has grown a field the console does not know', async () => {
+    const capabilities = fixture<{ match: object }>('capabilities');
+    const { fetch } = backend({
+      '/capabilities': { body: { ...capabilities, match: { ...capabilities.match, reasonCode: 'ok' } } },
+    });
+
+    expect(await createRecipesRelay(service, fetch).offer()).toEqual({
+      match: { available: true, reason: null },
+      liveReview: { available: true, reason: null },
+      deployableTargets: [{ platform: 'rhoai', version: '3.6' }],
+    });
   });
 
   it('is nothing when there is no service, so the site shows no control', async () => {
@@ -257,6 +272,26 @@ describe('when the service refuses or cannot be reached', () => {
   it('says unavailable when no service is configured', async () => {
     const error = await failure(createRecipesRelay(null).execute({ action: 'options' }));
     expect(error.code).toBe('recipes_unavailable');
+  });
+
+  it('bounds what it reports, so the answer always fits the protocol', async () => {
+    const reasons = Array.from({ length: 40 }, (_, index) => `reason ${index} ${'x'.repeat(2100)}`);
+    const error = await run(
+      { status: 409, body: { code: 'blocked', message: 'm'.repeat(5000), details: { reasons } } },
+      { action: 'review', selection, entryId: 'e' },
+    );
+
+    expect(error.code).toBe('blocked');
+    expect(recipesErrorSchema.safeParse(error.toJSON()).success).toBe(true);
+    expect(error.reasons).toHaveLength(32);
+    expect(error.reasons![0]).toHaveLength(2048);
+  });
+
+  it('keeps short reasons exactly as the service gave them', async () => {
+    const blocked = fixture<{ details: { reasons: string[] } }>('error-blocked');
+    const error = await run({ status: 409, body: blocked }, { action: 'review', selection, entryId: 'e' });
+
+    expect(error.reasons).toEqual(blocked.details.reasons);
   });
 
   it('does not repeat a service message that is not a code it knows', async () => {
