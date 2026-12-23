@@ -224,6 +224,18 @@ class TestServingResourceTarget:
         assert "image" not in container
         assert yaml.safe_load(_files(payload)["manifest.yaml"]) == manifest
 
+    @pytest.mark.parametrize("version", ["0.24.0", "0.31.0", "9.9.9"])
+    def test_the_default_renders_a_run_that_reports_any_engine_release(self, version):
+        # The default pins no release, so a reported version is not a mismatch
+        # and needs no allowance. Only a pinned image is, which is tested below.
+        body = self._body()
+        body["engine"] = self._neutral(_engine("agg", version))
+
+        response = client.post("/deploy", json=body)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["manifest"]["kind"] == "LLMInferenceService"
+
     def test_a_disaggregated_request_renders_both_pools(self):
         response = client.post("/deploy", json=self._body("disagg"))
 
