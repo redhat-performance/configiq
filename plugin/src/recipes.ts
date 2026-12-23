@@ -22,14 +22,28 @@ export function recipesServiceFrom(value: unknown): RecipesService | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** The bounds of `recipesErrorSchema`, which both sides validate with. */
+const MAX_MESSAGE_LENGTH = 4096;
+const MAX_REASONS = 32;
+const MAX_REASON_LENGTH = 2048;
+
 /** A failure the relay reports to the framed page, with a code it can act on. */
 export class RecipesFailure extends Error {
-  constructor(readonly code: RecipesErrorCode, message: string, readonly reasons?: string[]) {
+  readonly reasons?: string[];
+
+  constructor(readonly code: RecipesErrorCode, message: string, reasons?: string[]) {
     super(message);
+    // What the page is told must fit what the protocol allows, whatever the
+    // service sent, or the console would emit a message its own schema refuses.
+    this.reasons = reasons?.slice(0, MAX_REASONS).map(reason => reason.slice(0, MAX_REASON_LENGTH));
   }
 
   toJSON(): RecipesError {
-    return { code: this.code, message: this.message.slice(0, 4096), ...(this.reasons ? { reasons: this.reasons } : {}) };
+    return {
+      code: this.code,
+      message: this.message.slice(0, MAX_MESSAGE_LENGTH),
+      ...(this.reasons ? { reasons: this.reasons } : {}),
+    };
   }
 }
 

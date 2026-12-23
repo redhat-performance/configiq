@@ -137,6 +137,30 @@ describe('the console side', () => {
       expect(sent().some(message => message.type === 'recipes:offer')).toBe(false);
     });
 
+    it('is withdrawn, once, when the console can no longer offer, and never when it never did', async () => {
+      const answers: (typeof offer | null)[] = [offer, null, null];
+      const { child, send, sent } = attach({ offer: async () => answers.shift() ?? null, execute: vi.fn() });
+      const offers = () => sent().filter(message => message.type === 'recipes:offer') as unknown as { capabilities: unknown }[];
+
+      handshake(send, child);
+      await flush();
+      expect(offers().map(message => message.capabilities)).toEqual([offer]);
+
+      handshake(send, child);
+      await flush();
+      // Silence would leave the page holding an offer that is no longer true.
+      expect(offers().map(message => message.capabilities)).toEqual([offer, null]);
+
+      handshake(send, child);
+      await flush();
+      expect(offers()).toHaveLength(2);
+
+      const never = attach({ offer: async () => null, execute: vi.fn() });
+      handshake(never.send, never.child);
+      await flush();
+      expect(never.sent().some(message => message.type === 'recipes:offer')).toBe(false);
+    });
+
     it('does not hold up the handshake while the service is slow', async () => {
       let answer: (value: typeof offer) => void = () => {};
       const { child, send, sent } = attach({
@@ -190,6 +214,20 @@ describe('the site side', () => {
     expect(changed).toHaveBeenLastCalledWith({
       origin: dashboard, capabilities: { deploy: true, recipes: offer },
     });
+  });
+
+  it('drops the offer when the console withdraws it, and keeps the session', () => {
+    const { changed, from, reply } = client();
+    from(reply);
+    from(offered);
+    expect(changed).toHaveBeenLastCalledWith({ origin: dashboard, capabilities: { deploy: true, recipes: offer } });
+
+    from({ channel: CHANNEL, type: 'recipes:offer', capabilities: null });
+    expect(changed).toHaveBeenLastCalledWith({ origin: dashboard, capabilities: { deploy: true } });
+    // A withdrawal is as much the pinned dashboard's to make as an offer.
+    from(offered);
+    from({ channel: CHANNEL, type: 'recipes:offer', capabilities: null }, { origin: other });
+    expect(changed).toHaveBeenLastCalledWith({ origin: dashboard, capabilities: { deploy: true, recipes: offer } });
   });
 
   it('forgets the offer with the session that earned it', () => {
