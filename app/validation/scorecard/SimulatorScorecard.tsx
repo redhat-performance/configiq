@@ -423,8 +423,8 @@ export default function SimulatorScorecard() {
         <div>
           <h1 className="gc-page-title">Simulator scorecard</h1>
           <p className={styles.intro}>
-            How closely each simulator&apos;s prediction agrees with a measurement of the
-            same run, across every benchmarked model and GPU.
+            How closely each simulator&apos;s prediction agrees with a benchmark run,
+            across every benchmarked model and GPU.
             <br />
             A lower number means the prediction is closer to the benchmarked measurement,
             indicating higher simulator accuracy.
