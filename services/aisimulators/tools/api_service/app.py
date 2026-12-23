@@ -1012,6 +1012,22 @@ class SweepMeta(BaseModel):
     #: prefill/decode, so `chosen_mode` alone does not say what was explored.
     #: None when the simulator reported no search (for example a single point).
     modes_searched: list[Literal["agg", "disagg"]] | None = None
+    #: A sweep that plans its points rather than sampling them reports what the
+    #: grid it chose from held and why points were left out. `max_trials` is the
+    #: full grid, `evaluated` what ran, and these account for the rest:
+    #: `skipped_exact` points that could not change the frontier (more workers
+    #: than requests in flight, or above a load that already missed a latency
+    #: bound), `skipped_screened` points of topologies another topology beat at
+    #: every anchor load (a heuristic), and `skipped_unrun` points the plan
+    #: meant to run but the run cap or time budget stopped. None for a sampled
+    #: sweep.
+    skipped_exact: int | None = None
+    skipped_screened: int | None = None
+    skipped_unrun: int | None = None
+    #: The loads every topology was screened at, and how many simulator runs
+    #: went at once. None when the sweep reports neither.
+    anchor_concurrency: list[int] | None = None
+    parallelism: int | None = None
 
 
 class RecommendConfig(BaseModel):
@@ -1868,6 +1884,13 @@ def _is_no_viable_config(error: Exception) -> bool:
     )
 
 
+#: Trials in one Pareto sweep. A trial takes about 6 s and eight run at once, so
+#: forty is five waves, about 30 s, and at most 40 s when every trial reaches its
+#: candidate timeout. Twenty finished in under 20 s and left a latency-bounded
+#: frontier with two points, because most trials of such a sweep miss the bound.
+_PARETO_DEFAULT_TRIALS = 40
+
+
 def _recommendation_trial_budget(
     objective: str,
     window_max_gpus: int,
@@ -1886,7 +1909,7 @@ def _recommendation_trial_budget(
         # A one-GPU window has no room for P/D, so the full sweep budget would
         # only repeat equivalent aggregate trials.
         return (
-            1 if narrow_window else _positive_int_env("PARETO_MAX_TRIALS", 20),
+            1 if narrow_window else _positive_int_env("PARETO_MAX_TRIALS", _PARETO_DEFAULT_TRIALS),
             1 if narrow_window else _positive_int_env("PARETO_PARALLELISM", 8),
             _positive_int_env("PARETO_CANDIDATE_TIMEOUT_S", 8),
         )
@@ -1980,6 +2003,12 @@ def _reported_search_modes(reported: Any) -> list[Literal["agg", "disagg"]] | No
         return None
     modes = [mode for mode in _DEPLOYMENT_MODES if any(item == mode for item in reported)]
     return modes or None
+
+
+def _count_or_none(*counts: Any) -> int | None:
+    """The sum of the counts a summary reported, or None when it reported none."""
+    reported = [count for count in counts if isinstance(count, int) and not isinstance(count, bool)]
+    return sum(reported) if reported else None
 
 
 def _reported_evaluated_gpus(reported: Any) -> list[int] | None:
@@ -6302,7 +6331,9 @@ def post_recommend(
                 # Reporting that as a sweep keeps `sweep` present for both
                 # simulators without inventing a sampler identity.
                 sweep = SweepMeta(
-                    algorithm="enumerate",
+                    # Only the Pareto sweep plans which points to run. The sizing
+                    # goals' searches still enumerate their candidates in order.
+                    algorithm="screened_enumeration" if req.objective == "pareto" else "enumerate",
                     max_trials=summary.get("candidate_configurations"),
                     evaluated=summary.get("evaluated_configurations"),
                     budget_exhausted=bool(summary.get("budget_exhausted")),
@@ -6319,6 +6350,13 @@ def post_recommend(
                     # search summary; mirror it into the shared sweep facts so a
                     # client reads one field for both simulators.
                     modes_searched=_reported_search_modes(summary.get("modes_searched")),
+                    skipped_exact=_count_or_none(
+                        summary.get("skipped_idle_workers"), summary.get("skipped_sla_ladder")
+                    ),
+                    skipped_screened=_count_or_none(summary.get("skipped_screened")),
+                    skipped_unrun=_count_or_none(summary.get("skipped_unrun")),
+                    anchor_concurrency=summary.get("anchor_concurrency"),
+                    parallelism=summary.get("parallelism"),
                 )
                 if req.objective == "pareto":
                     candidates = [

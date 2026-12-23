@@ -4,7 +4,7 @@ Validation of the `objective=pareto` topology-design feature against the real
 aisimulate SDK (v0.13.0 wheel). The goal was not "does it run" but "are the
 numbers physically correct" — every output was checked against a known physical
 expectation. BLIS is validated on its own measured runs and reports
-`sweep.algorithm="enumerate"`; see [BLIS sweeps](#blis-sweeps) below.
+`sweep.algorithm="screened_enumeration"`; see [BLIS sweeps](#blis-sweeps) below.
 
 **How it was run:** the aisimulators service was run locally in an x86 container
 with the pinned aisimulate wheel; requests went through `POST /recommend` with
@@ -184,8 +184,8 @@ maximum; it does not resolve a model-aware floor.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `PARETO_MAX_TRIALS` | 20 | Total trial budget, split across searched deployment modes |
-| `PARETO_PARALLELISM` | 8 | Concurrent candidate evaluations |
+| `PARETO_MAX_TRIALS` | 40 | Total trial budget, split across searched deployment modes |
+| `PARETO_PARALLELISM` | 8 | Concurrent candidate evaluations. The SDK lowers it to the container's CPU quota and memory limit. |
 | `PARETO_CANDIDATE_TIMEOUT_S` | 8 | Per-wave wall budget (applied per evaluation wave, not per candidate) |
 | `PARETO_MAX_CONCURRENCY` | 2 | Concurrent sweeps per worker; excess returns 429 |
 | `PARETO_ALGORITHM` | `random` | `random` or `bayesian` |
@@ -193,7 +193,7 @@ maximum; it does not resolve a model-aware floor.
 | `SWEEP_SEED` | 42 | Reproducible sampling and optimizer seed |
 
 `bayesian` maps to `SeededBayesianBranchSampler`, which flips `jax_enable_x64`
-process-wide. At the default budget of ~20 trials it gets only one or two GPU
+process-wide. At the default budget of ~40 trials it gets only a few GPU
 optimization rounds, so it is not the default. The trial budget is split across
 aggregated and disaggregated modes via `divmod`, so `max_trials` is a total, not
 a per-mode count.
@@ -202,23 +202,77 @@ For AISim's sampled sweep, `sweep.budget_exhausted` is a wall-clock
 signal only. Pareto sampling has no wall-clock budget, so trial spend is
 reported by `max_trials` and `evaluated` instead; `evaluated >= max_trials`
 means the trial budget was spent, never that the search enumerated every
-configuration. For BLIS's enumerated sweep, `budget_exhausted` reports whether
-the wall-clock search time budget stopped enumeration before every grid point
-ran, independently of `evaluated` and `max_trials`. The UI caption reads
-"sampled — not exhaustive" for a sampled sweep and "evaluated — exhaustive over
-the enumerated grid" for an enumerated sweep (BLIS), downgraded to the matching
-time-budget warning when the search stopped early.
+configuration. For BLIS's planned sweep, `budget_exhausted` reports whether the
+wall-clock search time budget stopped the plan before it finished, independently
+of `evaluated` and `max_trials`. The UI caption reads "sampled — not
+exhaustive" for a sampled sweep and, for BLIS, says how many of the grid's
+points ran and why the others did not, downgraded to the matching time-budget
+warning when the search stopped early. The sizing goals' own searches still
+enumerate their candidates and report `enumerate`.
 
 ### BLIS sweeps
 
-BLIS drives closed-loop concurrency, so the service enumerates a load grid
-(`BLIS_PARETO_CONCURRENCY_LEVELS`, default `1,2,4,8,16,32,64`) for every
-topology shape that fits the GPU window. It runs each combination through BLIS
-and computes `views.pareto_front` over throughput per user and throughput per
-GPU. The response reports `sweep.algorithm="enumerate"`,
-`candidate_configurations`, and `evaluated_configurations`. The enumeration
-shares one wall-clock search budget: `sweep.budget_exhausted=true` means the
-budget stopped it early, so the reported minimum may not be the grid minimum.
+BLIS drives closed-loop concurrency, so a sweep covers topologies at a ladder of
+loads (`BLIS_PARETO_CONCURRENCY_LEVELS`, default `1,2,4,8,16,32,64`). For one
+eight-GPU node and a two-node window that is 104 topologies (four aggregated TP
+widths and 100 prefill/decode pool pairs) at seven loads: a grid of 728 runs.
+Running all of it takes about three times the default time budget, and the
+frontier is made of four to seven topologies, so the service plans which points
+to run, deterministically, and computes `views.pareto_front` over throughput per
+user and throughput per GPU from what ran.
+
+1. **Idle workers (exact).** A pool cannot be busier than the requests in
+   flight, so a point with more workers than concurrent requests measures the
+   same throughput as the same topology without the surplus, on more GPUs. It is
+   strictly dominated and is not run. On the recorded grids this is 154 of 728
+   points, and none of them is on the true frontier.
+2. **Anchors, then refinement (heuristic).** Every remaining topology runs at
+   two anchor loads (the third and sixth of the ladder, 4 and 32 by default). A
+   topology that another topology beats by more than 10% in both objectives at
+   every anchor is screened out; the rest run the other loads, closest to the
+   frontier first.
+3. **SLA ladder.** With a strict SLA, a topology that clearly misses a latency
+   bound at one load (by 5% or more) is not run at higher loads. TPOT and
+   end-to-end latency never improve with load in BLIS's output; TTFT can dip by
+   up to about 2%, which the margin absorbs.
+
+Everything is a function of the grid and of the measured results, not of load or
+timing, so the same request runs the same points. Runs go to worker threads and
+the ledger is returned in the grid's order whatever order they finish in. Each
+sweep takes simulator slots from one limiter per worker process, so two sweeps at
+once share the same slots.
+
+**Validation against the exhaustive grid.** Each full grid was run on a real
+BLIS v0.26.0 build for a dense model (Qwen3-VL-32B on H200), a mixture-of-experts
+model (Qwen3-30B-A3B on H100) and gpt-oss-20b on H100, and the planned sweep was
+compared with the exhaustive plan under each request shape a sizing goal sends:
+TTFT and TPOT bounds (loose and tight), an end-to-end bound (loose and tight),
+and no SLA (the throughput-demand goal). In all 15 cases it returned exactly the
+same frontier with no point that the full grid does not have, in 250 to 310 runs
+against 340 to 574. A capacity goal offers no Pareto sweep. The regression tests
+replay a recorded grid to keep this true.
+
+The response reports `sweep.algorithm="screened_enumeration"`, `max_trials` (the
+grid), `evaluated`, and why the rest did not run: `skipped_exact` (idle workers
+and SLA ladder), `skipped_screened` (the heuristic), and `skipped_unrun` (the run
+cap or time budget stopped the plan). `sweep.budget_exhausted=true` means the
+time budget stopped it, so the frontier may be partial: on one core a plan of
+about 250 runs does not fit in 30 seconds, and the sweep then reports a frontier
+over the anchor loads only.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `BLIS_PARETO_BUDGET_SECONDS` | 30 | Time budget; the smaller of this, the request's `search_budget_seconds` and 60 applies |
+| `BLIS_PARETO_PARALLELISM` | 8 | Simulator processes at once, lowered to the container's CPU quota and to what half its memory limit holds at `BLIS_RUN_PEAK_BYTES` each |
+| `BLIS_PARETO_MAX_RUNS` | 400 | Most runs one sweep starts; the plan is normally about 250 |
+| `BLIS_PARETO_SCREENING` | `on` | `off` runs every point that can be busy, 574 of 728, for deployments with CPU to spare |
+| `BLIS_PARETO_SCREEN_TOLERANCE` | 0.10 | How far a topology must be beaten in both objectives to be screened out |
+| `BLIS_RUN_PEAK_BYTES` | 268435456 | Memory one simulator process may use (measured peaks are about 125 MiB) |
+
+The last 10% of the time budget is kept for the decision-stage prediction. That
+prediction is a separate limit: the pinned build's fitted artifact covers a small
+set of models, and for a model outside it the response says so in
+`front.reason`.
 
 - BLIS includes P/D topologies only when the request names a supported `fabric`.
   The web client sends the simulator's announced default fabric. Without one,
@@ -297,6 +351,6 @@ output — not cached or constant values.
 
 The pareto per-candidate wall budget is env-configurable:
 `PARETO_CANDIDATE_TIMEOUT_S` (default 8, which fits the production gateway) and
-`PARETO_MAX_TRIALS` (default 20). Raise them for slow hosts (e.g. the emulated
+`PARETO_MAX_TRIALS` (default 40). Raise them for slow hosts (e.g. the emulated
 local container used here) so heavy candidates complete instead of being marked
 `resource_limited`. Production behavior is unchanged at the defaults.

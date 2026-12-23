@@ -1265,8 +1265,34 @@ For a Pareto result:
   means the trial budget was spent. Exhaustion never means the search was
   exhaustive. `BLIS_PARETO_CONCURRENCY_LEVELS` overrides the
   closed-loop load grid.
+- A BLIS Pareto sweep plans which points of its topology-by-load grid to run
+  and reports `sweep.algorithm="screened_enumeration"`. `max_trials` is the full
+  grid and `evaluated` what ran. The rest are accounted for by `skipped_exact`
+  (points that cannot change the frontier: a pool with more workers than
+  requests in flight, or a load above one that clearly missed a latency bound),
+  `skipped_screened` (points of topologies another topology beat at every
+  anchor load, which is a heuristic) and `skipped_unrun` (the run cap or the
+  time budget stopped the plan); `anchor_concurrency` names the anchor loads and
+  `parallelism` how many simulator processes ran at once. The sizing goals'
+  own BLIS searches are unchanged and still report `enumerate`. See
+  [docs/pareto-validation.md](../../docs/pareto-validation.md#blis-sweeps) for
+  the rules and how they were validated.
 
-Pareto sweeps use `PARETO_MAX_TRIALS` (default 20), `PARETO_PARALLELISM`
+A BLIS sweep is deterministic: parallelism comes from configuration (the
+setting, lowered to the container's CPU quota and to what half its memory limit
+holds), never from the machine's load or core count, and the ledger comes back
+in the grid's order. It takes `BLIS_PARETO_BUDGET_SECONDS` (default 30; the
+request's `search_budget_seconds` and 60 are also ceilings),
+`BLIS_PARETO_PARALLELISM` (default 8), `BLIS_PARETO_MAX_RUNS` (default 400),
+`BLIS_PARETO_SCREENING` (`on`, or `off` to run every point that can be busy) and
+`BLIS_PARETO_SCREEN_TOLERANCE` (default 0.10). A plan is about 250 simulator
+runs, roughly fifty CPU-seconds, so a container limited to one CPU cannot finish
+one in the default budget: it returns the anchor loads only, with
+`budget_exhausted=true` and the points it did not reach in `skipped_unrun`. Give
+the pod at least two CPUs, or raise the budget.
+
+Pareto sweeps use `PARETO_MAX_TRIALS` (default 40: five waves of eight trials,
+about 30 seconds), `PARETO_PARALLELISM`
 (default 8), `PARETO_CANDIDATE_TIMEOUT_S` (default 8), and
 `PARETO_MAX_CONCURRENCY` (default 2 concurrent sweeps per worker, returning 429
 when exceeded). `PARETO_ALGORITHM` selects `random` (default) or `bayesian`; the
