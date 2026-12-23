@@ -158,6 +158,16 @@ a Dashboard that already owns it, server-side apply reports a field conflict
 with `kubectl-create`; that is the signal to use the path above, not to force
 the apply.
 
+### The recipes service
+
+The plugin chart can also install a read-only service that matches published
+recipes to hardware you have approved. It is off by default and needs a ConfigMap
+you supply, an image tag or digest you name, and permissions you grant: see
+[the chart](../plugin/chart/README.md#recipes) for the values and
+[Kubernetes prerequisites](kubernetes-prerequisites.md#matching-recipes-to-approved-hardware)
+for what the cluster must provide. Mirror its image for an air-gapped install
+(see below). It carries the recipe catalog from when it was built.
+
 The full install order — site, registration, dashboard rollout — and the failure
 modes are in [community plugin](community-plugin.md). What the cluster needs
 before a deployment from the page can become Ready is in
@@ -234,6 +244,12 @@ kubectl -n configiq create configmap configiq-plugin-values \
 helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
   --set plugin.valuesConfigMap=configiq-plugin-values
 ```
+
+The updater can manage a plugin release that has the recipes service on: its
+Role covers the objects that service adds. It does not move the service's image,
+because the install names it (`recipes.image.tag` or `digest`) and the updater
+keeps what the release stores. Change that value to move it, and see the
+[fleet README](../deploy/fleet/README.md#the-plugin-release).
 
 `release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
 plugin chart must leave `registration.manage=false`: the registration ConfigMap

@@ -31,6 +31,36 @@ The site and plugin charts are described in
 [Installing ConfigIQ on Kubernetes](kubernetes-install.md) and
 [plugin/chart/README.md](../plugin/chart/README.md).
 
+## Matching recipes to approved hardware
+
+The optional recipes service ([aimanifests](../services/aimanifests/README.md),
+installed by the [plugin chart](../plugin/chart/README.md#recipes)) is a fourth,
+separate capability. It runs inside the cluster and is reached only through the
+Dashboard's own service proxy, as the signed-in user, so each requirement below
+is something the cluster or the platform's administrator provides. Nothing here
+is needed to size, to download a manifest or to create a deployment.
+
+| Requirement | Why | If it is missing |
+| --- | --- | --- |
+| An approved-hardware export in a ConfigMap you own (`recipes.inputs`) | The service matches recipes only to hardware an operator approved; ConfigIQ does not scan the cluster | Matching reports itself unavailable, and the reply says the export is missing or in a format the pinned adapter does not read |
+| For live review: the adapter's shared inventory, and an existing read-only reviewer account in the release namespace | Live review checks the adapted manifest against the inventory | Recipes are shown as published and none is offered for deployment; the reply says why |
+| `get` and `create` on `services/proxy` in the release namespace, for `<release>-recipes:8080`, for each user who may match | The Dashboard proxies the call as that user, and a POST needs `create` | The call is refused with 403 |
+| A Dashboard that proxies to Services in the release namespace | The browser never reaches the service directly | The call fails at the proxy |
+| A NetworkPolicy peer that matches how your network plugin presents the API server | The service admits only that traffic, because it does not authenticate callers | Calls through the proxy time out |
+| The serving CRD, as for any deployment | A reviewed recipe is created like any other | As for [creating a deployment](#creating-a-deployment-from-a-result) |
+
+The chart creates no RBAC, so the user permission and the reviewer account are
+yours to grant. The reviewer account holds only read access, and its token is in
+the pod only when live review is on. The NetworkPolicy ships with the OpenShift
+host-network selector; change it for another network plugin. Both the proxy path
+and the policy depend on the cluster, so confirm them with a restricted user
+before relying on them, including that a direct call to the Service from another
+pod is refused. See
+[the roadmap](community-plugin/README.md) for what is verified.
+
+The console does not call the service yet. The plugin relay and the site page
+that use it are separate changes.
+
 ## Creating a deployment from a result
 
 The dialog asks the AISimulators deployment service for an object, then posts it
