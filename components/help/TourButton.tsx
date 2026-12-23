@@ -15,22 +15,37 @@ import { usePageTour } from './usePageTour';
 export function TourButton() {
   const { tour, startTour } = usePageTour();
   const pinned = usePageActionsPinned();
+  const [hovered, setHovered] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
   if (!tour) return null;
 
   // The same Tooltip and Button render in both states, so the button keeps
-  // keyboard focus when the group pins. Only the label and the tooltip change.
+  // keyboard focus when the group pins. The tooltip is driven from hover and
+  // focus here rather than by the Tooltip's own triggers: it only reads
+  // isVisible when that value changes, so a tooltip left open by a trigger
+  // would stay up after the group unpins.
   return (
     <Tooltip
       content="Take a tour"
       aria="none"
-      trigger={pinned ? undefined : 'manual'}
-      isVisible={pinned ? undefined : false}
+      trigger="manual"
+      isVisible={pinned && (hovered || focused)}
     >
       <Button
         variant="secondary"
         icon={<CompassIcon />}
         onClick={startTour}
         aria-label={pinned ? 'Take a tour' : undefined}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            setHovered(false);
+            setFocused(false);
+          }
+        }}
       >
         {pinned ? null : 'Take a tour'}
       </Button>

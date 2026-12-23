@@ -88,15 +88,38 @@ describe('PageActions', () => {
 
   it('keeps keyboard focus on the tour button when the group pins', async () => {
     await renderActions();
-    const before = container.querySelector<HTMLButtonElement>('button:last-of-type')!;
+    const before = Array.from(container.querySelectorAll('button'))
+      .find(button => button.textContent === 'Take a tour')!;
     before.focus();
     expect(document.activeElement).toBe(before);
 
     await act(async () => report?.([{ intersectionRatio: 0.9 }]));
 
-    const after = container.querySelector<HTMLButtonElement>('button:last-of-type')!;
+    const after = container.querySelector<HTMLButtonElement>('button[aria-label="Take a tour"]')!;
     expect(after).toBe(before);
     expect(document.activeElement).toBe(before);
+  });
+
+  it('closes an open tour tooltip when the group unpins', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderActions();
+      await act(async () => report?.([{ intersectionRatio: 0.9 }]));
+      const tour = container.querySelector<HTMLButtonElement>('button[aria-label="Take a tour"]')!;
+
+      await act(async () => {
+        tour.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+
+      await act(async () => report?.([{ intersectionRatio: 1 }]));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+      expect(container.textContent).toContain('Take a tour');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not report pinned below the sticky breakpoint', async () => {
