@@ -572,6 +572,13 @@ def test_blis_recommend_dispatches_to_blis_only():
     # The simulator's own coverage report is mirrored into the shared sweep
     # facts rather than left for a client to infer from the window.
     assert response.json()["sweep"]["evaluated_gpus"] == [1]
+    payload = response.json()
+    # The sizing goals' searches are plain enumerations. Only the Pareto sweep
+    # plans its points, so only it reports a plan's accounting.
+    assert payload["sweep"]["algorithm"] == "enumerate"
+    assert payload["sweep"]["skipped_exact"] is None
+    assert payload["sweep"]["skipped_screened"] is None
+    assert payload["sweep"]["skipped_unrun"] is None
     run_blis.assert_called_once()
     run_aisimulate.assert_not_called()
 
@@ -665,6 +672,12 @@ def test_blis_demand_returns_the_pd_result_and_its_resolved_fabric():
     assert payload["configs"][0]["fabric"] == "ib-400g"
     assert payload["sweep"]["evaluated_gpus"] == [1, 2]
     assert payload["sweep"]["modes_searched"] == ["agg", "disagg"]
+    # The sizing goals' searches are plain enumerations. Only the Pareto sweep
+    # plans its points, so only it reports a plan's accounting.
+    assert payload["sweep"]["algorithm"] == "enumerate"
+    assert payload["sweep"]["skipped_exact"] is None
+    assert payload["sweep"]["skipped_screened"] is None
+    assert payload["sweep"]["skipped_unrun"] is None
     sent = run_blis.call_args.args[0]
     assert sent.demand is True
     assert sent.fabric == "ib-400g"
@@ -748,12 +761,21 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
             "simulator": "blis",
         }],
         search_summary={
-            "strategy": "enumerated_topology_and_concurrency_grid",
+            "strategy": "anchored_screening",
             "candidate_configurations": 1,
             "evaluated_configurations": 1,
             "effective_max_gpus": 1,
             "budget_exhausted": False,
             "modes_searched": ["agg", "disagg"],
+            # What the plan left out: idle-worker points and SLA-ladder points
+            # (reported together as exact), the screened-out topologies, and
+            # points a cap or the budget stopped.
+            "skipped_idle_workers": 3,
+            "skipped_sla_ladder": 2,
+            "skipped_screened": 3,
+            "skipped_unrun": 0,
+            "anchor_concurrency": [4, 32],
+            "parallelism": 8,
         },
         candidates=[candidate],
         views={"pareto_front": ["agg-tp1-c1"], "top_n": ["agg-tp1-c1"]},
@@ -808,8 +830,13 @@ def test_blis_recommend_pareto_returns_candidates_views_and_enumerated_sweep():
     assert payload["simulator"] == "blis"
     assert payload["candidates"][0]["simulator"] == "blis"
     assert payload["views"]["pareto_front"] == ["agg-tp1-c1"]
-    assert payload["sweep"]["algorithm"] == "enumerate"
+    assert payload["sweep"]["algorithm"] == "screened_enumeration"
     assert payload["sweep"]["strict_sla"] is True
+    assert payload["sweep"]["skipped_exact"] == 5
+    assert payload["sweep"]["skipped_screened"] == 3
+    assert payload["sweep"]["skipped_unrun"] == 0
+    assert payload["sweep"]["anchor_concurrency"] == [4, 32]
+    assert payload["sweep"]["parallelism"] == 8
     # BLIS reports its search modes in its own summary; the shared sweep facts
     # carry them too so a client reads one field for both simulators.
     assert payload["sweep"]["modes_searched"] == ["agg", "disagg"]
@@ -888,6 +915,12 @@ def test_blis_recommend_capacity_returns_the_capacity_block():
     assert payload["capacity"]["fits"] is True
     assert payload["capacity"]["performance_available"] is False
     assert payload["capacity_options"] == []
+    # The sizing goals' searches are plain enumerations. Only the Pareto sweep
+    # plans its points, so only it reports a plan's accounting.
+    assert payload["sweep"]["algorithm"] == "enumerate"
+    assert payload["sweep"]["skipped_exact"] is None
+    assert payload["sweep"]["skipped_screened"] is None
+    assert payload["sweep"]["skipped_unrun"] is None
     run_blis.assert_called_once()
     run_aisimulate.assert_not_called()
 
