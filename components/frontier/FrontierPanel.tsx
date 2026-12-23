@@ -25,6 +25,8 @@ import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle
 import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
 import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { isFeasibleCandidate } from '@/lib/pareto/candidate';
@@ -706,6 +708,54 @@ function DecisionFrontCell({ membership }: { membership: DecisionFrontMembership
   )
 }
 
+const DEFAULT_NOT_COVERED_NOTE = 'The predicted frontier does not cover this model on this GPU.';
+
+/**
+ * A prediction that is unavailable is a quiet line under the measured frontier,
+ * not a card: the measured frontier is the answer and nothing here changes it.
+ * A case the stage does not cover is neutral and explained in a popover; any
+ * other reason keeps a warning tone because something could have been shown.
+ */
+function DecisionFrontUnavailable({ front }: { front: DecisionFrontReport }) {
+  if (front.reason_code === 'case_not_covered') {
+    return (
+      <p className={styles.decisionUnavailable} data-reason-code="case_not_covered">
+        <InfoCircleIcon className={styles.decisionUnavailableIcon} aria-hidden="true" />
+        <span>{front.reason ?? DEFAULT_NOT_COVERED_NOTE}</span>
+        <FieldHelp
+          label="predicted frontier coverage"
+          title="Predicted frontier coverage"
+          body={(
+            <>
+              <p>
+                The predicted frontier comes from a stage that was fitted on a fixed set of models and GPUs. This
+                model or GPU is outside that set, and the stage does not estimate figures for cases it was not
+                fitted on.
+              </p>
+              <p>
+                The measured frontier above is not affected: it comes from the simulated sweep of this
+                configuration.
+              </p>
+            </>
+          )}
+        />
+      </p>
+    );
+  }
+  return (
+    <p
+      className={`${styles.decisionUnavailable} ${styles.decisionUnavailableWarn}`}
+      data-reason-code={front.reason_code ?? 'failed'}
+    >
+      <ExclamationTriangleIcon className={styles.decisionUnavailableWarnIcon} aria-hidden="true" />
+      <span>
+        <strong>Predicted frontier unavailable.</strong>{' '}
+        {front.reason ?? 'The service reported no reason for the missing prediction.'}
+      </span>
+    </p>
+  );
+}
+
 function DecisionFrontSection({
   front,
   candidates,
@@ -715,6 +765,7 @@ function DecisionFrontSection({
   candidates: Candidate[]
   gpuLabel: string
 }) {
+  if (!front.available) return <DecisionFrontUnavailable front={front} />
   const nameFor = (point: DecisionFrontPoint): string => {
     const candidate = candidates.find(row => row.candidate_id === point.name)
     return candidate == null ? point.name : displayCandidateName(candidate)
@@ -747,14 +798,14 @@ function DecisionFrontSection({
           never certified.
         </p>
 
-        {front.available && front.front_basis === 'simulator' && (
+        {front.front_basis === 'simulator' && (
           <p className={styles.decisionNote}>
             These fronts are the simulator’s own prediction from the objectives it models, because the points
             differ only along dimensions its upstream code carries.
           </p>
         )}
 
-        {front.available && front.extrapolated && (
+        {front.extrapolated && (
           <p className={styles.decisionNote}>
             <strong>Extrapolated placement.</strong>{' '}
             {untrained.length > 0
@@ -764,17 +815,7 @@ function DecisionFrontSection({
           </p>
         )}
 
-        {!front.available ? (
-          <div className={styles.notice}>
-            <ExclamationTriangleIcon className={styles.noticeIcon} />
-            <div>
-              <div className={styles.noticeTitle}>Predicted frontier unavailable</div>
-              <div className={styles.noticeBody}>
-                {front.reason ?? 'The service reported no reason for the missing prediction.'}
-              </div>
-            </div>
-          </div>
-        ) : front.points.length === 0 ? (
+        {front.points.length === 0 ? (
           <EmptyState>
             <EmptyStateBody>The decision stage reported no points for this sweep.</EmptyStateBody>
           </EmptyState>

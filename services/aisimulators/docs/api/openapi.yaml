@@ -1621,10 +1621,25 @@ components:
         available:
           type: boolean
           description: Whether the stage produced a prediction for this sweep.
+        reason_code:
+          type: string
+          nullable: true
+          enum: [case_not_covered, no_candidates, out_of_budget, timeout, failed, null]
+          description: |
+            Why no prediction exists, when `available` is false; null when it
+            is available. `case_not_covered`: the stage holds no figures for
+            this model or chip, so it declines rather than invent them.
+            `no_candidates`: the sweep produced no Result to predict from.
+            `out_of_budget`: no time remained in the sweep's budget.
+            `timeout`: the prediction ran past its time limit. `failed`: the
+            prediction could not be produced or read. A client may receive a
+            code added later; it treats an unknown code as `failed`.
         reason:
           type: string
           nullable: true
-          description: Why no prediction exists, when `available` is false.
+          description: |
+            A plain-language sentence for `reason_code`, when `available` is
+            false. It carries no command-line flags or internal diagnostics.
         epsilon:
           type: number
           nullable: true

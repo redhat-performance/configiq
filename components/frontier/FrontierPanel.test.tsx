@@ -141,6 +141,7 @@ function readyWithFront(
 function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFrontReport {
   return {
     available: true,
+    reason_code: null,
     reason: null,
     epsilon: 0.05,
     points: [
@@ -553,18 +554,84 @@ describe('FrontierPanel decision-stage prediction', () => {
     expect(host.textContent).toContain('simulator’s own prediction');
   });
 
-  it('names the reason a prediction is unavailable instead of showing a substitute', async () => {
+  it('shows a case the stage does not cover as a compact neutral note, not a card', async () => {
+    const reason = 'The predicted frontier does not cover this model on this GPU.';
     await render(readyWithFront([candidate()], decisionFront({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason,
       points: [],
       certification: null,
       artifact: null,
     })));
 
-    expect(host.textContent).toContain('Predicted frontier unavailable');
-    expect(host.textContent).toContain('The chip is not in the artifact’s case context.');
+    const note = host.querySelector('[data-reason-code="case_not_covered"]');
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain(reason);
+    // The measured frontier stays the headline: no second card or warning.
+    expect(host.querySelector('#decision-front-heading')).toBeNull();
+    expect(host.textContent).not.toContain('Predicted frontier unavailable');
+    expect(host.textContent).not.toContain('Decision stage');
+    expect(note?.className).not.toContain('Warn');
     expect(host.textContent).not.toContain('Certification');
+    expect(host.textContent).toContain('Pareto frontier');
+  });
+
+  it('explains an uncovered case in a help popover rather than in the line itself', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      available: false,
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
+      points: [],
+      certification: null,
+      artifact: null,
+    })));
+
+    const trigger = host.querySelector('[data-reason-code="case_not_covered"] button');
+    expect(trigger?.getAttribute('aria-label')).toBe('Help for predicted frontier coverage');
+    expect(document.body.textContent).not.toContain('fitted on a fixed set of models');
+
+    await act(async () => {
+      (trigger as HTMLButtonElement).click();
+    });
+
+    expect(document.body.textContent).toContain('fitted on a fixed set of models');
+    expect(document.body.textContent).not.toContain('--context');
+  });
+
+  it.each(['timeout', 'failed', 'out_of_budget', 'no_candidates'] as const)(
+    'keeps a compact, warning-toned message for the %s reason',
+    async code => {
+      await render(readyWithFront([candidate()], decisionFront({
+        available: false,
+        reason_code: code,
+        reason: 'The predicted frontier could not be computed for this sweep.',
+        points: [],
+        certification: null,
+        artifact: null,
+      })));
+
+      const note = host.querySelector(`[data-reason-code="${code}"]`);
+      expect(note?.textContent).toContain('Predicted frontier unavailable.');
+      expect(note?.textContent).toContain('could not be computed for this sweep');
+      expect(note?.className).toContain('Warn');
+      expect(host.querySelector('#decision-front-heading')).toBeNull();
+      expect(host.textContent).not.toContain('Certification');
+    },
+  );
+
+  it('shows a service that sent no reason code as a generic unavailable message', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      available: false,
+      reason_code: null,
+      reason: 'No prediction.',
+      points: [],
+      certification: null,
+      artifact: null,
+    })));
+
+    expect(host.textContent).toContain('Predicted frontier unavailable.');
+    expect(host.textContent).toContain('No prediction.');
   });
 
   it('reports the certification coverage the artifact states', async () => {
