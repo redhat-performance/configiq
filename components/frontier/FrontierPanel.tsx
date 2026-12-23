@@ -29,6 +29,7 @@ import type { ComparisonEntry } from '@/lib/comparison/types';
 import { isFeasibleCandidate } from '@/lib/pareto/candidate';
 import { candidateDeployBlock } from '@/lib/pareto/deploy-target';
 import { displayedFrontier } from '@/lib/pareto/frontier';
+import { defaultTableRows } from '@/lib/pareto/table-rows';
 import { displayCandidateName } from '@/lib/pareto/format';
 import { candidateSaveBlock } from '@/lib/pareto/save-target';
 import { RECOMMENDED_CANDIDATE_ID, isSizingProjection, resolveSelection, sweepCandidates } from '@/lib/pareto/recommendation';
@@ -827,6 +828,7 @@ export function FrontierPanel({
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [selectionExplicit, setSelectionExplicit] = React.useState(false);
   const [showFailures, setShowFailures] = React.useState(false);
+  const [showAllRows, setShowAllRows] = React.useState(false);
 
   const selectCandidate = React.useCallback((id: string) => {
     setSelectionExplicit(true);
@@ -881,6 +883,19 @@ export function FrontierPanel({
   }, [onSelectionChange, selectedId, state.status]);
 
   const selected = candidates.find(candidate => candidate.candidate_id === selectedId) ?? null;
+
+  // A sweep returns every point it measured and most are dominated, so the table
+  // opens on the frontier, the best-N, the recommendation, and the selected row.
+  // The chart still plots every feasible point and the rest are one click away.
+  const tableRows = React.useMemo(
+    () => defaultTableRows(feasible, {
+      frontierIds,
+      topIds: views?.top_n ?? null,
+      selectedId,
+    }),
+    [feasible, frontierIds, views, selectedId],
+  );
+  const collapsed = tableRows.hidden > 0 && !showAllRows;
 
   const statusSummary = React.useMemo(
     // `sweep.evaluated` counts tries, so the added sizing row must not inflate
@@ -1042,17 +1057,35 @@ export function FrontierPanel({
               </div>
 
               <CandidateTable
-                candidates={feasible}
+                candidates={collapsed ? tableRows.shown : feasible}
                 frontierIds={frontierIds}
                 selectedId={selectedId}
                 onSelect={selectCandidate}
-                caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
+                caption={
+                  collapsed
+                    ? `Frontier, best and recommended candidates for ${gpuLabel}: ${tableRows.shown.length} of ${feasible.length} feasible. Select a row to inspect it on the chart.`
+                    : `Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`
+                }
                 deployEnabled={deployEnabled}
                 onDeploy={onDeploy}
                 buildEntryFor={buildEntryFor}
                 deployBlockedReason={deployBlockedReason}
                 saveBlockedReason={saveBlockedReason}
               />
+              {tableRows.hidden > 0 && (
+                <div className={styles.failuresBlock}>
+                  <Button
+                    variant="link"
+                    isInline
+                    onClick={() => setShowAllRows(visible => !visible)}
+                    aria-expanded={showAllRows}
+                  >
+                    {showAllRows
+                      ? 'Show only the frontier, best and recommended candidates'
+                      : `Show ${tableRows.hidden} other evaluated ${tableRows.hidden === 1 ? 'candidate' : 'candidates'}`}
+                  </Button>
+                </div>
+              )}
 
               {failuresDisclosure}
             </>
