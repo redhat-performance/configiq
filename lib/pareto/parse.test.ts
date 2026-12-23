@@ -111,6 +111,69 @@ describe('parseSweep', () => {
     expect(parseSweep({ modes_searched: null })?.modesSearched).toBeNull();
   });
 
+  it('keeps what a planned sweep reported it left out', () => {
+    expect(
+      parseSweep({
+        max_trials: 728,
+        evaluated: 252,
+        skipped_exact: 165,
+        skipped_screened: 311,
+        skipped_unrun: 0,
+        anchor_concurrency: [4, 32, 'x'],
+      }),
+    ).toMatchObject({
+      maxTrials: 728,
+      evaluated: 252,
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    });
+  });
+
+  it('reports no plan facts as null for a sampled sweep', () => {
+    const sweep = parseSweep({ algorithm: 'random', evaluated: 20 });
+
+    expect(sweep?.skippedExact).toBeNull();
+    expect(sweep?.skippedScreened).toBeNull();
+    expect(sweep?.skippedUnrun).toBeNull();
+    expect(sweep?.anchorConcurrency).toBeNull();
+  });
+
+  it('reads the camelCase sweep the same-origin proxy forwards', () => {
+    expect(
+      parseSweep({
+        maxTrials: 728,
+        evaluated: 252,
+        budgetExhausted: true,
+        strictSla: true,
+        algorithm: 'screened_enumeration',
+        seed: 7,
+        windowMinGpus: 1,
+        windowMaxGpus: 8,
+        modesSearched: ['agg', 'disagg', 'pd'],
+        skippedExact: 165,
+        skippedScreened: 311,
+        skippedUnrun: 0,
+        anchorConcurrency: [4, 32, 'x'],
+      }),
+    ).toEqual({
+      maxTrials: 728,
+      evaluated: 252,
+      budgetExhausted: true,
+      strictSla: true,
+      algorithm: 'screened_enumeration',
+      seed: 7,
+      windowMinGpus: 1,
+      windowMaxGpus: 8,
+      modesSearched: ['agg', 'disagg'],
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    });
+  });
+
   it('returns no sweep facts when the service sent none', () => {
     expect(parseSweep(null)).toBeNull();
   });

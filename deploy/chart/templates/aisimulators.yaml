@@ -64,6 +64,32 @@ spec:
               value: /tmp
             - name: TMPDIR
               value: /tmp
+            {{- with .Values.aisimulators.pareto }}
+            {{- if .blisBudgetSeconds }}
+            - name: BLIS_PARETO_BUDGET_SECONDS
+              value: {{ .blisBudgetSeconds | quote }}
+            {{- end }}
+            {{- if .blisParallelism }}
+            - name: BLIS_PARETO_PARALLELISM
+              value: {{ .blisParallelism | quote }}
+            {{- end }}
+            {{- if .blisMaxRuns }}
+            - name: BLIS_PARETO_MAX_RUNS
+              value: {{ .blisMaxRuns | quote }}
+            {{- end }}
+            {{- if .blisScreening }}
+            - name: BLIS_PARETO_SCREENING
+              value: {{ .blisScreening | quote }}
+            {{- end }}
+            {{- if .aisimTrials }}
+            - name: PARETO_MAX_TRIALS
+              value: {{ .aisimTrials | quote }}
+            {{- end }}
+            {{- if .aisimParallelism }}
+            - name: PARETO_PARALLELISM
+              value: {{ .aisimParallelism | quote }}
+            {{- end }}
+            {{- end }}
           resources:
             {{- toYaml .Values.aisimulators.resources | nindent 12 }}
       {{- with .Values.nodeSelector }}
