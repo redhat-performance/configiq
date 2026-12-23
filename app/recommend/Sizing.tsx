@@ -51,7 +51,7 @@ import { isSizingProjection } from '@/lib/pareto/recommendation';
 import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/lib/model-status';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton, DeploymentDialog } from '@/components/deploy/ClusterDeployButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
 import { useEmbed } from '@/contexts/EmbedContext';
@@ -239,16 +239,17 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Sizing() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
-  // A framed deployment follows the dashboard's capability reply; a standalone
-  // one follows the experimental setting. Every deployment action on the page
-  // uses this one value so the header, the rows and the dialogs cannot disagree.
-  const deployEnabled = canDeploy || deploymentEnabled;
   const costings = useCostings(costingsEnabled, pricingSource);
   const capabilities = useCapabilities();
+  // A framed deployment follows the dashboard's capability reply; a standalone
+  // one follows whether this deployment can render artifacts. Every deployment
+  // action on the page uses this one value so the header, the rows and the
+  // dialogs cannot disagree.
+  const deployEnabled = canDeploy || capabilities.deploy.available;
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support.
@@ -1259,7 +1260,7 @@ export default function Sizing() {
             modelConfigData={deploy.target?.modelConfigData ?? null}
             accessibleName={deploy.target?.accessibleName ?? undefined}
           />
-          : deploymentEnabled && <DeployArtifactButton
+          : deployEnabled && <DownloadManifestButton
             engine={deploy.target?.engine ?? null}
             system={deploy.target?.system ?? ''}
             isl={deploy.target?.isl ?? 0}

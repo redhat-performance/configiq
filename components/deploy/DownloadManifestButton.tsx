@@ -2,14 +2,14 @@
 
 import * as React from 'react';
 import { Button, Tooltip } from '@patternfly/react-core';
-import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 
 import type { EngineSection } from '@/lib/api/engine';
 
 import { DeployArtifactDialog } from './DeployArtifactDialog';
-import styles from './DeployArtifactButton.module.css';
+import styles from './DownloadManifestButton.module.css';
 
-export interface DeployArtifactButtonProps {
+export interface DownloadManifestButtonProps {
   /** The limits the displayed result evaluated, or null when it reported none. */
   engine: EngineSection | null;
   /** Catalog system identifier the result used. */
@@ -33,19 +33,22 @@ export interface DeployArtifactButtonProps {
    */
   iconOnly?: boolean;
   /**
-   * The result this action acts on, so an icon-only control's accessible name
-   * says which column it deploys rather than repeating "Deploy artifact".
+   * The result this action acts on, so a control's accessible name says which
+   * column it downloads for rather than repeating "Download manifest".
    */
   accessibleName?: string;
 }
 
 /**
- * Open the deployment dialog for the displayed result.
+ * Open the download dialog for the displayed result.
  *
- * The control only appears when the reader enabled deployment artifacts in
- * Settings; the REST and MCP endpoints are not gated.
+ * The standalone counterpart of the framed **Deploy** control: a public page
+ * has no cluster to create into, so it offers the rendered manifest for
+ * download. Callers render it only when the deployment can render artifacts
+ * (`capabilities.deploy`) and never beside the framed control. The visible label
+ * is short, so the accessible name and the tooltip say what is downloaded.
  */
-export function DeployArtifactButton({
+export function DownloadManifestButton({
   engine,
   system,
   isl,
@@ -56,7 +59,7 @@ export function DeployArtifactButton({
   size = 'default',
   iconOnly = false,
   accessibleName,
-}: DeployArtifactButtonProps) {
+}: DownloadManifestButtonProps) {
   const [isOpen, setIsOpen] = React.useState(false);
 
   const reason = disabledReason
@@ -64,37 +67,33 @@ export function DeployArtifactButton({
       ? 'This result did not report the engine limits a deployment is rendered from.'
       : null);
 
-  const label = accessibleName == null ? 'Deploy artifact' : `Deploy artifact for ${accessibleName}`;
+  const label = accessibleName == null ? 'Download manifest' : `Download manifest for ${accessibleName}`;
   // The reason alone leaves two columns with identically named disabled
   // controls, so an unavailable action still says which result it belongs to.
   const unavailable = accessibleName == null
-    ? `Deploy artifact unavailable. ${reason}`
-    : `Deploy artifact unavailable for ${accessibleName}. ${reason}`;
+    ? `Download manifest unavailable. ${reason}`
+    : `Download manifest unavailable for ${accessibleName}. ${reason}`;
 
   const button = (
     <Button
       variant={iconOnly ? 'control' : 'link'}
       size={iconOnly ? 'sm' : size}
       className={iconOnly ? styles.iconButton : undefined}
-      icon={<CubesIcon />}
+      icon={<DownloadIcon />}
       onClick={() => setIsOpen(true)}
       isDisabled={reason != null}
-      aria-label={reason != null
-        ? unavailable
-        // An icon-only control has no visible text, and a named one is
-        // distinguished from the page's other deploy actions; both need the
-        // label. An unnamed labelled link already reads its visible text.
-        : iconOnly || accessibleName != null ? label : undefined}
+      // The visible text is only "Download", so every state names what is
+      // downloaded. The name still contains the visible text.
+      aria-label={reason != null ? unavailable : label}
     >
-      {iconOnly ? null : 'Deploy artifact'}
+      {iconOnly ? null : 'Download'}
     </Button>
   );
 
-  // A labelled link states what it does, so a tooltip would only repeat it. The
-  // icon-only control has no visible text, so it always explains itself; when
-  // the action is unavailable the reason follows the label. The span is the
-  // hover and focus target because a disabled button receives neither.
-  let control: React.ReactNode = button;
+  // The label is short, so the tooltip says what is downloaded; when the action
+  // is unavailable it gives the reason instead. The span is the hover and focus
+  // target because a disabled button receives neither.
+  let control: React.ReactNode = <Tooltip content="Download manifest">{button}</Tooltip>;
   if (reason != null) {
     control = (
       <Tooltip content={reason}>
@@ -103,8 +102,6 @@ export function DeployArtifactButton({
         </span>
       </Tooltip>
     );
-  } else if (iconOnly) {
-    control = <Tooltip content="Deploy artifact">{button}</Tooltip>;
   }
 
   return (
