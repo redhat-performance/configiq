@@ -651,6 +651,33 @@ describe('CompareResults', () => {
       expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
     });
 
+    it('does not let a late refusal for replaced inputs mark the imported candidate', async () => {
+      writeComparison(doc([sizable()]));
+      let refuse: (outcome: MemoryOutcome) => void = () => {};
+      const slow = new Promise<MemoryOutcome>(resolve => {
+        refuse = resolve;
+      });
+      const resolveMemory = vi.fn()
+        .mockReturnValueOnce(slow)
+        .mockResolvedValueOnce({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } });
+      await renderSized(resolveMemory);
+
+      const reused = sizable({ workload: { ...candidateEntry().workload, isl: 4096 } });
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+      if (!input) throw new Error('expected a file input');
+      const file = new File([JSON.stringify(doc([reused]))], 'set.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => refuse({ ok: false, reason: 'stale refusal' }));
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(sectionMarks('Memory')).toEqual(['']);
+    });
+
     it('does not ask about results, finished candidates, or candidates with no saved engine', async () => {
       const finished = sizable({ id: 'done', candidateId: 'candidate-000002' });
       finished.figures = { ...finished.figures, weightMemoryGb: 38, kvCachePerRequestMb: 400 };

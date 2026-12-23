@@ -341,13 +341,13 @@ export function CompareResults({
     for (const entry of wanted) memoryAttempted.current.add(memoryAttemptKey(entry));
     setMemoryStatus(previous => ({
       ...previous,
-      ...Object.fromEntries(wanted.map(entry => [entry.id, { kind: 'pending' } as const])),
+      ...Object.fromEntries(wanted.map(entry => [memoryAttemptKey(entry), { kind: 'pending' } as const])),
     }));
 
-    const finish = (id: string, status: MemoryStatus | null) => {
+    const finish = (key: string, status: MemoryStatus | null) => {
       setMemoryStatus(previous => {
-        const { [id]: _removed, ...rest } = previous;
-        return status == null ? rest : { ...rest, [id]: status };
+        const { [key]: _removed, ...rest } = previous;
+        return status == null ? rest : { ...rest, [key]: status };
       });
     };
 
@@ -356,31 +356,31 @@ export function CompareResults({
         const outcome = await resolveMemory(entry);
         if (!mounted.current) return;
         if (!outcome.ok) {
-          finish(entry.id, { kind: 'unavailable', reason: outcome.reason });
+          finish(memoryAttemptKey(entry), { kind: 'unavailable', reason: outcome.reason });
           continue;
         }
         const current = load();
         if (current.problem != null) {
-          memoryUnsaved.current.set(entry.id, { entry, figures: outcome.figures });
+          memoryUnsaved.current.set(memoryAttemptKey(entry), { entry, figures: outcome.figures });
           setDocument(previous => applyUnsavedMemory(previous));
           setNotice({
             kind: 'danger',
             message: `Memory figures are shown but could not be saved: ${current.problem}`,
           });
-          finish(entry.id, null);
+          finish(memoryAttemptKey(entry), null);
           continue;
         }
         const merged = mergeMemoryFigures(current.document, entry, outcome.figures);
         const written = writeComparison(merged);
         if (!written.ok) {
-          memoryUnsaved.current.set(entry.id, { entry, figures: outcome.figures });
+          memoryUnsaved.current.set(memoryAttemptKey(entry), { entry, figures: outcome.figures });
           setNotice({
             kind: 'danger',
             message: `Memory figures are shown but could not be saved: ${written.problem}`,
           });
         }
         setDocument(applyUnsavedMemory(merged));
-        finish(entry.id, null);
+        finish(memoryAttemptKey(entry), null);
       }
     })();
   }, [loaded, document, load, resolveMemory, applyUnsavedMemory]);
@@ -655,7 +655,9 @@ export function CompareResults({
                         per section, so it does not add a line to every metric
                         row. Empty cells keep the section band full width. */}
                     {entries.map(entry => {
-                      const status = section.id === 'memory' ? memoryStatus[entry.id] : undefined;
+                      const status = section.id === 'memory' && entry.kind === 'candidate'
+                        ? memoryStatus[memoryAttemptKey(entry)]
+                        : undefined;
                       return (
                         <td key={entry.id}>
                           {entry.id === baselineId ? (
