@@ -29,9 +29,11 @@ import { SimulatorBadge } from '@/components/ui/SimulatorBadge'
 import { buildModelItems, needsHfConfig } from '@/lib/model-options'
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config'
 import { HybridCostCard } from './HybridCostCard'
+import { WorkloadChangeNotice, WorkloadConsistency } from './WorkloadConsistency'
 import { AppliedCostAssumptions } from './AppliedCostAssumptions'
+import { EvaluationSummary, HardwareScope, ScopeUnsizedNotice } from './HardwareScope'
 import { useHybridSizing, type SizingFailure } from './useHybridSizing'
-import type { SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
+import { evaluationCounts, type SizingFailureSummary } from '@/lib/hybrid-savings/sizing-failures'
 import { useSettings } from '@/contexts/SettingsContext'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
@@ -78,7 +80,8 @@ import {
 } from '@/lib/hybrid-savings/cloud-offer-catalog'
 import { applyHostedCachePricing, hostedPriceForWorkload, hostedTokenUsageCost, resolveHostedPricing } from '@/lib/hybrid-savings/hosted-pricing'
 import { buildApiModelItems, hostedOfferLabel, hostedPricingSource, isStandardTokenOffer, SAME_API_MODEL } from '@/lib/hybrid-savings/api-models'
-import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, estimateSelfHostedPrefix, matchRequestShapePreset, proposeRequestMixAlignment } from '@/lib/hybrid-savings/workload-basis'
+import { DEFAULT_HYBRID_WORKLOAD, analyzeRequestMix, estimateSelfHostedPrefix, matchRequestShapePreset } from '@/lib/hybrid-savings/workload-basis'
+import { reconciliationOptions, requestsOf, totalsForRequests, type ReconcileOption } from '@/lib/hybrid-savings/workload-reconcile'
 import { captureFixedDeployment, fixedDeploymentSamples, type FixedDeploymentCapture } from '@/lib/hybrid-savings/fixed-deployment'
 import { formatCostPerMillionOutputTokens, formatPlanningCapacityUse } from '@/lib/hybrid-savings/token-economics'
 import { normalizeModelId } from '@/lib/model-metadata'
@@ -408,7 +411,9 @@ export default function HybridSavings() {
   const selectedBackend = (support?.backends ?? backendOptions).find(backend => backend.id === inferenceBackend)
   const backendSystemVersions = selectedBackend?.systems
   const hasPerSystemVersions = !!backendSystemVersions && Object.keys(backendSystemVersions).length > 0
-  const gpuOptions = React.useMemo(() => allGpuOptions.filter(gpu =>
+  // null is automatic selection; a list is a hardware choice that is never widened.
+  const [hardwareScope, setHardwareScope] = React.useState<string[] | null>(null)
+  const eligibleGpus = React.useMemo(() => allGpuOptions.filter(gpu =>
     (!support || support.systems.includes(gpu.systemId)) &&
     // A backend can report a version without scoping it per system. Preserve
     // the requested pin and let the API validate it, rather than hiding all GPUs.
@@ -416,6 +421,10 @@ export default function HybridSavings() {
       ? !!backendSystemVersions?.[gpu.systemId]?.length
       : backendSystemVersions?.[gpu.systemId]?.includes(backendVersion)))),
   [allGpuOptions, support, backendSystemVersions, hasPerSystemVersions, selectedBackend, backendVersion])
+  const gpuOptions = React.useMemo(
+    () => hardwareScope === null ? eligibleGpus : eligibleGpus.filter(gpu => hardwareScope.includes(gpu.systemId)),
+    [eligibleGpus, hardwareScope],
+  )
   const backendUnavailable = !!support && !selectedBackend
   const costings = useCostings(hydrated, pricingSource, 'models')
   const infrastructure = useInfrastructureOffers(hydrated)
@@ -445,6 +454,14 @@ export default function HybridSavings() {
   const [monthlyOutputTokens, setMonthlyOutputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.monthlyOutputTokens)
   const [averageInputTokens, setAverageInputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.averageInputTokens)
   const [averageOutputTokens, setAverageOutputTokens] = React.useState(DEFAULT_HYBRID_WORKLOAD.averageOutputTokens)
+  const [workloadMode, setWorkloadMode] = React.useState<'tokens' | 'requests'>('tokens')
+  // Bumped when a link names an entry mode, so the page can check the totals it restored.
+  const [linkedModeCheck, setLinkedModeCheck] = React.useState(0)
+  const [linkedModeNotice, setLinkedModeNotice] = React.useState(false)
+  const [workloadChange, setWorkloadChange] = React.useState<{ message: string, undo: () => void } | null>(null)
+  // What the workload looked like once the change landed. Any later edit, from
+  // any control or an applied link, makes Undo stale: it would also revert it.
+  const changeBaseline = React.useRef<{ notice: object, key: string } | null>(null)
   const [targetTtftMs, setTargetTtftMs] = React.useState(1000)
   const [targetTpotMs, setTargetTpotMs] = React.useState(30)
   const [targetConcurrency, setTargetConcurrency] = React.useState(1)
@@ -630,7 +647,15 @@ export default function HybridSavings() {
     workloadPresets,
     prefixTokens,
   )
-  const mixAlignment = proposeRequestMixAlignment(workload, prefixTokens)
+  const reconcileOptions = React.useMemo(() => reconciliationOptions(workload, prefixTokens), [workload, prefixTokens])
+  const monthlyRequests = requestsOf(workload)
+  // Conflicting totals imply two request counts, so the summary gives both
+  // rather than presenting one as settled.
+  const requestSummary = requestMix.sizingRequests === null
+    ? 'no requests'
+    : requestMix.twoSided && !requestMix.aligned && requestMix.inputImpliedRequests !== null && requestMix.outputImpliedRequests !== null
+      ? `${compactNumber(Math.min(requestMix.inputImpliedRequests, requestMix.outputImpliedRequests))}–${compactNumber(requestMix.sizingRequests)} requests/month (totals disagree; sizing uses ${compactNumber(requestMix.sizingRequests)})`
+      : `about ${compactNumber(requestMix.sizingRequests)} requests/month`
   const outputShare = workloadOutputShare(workload)
   const hasOutput = facts.monthlyOutputTokens > 0
   const invalidWorkload =
@@ -802,11 +827,137 @@ export default function HybridSavings() {
     [candidates],
   )
   const sizedSystemCount = sizedSystemIds.size
+  const pricedSystemIds = React.useMemo(() => new Set(candidates
+    .filter(candidate => candidate.cloudHourlyCostPerInstance !== null || candidate.purchasePricePerReplica !== null)
+    .map(candidate => candidate.systemId)), [candidates])
+  const failedSystemIds = React.useMemo(() => new Set(sizingFailures.map(failure => failure.systemId)), [sizingFailures])
+  const counts = React.useMemo(() => evaluationCounts({
+    evaluatedSystemIds: gpuOptions.map(gpu => gpu.systemId), sizedSystemIds, pricedSystemIds, failedSystemIds,
+  }), [gpuOptions, sizedSystemIds, pricedSystemIds, failedSystemIds])
+  const unpricedSystemIds = [...sizedSystemIds].filter(id => !pricedSystemIds.has(id) && gpuOptions.some(gpu => gpu.systemId === id))
+  const unfinishedSystemIds = gpuOptions.map(gpu => gpu.systemId)
+    .filter(id => !sizedSystemIds.has(id) && !failedSystemIds.has(id))
+
+  // Request mode derives the totals from the request count, so they cannot
+  // disagree. A link that names request mode with totals that do disagree
+  // (hand-edited, or from a different shape) is shown as the totals it carries,
+  // in token mode, where a disagreement is kept as entered and explained.
+  const checkedLinkedMode = React.useRef(0)
+  React.useEffect(() => {
+    if (linkedModeCheck === 0 || checkedLinkedMode.current === linkedModeCheck) return
+    checkedLinkedMode.current = linkedModeCheck
+    if (workloadMode === 'requests' && requestMix.twoSided && !requestMix.aligned) {
+      setWorkloadMode('tokens')
+      setLinkedModeNotice(true)
+    }
+  }, [linkedModeCheck, workloadMode, requestMix])
+  const workloadKey = JSON.stringify([monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, prefixTokens, workloadMode])
+  React.useEffect(() => {
+    if (!workloadChange) { changeBaseline.current = null; return }
+    // A new notice replaces the old one, so the baseline belongs to the notice.
+    if (changeBaseline.current?.notice !== workloadChange) { changeBaseline.current = { notice: workloadChange, key: workloadKey }; return }
+    if (changeBaseline.current.key !== workloadKey) setWorkloadChange(null)
+  }, [workloadChange, workloadKey])
+
+  /** Make a change the user did not type, remember how to take it back, and say what happened. */
+  const changeWorkload = (message: string, apply: () => void) => {
+    const saved = { monthlyInputTokens, monthlyOutputTokens, averageInputTokens, averageOutputTokens, prefixTokens, workloadMode }
+    apply()
+    setWorkloadChange({
+      message,
+      undo: () => {
+        setMonthlyInputTokens(saved.monthlyInputTokens)
+        setMonthlyOutputTokens(saved.monthlyOutputTokens)
+        setAverageInputTokens(saved.averageInputTokens)
+        setAverageOutputTokens(saved.averageOutputTokens)
+        setPrefixTokens(saved.prefixTokens)
+        setWorkloadMode(saved.workloadMode)
+        setWorkloadChange(null)
+      },
+    })
+  }
+
+  const setMonthlyRequests = (requests: number) => {
+    const totals = totalsForRequests(requests, averageInputTokens, averageOutputTokens)
+    setMonthlyInputTokens(totals.monthlyInputTokens)
+    setMonthlyOutputTokens(totals.monthlyOutputTokens)
+  }
+  // In request mode the totals follow the request shape, so the request count
+  // the user entered survives an edit to either average.
+  const changeAverageInput = (value: number) => {
+    setWorkloadChange(null)
+    if (workloadMode === 'requests') setMonthlyInputTokens(totalsForRequests(monthlyRequests, value, 0).monthlyInputTokens)
+    setAverageInputTokens(value)
+  }
+  const changeAverageOutput = (value: number) => {
+    setWorkloadChange(null)
+    if (workloadMode === 'requests') setMonthlyOutputTokens(totalsForRequests(monthlyRequests, 0, value).monthlyOutputTokens)
+    setAverageOutputTokens(value)
+  }
+
+  const chooseWorkloadMode = (mode: 'tokens' | 'requests') => {
+    setLinkedModeNotice(false)
+    if (mode === workloadMode) return
+    if (mode === 'tokens') {
+      setWorkloadChange(null)
+      setWorkloadMode('tokens')
+      return
+    }
+    const totals = totalsForRequests(monthlyRequests, averageInputTokens, averageOutputTokens)
+    const changed = monthlyRequests > 0 &&
+      (totals.monthlyInputTokens !== monthlyInputTokens || totals.monthlyOutputTokens !== monthlyOutputTokens)
+    if (!changed) {
+      setWorkloadMode('requests')
+      return
+    }
+    changeWorkload(
+      `Monthly tokens now follow ${formatter.format(monthlyRequests)} ${monthlyRequests === 1 ? 'request' : 'requests'} a month, the count sizing already used. ` +
+      `Input ${formatter.format(monthlyInputTokens)} → ${formatter.format(totals.monthlyInputTokens)}; ` +
+      `output ${formatter.format(monthlyOutputTokens)} → ${formatter.format(totals.monthlyOutputTokens)}.`,
+      () => {
+        setWorkloadMode('requests')
+        setMonthlyInputTokens(totals.monthlyInputTokens)
+        setMonthlyOutputTokens(totals.monthlyOutputTokens)
+      },
+    )
+  }
+
+  const reconcile = (option: ReconcileOption) => {
+    if (option.to === null) return
+    const revised = analyzeRequestMix({ ...workload, [option.field]: option.to })
+    changeWorkload(
+      `Changed ${option.label.toLowerCase()} from ${formatter.format(option.from)} to ${formatter.format(option.to)} ${option.unit}. ` +
+      `Both sides now imply about ${formatter.format(revised.sizingRequests ?? 0)} requests a month.`,
+      () => {
+        if (option.field === 'averageInputTokens') setAverageInputTokens(option.to!)
+        else if (option.field === 'averageOutputTokens') setAverageOutputTokens(option.to!)
+        else if (option.field === 'monthlyInputTokens') setMonthlyInputTokens(option.to!)
+        else setMonthlyOutputTokens(option.to!)
+      },
+    )
+  }
 
   const applyProfile = (profile: WorkloadPreset) => {
-    setAverageInputTokens(profile.isl)
-    setAverageOutputTokens(profile.osl)
-    setPrefixTokens(profile.prefix ?? 0)
+    const shape = `${formatter.format(profile.isl)} input / ${formatter.format(profile.osl)} output tokens per request`
+    const apply = () => {
+      setAverageInputTokens(profile.isl)
+      setAverageOutputTokens(profile.osl)
+      setPrefixTokens(profile.prefix ?? 0)
+    }
+    if (workloadMode === 'requests') {
+      const totals = totalsForRequests(monthlyRequests, profile.isl, profile.osl)
+      changeWorkload(
+        `Set to ${profile.label}: ${shape}. Monthly tokens recalculated for ${formatter.format(monthlyRequests)} requests a month: ` +
+        `${formatter.format(totals.monthlyInputTokens)} input, ${formatter.format(totals.monthlyOutputTokens)} output.`,
+        () => { apply(); setMonthlyInputTokens(totals.monthlyInputTokens); setMonthlyOutputTokens(totals.monthlyOutputTokens) },
+      )
+    } else {
+      const revised = analyzeRequestMix({ ...workload, averageInputTokens: profile.isl, averageOutputTokens: profile.osl })
+      const kept = revised.twoSided && !revised.aligned && revised.inputImpliedRequests !== null && revised.outputImpliedRequests !== null
+        ? `they now imply ${formatter.format(revised.inputImpliedRequests)} requests from the input side and ${formatter.format(revised.outputImpliedRequests)} from the output side`
+        : `they imply about ${formatter.format(revised.sizingRequests ?? 0)} requests a month`
+      changeWorkload(`Set to ${profile.label}: ${shape}. Your monthly token totals are unchanged; ${kept}.`, apply)
+    }
     setWorkloadAdvancedOpen(true)
   }
 
@@ -857,7 +1008,10 @@ export default function HybridSavings() {
     : configLoading ? 'Loading the model configuration…'
     : needsHfConfig(model, modelOptions) && modelConfig?.model !== model
       ? configError ? 'The model configuration could not be loaded.' : 'Waiting for the model configuration…'
-    : gpuOptions.length === 0 ? catalogError ? 'The GPU catalog could not be loaded.' : 'No GPU systems support the selected simulator and backend settings.'
+    : hardwareScope !== null && hardwareScope.length === 0 ? 'Choose at least one system to evaluate, or switch the hardware back to Automatic.'
+    : gpuOptions.length === 0 ? catalogError ? 'The GPU catalog could not be loaded.'
+      : hardwareScope !== null ? 'None of the systems you chose is supported by the selected simulator and backend. Change the selection or switch to Automatic.'
+      : 'No GPU systems support the selected simulator and backend settings.'
     : null
   const canCalculate = !isSizing && sizingBlockedReason === null
   const currentSizingError = isStale ? null : sizingError
@@ -888,6 +1042,10 @@ export default function HybridSavings() {
         read: () => monthlyOutputTokens,
         write: (value) => setMonthlyOutputTokens(value),
       },
+      workloadMode: {
+        read: () => (workloadMode === 'requests' ? 'requests' : undefined),
+        write: (value) => { setWorkloadMode(value); setLinkedModeNotice(false); setLinkedModeCheck(check => check + 1) },
+      },
       averageInputTokens: {
         read: () => averageInputTokens,
         write: (value) => setAverageInputTokens(value),
@@ -899,6 +1057,10 @@ export default function HybridSavings() {
       ttft: { read: () => targetTtftMs, write: (value) => setTargetTtftMs(value) },
       tpot: { read: () => targetTpotMs, write: (value) => setTargetTpotMs(value) },
       concurrency: { read: () => targetConcurrency, write: (value) => setTargetConcurrency(value) },
+      hardware: {
+        read: () => (hardwareScope !== null && hardwareScope.length > 0 ? hardwareScope.join(',') : undefined),
+        write: (value) => setHardwareScope(value ? value.split(',').filter(Boolean) : null),
+      },
       prefix: { read: () => prefixTokens, write: (value) => setPrefixTokens(value) },
       selfHostedCacheReadTokens: { read: () => selfCacheReads, write: (value) => setSelfCacheReads(value) },
       hostedOffer: {
@@ -926,7 +1088,7 @@ export default function HybridSavings() {
     ready: hydrated && assumptionsHydrated && !catalogLoading,
     defaults: HYBRID_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0, hostedOffer: '', selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
+    absent: { workloadMode: 'tokens', hardware: '', prefix: 0, hostedOffer: '', selfHostedCacheReadTokens: 0, hostedCacheReadTokens: 0, hostedCacheWriteTokens: 0 },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
@@ -994,15 +1156,46 @@ export default function HybridSavings() {
         <Card className={styles.inputCard}>
           <CardBody>
             <h2>Model and workload</h2>
-            <div className={styles.inputGrid}>
+            <div className={workloadMode === 'requests' ? `${styles.inputGrid} ${styles.inputGridRequests}` : styles.inputGrid}>
               <div className={styles.modelField}>
                 <ComboBox id="hybrid-model" value={model} onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value) }} items={modelItems}
                   allowCustom supportedModels={testedModelsAvailable ? validatedModelIds : undefined} hfToken={hfToken}
                   labelHelp={<FieldHelp label="Model" body="Choose a model checkpoint to compare." />} />
               </div>
-              <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
-              <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
+              <div className={styles.workloadModeField}>
+                <span className={styles.workloadLabel} id="hybrid-workload-mode-label">Enter demand as</span>
+                <ToggleGroup aria-labelledby="hybrid-workload-mode-label" isCompact>
+                  <ToggleGroupItem text="Monthly tokens" buttonId="hybrid-mode-tokens" isSelected={workloadMode === 'tokens'} onChange={(_event, selected) => { if (selected) chooseWorkloadMode('tokens') }} />
+                  <ToggleGroupItem text="Monthly requests" buttonId="hybrid-mode-requests" isSelected={workloadMode === 'requests'} onChange={(_event, selected) => { if (selected) chooseWorkloadMode('requests') }} />
+                </ToggleGroup>
+                <FieldHelp label="Entering demand" appendTo={() => document.body} body={<>
+                  <p><strong>Monthly tokens:</strong> enter the input and output totals you measure or are billed for. They are kept as you enter them, and the page tells you if they do not fit the average request sizes.</p>
+                  <p><strong>Monthly requests:</strong> enter how many requests you serve and their average sizes. The monthly token totals are worked out from them, so the two always agree.</p>
+                </>} />
+              </div>
+              {workloadMode === 'tokens' ? (
+                <>
+                  <NumberField id="hybrid-input-tokens" label="Monthly input tokens" value={monthlyInputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyInputTokens} />
+                  <NumberField id="hybrid-output-tokens" label="Monthly output tokens" value={monthlyOutputTokens} max={HYBRID_PLANNING_HORIZON_TOKENS} step={1_000_000} formatWithCommas onChange={setMonthlyOutputTokens} />
+                </>
+              ) : (
+                <>
+                  <NumberField id="hybrid-requests" label="Monthly requests" value={monthlyRequests} min={1} formatWithCommas onChange={setMonthlyRequests} />
+                  <NumberField id="hybrid-average-input" label="Average input tokens per request" value={averageInputTokens} min={1} onChange={changeAverageInput} />
+                  <NumberField id="hybrid-average-output" label="Average output tokens per request" value={averageOutputTokens} min={1} onChange={changeAverageOutput} />
+                </>
+              )}
             </div>
+            {workloadMode === 'requests' && (
+              <p className={styles.derivedTotals}>
+                That is {formatter.format(monthlyInputTokens)} input and {formatter.format(monthlyOutputTokens)} output tokens a month.
+              </p>
+            )}
+            {linkedModeNotice && <p role="status" className={styles.workloadChange}>The link asked for monthly requests, but its monthly totals do not match its request count, so they are shown as monthly tokens, as entered.</p>}
+            <WorkloadConsistency mix={requestMix} options={reconcileOptions} onChoose={reconcile} />
+            {workloadChange && <WorkloadChangeNotice message={workloadChange.message} onUndo={workloadChange.undo} />}
+            <HardwareScope eligible={eligibleGpus} selected={hardwareScope} onChange={setHardwareScope}
+              modelLabel={model} backendLabel={backendDisplayLabel(inferenceBackend)} simulatorLabel={simulators.find(candidate => candidate.id === simulator)?.label ?? simulator} />
             <div className={styles.inputActions}>
               <div className={styles.workloadPresets} role="group" aria-label="Workload type" id="hybrid-profile" data-tour="workload-presets">
                 <span className={styles.workloadLabel}>Workload:</span>
@@ -1055,13 +1248,18 @@ export default function HybridSavings() {
               <p className={styles.advancedLead}>Change these values only when you have workload measurements or a clear response target.</p>
               <h3 className={styles.advancedSectionLabel}>Request shape and targets</h3>
               <div className={styles.workloadGrid}>
-                <NumberField id="hybrid-average-input" label="Average input tokens per request" value={averageInputTokens} min={1} onChange={setAverageInputTokens} />
-                <NumberField id="hybrid-average-output" label="Average output tokens per request" value={averageOutputTokens} min={1} onChange={setAverageOutputTokens} />
-                <NumberField id="hybrid-ttft" label="Maximum TTFT (ms)" value={targetTtftMs} min={1} step="any" onChange={setTargetTtftMs} />
-                <NumberField id="hybrid-tpot" label="Maximum TPOT (ms/token)" value={targetTpotMs} min={1} step="any" onChange={setTargetTpotMs} />
+                {workloadMode === 'tokens' && <>
+                  <NumberField id="hybrid-average-input" label="Average input tokens per request" value={averageInputTokens} min={1} onChange={changeAverageInput} />
+                  <NumberField id="hybrid-average-output" label="Average output tokens per request" value={averageOutputTokens} min={1} onChange={changeAverageOutput} />
+                </>}
+                <NumberField id="hybrid-ttft" label="Maximum TTFT (ms)" value={targetTtftMs} min={1} step="any" onChange={setTargetTtftMs}
+                  labelHelp={<FieldHelp label="Maximum TTFT" body="Time to first token, in milliseconds: how long a request may wait before its first output token appears. Sizing adds GPUs until this is met." />} />
+                <NumberField id="hybrid-tpot" label="Maximum TPOT (ms/token)" value={targetTpotMs} min={1} step="any" onChange={setTargetTpotMs}
+                  labelHelp={<FieldHelp label="Maximum TPOT" body="Time per output token, in milliseconds per token, after the first: how fast the reply streams. 50 ms/token is 20 tokens a second." />} />
               </div>
               <div className={styles.workloadGrid}>
-                <NumberField id="hybrid-concurrency" label="Sizing concurrency (requests)" value={targetConcurrency} min={1} step={1} onChange={setTargetConcurrency} />
+                <NumberField id="hybrid-concurrency" label="Simultaneous requests to size for" value={targetConcurrency} min={1} step={1} onChange={setTargetConcurrency}
+                  labelHelp={<FieldHelp label="Simultaneous requests to size for" body="How many requests the deployment must serve at the same moment while meeting the latency targets. It is not a number of users (most users are idle most of the time) and not a rate in requests per second: it is the requests in flight together." />} />
                 <NumberField id="hybrid-prefix" label="Cached prefix tokens per request" value={prefixTokens} min={0} max={averageInputTokens} step={1} onChange={setPrefixTokens}
                   labelHelp={<FieldHelp label="Cached prefix tokens per request" body="The part of each prompt a self-hosted deployment reads from its prefix cache. Sizing assumes this many cached tokens per request." />} />
               </div>
@@ -1087,24 +1285,6 @@ export default function HybridSavings() {
                     </p>}
                 </div>
               </div>
-              {requestMix.twoSided && !requestMix.aligned && (
-                <div className={styles.alignRequestMix}>
-                  <Button type="button" variant="secondary" size="sm"
-                    isDisabled={mixAlignment.proposedInputTokens === null}
-                    onClick={() => {
-                      if (mixAlignment.proposedInputTokens !== null) setAverageInputTokens(mixAlignment.proposedInputTokens)
-                    }}>
-                    Align request mix
-                  </Button>
-                  <span className={styles.alignRequestMixNote}>
-                    {mixAlignment.proposedInputTokens === null
-                      ? mixAlignment.reason
-                      : 'Monthly totals and request shape use different token mixes.'}
-                  </span>
-                  {mixAlignment.proposedInputTokens !== null && <FieldHelp label="Align request mix" appendTo={() => document.body}
-                    body={`Monthly totals imply ${formatter.format(requestMix.inputImpliedRequests!)} input-side and ${formatter.format(requestMix.outputImpliedRequests!)} output-side requests. Hardware sizing uses the larger request count implied by the input or output totals. Aligning sets the average input length to ${formatter.format(mixAlignment.proposedInputTokens)} tokens so both sides imply one request count; monthly totals and every other input stay unchanged.`} />}
-                </div>
-              )}
               <h3 className={styles.advancedSectionLabel}>Processing and billing</h3>
               <div className={styles.workloadGrid}>
                 <NumberField id="hybrid-active-hours" label="Processing hours per month" value={activeHoursPerMonth} min={1} max={assumptions.hoursPerMonth} step="any" onChange={setActiveHoursPerMonth} />
@@ -1123,7 +1303,7 @@ export default function HybridSavings() {
       </Form>
       <InfoStrip data-tour="assumptions">
         <span className={styles.workloadSummary}>
-          <span><strong>Based on {activePreset?.label ?? 'Custom'}</strong> · {formatter.format(averageInputTokens)} input / {formatter.format(averageOutputTokens)} output tokens per request · {formatter.format(activeHoursPerMonth)} hours/month · {billingModeLabel(assumptions.cloudBillingMode)} · {compactNumber(facts.monthlyTokens)} total tokens/month</span>
+          <span><strong>Based on {activePreset?.label ?? 'Custom'}</strong> · {formatter.format(averageInputTokens)} input / {formatter.format(averageOutputTokens)} output tokens per request · {formatter.format(activeHoursPerMonth)} hours/month · {billingModeLabel(assumptions.cloudBillingMode)} · {compactNumber(facts.monthlyTokens)} total tokens/month · {requestSummary}</span>
           <InfoStripAction onClick={() => setWorkloadAdvancedOpen(true)}>Adjust</InfoStripAction>
         </span>
       </InfoStrip>
@@ -1139,7 +1319,7 @@ export default function HybridSavings() {
               </Alert>
             )}
             {isStale && !isSizing && <Alert title="Inputs changed" variant="info" isInline>Refresh the forecast so AISimulators can size the updated workload.</Alert>}
-            {(sizingFailures.length > 0 || currentSizingError) && (
+            {sizedSystemCount === 0 && (sizingFailures.length > 0 || currentSizingError) && (
               <SizingFailuresAlert
                 failures={sizingFailures}
                 gpuOptions={allGpuOptions}
@@ -1155,6 +1335,12 @@ export default function HybridSavings() {
                 }}
                 onRetry={canCalculate && !isStale ? () => runSizing(true) : undefined}
               />
+            )}
+            {hardwareScope !== null && currentSizingError && !isSizing && <ScopeUnsizedNotice onClear={() => setHardwareScope(null)} />}
+            {hasCurrentSizingRun && !isSizing && sizedSystemCount > 0 && (
+              <EvaluationSummary counts={counts} failures={sizingFailures} unpricedSystemIds={unpricedSystemIds}
+                unfinishedSystemIds={unfinishedSystemIds} gpuOptions={allGpuOptions} scoped={hardwareScope !== null}
+                onRetry={canCalculate && !isStale ? () => runSizing(true) : undefined} />
             )}
             {hasCurrentSizingRun && cancelled && !isSizing && <Alert title="Sizing was cancelled" variant="info" isInline>
               Showing the {sizedSystemCount} of {gpuOptions.length} GPU systems that finished. The comparison covers only those systems.
@@ -1370,7 +1556,7 @@ export default function HybridSavings() {
             <section className={styles.calculationGroup} aria-labelledby="hybrid-catalogue-details-heading">
               <h4 id="hybrid-catalogue-details-heading">Catalogue coverage</h4>
               <dl className={styles.calculationList}>
-                <div><dt>Live catalogue</dt><dd>{modelOptions.length} models · {gpuOptions.length} GPU systems</dd></div>
+                <div><dt>Live catalogue</dt><dd>{modelOptions.length} models · {eligibleGpus.length} GPU systems</dd></div>
                 <div><dt>Sizing results</dt><dd>{sizedSystemCount} successful · {failedSystems} failed systems</dd></div>
                 <div><dt>Price-ready systems</dt><dd>{priceReadyGpus.length} in the catalogue</dd></div>
                 <div><dt>Eligible configurations</dt><dd>{rentedOptions.length} rented · {ownedOptions.length} purchased</dd></div>

@@ -692,41 +692,395 @@ describe('Hybrid page composition', () => {
     })
   })
 
-  it('aligns the request mix by changing only the average input length', async () => {
-    await render(); await click('Default')
-    // Restore the intentionally mismatched demand for this alignment-helper case.
-    await editNumber('hybrid-input-tokens', '2000000000')
-    await editNumber('hybrid-output-tokens', '500000000')
-    expect(host.textContent).toContain('Hardware sizing uses the larger request count implied by the input or output totals.')
-    const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
-    expect(align).toBeTruthy()
-    expect(align.disabled).toBe(false)
-    await act(async () => align.click())
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('512')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-output')!.value).toBe('128')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-input-tokens')!.value).toBe('2,000,000,000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-output-tokens')!.value).toBe('500,000,000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-ttft')!.value).toBe('1000')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-concurrency')!.value).toBe('1')
-    expect(host.querySelector<HTMLInputElement>('#hybrid-prefix')!.value).toBe(String(DEFAULT_WORKLOAD.prefix ?? 0))
-    // The mix is aligned, so the action and explanation disappear.
-    expect([...host.querySelectorAll('button')].find(button => button.textContent === 'Align request mix')).toBeUndefined()
-    expect(host.textContent).not.toContain('Hardware sizing uses the larger request count')
-    expect(fetch).not.toHaveBeenCalled()
+  describe('workload consistency', () => {
+    const text = () => host.textContent ?? ''
+    const optionButton = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[data-testid="workload-consistency"] button')].find(b => b.textContent?.startsWith(label))!
+    const field = (id: string) => host.querySelector<HTMLInputElement>('#' + id)!.value
+    // The example from the issue: 100M input at 2,000 tokens a request implies
+    // 50,000 requests, 10M output at 100 tokens implies 100,000.
+    const issueExample = async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000')
+      await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000')
+      await editNumber('hybrid-average-output', '100')
+    }
+
+    it('says the totals and request sizes disagree, with both request counts and what each side uses', async () => {
+      await issueExample()
+      const panel = host.querySelector('[data-testid="workload-consistency"]')!
+      expect(panel.textContent).toContain('Your monthly totals and average request sizes do not match.')
+      expect(panel.textContent).toContain('50,000')
+      expect(panel.textContent).toContain('100,000')
+      expect(panel.textContent).toContain('Sizing uses the larger count, 100,000 requests a month (from the output side)')
+      expect(panel.textContent).toContain('Hosted token charges use your monthly totals as entered')
+      expect(panel.textContent).toContain('can still change which hosted tariff')
+      expect(text()).not.toContain('Align request mix')
+    })
+
+    it('shows both request counts in the summary instead of one settled count', async () => {
+      await issueExample()
+      expect(text()).toContain('50K–100K requests/month (totals disagree; sizing uses 100K)')
+    })
+
+    it('shows one count once they agree', async () => {
+      await render(); await click('Default')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      expect(text()).toContain('about 1.17M requests/month')
+    })
+
+    it('changes only the field the user chooses, and says what it changed', async () => {
+      await issueExample()
+      await act(async () => optionButton('Average input length').click())
+      expect(field('hybrid-average-input')).toBe('1000')
+      expect(field('hybrid-average-output')).toBe('100')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(field('hybrid-output-tokens')).toBe('10,000,000')
+      expect(text()).toContain('Changed average input length from 2,000 to 1,000 tokens per request. Both sides now imply about 100,000 requests a month.')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('lets the user edit monthly usage instead of the request shape', async () => {
+      await issueExample()
+      await act(async () => optionButton('Monthly output tokens').click())
+      expect(field('hybrid-output-tokens')).toBe('5,000,000')
+      expect(field('hybrid-average-output')).toBe('100')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(field('hybrid-average-input')).toBe('2000')
+    })
+
+    it('puts every value back on undo', async () => {
+      await issueExample()
+      await act(async () => optionButton('Monthly input tokens').click())
+      expect(field('hybrid-input-tokens')).toBe('200,000,000')
+      await click('Undo')
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+      expect(text()).not.toContain('Changed monthly input tokens')
+    })
+
+    it('does not offer a change it cannot make, and says why', async () => {
+      await issueExample()
+      await editNumber('hybrid-prefix', '1500')
+      await editNumber('hybrid-input-tokens', '40000000')
+      // Input side now implies 20,000 requests; matching on average input length gives 400 tokens, below the cached prefix.
+      expect(optionButton('Average input length')).toBeUndefined()
+      expect(host.querySelector('[data-testid="workload-consistency"]')!.textContent).toContain('shorter than the cached prefix')
+    })
+
+    it('is quiet for rounded inputs inside the tolerance', async () => {
+      await issueExample()
+      await editNumber('hybrid-input-tokens', '200400000')
+      // 100,200 requests against 100,000 is 0.2% apart.
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+    })
   })
 
-  it('blocks alignment when the cached prefix cannot fit the proposed input length', async () => {
-    await render(); await click('Default')
-    await editNumber('hybrid-input-tokens', '2000000000')
-    await editNumber('hybrid-output-tokens', '500000000')
-    // 2,048-token prefix with a proposal of 512 tokens: alignment stays disabled with a reason.
-    await editNumber('hybrid-prefix', '2048')
-    const align = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Align request mix')!
-    expect(align).toBeTruthy()
-    expect(align.disabled).toBe(true)
-    expect(host.textContent).toContain('shorter than the cached prefix')
-    await act(async () => align.click())
-    expect(host.querySelector<HTMLInputElement>('#hybrid-average-input')!.value).toBe('2048')
+  describe('entering demand as requests', () => {
+    const field = (id: string) => host.querySelector<HTMLInputElement>('#' + id)?.value
+    const messages = () => [...host.querySelectorAll('[role="status"]')].map(node => node.textContent).join(' ')
+    const toRequests = async () => click('Monthly requests')
+
+    it('starts as monthly tokens, with the existing fields', async () => {
+      await render()
+      expect(field('hybrid-input-tokens')).toBeDefined()
+      expect(field('hybrid-requests')).toBeUndefined()
+    })
+
+    it('keeps agreeing totals untouched when switching, and shows the request count', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      expect(field('hybrid-input-tokens')).toBeUndefined()
+      expect(field('hybrid-requests')).toBe('1,171,875')
+      expect(messages()).not.toContain('Monthly tokens now follow')
+      expect(host.textContent).toContain('2,400,000,000 input and 150,000,000 output tokens a month')
+    })
+
+    it('says what switching changed when the totals disagreed, and can be undone', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000')
+      await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000')
+      await editNumber('hybrid-average-output', '100')
+      await toRequests()
+      expect(field('hybrid-requests')).toBe('100,000')
+      expect(messages()).toContain('Monthly tokens now follow 100,000 requests a month, the count sizing already used.')
+      expect(messages()).toContain('Input 100,000,000 → 200,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      await click('Undo')
+      expect(field('hybrid-requests')).toBeUndefined()
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+    })
+
+    it('does not let Undo revert a later edit along with the change it undoes', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '100000000'); await editNumber('hybrid-output-tokens', '10000000')
+      await editNumber('hybrid-average-input', '2000'); await editNumber('hybrid-average-output', '100')
+      const optionButton = () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="workload-consistency"] button')].find(b => b.textContent?.startsWith('Monthly input tokens'))!
+      await act(async () => optionButton().click())
+      expect(messages()).toContain('Changed monthly input tokens')
+      // A later manual edit to a different value ends the notice, so Undo cannot take it with it.
+      await editNumber('hybrid-output-tokens', '20000000')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(false)
+      expect(field('hybrid-output-tokens')).toBe('20,000,000')
+    })
+
+    it.each([
+      ['the cached prefix', async () => editNumber('hybrid-prefix', '100')],
+      ['the entry mode', async () => click('Monthly requests')],
+      ['a workload preset undone by another preset', async () => click('Coding agent')],
+    ])('ends the Undo notice when %s changes afterwards', async (_name, edit) => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(true)
+      await edit()
+      const undo = [...host.querySelectorAll('button')].filter(b => b.textContent === 'Undo')
+      // Only a notice for the most recent change may remain.
+      expect(messages()).not.toContain('Set to Interactive chat')
+      expect(undo.length).toBeLessThanOrEqual(1)
+    })
+
+    it('treats a tiny positive workload as one request when switching, not zero', async () => {
+      await render(); await click('Default')
+      await editNumber('hybrid-input-tokens', '1'); await editNumber('hybrid-output-tokens', '1')
+      await click('Monthly requests')
+      expect(field('hybrid-requests')).toBe('1')
+      expect(host.textContent).toContain('2,048 input and 128 output tokens a month')
+      expect(messages()).toContain('Monthly tokens now follow 1 request a month')
+    })
+
+    it('derives the totals from the requests entered', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      await editNumber('hybrid-requests', '50000')
+      expect(host.textContent).toContain('102,400,000 input and 6,400,000 output tokens a month')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+    })
+
+    it('keeps the request count when an average length changes', async () => {
+      await render(); await click('Default')
+      await toRequests()
+      await editNumber('hybrid-requests', '50000')
+      await editNumber('hybrid-average-input', '1000')
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(host.textContent).toContain('50,000,000 input and 6,400,000 output tokens a month')
+      await editNumber('hybrid-average-output', '200')
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(host.textContent).toContain('50,000,000 input and 10,000,000 output tokens a month')
+    })
+
+    it('shows each average length once', async () => {
+      await render()
+      await toRequests()
+      expect(host.querySelectorAll('#hybrid-average-input')).toHaveLength(1)
+      expect(host.querySelectorAll('#hybrid-average-output')).toHaveLength(1)
+    })
+
+    it('recalculates totals for a workload preset and says so, where token mode keeps them', async () => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect(messages()).toContain('Your monthly token totals are unchanged')
+      expect(field('hybrid-input-tokens')).toBe('2,400,000,000')
+      await click('Undo')
+
+      await toRequests()
+      await click('Interactive chat')
+      expect(messages()).toContain('Monthly tokens recalculated for 1,171,875 requests a month')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).toBeNull()
+      await click('Undo')
+      expect(field('hybrid-requests')).toBe('1,171,875')
+      expect(host.textContent).toContain('2,400,000,000 input and 150,000,000 output tokens a month')
+    })
+
+    it('says when a preset leaves the totals disagreeing with the new request shape', async () => {
+      await render(); await click('Default')
+      await click('Interactive chat')
+      expect(messages()).toMatch(/they now imply [\d,]+ requests from the input side and [\d,]+ from the output side/)
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+    })
+
+    const copiedLink = async () => {
+      const writeText = vi.fn(async (_text: string) => undefined)
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+      await click('Copy link')
+      return new URL(String(writeText.mock.calls.at(-1)![0]))
+    }
+
+    it('shows a request-mode link whose totals disagree as monthly tokens, as entered', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&workloadMode=requests&monthlyInputTokens=100000000&monthlyOutputTokens=10000000&averageInputTokens=2000&averageOutputTokens=100')
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBeUndefined()
+      expect(field('hybrid-input-tokens')).toBe('100,000,000')
+      expect(host.querySelector('[data-testid="workload-consistency"]')).not.toBeNull()
+      expect(messages()).toContain('The link asked for monthly requests, but its monthly totals do not match its request count')
+      await click('Monthly requests')
+      expect(messages()).not.toContain('The link asked for monthly requests')
+    })
+
+    it('restores a coherent request-mode link unchanged, with no notice', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&workloadMode=requests&monthlyInputTokens=102400000&monthlyOutputTokens=6400000&averageInputTokens=2048&averageOutputTokens=128')
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBe('50,000')
+      expect(messages()).not.toContain('The link asked for monthly requests')
+    })
+
+    it('is left out of a shared link in token mode', async () => {
+      await render(); await click('Calculate')
+      expect((await copiedLink()).searchParams.has('workloadMode')).toBe(false)
+    })
+
+    it('is written to a shared link in request mode, and restores it', async () => {
+      await render(); await toRequests(); await click('Calculate')
+      const link = await copiedLink()
+      expect(link.searchParams.get('workloadMode')).toBe('requests')
+
+      await act(async () => root.unmount())
+      host.remove(); host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      window.history.replaceState({}, '', link.pathname + link.search)
+      navigation.search = window.location.search
+      await render()
+      expect(field('hybrid-requests')).toBe('1,171,875')
+    })
+  })
+
+  describe('hardware selection and evaluation status', () => {
+    const text = () => host.textContent ?? ''
+    const withSystems = (...ids: string[]) => {
+      const catalog = vi.mocked(useCatalog)()
+      vi.mocked(useCatalog).mockReturnValue({ ...catalog, gpuOptions: [
+        ...catalog.gpuOptions, ...ids.map(id => ({ ...catalog.gpuOptions[0], label: `GPU ${id}`, systemId: id })),
+      ] })
+    }
+    const requestedSystems = () => vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(init!.body as string).system as string).sort()
+    const failed = (code: string) => ({ status: 'failed', requestId: code, error: { code, message: `diagnostic for ${code}` } }) as unknown as RecommendResponse
+    const choose = async (id: string) => {
+      await act(async () => host.querySelector<HTMLInputElement>(`#hybrid-hardware-${id}`)!.click())
+    }
+
+    it('says before calculating what will be evaluated, and under which simulator and backend', async () => {
+      withSystems('b')
+      await render()
+      expect(host.querySelector('[data-testid="hardware-scope"]')!.textContent).toContain(
+        'ConfigIQ will evaluate 2 eligible GPU systems for Qwen/Qwen3-8B on vLLM (AISim) and compare the lowest-cost priced configuration on each path.')
+    })
+
+    it('sizes only the systems chosen, and says no other is substituted', async () => {
+      withSystems('b', 'c')
+      await render()
+      await click('Choose systems')
+      expect(text()).toContain('Choose at least one system to evaluate, or switch back to Automatic.')
+      expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Calculate')!.disabled).toBe(true)
+      await choose('b')
+      expect(text()).toContain('ConfigIQ will evaluate only the 1 system you chose: GPU b. No other system is substituted.')
+      await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+    })
+
+    it('keeps the choice and does not substitute another system when the chosen one cannot be sized', async () => {
+      withSystems('b')
+      vi.mocked(readRecommendStream).mockResolvedValue(failed('AISIM_NO_CONFIGURATION'))
+      await render(); await click('Choose systems'); await choose('b'); await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+      expect(text()).toContain('No system you chose could be sized')
+      expect(text()).toContain('did not substitute another configuration')
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
+
+      vi.mocked(readRecommendStream).mockResolvedValue(sizing)
+      await click('Switch to Automatic')
+      expect(host.querySelector('#hybrid-hardware-b')).toBeNull()
+      expect(text()).toContain('ConfigIQ will evaluate 2 eligible GPU systems')
+      // Switching only changes the selection; nothing is calculated until asked.
+      expect(requestedSystems()).toEqual(['b'])
+    })
+
+    it('keeps attempted, sized and failed systems apart and leads with the usable result', async () => {
+      withSystems('b', 'c', 'd')
+      vi.mocked(readRecommendStream)
+        .mockResolvedValueOnce(sizing)
+        .mockResolvedValueOnce(failed('AISIM_TIMEOUT'))
+        .mockResolvedValueOnce(failed('AISIM_NO_CONFIGURATION'))
+        .mockResolvedValueOnce(failed('OOM'))
+      await render(); await click('Calculate')
+      const summary = host.querySelector('[data-testid="evaluation-summary"]')!
+      expect(summary.textContent).toContain('Comparison available. 1 of 4 GPU systems were sized and priced. 3 could not be sized.')
+      expect(host.querySelector('[aria-label="Cost comparison"]')).not.toBeNull()
+      // The old failure banner no longer sits above a result that is usable.
+      expect(text()).not.toContain('3 GPU systems could not be sized')
+      expect(host.querySelector('[data-testid="evaluation-summary"] button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('separates an unverified system from one the service ruled out, in the excluded list', async () => {
+      withSystems('b', 'c', 'd', 'e')
+      vi.mocked(readRecommendStream)
+        .mockResolvedValueOnce(sizing)
+        .mockResolvedValueOnce(failed('AISIM_TIMEOUT'))
+        .mockResolvedValueOnce(failed('AISIM_NO_CONFIGURATION'))
+        .mockResolvedValueOnce(failed('OOM'))
+        .mockResolvedValueOnce(failed('AISIM_UNSUPPORTED'))
+      await render(); await click('Calculate')
+      await click('Excluded systems (4)')
+      const category = (name: string) => host.querySelector(`[aria-label="${name}"]`)?.textContent ?? ''
+      expect(category('Not verified')).toContain('does not rule the hardware out')
+      expect(category('Latency targets not met')).toContain('No configuration met')
+      expect(category('Model does not fit')).toContain('memory')
+      expect(category('Not supported for this request')).toContain('cannot model')
+      expect(category('Not verified')).not.toContain('infeasible')
+    })
+
+    it('reports a sized system with no complete price apart from a failed one', async () => {
+      withSystems('other')
+      await render(); await click('Calculate')
+      const summary = host.querySelector('[data-testid="evaluation-summary"]')!
+      expect(summary.textContent).toContain('1 of 2 GPU systems were sized and priced.')
+      expect(summary.textContent).toContain('1 was sized but has no complete price.')
+      expect(summary.textContent).not.toContain('could not be sized')
+      await click('Excluded systems (1)')
+      expect(host.querySelector('[aria-label="Sized, not priced"]')!.textContent).toContain('GPU other')
+    })
+
+    it('says a cancelled run left systems unfinished instead of failed', async () => {
+      withSystems('b', 'c')
+      vi.mocked(readRecommendStream).mockResolvedValueOnce(sizing).mockReturnValue(new Promise(() => {}))
+      await render(); await click('Calculate'); await click('Cancel')
+      expect(host.querySelector('[data-testid="evaluation-summary"]')!.textContent).toContain('2 did not finish.')
+    })
+
+    it('does not offer a count of systems as a GPU requirement', async () => {
+      await render(); await click('Calculate')
+      expect(host.querySelector('[data-testid="evaluation-summary"]')!.textContent).not.toMatch(/GPUs? (required|needed)/)
+    })
+
+    it('writes the chosen systems to a shared link, restores them, and leaves automatic out', async () => {
+      withSystems('b')
+      const writeText = vi.fn(async (_text: string) => undefined)
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+      await render(); await click('Calculate'); await click('Copy link')
+      expect(new URL(String(writeText.mock.calls.at(-1)![0])).searchParams.has('hardware')).toBe(false)
+
+      await act(async () => root.unmount())
+      host.remove(); host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      vi.mocked(fetch).mockClear()
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hardware=b')
+      navigation.search = window.location.search
+      await render()
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-b')!.checked).toBe(true)
+      expect(host.querySelector<HTMLInputElement>('#hybrid-hardware-l40s')!.checked).toBe(false)
+      await click('Calculate')
+      expect(requestedSystems()).toEqual(['b'])
+    })
+
+    it('does not quietly widen a link that names a system this simulator does not support', async () => {
+      window.history.replaceState({}, '', '/hybrid-savings?v=1&hardware=gone')
+      navigation.search = window.location.search
+      await render()
+      expect(text()).toContain('gone is not supported')
+      expect(text()).toContain('None of the systems you chose is supported')
+      expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Calculate')!.disabled).toBe(true)
+    })
   })
 
   it('does not add a Custom button when edited values do not match a preset', async () => {
@@ -1433,14 +1787,15 @@ describe('Hybrid page composition', () => {
     expect(host.querySelector('#hybrid-owned-configuration')).toBeNull()
     expect(comparison()!.textContent).toContain('Sizing hardware… 1 of 2 GPU systems checked.')
     await act(async () => completePurchase({ status: 'failed', requestId: 'timeout', error: { code: 'AISIM_TIMEOUT', message: 'Timed out' } }))
-    expect(host.textContent).toContain('One GPU system could not be sized')
+    expect(host.textContent).toContain('Comparison available. 1 of 2 GPU systems were sized and priced. 1 could not be sized.')
+    expect(host.textContent).not.toContain('One GPU system could not be sized')
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(2)
-    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Retry the failed system')).toHaveLength(1)
-    await click('Retry the failed system')
+    expect([...host.querySelectorAll('button')].filter(button => button.textContent === 'Size the systems without a result')).toHaveLength(1)
+    await click('Size the systems without a result')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
     expect(host.querySelectorAll('[class*="costValue"]')).toHaveLength(3)
-    expect(host.textContent).not.toContain('One GPU system could not be sized')
+    expect(host.textContent).not.toContain('could not be sized')
     const requests = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
     expect(requests).toHaveLength(3)
     expect(requests[2]).toEqual(requests[1])
@@ -1458,12 +1813,12 @@ describe('Hybrid page composition', () => {
     await render(); await click('Calculate')
     expect(host.querySelector('#hybrid-rented-configuration')).not.toBeNull()
     expect(host.querySelector('#hybrid-owned-configuration')).not.toBeNull()
-    expect(host.textContent).toContain('One GPU system could not be sized')
+    expect(host.textContent).toContain('1 could not be sized')
     const initial = vi.mocked(fetch).mock.calls.map(([, init]) => init!.body)
     expect(initial).toHaveLength(2)
-    await click('Retry the failed system')
+    await click('Size the systems without a result')
     expect(vi.mocked(fetch).mock.calls.slice(2).map(([, init]) => init!.body)).toEqual([initial[1]])
-    expect(host.textContent).not.toContain('One GPU system could not be sized')
+    expect(host.textContent).not.toContain('could not be sized')
   })
 
   it('says a cancelled run is incomplete, keeps the systems that finished and can run them all again', async () => {
@@ -1502,7 +1857,7 @@ describe('Hybrid page composition', () => {
     expect(host.textContent).toContain('Showing the 1 of 3 GPU systems that finished')
 
     vi.mocked(readRecommendStream).mockResolvedValue(sizing)
-    await click('Retry the failed system')
+    await click('Size the systems without a result')
 
     const retried = vi.mocked(fetch).mock.calls.slice(3).map(([, init]) => JSON.parse(init!.body as string).system)
     expect(retried.sort()).toEqual(['b', 'c'])
@@ -1598,8 +1953,9 @@ describe('Hybrid page composition', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    expect(host.textContent).toContain('for Qwen/Qwen3-8B')
-    expect(host.textContent).not.toContain('for unpriced/model')
+    const alerts = [...host.querySelectorAll('.pf-v6-c-alert')].map(alert => alert.textContent).join(' ')
+    expect(alerts).toContain('for Qwen/Qwen3-8B')
+    expect(alerts).not.toContain('for unpriced/model')
   })
 
   it('hides stale results, preserves a valid manual choice and resets an ineligible one', async () => {
