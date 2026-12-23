@@ -53,6 +53,13 @@ During the change one comparison runs the same fixtures through both
 implementations and checks that the artifacts match, and then the old one is
 deleted.
 
+**Direct callers are told how to move.** The site's own `/api/deploy` routes and
+the MCP tool names do not change, so their users see nothing. A client that calls
+AISimulators' `/deploy` directly must call the render service instead. It is the
+same request and the same response. The REST documentation and its examples move
+in the same change, with the new base URL and the prerequisites, the service
+README replaces the old section with a pointer, and the release notes say so.
+
 **The three Python services pin the same aisim wheels.** A CI check asserts the
 wheel URLs are identical in each `pyproject.toml`, replacing the manual rule in the
 release process.
@@ -62,6 +69,25 @@ capabilities, with the fleet updater's image digests and the air-gapped mirrorin
 notes covering it. `/api/capabilities` reports a `deploy` capability derived from
 whether the render service is configured, so the control is hidden, not disabled,
 when it is not.
+
+**The evaluated path returns the same review object.** `POST /deploy` keeps its
+request and its artifact. The service adds one field to the response, `review`,
+which holds the review object defined in
+[the service ADR](2026-12-22-aimanifests-service.md#review-object). Existing
+clients ignore it. It is built from the artifact as follows:
+
+- `manifest`, `checks` and `warnings` are the artifact's own.
+- `digest` is the hash of the canonical manifest, and `reviewDigest` is the hash
+  of the manifest with the facts, checks, warnings and changes.
+- `facts` are the assumptions the artifact already records: the pinned or
+  platform-default image, the model source and how it is acquired, the startup
+  budget, the context length, and whether the engine version matches the one
+  evaluated.
+
+Whether those facts cover everything a review must show is checked when the
+review screen is unified, which is the trigger for filling any gap. The field is
+added in the same change that moves the renderer, so the move needs no second
+contract change.
 
 **What stays from the earlier decision:** the service renders only limits the
 simulator evaluated, a target that would have to render a `not-modeled` limit
@@ -77,7 +103,12 @@ nothing.
   updater, the air-gapped notes, the service READMEs and the OpenAPI documents. The
   earlier decision is amended by this one on acceptance.
 - During a rollout the site must not start before the render service is ready, so
-  the chart orders them as it does for the other services.
+  the chart orders them as it does for the other services. A rolling update can
+  still leave an old site pod calling AISimulators' removed `/deploy` route for
+  the time the pods take to roll. Downloading is not a critical path, so this is
+  accepted: the request fails with the page's existing explicit error and works
+  on retry once the site pod is replaced. The release notes say that a render
+  request may fail while an upgrade completes.
 - The experimental setting is removed as part of the control's change, described in
   the service ADR.
 

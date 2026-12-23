@@ -61,9 +61,13 @@ Service directly, and that call skips the proxy and its authorization check.
 The chart therefore renders a NetworkPolicy that admits only the API server's
 proxy traffic and the readiness probe. A NetworkPolicy is enforced by the
 cluster's network plugin, so the service is also built to be safe when it is
-not: it is read-only, and it exposes only approved, sanitized hardware classes
-and published recipes, which a signed-in dashboard user can already browse. A
-direct caller learns nothing a user could not, and can change nothing.
+not. It is read-only and does not authenticate callers, so what it returns is the
+same for every caller and is limited to three kinds of data: approved, sanitized
+hardware classes, published recipes, and the names of the projects the operator
+configured it for. A direct caller can read those and can change nothing. The
+project names come from the operator's configuration, not from a token. The page
+offers only the projects the signed-in user may create in, by intersecting that
+list with the plugin's own `projects` operation, which runs as the user.
 
 **The site owns the experience; the plugin relays.** The site sends recipe
 requests as new, additive messages. The plugin validates them and forwards each
@@ -213,7 +217,7 @@ when the service lands.
 | `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
 | `GET /recipes/catalog` | Published models and recipes, filtered by model, GPU model, platform and whether older or newer versions are included. Each carries its maturity, scope, evidence and source link, with no compatibility verdict. |
 | `GET /recipes/manifest` | The verified source manifest of one recipe as YAML, for download. Refused when its image is a private placeholder. |
-| `GET /recipes/options` | Approved hardware classes, permitted projects and model cards, for the platform versions the caller chose to include, and the current `revision`. |
+| `GET /recipes/options` | Approved hardware classes, the projects the operator configured, and model cards, for the platform versions the caller chose to include, and the current `revision`. The project list is the same for every caller. The plugin's `projects` operation narrows it to the projects the user may create in. |
 | `POST /recipes/match` | Recipes for a model, hardware class and project. Each result states a decision, reasons, benchmark evidence and whether it can be deployed. |
 | `POST /recipes/review` | The review object below, or an explicit error. Accepts bounded edits: name, model URI and display text. They are applied by the service so the manifest stays service-rendered. Takes the `revision` it was made against and, optionally, the `expectedReviewDigest` of a review already shown (see [detecting a stale review](#detecting-a-stale-review)). |
 
