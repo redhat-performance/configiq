@@ -540,3 +540,80 @@ describe('FrontierPanel selection reporting', () => {
     expect(onSelectionChange).toHaveBeenLastCalledWith('candidate-000002');
   });
 });
+
+describe('FrontierPanel table rows', () => {
+  const id = (index: number) => `candidate-${String(index).padStart(6, '0')}`;
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      candidate({
+        candidate_id: id(index + 1),
+        used_gpus: index + 1,
+        objectives: { throughput_per_user: 100 - index, throughput_per_gpu: 10 + index },
+      }),
+    );
+  const tableRows = () => host.querySelectorAll('tbody tr').length;
+  const views: CandidateViews = {
+    pareto_front: [id(3), id(17), id(30)],
+    top_n: [id(5)],
+  };
+  const disclosure = (label: string) =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith(label));
+
+  it('opens a long table on the frontier and the best rows, and says how many it leaves out', async () => {
+    await render(ready(many(40), views));
+
+    expect(tableRows()).toBe(4);
+    expect(host.textContent).toContain('4 of 40 feasible');
+    expect(disclosure('Show 36 other evaluated candidates')).toBeDefined();
+  });
+
+  it('shows every feasible row on request and collapses again', async () => {
+    await render(ready(many(40), views));
+
+    await act(async () => disclosure('Show 36 other evaluated candidates')?.click());
+
+    expect(tableRows()).toBe(40);
+    const hide = disclosure('Show only the frontier');
+    expect(hide?.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => hide?.click());
+
+    expect(tableRows()).toBe(4);
+  });
+
+  it('keeps a row the reader selected in the collapsed table', async () => {
+    await render(ready(many(40), views));
+    await act(async () => disclosure('Show 36 other evaluated candidates')?.click());
+    const row = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('candidate-025'));
+    await act(async () => row?.click());
+
+    await act(async () => disclosure('Show only the frontier')?.click());
+
+    expect(tableRows()).toBe(5);
+    expect(host.textContent).toContain('candidate-025');
+  });
+
+  it('shows a short table whole, with no disclosure', async () => {
+    await render(ready(many(8), views));
+
+    expect(tableRows()).toBe(8);
+    expect(disclosure('Show ')).toBeUndefined();
+    expect(host.textContent).not.toContain('feasible. Select');
+  });
+
+  it('keeps failed attempts behind their own disclosure', async () => {
+    const failed = candidate({
+      candidate_id: id(99),
+      status: 'infeasible',
+      reason_category: 'latency_sla',
+      objectives: null,
+    });
+
+    await render(ready([...many(40), failed], views));
+
+    expect(disclosure('Show failed attempts (1)')).toBeDefined();
+    expect(disclosure('Show 36 other evaluated candidates')).toBeDefined();
+  });
+});

@@ -241,6 +241,13 @@ are collapsed behind `Show failed attempts (N)` in the UI, with a status summary
 feasible candidate shows the same summary plus a retry action instead of an
 empty chart.
 
+A sweep returns every point it measured and most are dominated, so a table of
+more than twelve feasible rows opens on the frontier, the service's best-N
+(`views.top_n`), the recommendation, and the row the reader has selected, and
+says how many of the feasible rows that is. `Show N other evaluated candidates`
+lists the rest. The chart always plots every feasible point, selecting a point
+adds its row to the collapsed table, and the response is unchanged.
+
 ### Dominance authority
 
 `views.pareto_front` is computed by the simulator and is authoritative for the
