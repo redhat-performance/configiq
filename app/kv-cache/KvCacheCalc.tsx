@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Alert, Button, Spinner } from '@patternfly/react-core'
+import { Alert, Button } from '@patternfly/react-core'
 import { formatBytes } from '@/lib/utils/format'
 import { useCountUp } from '@/app/predict/performanceHelpers'
 import { hasDefaultMemoryFractionForVersion, systemMemoryFraction, useCatalog } from '@/lib/hooks/useCatalog'
@@ -17,6 +17,7 @@ import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelCom
 import { buildModelItems, needsHfConfig } from '@/lib/model-options';
 import { fetchModelConfig } from '@/lib/huggingface/fetch-config';
 import { GpuSystemInput } from '@/components/ui/GpuSystemInput'
+import { CalculationActions, type CalculationStatus } from '@/components/ui/CalculationActions'
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip'
 import { WarningPanel } from '@/components/ui/WarningPanel'
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance'
@@ -171,6 +172,13 @@ export default function KvCacheCalc() {
   const calcAbortRef = React.useRef<AbortController | null>(null)
   const [debugOpen, setDebugOpen] = React.useState(false)
   const [inputsDirty, setInputsDirty] = React.useState(false)
+  const calculationStatus: CalculationStatus | undefined = loading
+    ? { state: 'pending', message: 'Calculating KV cache requirements…' }
+    : error
+      ? { state: 'error', message: 'Calculation failed.', targetId: 'kv-cache-error', linkLabel: 'View error' }
+      : results.length > 0
+        ? { state: 'success', message: inputsDirty ? 'Results ready for submitted inputs.' : 'Results ready.', targetId: 'kv-cache-results', linkLabel: 'View results' }
+        : undefined
   const markInputsDirty = () => {
     if (results.length > 0 || loading) setInputsDirty(true)
   }
@@ -654,15 +662,16 @@ export default function KvCacheCalc() {
           <GpuSystemInput id="kv-gpu" value={system} onChange={(value) => { setSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={catalogGpus} />
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }} data-tour="calculate">
+        <CalculationActions status={calculationStatus}>
           <Button
             variant="primary"
             onClick={handleCalculate}
-            isDisabled={loading || simulatorUnavailable || !system || !model.trim() || invalidMaxNumTokens || invalidMaxBatchSize || invalidParallelism || invalidMemFractionValue}
+            isAriaDisabled={loading}
+            isDisabled={simulatorUnavailable || !system || !model.trim() || invalidMaxNumTokens || invalidMaxBatchSize || invalidParallelism || invalidMemFractionValue}
           >
-            {loading ? 'Calculating…' : 'Calculate'}
+            Calculate
           </Button>
-        </div>
+        </CalculationActions>
         {simulatorUnavailable && (
           <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
             The capabilities for <strong>{support ? support.label : 'the selected simulator'}</strong> could not be read,
@@ -897,7 +906,7 @@ export default function KvCacheCalc() {
 
       {/* Error */}
       {error && (
-        <div className={styles.errorAlert}>
+        <div id="kv-cache-error" tabIndex={-1} className={styles.errorAlert}>
           <Alert variant={error.toLowerCase().includes('unsupported') ? 'warning' : 'danger'} title="Calculation failed" isInline>
             <p>{error}</p>
             <p style={{ marginTop: 8 }}>
@@ -911,20 +920,9 @@ export default function KvCacheCalc() {
         </div>
       )}
 
-      {/* Loading */}
-      {loading && (
-        <div className={styles.loadingWrap}>
-          <Spinner size="lg" />
-          <span>Calculating KV cache requirements…</span>
-        </div>
-      )}
-
-      {/* Placeholder */}
-      {!loading && results.length === 0 && !error}
-
       {/* Results — one section per pool (agg = single unlabelled pool) */}
       {results.length > 0 && !loading && (
-        <div data-tour="results">
+        <div id="kv-cache-results" tabIndex={-1} data-tour="results">
           <div className={styles.helperText} style={{ marginBottom: 8 }}>
             Sized by {resultSimulatorLabel(results[0].result.metadata.simulator)}
           </div>

@@ -17,6 +17,7 @@
      both schemes, so this does not follow the pale dark-mode link color. */
   --gc-link-fill:       #0066cc;
   --gc-link-fill-hover: #004d99;
+  --gc-link-fill-text:  #ffffff;
   --gc-brand-red:   #ee0000;  /* Red Hat brand — used when RH user signs in   */
   --gc-red:         #ee0000;
 

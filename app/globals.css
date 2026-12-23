@@ -176,12 +176,19 @@ code, pre, .pf-v6-u-font-family-mono {
   --pf-v6-c-card--BackgroundColor: var(--gc-selected-bg);
 }
 
-/* Button overrides: primary buttons use brand blue */
+/* Filled primary buttons use the same blue and white in both schemes. */
 .pf-v6-c-button.pf-m-primary {
-  --pf-v6-c-button--m-primary--BackgroundColor: #0066cc;
-  --pf-v6-c-button--m-primary--hover--BackgroundColor: #004d99;
+  --pf-v6-c-button--m-primary--BackgroundColor: var(--gc-link-fill);
+  --pf-v6-c-button--m-primary--hover--BackgroundColor: var(--gc-link-fill-hover);
+  --pf-v6-c-button--m-primary--m-clicked--BackgroundColor: var(--gc-link-fill-hover);
   --pf-v6-c-button--m-primary--active--BackgroundColor: #003d7a;
-  --pf-v6-c-button--m-primary--focus--BackgroundColor: #004d99;
+  --pf-v6-c-button--m-primary--focus--BackgroundColor: var(--gc-link-fill-hover);
+  --pf-v6-c-button--m-primary--Color: var(--gc-link-fill-text);
+  --pf-v6-c-button--m-primary--hover--Color: var(--gc-link-fill-text);
+  --pf-v6-c-button--m-primary--m-clicked--Color: var(--gc-link-fill-text);
+  --pf-v6-c-button--m-primary__icon--Color: var(--gc-link-fill-text);
+  --pf-v6-c-button--m-primary--hover__icon--Color: var(--gc-link-fill-text);
+  --pf-v6-c-button--m-primary--m-clicked__icon--Color: var(--gc-link-fill-text);
 }
 
 /* ── Top nav ──────────────────────────────────────────────────────────────── */

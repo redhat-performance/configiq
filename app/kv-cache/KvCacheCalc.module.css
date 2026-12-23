@@ -385,22 +385,12 @@
   vertical-align: middle;
 }
 
-/* ---------- placeholder / loading / error ---------- */
+/* ---------- placeholder / error ---------- */
 .placeholder {
   text-align: center;
   padding: 48px 24px;
   color: var(--t3);
   font-size: 15px;
-}
-.loadingWrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48px 24px;
-  gap: 16px;
-  color: var(--t2);
-  font-size: 14px;
 }
 .errorAlert {
   margin-bottom: 24px;

@@ -13,6 +13,7 @@ interface ApiErrorAlertProps {
   /** Override the code-derived title, e.g. for an aggregate failure. */
   title?: string
   children?: React.ReactNode
+  id?: string
   testId?: string
   className?: string
 }
@@ -28,13 +29,14 @@ export function ApiErrorAlert({
   subject,
   title,
   children,
+  id,
   testId,
   className,
 }: ApiErrorAlertProps) {
   const presented = presentApiError(code, message, { failureTitle, subject })
 
   return (
-    <div className={[styles.wrapper, className].filter(Boolean).join(' ')} data-testid={testId}>
+    <div id={id} tabIndex={id ? -1 : undefined} className={[styles.wrapper, className].filter(Boolean).join(' ')} data-testid={testId}>
       <Alert variant={presented.variant} isInline title={title ?? presented.title}>
         <p className={styles.summary}>{presented.summary}</p>
         {children}

@@ -1017,7 +1017,7 @@ export function FrontierPanel({
       <Card>
         <CardTitle>
           <div className={styles.titleRow}>
-            <h2 id="frontier-heading" className={styles.title}>Pareto frontier</h2>
+            <h2 id="frontier-heading" tabIndex={-1} className={styles.title}>Pareto frontier</h2>
             <span className={styles.subtitle}>{subtitle}</span>
           </div>
         </CardTitle>

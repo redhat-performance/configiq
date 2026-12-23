@@ -14,6 +14,7 @@ import DollarSignIcon from '@patternfly/react-icons/dist/esm/icons/dollar-sign-i
 import { InfoStrip, InfoStripAction } from '@/components/ui/InfoStrip';
 import { WarningPanel } from '@/components/ui/WarningPanel';
 import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
+import { CalculationActions, type CalculationStatus } from '@/components/ui/CalculationActions';
 import { backendDisplayLabel } from '@/lib/backend-labels';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
@@ -415,7 +416,7 @@ export default function Sizing() {
   // It is unavailable for capacity because capacity already reports P/D options.
   const paretoDisabledReason = isCapacity
     ? 'Pareto frontier is not available for concurrency-capacity sizing.'
-    : !paretoSupported
+    : hydrated && !catalogLoading && !paretoSupported
       ? 'Pareto frontier is not available for the selected simulator.'
       : null;
 
@@ -1079,6 +1080,34 @@ export default function Sizing() {
     startPareto(buildRecommendParams({ pareto: true }));
   };
 
+  let calculationStatus: CalculationStatus | undefined;
+  if (isLoading) {
+    calculationStatus = {
+      state: 'pending',
+      message: runMode === 'pareto' ? 'Running Pareto sweep…' : 'Calculating sizing recommendation…',
+    };
+  } else if (runMode === 'pareto' && (frontier.status === 'error' || frontier.status === 'unavailable')) {
+    calculationStatus = {
+      state: 'error', message: primaryResult ? 'Pareto sweep failed. Sizing results are ready.' : 'Pareto sweep failed.',
+      targetId: 'frontier-heading', linkLabel: 'View sweep details',
+    };
+  } else if (error) {
+    calculationStatus = {
+      state: 'error', message: frontier.status === 'ready' ? 'Pareto sweep finished. Sizing failed.' : 'Sizing failed.',
+      targetId: 'recommend-error-details', linkLabel: 'View error',
+    };
+  } else if (runMode === 'pareto' && frontier.status === 'ready') {
+    calculationStatus = {
+      state: 'success', message: inputsDirty ? 'Pareto sweep finished for submitted inputs.' : 'Pareto sweep finished.',
+      targetId: 'frontier-heading', linkLabel: 'View sweep results',
+    };
+  } else if (result) {
+    calculationStatus = {
+      state: 'success', message: inputsDirty ? 'Results ready for submitted inputs.' : 'Results ready.',
+      targetId: 'recommend-results', linkLabel: 'View results',
+    };
+  }
+
   // Local memory analysis using the same engine as Quick Estimate
   // Animated values
   const gpuCount = useCountUp(result?.recommendation.gpusNeeded ?? 0);
@@ -1426,12 +1455,12 @@ export default function Sizing() {
         )}
 
         {/* Pareto runs the sizing recommendation and the sweep together. */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, marginTop: 16 }} data-tour="calculate">
+        <CalculationActions status={calculationStatus}>
           <Button
             variant="secondary"
             onClick={handlePareto}
+            isAriaDisabled={isLoading}
             isDisabled={
-              isLoading ||
               simulatorUnavailable ||
               !paretoSupported ||
               isCapacity ||
@@ -1446,16 +1475,17 @@ export default function Sizing() {
               invalidParetoInputs
             }
           >
-            {isLoading && runMode === 'pareto' ? 'Running Pareto...' : 'Pareto frontier'}
+            Pareto frontier
           </Button>
           <Button
             variant="primary"
             onClick={handleCalculate}
-            isDisabled={isLoading || simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
+            isAriaDisabled={isLoading}
+            isDisabled={simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
           >
-            {isLoading && runMode === 'sizing' ? 'Calculating...' : 'Calculate'}
+            Calculate
           </Button>
-        </div>
+        </CalculationActions>
         {invalidPrefix && (
           <div style={{ fontSize: 13, color: 'var(--gc-danger)', marginTop: 6, textAlign: 'right' }}>
             Shared prefix cannot exceed the input length or context limit.
@@ -1895,6 +1925,7 @@ export default function Sizing() {
       {/* ─── Error ─── */}
       {error && (
         <ApiErrorAlert
+          id="recommend-error-details"
           code={errorCode}
           message={error}
           failureTitle="Sizing failed"
@@ -1925,7 +1956,7 @@ export default function Sizing() {
       {/* ─── Result tiles ─── */}
       {result && (
         <>
-          <div className={styles.tilesGrid} data-tour="results">
+          <div id="recommend-results" tabIndex={-1} className={styles.tilesGrid} data-tour="results">
             {/* GPUs Required */}
             <FlipTile
               dark
