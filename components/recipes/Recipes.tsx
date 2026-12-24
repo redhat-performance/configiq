@@ -80,6 +80,10 @@ export default function Recipes() {
     // The link describes the catalog view; the cluster-matching view sends
     // nothing a link could carry, so it is never ready to apply one.
     ready: browsing,
+    // A link states every filter it means to narrow by; one it leaves out is
+    // "no filter", the same meaning the builder gives an empty value, so a
+    // link copied after clearing a filter round-trips.
+    absent: { model: '', gpu: '', platform: '' },
   });
 
   return (

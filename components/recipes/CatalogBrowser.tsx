@@ -79,6 +79,12 @@ export function CatalogBrowser({ model, gpu, platform, onModelChange, onGpuChang
       <Alert isInline variant="danger" title="Could not load recipes">
         {message(error)}{' '}
         <Button variant="link" isInline onClick={() => setAttempt(count => count + 1)}>Try again</Button>
+        {/* A model the catalog refuses is the reader's only way out of this
+            alert: the filters are not on screen to change, and trying again
+            would ask the same question. */}
+        {model && <>
+          {' '}<Button variant="link" isInline onClick={() => onModelChange('')}>Clear model</Button>
+        </>}
       </Alert>
     );
   }

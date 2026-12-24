@@ -44,17 +44,18 @@ export function runHardware(hardware: string): string {
  *
  * The catalog writes a release as a product token and a version (`rhoai 3.5`,
  * `vllm v0.31.0`); the product token is a lower-case identifier, not a name a
- * reader would recognise.
+ * reader would recognise. A map, not a record: a platform id a link carries
+ * must not reach properties every object inherits.
  */
-const PLATFORM_DISPLAY_LABELS: Record<string, string> = {
-  rhoai: 'RHOAI',
-  vllm: 'vLLM',
-};
+const PLATFORM_DISPLAY_LABELS = new Map([
+  ['rhoai', 'RHOAI'],
+  ['vllm', 'vLLM'],
+]);
 
 /** "rhoai 3.5" as "RHOAI 3.5" and "vllm v0.31.0" as "vLLM v0.31.0". */
 export function platformLabel(value: string): string {
   const [name, ...rest] = value.trim().split(/\s+/);
-  const display = PLATFORM_DISPLAY_LABELS[name.toLowerCase()];
+  const display = PLATFORM_DISPLAY_LABELS.get(name.toLowerCase());
   return display ? [display, ...rest].join(' ') : value.trim();
 }
 

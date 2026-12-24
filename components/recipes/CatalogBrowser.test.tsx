@@ -294,4 +294,29 @@ describe('when it cannot read the catalog', () => {
     expect(host.textContent).toContain('The recipes service timed out');
     expect(host.textContent).toContain('Models (2)');
   });
+
+  it('offers a way out when a chosen model is not in the catalog', async () => {
+    served = url => url.searchParams.get('model')
+      ? Response.json({ code: 'invalid_request', message: 'That model is not in the catalog.' }, { status: 400 })
+      : Response.json(two);
+    state.model = 'not-a-model';
+    await render();
+
+    expect(host.textContent).toContain('Could not load recipes');
+    expect(host.textContent).toContain('That model is not in the catalog.');
+    expect(buttons('Try again')).toHaveLength(1);
+
+    // Trying again would ask the same question; clearing the model is the way out.
+    await click(buttons('Clear model')[0]);
+    expect(queries().at(-1)).toEqual({});
+    expect(host.textContent).toContain('Models (2)');
+  });
+
+  it('offers no clear-model action when no model was chosen', async () => {
+    served = () => Response.json({ code: 'AIMANIFESTS_UNAVAILABLE', message: 'The recipes service is unreachable' }, { status: 502 });
+    await render();
+
+    expect(host.textContent).toContain('Could not load recipes');
+    expect(buttons('Clear model')).toHaveLength(0);
+  });
 });

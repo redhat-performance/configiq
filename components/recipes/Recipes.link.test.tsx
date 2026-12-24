@@ -85,6 +85,17 @@ async function mountAt(search: string) {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
+/** A link opened in the page that is already mounted, as a pasted URL is. */
+async function navigate(search: string) {
+  window.history.replaceState({}, '', `/recipes${search}`);
+  navigation.search = window.location.search;
+  await act(async () => {
+    root.render(<RecipesPage />);
+    await Promise.resolve();
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
 const queries = () => fetchMock.mock.calls
   .map(([url]) => new URL(url as string, 'http://site'))
   .map(url => Object.fromEntries(url.searchParams));
@@ -140,6 +151,18 @@ describe('Recipes shared views', () => {
     expect(url.searchParams.get('gpu')).toBeNull();
     expect(url.searchParams.get('platform')).toBeNull();
     expect(container.textContent).toContain('Models (');
+  });
+
+  it('clears a filter a link does not name, so a cleared filter round-trips', async () => {
+    // The reader narrowed by model and GPU, then cleared the model and copied
+    // the link. Reopening that link in the page that is already mounted must
+    // clear the model, not keep the view's old one.
+    await mountAt('?v=1&model=chat&gpu=H200');
+    await navigate('?v=1&gpu=H200');
+
+    expect(queries().at(-1)).toEqual({ gpu: 'H200' });
+    expect(container.textContent).toContain('Models (');
+    expect(container.textContent).not.toContain('chat-h200-tp8');
   });
 
   it('reports parameters a link carries that the view does not know', async () => {

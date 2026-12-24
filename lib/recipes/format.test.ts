@@ -66,6 +66,10 @@ describe('benchmarks', () => {
     expect(platformLabel('sglang 0.5')).toBe('sglang 0.5');
     expect(platformLabel('  rhoai  3.5  ')).toBe('RHOAI 3.5');
     expect(platformLabel('')).toBe('');
+    // A link can carry a platform id that reaches no mapping entry; it must not
+    // reach the properties every object inherits either.
+    expect(platformLabel('__proto__ 3.6')).toBe('__proto__ 3.6');
+    expect(platformLabel('constructor 3.6')).toBe('constructor 3.6');
   });
 
   it('qualifies the figures with or without a sweep', () => {
