@@ -254,6 +254,10 @@ const makeSettings = (
   setDeploymentTarget: vi.fn(),
   setPreferredCloudProvider: vi.fn(),
   setPricingSource: vi.fn(),
+  recipesIncludeOlder: false,
+  recipesIncludeNewer: false,
+  setRecipesIncludeOlder: vi.fn(),
+  setRecipesIncludeNewer: vi.fn(),
   applyViewForSession: vi.fn(),
 });
 const estimateResult: InferenceConfigResult = {

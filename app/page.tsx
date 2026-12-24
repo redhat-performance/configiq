@@ -10,6 +10,7 @@ import {
   Button,
 } from "@patternfly/react-core";
 import {
+  BookOpenIcon,
   ChartBarIcon,
   SlidersHIcon,
   CalculatorIcon,
@@ -19,6 +20,7 @@ import {
 } from "@patternfly/react-icons";
 import Link from "next/link";
 import { useSettings } from "@/contexts/SettingsContext";
+import { useEmbed } from "@/contexts/EmbedContext";
 import { useCapabilities } from "@/lib/hooks/useCapabilities";
 import { HybridSavingsIcon } from "@/components/layout/tool-icons";
 import styles from "./page.module.css";
@@ -37,6 +39,12 @@ interface ToolCard {
    * shows it.
    */
   requiresPricing?: boolean;
+  /**
+   * Whether the page needs the recipes service. It is only offered when the
+   * dashboard framing this page said it has one: elsewhere the page has nothing
+   * to show, so a card for it would lead to an empty page.
+   */
+  requiresRecipes?: boolean;
 }
 
 const tools: ToolCard[] = [
@@ -46,6 +54,14 @@ const tools: ToolCard[] = [
       "Find the optimal GPU configuration for a workload target using the AISimulators engine.",
     href: "/recommend",
     icon: <SlidersHIcon />,
+  },
+  {
+    title: "Recipes",
+    description:
+      "Browse published deployment recipes and benchmarks, matched to your cluster's approved hardware.",
+    href: "/recipes",
+    icon: <BookOpenIcon />,
+    requiresRecipes: true,
   },
   {
     title: "Predict performance",
@@ -98,10 +114,13 @@ const costingsTools = [
 export default function HomePage() {
   const { costingsEnabled } = useSettings();
   const capabilities = useCapabilities();
+  const { recipes } = useEmbed();
   // An unanswered probe counts as available, so a deployment whose capabilities
-  // could not be read keeps its links; only a stated absence removes one.
+  // could not be read keeps its links; only a stated absence removes one. Recipes
+  // are the other way round: they appear only when a console said it has them.
   const pricedTools = tools.filter(
-    (tool) => capabilities.costings.available || tool.requiresPricing !== true,
+    (tool) => (capabilities.costings.available || tool.requiresPricing !== true)
+      && (recipes !== null || tool.requiresRecipes !== true),
   );
   const visibleTools = costingsEnabled ? [...pricedTools, ...costingsTools] : pricedTools;
 

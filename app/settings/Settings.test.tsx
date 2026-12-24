@@ -8,6 +8,8 @@ vi.mock('@/contexts/SettingsContext', () => ({
   simulatorSupportsBackend: () => true,
   useSettings: vi.fn(),
 }))
+const embed = vi.hoisted(() => ({ recipes: null as object | null }))
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => ({ recipes: embed.recipes }) }))
 vi.mock('@/lib/hooks/useCatalog', () => ({ useCatalog: vi.fn() }))
 vi.mock('@/lib/hooks/useCapabilities', () => ({ useCapabilities: vi.fn() }))
 vi.mock('@/lib/hooks/useDeployTargets', () => ({ useDeployTargets: vi.fn() }))
@@ -28,6 +30,7 @@ let host: HTMLDivElement
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  embed.recipes = null
   vi.mocked(useSettings).mockReturnValue({
     hydrated: true,
     defaultModel: '',
@@ -51,6 +54,10 @@ beforeEach(() => {
     setDeploymentTarget: vi.fn(),
     setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
+    recipesIncludeOlder: false,
+    recipesIncludeNewer: false,
+    setRecipesIncludeOlder: vi.fn(),
+    setRecipesIncludeNewer: vi.fn(),
     applyViewForSession: vi.fn(),
   })
   vi.mocked(useCatalog).mockReturnValue({
@@ -527,5 +534,46 @@ describe('validated model disclosure', () => {
     expect(panel).not.toBeNull()
     expect(panel!.textContent).toContain('tested-model')
     expect(panel!.querySelector('button')?.textContent).toContain('tested-model')
+  })
+})
+
+describe('recipes preferences', () => {
+  const offer = { match: { available: true, reason: null } }
+  const toggleSection = async () => {
+    const toggle = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Recipes'))!
+    await act(async () => { toggle.click(); await Promise.resolve() })
+  }
+
+  it('has no section for a reader whose console offered no recipes', async () => {
+    await render()
+
+    expect([...host.querySelectorAll('button')].some(button => button.textContent?.startsWith('Recipes'))).toBe(false)
+    expect(host.textContent).not.toContain('Show recipes for older releases')
+  })
+
+  it('offers both release families, off by default, when recipes were offered', async () => {
+    embed.recipes = offer
+    await render()
+    await toggleSection()
+
+    const older = host.querySelector<HTMLInputElement>('#settings-recipes-older')!
+    const newer = host.querySelector<HTMLInputElement>('#settings-recipes-newer')!
+    expect([older.checked, newer.checked]).toEqual([false, false])
+    expect(host.textContent).toContain('Show recipes for older releases')
+    expect(host.textContent).toContain('Show recipes for newer releases')
+  })
+
+  it('saves each choice through the setting it names', async () => {
+    embed.recipes = offer
+    const setters = { older: vi.fn(), newer: vi.fn() }
+    vi.mocked(useSettings).mockReturnValue({
+      ...vi.mocked(useSettings)(), setRecipesIncludeOlder: setters.older, setRecipesIncludeNewer: setters.newer,
+    })
+    await render()
+    await toggleSection()
+
+    await act(async () => host.querySelector<HTMLInputElement>('#settings-recipes-newer')!.click())
+    expect(setters.newer).toHaveBeenCalledExactlyOnceWith(true)
+    expect(setters.older).not.toHaveBeenCalled()
   })
 })

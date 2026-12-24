@@ -110,6 +110,26 @@ class TestMatching:
             recipes.match(selection(recipes, project="elsewhere"))
         assert caught.value.code == "project_mismatch"
 
+    def test_a_reader_with_no_project_can_still_browse_where_live_review_is_on(self):
+        # A reader who may not create anywhere matches with a blank project. That is
+        # matching without a deployment target, so it is not a mismatch, and nothing
+        # it returns can be deployed.
+        recipes, _ = live()
+        rows = recipes.match(selection(recipes, project=""), ["older", "newer"])
+
+        assert rows and not any(row["deployable"] for row in rows)
+        assert all(row["sourceManifest"] is not None for row in rows if row["recipe"] == "chat-h200-tp8")
+
+    def test_a_blank_project_cannot_be_reviewed(self):
+        recipes, inventory = live()
+        entry_id = next(r["entryId"] for r in recipes.match(selection(recipes)) if r["deployable"])
+
+        with pytest.raises(ManifestsError) as caught:
+            recipes.review(selection(recipes, project=""), entry_id)
+
+        assert caught.value.code == "not_deployable"
+        assert inventory.calls == []
+
     def test_a_release_the_adapter_cannot_render_is_never_deployable(self):
         # The cluster runs 3.7 and a 3.7 recipe is an exact match, but the pinned
         # adapter renders only the releases in DEPLOYABLE_TARGETS.

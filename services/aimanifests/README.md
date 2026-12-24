@@ -62,7 +62,7 @@ Every refusal carries a stable `code`. Clients act on the code and show the mess
 | `invalid_deployment_fields` | 422 | An edit is not allowed or not valid |
 | `snapshot_changed` | 409 | The `revision` sent is not the one this instance now serves. Reload and select again |
 | `review_changed` | 409 | The review differs from the one the reviewer saw, or the approval changed while rendering |
-| `project_mismatch` | 409 | The project is not one this instance was configured for |
+| `project_mismatch` | 409 | A named project is not one this instance was configured for. A blank project is not a mismatch: it matches without a deployment target, offers nothing as deployable and cannot be reviewed |
 | `not_deployable` | 409 | The recipe cannot be deployed to that project on that hardware |
 | `blocked` | 409 | Live review refused it. `details.reasons` lists why |
 | `live_review_unavailable` | 409 | The shared inventory could not be read, or the approval changed |

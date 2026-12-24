@@ -33,6 +33,8 @@ AISimulators and aicostings services without exposing service URLs to the browse
   choices, and how a shared link behaves
 - [Using ConfigIQ in a dashboard](dashboard-plugin.md): console navigation,
   deploy controls, and saved preferences when the site is embedded
+- [Recipes](recipes.md): published deployments matched to your cluster's approved
+  hardware, with the benchmark evidence, when a dashboard offers them
 - [Costs](costs.md): hosted, rented, and purchased assumptions
 - [Model and GPU caveats](model-gpu-caveats.md): known limits and estimates
 - [Tested-model validation](tested-models.md): measured pairs and classifiers
