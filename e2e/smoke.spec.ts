@@ -453,6 +453,81 @@ test('Predict submits selected workload inputs and renders the mocked estimate',
   await expect(page.getByTestId('predict-throughput')).toContainText('37.8 tok/s')
 })
 
+const downloadEstimate = {
+  status: 'success',
+  simulator: 'aisim',
+  memory_breakdown: {
+    weights_bytes: 16 * 1_073_741_824,
+    kv_cache_bytes: 2 * 1_073_741_824,
+  },
+  ttft: 640,
+  tpot: 24,
+  tokens_per_second: 37.8,
+  serving_config: {
+    tensor_parallel_size: 1,
+    max_model_len: 864,
+    max_num_seqs: 32,
+    gpu_memory_utilization: 0.9,
+    enable_chunked_prefill: false,
+    enable_prefix_caching: false,
+    quantization: 'auto',
+  },
+}
+
+async function calculatePredict(page: Page): Promise<void> {
+  await page.goto('/predict')
+  await selectModel(page, 'predict-performance-model')
+  await selectSystem(page, 'predict-performance-gpu')
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/predict' && response.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Calculate', exact: true }).click()
+  await responsePromise
+  await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
+}
+
+test('Predict offers Download when this deployment can render an artifact', async ({ page }) => {
+  await stubApi(page, {
+    '/api/predict': downloadEstimate,
+    '/api/capabilities': { deploy: { available: true, reason: null } },
+  })
+  await calculatePredict(page)
+
+  // One word on screen; the accessible name says what is downloaded. This mocked
+  // estimate reports no engine limits, so the control is present but disabled.
+  const download = page.getByRole('button', { name: /^Download manifest/ })
+  await expect(download).toHaveCount(1)
+  await expect(download).toHaveText('Download')
+})
+
+test('Predict shows no Download when no service can render an artifact', async ({ page }) => {
+  await stubApi(page, {
+    '/api/predict': downloadEstimate,
+    '/api/capabilities': {
+      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+    },
+  })
+  await calculatePredict(page)
+
+  // Absent, not disabled: this deployment cannot do it at all.
+  await expect(page.getByRole('button', { name: /Download manifest/ })).toHaveCount(0)
+  await expect(page.getByText('Deploy artifact')).toHaveCount(0)
+})
+
+test('Settings has no deployment switch and says why a deployment cannot render', async ({ page }) => {
+  await stubApi(page, {
+    '/api/capabilities': {
+      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+    },
+  })
+  await page.goto('/settings')
+
+  await expect(page.getByText('Deployment artifacts')).toHaveCount(0)
+  await page.getByRole('button', { name: /Deployment target/ }).click()
+  await expect(page.getByText('AISIMULATORS_GATEWAY_URL is unset')).toBeVisible()
+  await expect(page.locator('#settings-deployment-target')).toHaveCount(0)
+})
+
 test('Saved and copy feedback keeps each control where it was', async ({ page, context }) => {
   // The copy control must succeed here, or the test would only prove that a
   // failure label also keeps its place.

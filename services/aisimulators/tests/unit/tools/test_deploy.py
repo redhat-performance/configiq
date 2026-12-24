@@ -142,6 +142,22 @@ class TestDeployTargets:
         defaults = [item_id for item_id, item in targets.items() if item["is_default"]]
         assert defaults == [catalog.DEFAULT_TARGET_ID]
 
+    def test_the_default_is_the_serving_resource_and_needs_nothing_vendored(self, monkeypatch):
+        # A client with no saved choice starts on the platform's own serving
+        # resource. It must be usable where the llm-d tree and kustomize are not
+        # installed, or a plain deployment would have no default at all.
+        monkeypatch.setattr(catalog, "llm_d_vendor_dir", lambda: Path("/nonexistent/llm-d"))
+        monkeypatch.setattr(catalog, "kustomize_command", lambda: None)
+
+        targets = {item["id"]: item for item in client.get("/deploy/targets").json()["targets"]}
+
+        assert catalog.DEFAULT_TARGET_ID == "llminferenceservice"
+        assert [item_id for item_id, item in targets.items() if item["is_default"]] == ["llminferenceservice"]
+        assert targets["llminferenceservice"]["available"] is True
+        # The previous default is still offered, and is not default.
+        assert targets["llm-d"]["is_default"] is False
+        assert targets["llm-d"]["available"] is False
+
     def test_a_serving_resource_target_publishes_the_apis_and_sources_it_needs(self):
         targets = {item["id"]: item for item in client.get("/deploy/targets").json()["targets"]}
         target = targets["llminferenceservice"]
@@ -207,6 +223,18 @@ class TestServingResourceTarget:
         assert container["resources"]["limits"] == {"nvidia.com/gpu": "2"}
         assert "image" not in container
         assert yaml.safe_load(_files(payload)["manifest.yaml"]) == manifest
+
+    @pytest.mark.parametrize("version", ["0.24.0", "0.31.0", "9.9.9"])
+    def test_the_default_renders_a_run_that_reports_any_engine_release(self, version):
+        # The default pins no release, so a reported version is not a mismatch
+        # and needs no allowance. Only a pinned image is, which is tested below.
+        body = self._body()
+        body["engine"] = self._neutral(_engine("agg", version))
+
+        response = client.post("/deploy", json=body)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["manifest"]["kind"] == "LLMInferenceService"
 
     def test_a_disaggregated_request_renders_both_pools(self):
         response = client.post("/deploy", json=self._body("disagg"))

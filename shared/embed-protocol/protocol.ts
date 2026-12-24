@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { RecipesCapabilities } from './recipes';
+
 export const CHANNEL = 'configiq.embed/v1';
 
 /**
@@ -143,6 +145,12 @@ export type EmbedCapabilities = z.infer<typeof capabilityResponseSchema>['capabi
    * instead of assuming the site's version is the bundle's.
    */
   pluginVersion?: string;
+  /**
+   * What the recipes service can do, from a separate offer message. Absent means
+   * the console offered nothing: no service, no access for this user, or a
+   * service that cannot match. The site shows no recipes control in that case.
+   */
+  recipes?: RecipesCapabilities;
 };
 
 export const operationRequestSchema = z.object({

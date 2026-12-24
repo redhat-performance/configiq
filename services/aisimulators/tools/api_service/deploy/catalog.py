@@ -74,7 +74,11 @@ ARTIFACT_SCHEMA_VERSION = "1"
 #: The target a client uses when it has no saved choice. The service owns this
 #: choice: clients read it from ``is_default`` rather than inferring one from
 #: catalog order, which only reflects how the targets are declared here.
-DEFAULT_TARGET_ID = "llm-d"
+#:
+#: It is the platform's own serving resource, which is where deployments are
+#: heading and which needs no vendored tree and no ``kustomize``, so it is
+#: available wherever this service runs. A reader's saved choice still wins.
+DEFAULT_TARGET_ID = "llminferenceservice"
 
 #: Model-source schemes a serving-resource target accepts. The scheme decides
 #: the acquisition class, and the class decides what a preflight can promise and

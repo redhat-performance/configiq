@@ -2,6 +2,7 @@
 
 import { normalizeCloudRates } from '@/lib/hooks/useCostings'
 import { CLIENT_CACHE_TTL_MS } from '@/lib/cache-policy'
+import { providerDisplayName } from '@/lib/provider-labels'
 
 export interface ProviderGpu {
   model: string
@@ -60,7 +61,7 @@ function parseSystems(data: unknown): AicostingsSystem[] {
 
 function providerLabel(providerRegion: string): string {
   const [provider, ...region] = providerRegion.split('.')
-  const label = provider.toUpperCase()
+  const label = providerDisplayName(provider)
   return region.length > 0 ? `${label} (${region.join('.')})` : label
 }
 

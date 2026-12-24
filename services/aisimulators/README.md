@@ -1,13 +1,15 @@
 # AISimulators REST API
 
-A thin FastAPI wrapper over the [aisimulate](https://github.com/redhat-performance/aisimulate)
+A thin FastAPI wrapper over the [aisim](https://github.com/redhat-performance/aisim)
 SDK, exposing GPU recommendation, performance estimation, and memory estimation
 as HTTP endpoints. ConfigIQ's `app/api/*` proxy routes call this service.
 
 This directory contains **only** the REST wrapper. The SDK itself is not vendored
 here — it is installed as per-platform wheels published by the Red Hat fork's
 GitHub Releases. Each `aisim` wheel bundles the Rust-compiled core and exposes
-the `aisimulate` and `aisimulate_core` APIs used by this service.
+the `aisim` and `aisim_core` APIs used by this service (upstream still ships
+`aisimulate` and `aisimulate_core` as compatibility aliases, which this service
+does not import).
 
 ## Endpoints
 
@@ -64,8 +66,8 @@ deployment render gate needs:
 
 BLIS is copied from its published multi-arch release image, pinned by tag and
 index digest in the Containerfile
-(`ghcr.io/inference-sim/blis:v0.25.0@sha256:…`), so the image carries exactly
-the artifact upstream tested and no Go toolchain is involved. v0.25.0 carries
+(`ghcr.io/inference-sim/blis:v0.26.0@sha256:…`), so the image carries exactly
+the artifact upstream tested and no Go toolchain is involved. v0.26.0 carries
 the decision stage,
 [inference-sim/inference-sim#2693](https://github.com/inference-sim/inference-sim/pull/2693)
 (`blis version --json` reporting each modelled engine tree and its roles),
@@ -78,9 +80,9 @@ the decision stage,
 [#2763](https://github.com/inference-sim/inference-sim/pull/2763)
 (the version document schema) and
 [#2764](https://github.com/inference-sim/inference-sim/pull/2764)
-(the catalog document schema). The release is reported as `v0.25.0` (with the
+(the catalog document schema). The release is reported as `v0.26.0` (with the
 leading `v`) beside the pinned commit
-(`inference-sim/inference-sim@b6f67247`); the release image is built without VCS
+(`inference-sim/inference-sim@93da4b49`); the release image is built without VCS
 stamping, so the binary itself reports no release, and the image's OCI
 `version`/`revision` labels (with the tag and digest in the Containerfile) are
 what the pin proves. The service reports the release and commit from
@@ -188,6 +190,37 @@ value is a 422. A value equal to the model's own checkpoint format (the catalog'
 out of the scenario, because the engine already prices the checkpoint in that
 format; only a different format is applied.
 
+`POST /memory` can also size a pool from an engine section a previous run
+reported instead of from the sizing fields. Send the section as `engine` (a
+sweep row's `candidates[].engine` or a result's `engine`), the `role` to size
+(`agg`, `prefill` or `decode`) and, optionally, the workload's `isl` and `osl`:
+
+- The role's parallelism, quantization and KV dtype, `max_num_seqs`, and memory
+  fraction are read from the section, so a client forwards what it saved and
+  never translates a limit into a memory-request field. A fraction the section
+  does not state falls back to the backend's documented default for AISim and to
+  the engine's own for BLIS.
+- A disaggregated section is sized one role per request, so a client asks once
+  per pool and reads each answer's `role`. A disaggregated section with no `role`
+  is a 422.
+- Sizing fields sent beside `engine` (`backend`, `backend_version`,
+  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths, the
+  quantization modes and `tolerance_fraction`) are a 422, as is a `model_path` that
+  is not the section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
+  the served context is the section's `max_model_len` or else `isl + osl`; a
+  limit the section leaves unmodeled is never guessed. A pipeline or data width it
+  does not model is one, and the two MoE widths are forwarded only as a pair.
+- `isl` and `osl` together add `kv_per_request_bytes` to the answer:
+  `kv_size_per_token_bytes` (one rank's bytes per token) times `isl + osl`, so it
+  is one GPU's share of one request's KV cache.
+- The answer names the `simulator` and the `role` it sized, and a simulator
+  without the memory capability is refused as below.
+
+A Pareto sweep's `candidates[]` carry no memory block of their own (`configs[]`
+reports pool memory only for the rows it sizes, under `include=memory`); a client
+that needs a candidate's memory asks `POST /memory` with that candidate's
+`engine`, when it needs it.
+
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
 record answers with an empty `pools` list, and `warnings` carries anything the
@@ -290,10 +323,12 @@ configuration, not a starting point for a new one.
 | `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
 | `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
 
-`llm-d` is the service default: its catalog entry carries `is_default: true`
-so a client with no saved choice does not have to infer one from catalog order.
-A default the deployment marks unavailable is not usable, and a client falls
-back to the first available target.
+`llminferenceservice` is the service default: its catalog entry carries
+`is_default: true` so a client with no saved choice does not have to infer one
+from catalog order. It needs no vendored tree and no `kustomize`, so it is
+available wherever the service runs. A choice a reader has saved, such as
+`llm-d`, is kept. A default the deployment marks unavailable is not usable, and a
+client falls back to the first available target.
 
 ### Serving resources (`llminferenceservice`)
 
@@ -564,6 +599,22 @@ classification matches the exception type in-process and the supervised worker's
 message when the SDK crosses a process boundary. Any other unexpected failure
 remains a 500.
 
+### Model configs offline
+
+The image runs with `AISIM_DATA_OFFLINE=1`, so the SDK never contacts Hugging
+Face while serving. It reads a model's `config.json` from its data cache, and
+the image build fills that cache once with `aisim data fetch --category
+model-config`, which caches the configs of the SDK's shipped model manifest
+(about 90 models, 50 MB). The build pins each model's `main` branch as it is
+then. Gated repositories (the `meta-llama` ones) are skipped without a Hugging
+Face token and stay unavailable.
+
+A model outside that cache needs its config in the request: send it as
+`model_config` (the ConfigIQ UI does) or the request is refused with a 422 that
+says so. This is a change from the 0.15 SDK, which bundled some configs and
+downloaded the rest at request time. `GET /models` lists what the catalog
+offers.
+
 ### MoE / FFN width resolution
 
 AISim validates that `tp_size * attention_dp_size * cp_size` equals
@@ -572,7 +623,8 @@ including dense variants such as dense Gemma 4. The service therefore resolves
 an omitted width pair per worker to
 `(tp_size * attention_dp_size, 1)`, meaning the FFN or expert block is
 tensor-sharded across the attention group with no expert parallelism. This
-applies to dense and MoE models alike.
+applies to dense and MoE models alike, and to `/memory` as well as `/predict` and
+`/recommend`.
 
 An explicit pair is passed through unchanged. If only one width is supplied,
 the other is inferred when it divides the attention width. Disaggregated
@@ -1119,11 +1171,11 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier. BLIS enumerates topology and closed-loop concurrency combinations,
-runs each through BLIS, and computes the measured non-dominated set over
+frontier. BLIS plans which topology and closed-loop concurrency combinations
+to run, runs them through BLIS, and computes the measured non-dominated set over
 throughput per user and throughput per GPU from those Results. That measured
 frontier is authoritative, and the response records `simulator="blis"` and
-`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+`sweep.algorithm="screened_enumeration"`. Neither simulator ever falls back to the other,
 because a frontier computed by another simulator would be misattributed.
 
 BLIS additionally carries its fitted decision stage over the same Results. When
@@ -1134,9 +1186,53 @@ The prediction is rendered beside the measured frontier and never replaces it.
 `blis front` reads existing Results rather than running or measuring
 candidates; a model or chip outside the artifact's case context, or a figure
 the stage cannot fill, makes the whole report unavailable. The service then
-returns `front.available=false` with the named reason rather than a substituted
-or fabricated prediction. A point the simulator did not simulate can still be
-placed by the artifact's fallback and is marked `estimated`.
+returns `front.available=false` with a `reason_code` and a one-sentence
+`reason` rather than a substituted or fabricated prediction. A point the
+simulator did not simulate can still be placed by the artifact's fallback and is
+marked `estimated`.
+
+`front.reason_code` is a closed set, and `reason` is plain language for it with
+no command-line flags (the command's own diagnostic is logged, never returned):
+
+| `reason_code` | Meaning |
+|---|---|
+| `case_not_covered` | The artifact holds no figures for this model or this chip. The service does not supply them: the stage was fitted on those figures, so any value given for a model it never saw would be an invented extrapolation. |
+| `no_candidates` | The sweep produced no Result to predict from. |
+| `out_of_budget` | No time remained in the sweep's budget for the prediction. |
+| `timeout` | The prediction ran past its time limit. |
+| `failed` | The prediction could not be produced or read. |
+
+`reason_code` is null when the report is available, and a client that receives
+a code it does not know treats it as `failed`. The decision-stage artifact in the
+pinned BLIS build (commit `93da4b49`, `substrate/decision/artifact/artifact.json`)
+covers these catalog model names, on the chips `b200`, `b300`, `gb200`
+(`gb200-nvl72`), `gb300`, `h100`, and `h200`:
+
+| Family | Model names |
+|---|---|
+| DeepSeek-R1 | `deepseek-r1-0528`, `deepseek-r1-0528-fp4-v2`, `deepseek-r1-0528-nvfp4-v2` |
+| DeepSeek-V4-Pro | `deepseek-v4-pro`, `deepseek-v4-pro-0813`, `deepseek-v4-pro-nvfp4` |
+| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` |
+| GLM-5 | `glm-5`, `glm-5-nvfp4` |
+| GLM-5.1 | `glm-5.1-fp8`, `glm-5.1-nvfp4` |
+| GLM-5.2 | `glm-5.2`, `glm-5.2-fp8`, `glm-5.2-nvfp4`, `glm-5.2-nvfp4-fp8` |
+| GLM-5.3 | `glm-5.3`, `glm-5.3-mxfp4`, `glm-5.3-nvfp4` |
+| GLM-5.3-Flash | `glm-5.3-flash`, `glm-5.3-flash-nvfp4` |
+| gpt-oss-120b | `gpt-oss-120b` |
+| Kimi-K2.5 | `kimi-k2.5`, `kimi-k2.5-nvfp4` |
+| Kimi-K3 | `kimi-k3`, `kimi-k3-dspark` |
+| Kimi-K3.1 | `kimi-k3.1`, `kimi-k3.1-dspark` |
+| MiniMax-M2.5 | `minimax-m2.5`, `minimax-m2.5-nvfp4` |
+| MiniMax-M3 | `minimax-m3`, `minimax-m3-eagle3`, `minimax-m3-eagle3-gqa`, `minimax-m3-mxfp8`, `minimax-m3-nvfp4` |
+| MiniMax-M3.1-Flash | `minimax-m3.1-flash`, `minimax-m3.1-flash-dspark` |
+| Muse Spark | `muse-spark-open-816b-a42b`, `muse-spark-open-816b-a42b-nvfp4`, `muse-spark-open-dflash2`, `muse-spark-open-dspark` |
+| Qwen3.5-397B | `qwen3.5-397b-a17b`, `qwen3.5-397b-a17b-fp8`, `qwen3.5-397b-a17b-nvfp4`, `qwen3.5-397b-a17b-nvfp4-v2` |
+
+Every other model (Llama, Gemma, Qwen3-32B, and so on) and every other chip
+reports `case_not_covered`. A covered case can still be `extrapolated`: the
+artifact's certification coverage for it is then low, and a client must say so.
+Regenerate the table from the artifact's `case_context.models[*].names` when the
+pinned BLIS commit changes.
 
 The decision-stage artifact records the configuration dimensions its training
 varied.
@@ -1192,7 +1288,7 @@ For a Pareto result:
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
 - `front` is the optional decision-stage prediction over the same Results
-  (`available`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
+  (`available`, `reason_code`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
   `dimensions`, `front_basis`). Its `front_score` ranks points within one report
   and is not a probability. Read `basis` on each point before presenting a
   placement: `estimated` means the artifact's fallback answered because the
@@ -1215,8 +1311,36 @@ For a Pareto result:
   means the trial budget was spent. Exhaustion never means the search was
   exhaustive. `BLIS_PARETO_CONCURRENCY_LEVELS` overrides the
   closed-loop load grid.
+- A BLIS Pareto sweep plans which points of its topology-by-load grid to run
+  and reports `sweep.algorithm="screened_enumeration"`. `max_trials` is the full
+  grid and `evaluated` what ran. The rest are accounted for by `skipped_exact`
+  (points that cannot change the frontier: a pool with more workers than
+  requests in flight, or a load above one that clearly missed a latency bound),
+  `skipped_screened` (points of topologies another topology beat at every
+  anchor load, which is a heuristic) and `skipped_unrun` (the run cap or the
+  time budget stopped the plan); `anchor_concurrency` names the anchor loads and
+  `parallelism` how many simulator processes ran at once. The sizing goals'
+  own BLIS searches are unchanged and still report `enumerate`. See
+  [docs/pareto-validation.md](../../docs/pareto-validation.md#blis-sweeps) for
+  the rules and how they were validated.
 
-Pareto sweeps use `PARETO_MAX_TRIALS` (default 20), `PARETO_PARALLELISM`
+A BLIS sweep is deterministic: parallelism comes from configuration (the
+setting, lowered to the container's CPU quota and to what half its memory limit
+holds), never from the machine's load or core count, and the ledger comes back
+in the grid's order. It takes `BLIS_PARETO_BUDGET_SECONDS` (default 30; the
+request's `search_budget_seconds` and 60 are also ceilings),
+`BLIS_PARETO_PARALLELISM` (default 8), `BLIS_PARETO_MAX_RUNS` (default 400),
+`BLIS_PARETO_SCREENING` (`on`, or `off` to stop screening topologies out; the run
+cap and time budget still apply, so raise both to run every point that can be busy) and
+`BLIS_PARETO_SCREEN_TOLERANCE` (default 0.10). A plan is about 250 simulator
+runs, roughly fifty CPU-seconds, so a container limited to one CPU cannot finish
+one in the default budget: it returns the anchor loads only, with
+`budget_exhausted=true` and the points it did not reach in `skipped_unrun`. Give
+the pod at least two CPUs, or raise the budget.
+
+Pareto sweeps use `PARETO_MAX_TRIALS` (default 30 when the request enforces a
+latency bound, about 24 seconds; 40 when it does not, about 30 seconds, in waves of
+eight trials), `PARETO_PARALLELISM`
 (default 8), `PARETO_CANDIDATE_TIMEOUT_S` (default 8), and
 `PARETO_MAX_CONCURRENCY` (default 2 concurrent sweeps per worker, returning 429
 when exceeded). `PARETO_ALGORITHM` selects `random` (default) or `bayesian`; the

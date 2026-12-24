@@ -8,6 +8,8 @@ vi.mock('@/contexts/SettingsContext', () => ({
   simulatorSupportsBackend: () => true,
   useSettings: vi.fn(),
 }))
+const embed = vi.hoisted(() => ({ recipes: null as object | null }))
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => ({ recipes: embed.recipes }) }))
 vi.mock('@/lib/hooks/useCatalog', () => ({ useCatalog: vi.fn() }))
 vi.mock('@/lib/hooks/useCapabilities', () => ({ useCapabilities: vi.fn() }))
 vi.mock('@/lib/hooks/useDeployTargets', () => ({ useDeployTargets: vi.fn() }))
@@ -28,6 +30,7 @@ let host: HTMLDivElement
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  embed.recipes = null
   vi.mocked(useSettings).mockReturnValue({
     hydrated: true,
     defaultModel: '',
@@ -37,7 +40,6 @@ beforeEach(() => {
     inferenceBackend: 'vllm',
     simulator: 'aisim',
     costingsEnabled: false,
-    deploymentEnabled: false,
     deploymentTarget: null,
     defaultDeploymentTarget: null,
     preferredCloudProvider: null,
@@ -49,10 +51,13 @@ beforeEach(() => {
     setSimulator: vi.fn(),
     setBackendVersion: vi.fn(),
     setCostingsEnabled: vi.fn(),
-    setDeploymentEnabled: vi.fn(),
     setDeploymentTarget: vi.fn(),
     setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
+    recipesIncludeOlder: false,
+    recipesIncludeNewer: false,
+    setRecipesIncludeOlder: vi.fn(),
+    setRecipesIncludeNewer: vi.fn(),
     applyViewForSession: vi.fn(),
   })
   vi.mocked(useCatalog).mockReturnValue({
@@ -88,6 +93,7 @@ beforeEach(() => {
   })
   vi.mocked(useCapabilities).mockReturnValue({
     costings: { available: true, reason: null },
+    deploy: { available: true, reason: null },
     hfConfig: { available: true, reason: null },
     inferencex: { available: true, reason: null },
     assistant: { available: true, reason: null },
@@ -138,7 +144,7 @@ function deployTarget(overrides: Partial<DeployTarget>): DeployTarget {
 
 async function openDeploymentSection() {
   const toggle = [...host.querySelectorAll('button')]
-    .find(button => button.textContent?.includes('Deployment artifacts'))!
+    .find(button => button.textContent?.includes('Deployment target'))!
   expect(toggle).toBeTruthy()
   await act(async () => {
     toggle.click()
@@ -163,6 +169,7 @@ describe('costings availability', () => {
         available: false,
         reason: 'This deployment has no pricing service configured (AICOSTINGS_GATEWAY_URL is unset).',
       },
+      deploy: { available: true, reason: null },
       hfConfig: { available: true, reason: null },
       inferencex: { available: true, reason: null },
       assistant: { available: true, reason: null },
@@ -186,8 +193,42 @@ describe('costings availability', () => {
 })
 
 describe('deployment target selector', () => {
+  it('has no switch: the section is there whenever the deployment can render', async () => {
+    await render()
+
+    // Availability is a capability, not a preference, so nothing here turns
+    // deployment on; the section only chooses which target a dialog starts on.
+    expect(host.textContent).toContain('Deployment target')
+    expect(host.textContent).not.toContain('Deployment artifacts')
+    expect(host.querySelector('#settings-deployment-enabled')).toBeNull()
+    expect(host.textContent).not.toContain('Experimental. Adds a deploy action')
+    await openDeploymentSection()
+    expect(host.querySelector('#settings-deployment-target')).not.toBeNull()
+  })
+
+  it('names the missing configuration instead of a selector when nothing can render', async () => {
+    vi.mocked(useCapabilities).mockReturnValue({
+      costings: { available: true, reason: null },
+      deploy: {
+        available: false,
+        reason: 'This deployment has no service that renders deployment artifacts configured (AISIMULATORS_GATEWAY_URL is unset).',
+      },
+      hfConfig: { available: true, reason: null },
+      inferencex: { available: true, reason: null },
+      assistant: { available: true, reason: null },
+    })
+    await render()
+    await openDeploymentSection()
+
+    expect(host.querySelector('#settings-deployment-target')).toBeNull()
+    expect(host.textContent).toContain('AISIMULATORS_GATEWAY_URL is unset')
+    // Once the deployment is known to be unable, the targets are not requested.
+    // The first render, before the probe answers, may still have asked.
+    expect(vi.mocked(useDeployTargets)).toHaveBeenLastCalledWith(false)
+  })
+
   it('lists targets in service order and keeps an unavailable one visible with its reason', async () => {
-    settingsState({ deploymentEnabled: true })
+    settingsState({})
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [
         deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
@@ -216,7 +257,7 @@ describe('deployment target selector', () => {
   })
 
   it('warns when the saved target is no longer available', async () => {
-    settingsState({ deploymentEnabled: true, deploymentTarget: 'dynamo' })
+    settingsState({ deploymentTarget: 'dynamo' })
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [
         deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
@@ -238,7 +279,7 @@ describe('deployment target selector', () => {
   })
 
   it('warns when the service no longer offers the saved target', async () => {
-    settingsState({ deploymentEnabled: true, deploymentTarget: 'retired-target' })
+    settingsState({ deploymentTarget: 'retired-target' })
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true })],
       isLoading: false,
@@ -253,7 +294,7 @@ describe('deployment target selector', () => {
   })
 
   it('names the deployment default when the deployment configures one', async () => {
-    settingsState({ deploymentEnabled: true, defaultDeploymentTarget: 'llminferenceservice' })
+    settingsState({ defaultDeploymentTarget: 'llminferenceservice' })
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [
         deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true }),
@@ -272,7 +313,7 @@ describe('deployment target selector', () => {
   })
 
   it('falls back to the service default when the configured one is not offered', async () => {
-    settingsState({ deploymentEnabled: true, defaultDeploymentTarget: 'not-in-catalog' })
+    settingsState({ defaultDeploymentTarget: 'not-in-catalog' })
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [deployTarget({ id: 'llm-d', name: 'llm-d', isDefault: true })],
       isLoading: false,
@@ -287,7 +328,6 @@ describe('deployment target selector', () => {
 
   it('names the deployment default when replacing an unavailable saved target', async () => {
     settingsState({
-      deploymentEnabled: true,
       deploymentTarget: 'dynamo',
       defaultDeploymentTarget: 'llminferenceservice',
     })
@@ -314,7 +354,7 @@ describe('deployment target selector', () => {
   })
 
   it('shows a catalog error and invents no target', async () => {
-    settingsState({ deploymentEnabled: true })
+    settingsState({})
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: null,
       isLoading: false,
@@ -330,7 +370,7 @@ describe('deployment target selector', () => {
   })
 
   it('disables the selector and explains an empty target catalog', async () => {
-    settingsState({ deploymentEnabled: true })
+    settingsState({})
     vi.mocked(useDeployTargets).mockReturnValue({ targets: [], isLoading: false, error: null })
     await render()
     await openDeploymentSection()
@@ -342,7 +382,7 @@ describe('deployment target selector', () => {
   })
 
   it('does not call a first-available target the service default', async () => {
-    settingsState({ deploymentEnabled: true })
+    settingsState({})
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [deployTarget({ id: 'first-target', name: 'First target' })],
       isLoading: false,
@@ -358,7 +398,7 @@ describe('deployment target selector', () => {
   })
 
   it('does not claim a replacement when no target can replace the saved one', async () => {
-    settingsState({ deploymentEnabled: true, deploymentTarget: 'retired-target' })
+    settingsState({ deploymentTarget: 'retired-target' })
     vi.mocked(useDeployTargets).mockReturnValue({
       targets: [deployTarget({
         id: 'dynamo',
@@ -494,5 +534,46 @@ describe('validated model disclosure', () => {
     expect(panel).not.toBeNull()
     expect(panel!.textContent).toContain('tested-model')
     expect(panel!.querySelector('button')?.textContent).toContain('tested-model')
+  })
+})
+
+describe('recipes preferences', () => {
+  const offer = { match: { available: true, reason: null } }
+  const toggleSection = async () => {
+    const toggle = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Recipes'))!
+    await act(async () => { toggle.click(); await Promise.resolve() })
+  }
+
+  it('has no section for a reader whose console offered no recipes', async () => {
+    await render()
+
+    expect([...host.querySelectorAll('button')].some(button => button.textContent?.startsWith('Recipes'))).toBe(false)
+    expect(host.textContent).not.toContain('Show recipes for older releases')
+  })
+
+  it('offers both release families, off by default, when recipes were offered', async () => {
+    embed.recipes = offer
+    await render()
+    await toggleSection()
+
+    const older = host.querySelector<HTMLInputElement>('#settings-recipes-older')!
+    const newer = host.querySelector<HTMLInputElement>('#settings-recipes-newer')!
+    expect([older.checked, newer.checked]).toEqual([false, false])
+    expect(host.textContent).toContain('Show recipes for older releases')
+    expect(host.textContent).toContain('Show recipes for newer releases')
+  })
+
+  it('saves each choice through the setting it names', async () => {
+    embed.recipes = offer
+    const setters = { older: vi.fn(), newer: vi.fn() }
+    vi.mocked(useSettings).mockReturnValue({
+      ...vi.mocked(useSettings)(), setRecipesIncludeOlder: setters.older, setRecipesIncludeNewer: setters.newer,
+    })
+    await render()
+    await toggleSection()
+
+    await act(async () => host.querySelector<HTMLInputElement>('#settings-recipes-newer')!.click())
+    expect(setters.newer).toHaveBeenCalledExactlyOnceWith(true)
+    expect(setters.older).not.toHaveBeenCalled()
   })
 })

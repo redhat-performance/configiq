@@ -1,0 +1,40 @@
+{
+  "capturedAt": "2026-12-22T00:00:00Z",
+  "cards": [
+    {
+      "family": "Chat",
+      "hardware": [
+        "H200"
+      ],
+      "hub": "org/chat",
+      "id": "chat",
+      "name": "Chat",
+      "precision": [
+        "fp8"
+      ],
+      "recipes": 1,
+      "runs": 0
+    }
+  ],
+  "classes": [
+    {
+      "gpus": 8,
+      "name": "h200-8",
+      "nodes": 2,
+      "product": "NVIDIA-H200"
+    }
+  ],
+  "labels": [
+    "nvidia.com/gpu.product"
+  ],
+  "liveReview": true,
+  "models": [
+    "chat"
+  ],
+  "platform": "3.6",
+  "project": "team",
+  "projects": [
+    "team"
+  ],
+  "revision": "sha256:0c032fd92a1ecedb2e180d3bc5cd87c7cdb3d77f1626fceb455f27c74496b25b"
+}

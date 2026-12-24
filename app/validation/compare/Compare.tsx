@@ -25,6 +25,7 @@ import { GpuSystemInput } from '@/components/ui/GpuSystemInput'
 import { FieldHelp } from '@/components/ui/FieldHelp'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
+import { PageActions } from '@/components/layout/PageActions'
 import { WarningPanel } from '@/components/ui/WarningPanel'
 import { validationCompareLink, type ValidationCompareLinkValues } from '@/lib/deep-links/pages'
 import { defineAccessors } from '@/lib/deep-links/shared-view'
@@ -1042,15 +1043,13 @@ export default function BenchmarkComparisonPage() {
 
   return (
     <PageSection className={styles.page}>
+      <PageActions>
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.heading}>
-        <div>
-          <h1 className="gc-page-title">Benchmark comparison</h1>
-          <p className={styles.intro}>
-            Compare benchmark observations with simulator predictions.
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {(source || inferencexSource) && (
+        {(source || inferencexSource) && (
+          <div className={styles.headingAside}>
             <div className={styles.sourceBadges}>
               {source && <div className={styles.sourceBadge}>
                 <a href={source.url} target="_blank" rel="noreferrer">Benchmark data from Red Hat · Hugging Face</a>
@@ -1066,13 +1065,13 @@ export default function BenchmarkComparisonPage() {
                 </span>
               </div>}
             </div>
-          )}
-          {/* Last child, so the actions sit against the page's right edge even
-              when the source badges claim most of the row. */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
           </div>
+        )}
+        <div>
+          <h1 className="gc-page-title">Benchmark comparison</h1>
+          <p className={styles.intro}>
+            Compare benchmark observations with simulator predictions.
+          </p>
         </div>
       </div>
 

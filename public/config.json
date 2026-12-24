@@ -2,7 +2,6 @@
   "defaultBackend": "vllm",
   "embeddedDefaults": {
     "simulator": "blis",
-    "deploymentEnabled": true,
     "deploymentTarget": "llminferenceservice"
   },
   "defaultSystem": "h200_sxm",

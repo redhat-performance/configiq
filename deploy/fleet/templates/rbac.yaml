@@ -11,8 +11,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Exactly the kinds deploy/chart renders today. A resource type added to the
-  # site chart needs a matching rule here, or the upgrade fails half way.
+  # Exactly the kinds deploy/chart and the plugin chart render today. A resource
+  # type added to either chart needs a matching rule here, or the upgrade fails
+  # half way. scripts/check-fleet-chart.mjs renders the plugin chart with its
+  # recipes service on and fails when this Role does not cover what it renders.
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -21,6 +23,10 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["route.openshift.io"]
     resources: ["routes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The plugin chart's recipes service limits who may call it with one.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # `--atomic` implies `--wait`, and Helm's readiness check reads the pods and
   # replica sets behind each Deployment. Without these it times out on a

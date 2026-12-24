@@ -4,11 +4,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ resolveSiteUrl: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resolveSiteSettings: vi.fn() }));
 
 vi.mock('./src/site-url', () => ({
   bundlePublicPath: () => 'https://dashboard.example/_mf/configiq/',
-  resolveSiteUrl: mocks.resolveSiteUrl,
+  resolveSiteSettings: mocks.resolveSiteSettings,
 }));
 
 import ConfigIQPage from './ConfigIQPage';
@@ -32,8 +32,8 @@ describe('ConfigIQPage', () => {
   };
 
   beforeEach(() => {
-    mocks.resolveSiteUrl.mockReset();
-    mocks.resolveSiteUrl.mockResolvedValue('https://configiq.example');
+    mocks.resolveSiteSettings.mockReset();
+    mocks.resolveSiteSettings.mockResolvedValue({ url: 'https://configiq.example', recipes: null });
     // Kept detached: happy-dom only tries to load a frame that joins a document,
     // and this test reads attributes rather than the framed page.
     host = document.createElement('div');
@@ -75,11 +75,11 @@ describe('ConfigIQPage', () => {
     const frame = host.querySelector('iframe') as HTMLIFrameElement;
     expect(frame.src).toBe('https://configiq.example/predict');
     // Read beside the bundle, never compiled in: one image serves every install.
-    expect(mocks.resolveSiteUrl).toHaveBeenCalledWith('https://dashboard.example/_mf/configiq/');
+    expect(mocks.resolveSiteSettings).toHaveBeenCalledWith('https://dashboard.example/_mf/configiq/');
   });
 
   it('says why it cannot frame anything instead of guessing a site', async () => {
-    mocks.resolveSiteUrl.mockRejectedValue(new Error('The site configuration at https://dashboard.example/_mf/configiq/site.json returned 404.'));
+    mocks.resolveSiteSettings.mockRejectedValue(new Error('The site configuration at https://dashboard.example/_mf/configiq/site.json returned 404.'));
     await render();
 
     expect(host.querySelector('iframe')).toBeNull();

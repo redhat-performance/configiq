@@ -27,6 +27,7 @@ import { DebugPanel } from '@/components/DebugPanel/DebugPanel'
 import { exchangeRuns } from '@/lib/debug/types'
 import { CopyLinkButton } from '@/components/help/CopyLinkButton'
 import { TourButton } from '@/components/help/TourButton'
+import { PageActions } from '@/components/layout/PageActions'
 import { kvCacheLink, type KvCacheLinkValues, type MemoryFractionKind } from '@/lib/deep-links/pages'
 import { defineAccessors } from '@/lib/deep-links/shared-view'
 import { useSharedView } from '@/lib/deep-links/useSharedView'
@@ -651,19 +652,15 @@ export default function KvCacheCalc() {
   return (
     <div className={styles.page}>
       {/* Header */}
+      <PageActions>
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-          <div>
-            <h1 className="gc-page-title">KV cache calculator</h1>
-            <p className={styles.subtitle}>
-              Calculate KV cache memory requirements for any model on supported GPU systems.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">KV cache calculator</h1>
+        <p className={styles.subtitle}>
+          Calculate KV cache memory requirements for any model on supported GPU systems.
+        </p>
       </div>
 
       {linkWarnings.length > 0 && <WarningPanel warnings={linkWarnings} />}

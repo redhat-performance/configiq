@@ -260,3 +260,25 @@ export const KvCacheCalcRequestSchema = z.object({
 }).strict()
 
 export type KvCacheCalcRequest = z.infer<typeof KvCacheCalcRequestSchema>
+
+// ═══ ENGINE MEMORY REQUEST SCHEMA ═══
+
+/**
+ * Memory for one role of an engine section a previous run reported.
+ *
+ * The browser forwards the section it saved and names the role; the service
+ * reads every limit from it. No sizing field is accepted beside it, and the
+ * simulator is required so the answer's provenance can be checked.
+ */
+export const EngineMemoryRequestSchema = z.object({
+  model_path: z.string().min(1, 'model_path is required'),
+  system: z.string().min(1, 'system is required'),
+  simulator: z.string().min(1, 'simulator is required'),
+  engine: z.record(z.string(), z.unknown()),
+  role: z.enum(['agg', 'prefill', 'decode']),
+  isl: z.number().int().positive(),
+  osl: z.number().int().positive(),
+  model_config: z.record(z.string(), z.unknown()).nullish(),
+}).strict()
+
+export type EngineMemoryRequest = z.infer<typeof EngineMemoryRequestSchema>

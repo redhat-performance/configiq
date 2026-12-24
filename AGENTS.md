@@ -57,6 +57,7 @@ app/                    # Next.js App Router pages
   gpu-explorer/         # GPU Explorer tool
   hybrid-savings/       # Hybrid Savings tool
   routing/              # Routing Economics tool
+  recipes/              # Recipes tool: matched to approved hardware; only where a dashboard offers it
   settings/             # App settings
   api/                  # Next.js API routes — same-origin proxies and app APIs
     recommend/          # POST — GPU sizing
@@ -101,10 +102,12 @@ services/               # Backend Python microservices (FastAPI), built as
                         # Consumed by the services below as a uv path dependency.
   aisimulators/        # FastAPI boundary for AISim and BLIS simulator APIs
   aicostings/           # GPU + LLM pricing API (scrapes providers into Valkey)
+  aimanifests/          # Read-only recipe matching and manifest review. Cluster-local,
+                        # no write access; the hardware adapter is imported in one module
 ```
 
 The `services/` tree is Python (FastAPI + uv), separate from the Next.js
-frontend at the repo root. AISimulators wraps the aisimulate SDK for
+frontend at the repo root. AISimulators wraps the aisim SDK for
 AISim calculations and runs the pinned BLIS runtime for BLIS calculations.
 See each service's `README.md` for details.
 

@@ -6,11 +6,14 @@ ConfigIQ uses semantic versioning with git tags to version the UI and its
 container images. The image build workflows are stored in this repository under
 `.github/workflows/`.
 
-The deployment contract consists of seven container images:
+The deployment contract consists of eight container images:
 
 - `ghcr.io/redhat-performance/configiq` (Next.js webapp)
 - `ghcr.io/redhat-performance/aisimulators` (GPU sizing / estimation API)
 - `ghcr.io/redhat-performance/aicostings` (GPU / LLM pricing API)
+- `ghcr.io/redhat-performance/aimanifests` (read-only recipe matching and manifest
+  review, installed by the plugin chart; carries the published recipe catalog as of
+  its build)
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
 - `ghcr.io/redhat-performance/configiq-fleet` (in-cluster upgrade Job for the
   site release; see [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current))
@@ -59,9 +62,9 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
 
 3. Build, publish, and deploy the images using the workflows in
    `.github/workflows/build.yml` and `.github/workflows/tritonserver.yml`.
-   A release tag builds matching tags for the five `build.yml` images:
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+   A release tag builds matching tags for the six `build.yml` images:
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:X.Y.Z`
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:latest`
 
 4. **Confirm the release site rolled.** The release hosts follow `:latest` with
    `podman auto-update` and do not move at the same moment. The version checker
@@ -155,16 +158,43 @@ Published containers:
 - https://github.com/redhat-performance/configiq/pkgs/container/configiq
 - https://github.com/redhat-performance/configiq/pkgs/container/aisimulators
 - https://github.com/redhat-performance/configiq/pkgs/container/aicostings
+- https://github.com/redhat-performance/configiq/pkgs/container/aimanifests
 - https://github.com/redhat-performance/configiq/pkgs/container/tritonserver
+
+## The recipe catalog and the hardware adapter
+
+The `aimanifests` image fetches the recipe catalog that Inference Playbooks
+publishes while it builds, so **two builds of the same commit can carry different
+catalogs**. The image's `/capabilities` reports the catalog revision. CI passes
+that revision to the build so a new catalog is never masked by a cached layer, and
+the build fails, with no fallback, if the catalog is unreachable, does not match
+its provenance, comes from a modified tree or fails its digests. A release rebuilds
+with whatever is published at that moment. To ship a particular catalog, pass
+`--build-arg CATALOG_REVISION=<sha>`.
+
+The plugin chart's `recipes.image` names an image tag or digest and has no default.
+A release's `X.Y.Z` tag is the one to name. The plugin's own `plugin-v*` tags do not
+move it.
+
+The service pins the hardware adapter to one release asset with its hash in
+`services/aimanifests/pyproject.toml`. To move to a newer adapter, change the pin,
+update `DEPLOYABLE_TARGETS` in `tools/api_service/hardware.py` to the releases that
+adapter renders, and run the service tests, where the golden snapshot fails first if
+the adapter's snapshot format changed. Details are in the
+[service README](../services/aimanifests/README.md#the-adapter-seam).
 
 ## Bumping the simulation SDK
 
 The `aisimulators` and `aicostings` services install the **aisim** SDK from the
-Red Hat `redhat-performance/aisimulate` fork's GitHub Release assets — not PyPI.
-The distribution is named `aisim`, while the import packages keep their
-historical names: the services import the `aisimulate` / `aisimulate_core`
-namespaces (`aisimulators` directly for sizing; `aicostings` indirectly via
-`configiq.systems` for the GPU catalog). Each service lists one requirement per
+Red Hat `redhat-performance/aisim` fork's GitHub Release assets — not PyPI. (The
+fork was named `redhat-performance/aisimulate` until upstream renamed the
+project; GitHub redirects the old name, which older release tags still pin.)
+The distribution is named `aisim`, and the services import its canonical
+`aisim` / `aisim_core` packages (`aisim_core` directly for sizing; `aicostings`
+indirectly via `configiq.systems` for the GPU catalog). Upstream keeps
+`aisimulate` / `aisimulate_core` only as compatibility aliases, and some
+submodules no longer exist under them, so do not import through the aliases.
+Each service lists one requirement per
 Linux architecture, referenced by **exact download URL** rather than
 `name==version`, because the wheels are published only via the fork's Release
 (never PyPI); a direct URL forces pip to install that exact artifact. The
@@ -195,10 +225,21 @@ so rebuilds are reproducible. The wheels are produced by the fork's
 unless both are present. Bump the two URLs in the same commit whenever the
 release changes, so the architectures never drift.
 
-> **Note:** the aisim wheel pulls in a large JAX/optimization dependency
-> stack (jax, jaxlib, optax, google-vizier, tfp-nightly) as base dependencies,
-> so both service images are substantially larger than under the previous
-> two-wheel aiconfigurator 0.11/0.12 SDK.
+`deploy/api` is deleted and recreated for each SDK bump rather than merged
+forward: start from the upstream `main`, then merge the open upstream pull
+requests the service still depends on (read their heads from
+`refs/pull/<n>/head`, never from a branch that backs the pull request) and the
+fork-only `feat/deployment` workflow, then force-push `deploy/api` to the fork.
+Drop a carried change once upstream merges it. Everything stays in the fork:
+nothing is pushed to the upstream remote, and the pull request branches are not
+updated. Run the SDK's tests with the `pytest` range its `pyproject.toml` pins;
+a newer pytest breaks the SDK's `monkeypatch` isolation and fails dozens of
+memory-estimation tests that pass on the pinned range.
+
+> **Note:** the 0.15 wheel pulled a large JAX/optimization dependency stack
+> (jax, jaxlib, optax, google-vizier, tfp-nightly) in as base dependencies. From
+> 0.16 those are optional extras upstream, so the locks no longer carry them and
+> both service images shrink accordingly. Nothing in the services imports them.
 
 After bumping the SDK, rebuild the `aisimulators` image before assuming the new
 model configs are live. BLIS does not read the wheel's model configs: it prices
@@ -210,7 +251,7 @@ is an explicit unsupported response rather than a build-time import.
 BLIS comes from the upstream multi-arch release image
 `ghcr.io/inference-sim/blis:<tag>`, pinned by tag and index digest. The
 Containerfile copies `/usr/local/bin/blis` from it, so the image carries exactly
-the binary upstream published and no Go toolchain is involved. v0.25.0 carries
+the binary upstream published and no Go toolchain is involved. v0.26.0 carries
 every report the adapter reads, including `blis version --json`
 (inference-sim#2693), `blis catalog list` (#2695), the per-pool memory on the
 run's Result (#2694), the chip board power (#2696), and the version and catalog
@@ -250,6 +291,15 @@ on an arm64 runner, starts it, and checks the container is `aarch64` with a
 working `blis`, `kustomize`, and SDK import. Both halves of the pinned index are
 therefore exercised on every pull request, and the arm64 job is one of the
 required checks that gate a merge (see `scripts/required-checks.mjs`).
+
+The pin is v0.26.0, not the newest release. The v0.26.1, v0.26.2 and v0.26.3
+release images do not start: their binary was built from a file list
+(`go build … main.go`), so it carries no module build information and the
+start-up pin check added in v0.26.1 refuses it ("the binary carries no module
+build information"). `blis version --json` exits non-zero on them, which the
+image build, the smoke gate and `/simulators` all depend on. Before moving the
+pin past v0.26.0, run `blis version --json` from the candidate image; the smoke
+gate fails the same way.
 
 To move to a new BLIS build:
 

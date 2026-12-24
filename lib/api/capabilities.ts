@@ -21,6 +21,8 @@ export interface ServiceAvailability {
 
 export interface Capabilities {
   costings: ServiceAvailability
+  /** Whether this deployment can render a deployment artifact for download. */
+  deploy: ServiceAvailability
   hfConfig: ServiceAvailability
   inferencex: ServiceAvailability
   assistant: ServiceAvailability
@@ -30,6 +32,7 @@ const UNKNOWN_SERVICE: ServiceAvailability = { available: true, reason: null }
 
 export const UNKNOWN_CAPABILITIES: Capabilities = {
   costings: UNKNOWN_SERVICE,
+  deploy: UNKNOWN_SERVICE,
   hfConfig: UNKNOWN_SERVICE,
   inferencex: UNKNOWN_SERVICE,
   assistant: UNKNOWN_SERVICE,
@@ -54,6 +57,7 @@ export function parseCapabilities(payload: unknown): Capabilities {
   const record = isRecord(payload) ? payload : {}
   return {
     costings: parseService(record.costings),
+    deploy: parseService(record.deploy),
     hfConfig: parseService(record.hfConfig),
     inferencex: parseService(record.inferencex),
     assistant: parseService(record.assistant),

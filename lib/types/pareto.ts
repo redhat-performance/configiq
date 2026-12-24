@@ -161,14 +161,32 @@ export interface DecisionFrontDimension {
 }
 
 /**
+ * Why a decision-stage prediction is unavailable. `case_not_covered` means the
+ * stage holds no figures for this model or GPU and declines rather than invent
+ * them; the others are transient or generic failures.
+ */
+export type DecisionFrontReasonCode =
+  | 'case_not_covered'
+  | 'no_candidates'
+  | 'out_of_budget'
+  | 'timeout'
+  | 'failed'
+
+/**
  * A simulator's decision-stage prediction over a sweep's own Results.
  *
  * This is separate from `CandidateViews.pareto_front`, which is the measured
- * frontier. When the build or the artifact cannot answer, `available` is false
- * and `reason` says why; no prediction is substituted.
+ * frontier. When the build or the artifact cannot answer, `available` is false,
+ * `reason_code` classifies why and `reason` says so in plain language; no
+ * prediction is substituted.
  */
 export interface DecisionFrontReport {
   available: boolean
+  /**
+   * Null when available, and for a service that predates the field (its
+   * unavailable report is then unclassified and shown as a generic failure).
+   */
+  reason_code: DecisionFrontReasonCode | null
   reason: string | null
   epsilon: number | null
   points: DecisionFrontPoint[]
@@ -205,6 +223,19 @@ export interface FrontierSweep {
    * assume both modes were searched.
    */
   modesSearched: ('agg' | 'disagg')[] | null
+  /**
+   * A sweep that plans its points reports the grid it chose from
+   * (`maxTrials`), what ran (`evaluated`), and why the rest did not. `skippedExact`
+   * counts points that could not change the frontier, `skippedScreened` points
+   * of topologies another beat at every anchor load (a heuristic), and
+   * `skippedUnrun` points the plan meant to run that a cap or the time budget
+   * stopped. All three are absent for a sampled or fully enumerated sweep.
+   */
+  skippedExact?: number | null
+  skippedScreened?: number | null
+  skippedUnrun?: number | null
+  /** The loads every topology was screened at. */
+  anchorConcurrency?: number[] | null
 }
 
 /** State of the Pareto companion sweep that runs alongside a sizing request. */

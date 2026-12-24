@@ -125,3 +125,12 @@ evaluated engine roles. Version 1 documents remain readable and are upgraded in
 memory; a candidate's deduplication identity includes its sweep identifier,
 while result identity is unchanged. See
 [2026-11-30-unified-save-actions.md](2026-11-30-unified-save-actions.md).
+
+## Amendment (2026-12-23)
+
+A candidate's memory is completed when the saved results are opened, from the
+engine limits it kept, and is left out of the candidate's identity as cost is.
+The set is still stored only in the browser, but "nothing is sent to a ConfigIQ
+service" no longer holds once the page is opened: the candidate's model, GPU
+system, workload, and engine limits are sent to estimate it.
+See [2026-12-23-saved-candidate-memory.md](2026-12-23-saved-candidate-memory.md).

@@ -13,11 +13,20 @@ import {
   type ComparisonEntry,
   type ComparisonResultEntry,
 } from '@/lib/comparison/types';
+import type { EngineSection } from '@/lib/api/engine';
+import type { MemoryOutcome } from '@/lib/comparison/memory-backfill';
 import { CompareResults } from './CompareResults';
 
-const settings = vi.hoisted(() => ({ deploymentEnabled: false }));
-vi.mock('@/contexts/SettingsContext', () => ({
-  useSettings: () => settings,
+// Whether this deployment can render an artifact to download.
+const renderCapability = vi.hoisted(() => ({ available: false }));
+vi.mock('@/lib/hooks/useCapabilities', () => ({
+  useCapabilities: () => {
+    const available = { available: true, reason: null };
+    return {
+      costings: available, hfConfig: available, inferencex: available, assistant: available,
+      deploy: { available: renderCapability.available, reason: null },
+    };
+  },
 }));
 
 const embed = vi.hoisted(() => ({ canDeploy: false }));
@@ -178,7 +187,7 @@ function sectionMarks(label: string): string[] {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('localStorage', memoryStorage());
-  settings.deploymentEnabled = false;
+  renderCapability.available = false;
   embed.canDeploy = false;
   host = document.createElement('div');
   document.body.append(host);
@@ -228,7 +237,7 @@ describe('CompareResults', () => {
     expect(cellsFor('Workload')[1]).toContain('load chosen by the sweep');
     expect(cellsFor('Serving mode')[1]).toBe('aggregated');
     expect(cellsFor('GPUs')[1]).toBe('4');
-    // A candidate records no memory block, so those rows stay unavailable.
+    // This candidate kept no engine limits, so there is nothing to size it from.
     expect(cellsFor('Weight memory (GB)')[1]).toBe('—');
   });
 
@@ -387,19 +396,19 @@ describe('CompareResults', () => {
     expect(remove?.textContent).toBe('');
   });
 
-  it('offers the deployment action only when deployments are enabled', async () => {
+  it('offers the download only when this deployment can render an artifact', async () => {
     writeComparison(doc([entry(), entry({ id: 'b', name: 'Llama · H100', link: '/predict?n=2' })]));
     await render();
-    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Download manifest"]')).toBeNull();
 
-    settings.deploymentEnabled = true;
+    renderCapability.available = true;
     await render();
 
     // These snapshots predate deployment artifacts, so each control names its
     // column as well as the reason it cannot render one; two disabled controls
     // must not share a name.
     const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
-      '[aria-label^="Deploy artifact unavailable for "]',
+      '[aria-label^="Download manifest unavailable for "]',
     ));
     expect(deploy).toHaveLength(2);
     expect(deploy.map(button => button.textContent)).toEqual(['', '']);
@@ -412,15 +421,15 @@ describe('CompareResults', () => {
 
   it('replaces the download with the cluster action when a dashboard frames the page', async () => {
     writeComparison(doc([entry()]));
-    // The capability reply is what allows a framed deployment; the artifact
-    // setting controls the standalone download.
-    settings.deploymentEnabled = false;
+    // The capability reply is what allows a framed deployment; whether this
+    // deployment can render an artifact decides the standalone download.
+    renderCapability.available = false;
     embed.canDeploy = true;
     await render();
 
     // The console's own adapter creates the resource, so the row offers Deploy
     // and never the standalone download.
-    expect(host.querySelector('[aria-label^="Deploy artifact"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Download manifest"]')).toBeNull();
     const deploy = Array.from(host.querySelectorAll<HTMLButtonElement>(
       '[aria-label^="Deploy unavailable for "]',
     ));
@@ -519,6 +528,229 @@ describe('CompareResults', () => {
 
       expect(cellsFor('Cloud cost / month')).toEqual(['$14.6K']);
       expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBeNull();
+      expect(host.textContent).toContain('could not be saved');
+    });
+  });
+  describe('candidate memory', () => {
+    const evaluated = (value: boolean | number | string) => ({ value, source: 'evaluated' as const });
+    const savedEngine: EngineSection = {
+      model: 'meta-llama/Llama-3.1-70B',
+      backend: 'vllm',
+      backend_version: '0.9.2',
+      mode: 'agg',
+      agg: {
+        replicas: evaluated(1),
+        tensor_parallel_size: evaluated(4),
+        pipeline_parallel_size: evaluated(1),
+        data_parallel_size: evaluated(1),
+        context_parallel_size: evaluated(1),
+        decode_context_parallel_size: evaluated(1),
+        moe_tensor_parallel_size: evaluated(4),
+        moe_expert_parallel_size: evaluated(1),
+        max_model_len: evaluated(4096),
+        max_num_seqs: evaluated(32),
+        max_num_batched_tokens: evaluated(8192),
+        block_size: evaluated(64),
+        gpu_memory_utilization: evaluated(0.9),
+        enable_prefix_caching: { value: null, source: 'not-modeled' },
+        enable_chunked_prefill: evaluated(true),
+        kv_cache_dtype: evaluated('fp16'),
+        quantization: evaluated('fp8'),
+        extra_args: [],
+        env: {},
+      },
+      prefill: null,
+      decode: null,
+      router: null,
+    };
+    const sizable = (overrides: Partial<ComparisonCandidateEntry> = {}) => candidateEntry({
+      deployment: { engine: savedEngine, modelConfigData: null },
+      ...overrides,
+    });
+
+    async function renderSized(resolveMemory: (entry: ComparisonCandidateEntry) => Promise<MemoryOutcome>) {
+      await act(async () => {
+        root.render(<CompareResults resolveMemory={resolveMemory} />);
+      });
+    }
+
+    it('completes a saved candidate\'s memory and keeps it saved', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({
+        ok: true,
+        figures: { weightMemoryGb: 40, kvCachePerRequestMb: 512 },
+      });
+
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).toHaveBeenCalledTimes(1);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(cellsFor('KV cache / request (MB)')).toEqual(['512.0']);
+      expect(cellsFor('KV cache used (GB)')).toEqual(['—']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBe(40);
+      expect(host.textContent).not.toContain('Estimating');
+    });
+
+    it('says the memory is being estimated until the answer arrives', async () => {
+      writeComparison(doc([sizable()]));
+      let answer: (outcome: MemoryOutcome) => void = () => {};
+      const pending = new Promise<MemoryOutcome>(resolve => {
+        answer = resolve;
+      });
+
+      await renderSized(() => pending);
+
+      expect(sectionMarks('Memory')).toEqual(['Estimating…']);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['—']);
+
+      await act(async () => answer({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } }));
+
+      expect(sectionMarks('Memory')).toEqual(['']);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+    });
+
+    it('keeps the figures unavailable and gives the reason when the estimate is refused', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({
+        ok: false,
+        reason: 'The decode role does not state max_num_seqs.',
+      });
+
+      await renderSized(resolveMemory);
+
+      expect(sectionMarks('Memory')).toEqual(['Not estimated']);
+      expect(host.querySelector('[aria-label*="The decode role does not state max_num_seqs."]')).not.toBeNull();
+      expect(cellsFor('Weight memory (GB)')).toEqual(['—']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBeNull();
+    });
+
+    it('asks once per visit rather than again on every change to the set', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn().mockResolvedValue({ ok: false, reason: 'no' });
+
+      await renderSized(resolveMemory);
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks again about an imported candidate that reuses an id with different sizing inputs', async () => {
+      writeComparison(doc([sizable()]));
+      const resolveMemory = vi.fn()
+        .mockResolvedValueOnce({ ok: false, reason: 'no' })
+        .mockResolvedValueOnce({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } });
+      await renderSized(resolveMemory);
+      expect(sectionMarks('Memory')).toEqual(['Not estimated']);
+
+      const reused = sizable({ workload: { ...candidateEntry().workload, isl: 4096 } });
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+      if (!input) throw new Error('expected a file input');
+      const file = new File([JSON.stringify(doc([reused]))], 'set.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(resolveMemory).toHaveBeenCalledTimes(2);
+      expect(resolveMemory.mock.calls[1][0].workload.isl).toBe(4096);
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+    });
+
+    it('does not let a late refusal for replaced inputs mark the imported candidate', async () => {
+      writeComparison(doc([sizable()]));
+      let refuse: (outcome: MemoryOutcome) => void = () => {};
+      const slow = new Promise<MemoryOutcome>(resolve => {
+        refuse = resolve;
+      });
+      const resolveMemory = vi.fn()
+        .mockReturnValueOnce(slow)
+        .mockResolvedValueOnce({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } });
+      await renderSized(resolveMemory);
+
+      const reused = sizable({ workload: { ...candidateEntry().workload, isl: 4096 } });
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+      if (!input) throw new Error('expected a file input');
+      const file = new File([JSON.stringify(doc([reused]))], 'set.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => refuse({ ok: false, reason: 'stale refusal' }));
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(sectionMarks('Memory')).toEqual(['']);
+    });
+
+    it('does not ask about results, finished candidates, or candidates with no saved engine', async () => {
+      const finished = sizable({ id: 'done', candidateId: 'candidate-000002' });
+      finished.figures = { ...finished.figures, weightMemoryGb: 38, kvCachePerRequestMb: 400 };
+      writeComparison(doc([
+        entry(),
+        finished,
+        candidateEntry({ id: 'bare', candidateId: 'candidate-000003' }),
+      ]));
+      const resolveMemory = vi.fn();
+
+      await renderSized(resolveMemory);
+
+      expect(resolveMemory).not.toHaveBeenCalled();
+    });
+
+    it('keeps an estimate that could not be saved when the next candidate finishes', async () => {
+      const first = sizable({ id: 'first', candidateId: 'candidate-000001' });
+      const second = sizable({ id: 'second', candidateId: 'candidate-000002' });
+      writeComparison(doc([first, second]));
+      let writes = 0;
+      const store = localStorage;
+      vi.stubGlobal('localStorage', {
+        ...store,
+        getItem: (key: string) => store.getItem(key),
+        setItem: (key: string, value: string) => {
+          writes += 1;
+          if (writes === 1) throw new Error('quota');
+          store.setItem(key, value);
+        },
+      });
+
+      await act(async () => {
+        root.render(
+          <CompareResults
+            resolveMemory={async candidate => ({
+              ok: true,
+              figures: { weightMemoryGb: candidate.id === 'first' ? 40 : 50, kvCachePerRequestMb: null },
+            })}
+          />,
+        );
+      });
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0', '50.0']);
+    });
+
+    it('shows the figures but refuses to write when storage cannot be re-read', async () => {
+      writeComparison(doc([sizable()]));
+      const initial = loadComparison();
+      const load = vi.fn()
+        .mockReturnValueOnce(initial)
+        .mockReturnValue({ document: initial.document, problem: 'The saved set could not be read.' });
+
+      await act(async () => {
+        root.render(
+          <CompareResults
+            load={load}
+            resolveMemory={async () => ({
+              ok: true,
+              figures: { weightMemoryGb: 40, kvCachePerRequestMb: null },
+            })}
+          />,
+        );
+      });
+
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+      expect(loadComparison().document.entries[0].figures.weightMemoryGb).toBeNull();
       expect(host.textContent).toContain('could not be saved');
     });
   });

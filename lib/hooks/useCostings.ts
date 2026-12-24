@@ -49,6 +49,8 @@ export interface CostingsData {
   health: CostingsHealth | null
   modelsUpdatedAt: string | null
   modelsStale: boolean
+  /** Hosted-model records this build could not read and left out of `models`. */
+  rejectedModels?: number
   isLoading: boolean
   error: string | null
 }
@@ -176,6 +178,7 @@ interface CostingsResult {
   health: CostingsHealth | null
   modelsUpdatedAt: string | null
   modelsStale: boolean
+  rejectedModels: number
 }
 
 // A models-only consumer must not seed empty infrastructure maps for other
@@ -254,6 +257,7 @@ async function fetchCostings(source: PricingSource, scope: CostingsScope): Promi
     health: healthData as CostingsHealth | null,
     modelsUpdatedAt: modelsData?.updated_at ?? null,
     modelsStale: modelsData?.stale ?? false,
+    rejectedModels: modelsData?.rejectedModels ?? 0,
   }
 }
 
@@ -278,6 +282,7 @@ function resultToData(result: CostingsResult): CostingsData {
     health: result.health,
     modelsUpdatedAt: result.modelsUpdatedAt,
     modelsStale: result.modelsStale,
+    rejectedModels: result.rejectedModels,
     isLoading: false,
     error: null,
   }

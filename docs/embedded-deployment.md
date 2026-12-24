@@ -1,5 +1,8 @@
 # Embedded deployment
 
+For the roadmap, acceptance criteria and open design questions, see the
+[community plugin roadmap](community-plugin/README.md).
+
 > **Status.** The deployment renderer lives in AISimulators as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
 > `manifest`, and `services/aisimulators/README.md` is the contract for it. The
@@ -86,12 +89,13 @@ sequenceDiagram
   D-->>S: capabilities:response {deploy}
   D-->>S: navigation:offer(paths)
   D-->>S: plugin:identity(version)
+  D-->>S: recipes:offer(capabilities) when the service can match
   Note over S: first valid capability reply pins the origin
   S->>D: navigate:request(path)
   S->>D: deployment:request(review | submit | status)
   D->>K: /api/k8s as the signed-in user
   D-->>S: deployment:response
-  Note over S,D: every message checks origin, window and schema;<br/>a response must also match its request ID
+  Note over S,D: every message checks origin, window and schema,<br/>and a response must also match its request ID
 ```
 
 The child accepts only a versioned response with the current request ID, from
@@ -118,6 +122,18 @@ The console also announces the version of the bundle it is running, in a
 page folds it into the session and names it below the site's own version. A
 console that does not send one — or a page that predates it — simply shows no
 plugin line; the site never substitutes its own version for the bundle's.
+
+When the plugin chart has installed the recipes service, the console can also
+relay recipe requests. It announces that in a `recipes:offer` message after the
+reply, and only when the service answered the signed-in user's own request and can
+match, so a page that receives none shows no recipes control. The page then sends
+`recipes:request` messages, and the console calls the service through the
+dashboard's service proxy as the user, checks the answer against the shared
+schemas and replies with data or a coded error. The service is cluster-local and
+the page never reaches it, so the iframe still holds no credential. A reviewed
+recipe is created through the same `review` and `submit` operations as any other
+deployment. The messages are in
+[`shared/embed-protocol`](../shared/embed-protocol/README.md#recipes).
 
 `attachConfigiqAdapter` is the parent-side entry point.
 `createDeploymentOperations` discovers v1alpha2 support and projects where the
@@ -176,7 +192,6 @@ block:
 ```json
 "embeddedDefaults": {
   "simulator": "blis",
-  "deploymentEnabled": true,
   "deploymentTarget": "llminferenceservice"
 }
 ```
@@ -190,9 +205,10 @@ never starts on a value it cannot select or that the service would refuse. The
 site does not write a profile value to storage, so visiting it directly
 afterwards still starts from the site's own defaults.
 
-The block is initial input, not authority. The deployment-artifact switch is a
-preference; the control that reaches a cluster still renders nothing without
-the pinned capability handshake below, whatever this block says.
+The block is initial input, not authority. The control that reaches a cluster
+still renders nothing without the pinned capability handshake below, whatever
+this block says. An older block that still names `deploymentEnabled` keeps
+working: unknown keys are ignored, and that setting no longer exists.
 
 ## Rendering rule
 
@@ -215,11 +231,12 @@ Recommend sizing and Predict performance show one **Deploy** control in the
 result header, and Recommend sizing repeats it per frontier row. Framed by a
 dashboard, Deploy opens the dialog below and creates the serving resource over
 the dashboard's proxy; the capability reply is what allows it, independently of
-the experimental Deployment artifacts setting. A standalone page has no cluster to
-create into, so the same position offers **Deploy artifact** when that setting
-is on, which downloads the bundle; the dialog's **Download files** action
-produces the same bundle for a framed reader who would rather apply it
-themselves. The two controls never render together.
+whether the deployment can render a download. A standalone page has no cluster to
+create into, so the same position offers **Download**, which saves the bundle,
+whenever this deployment can render one (`deploy` in `/api/capabilities`); the
+dialog's **Download files** action produces the same bundle for a framed reader
+who would rather apply it themselves. The two controls never render together.
+A control that cannot act is absent, not disabled.
 
 1. Opening the dialog automatically loads the projects you are permitted to deploy
    to, showing a loading state while the check runs; select a project once the

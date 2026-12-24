@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import re
-from collections import Counter
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
@@ -27,9 +26,16 @@ GCP_A2_COMPONENT_SKUS = {
     ("Storage", "LocalSSD"): ("ssd", r"SSD backed Local Storage(?: in .+)?"),
 }
 
+# Provider names as the providers brand themselves; the id is only a fallback.
+PROVIDER_LABELS = {"aws": "AWS", "azure": "Microsoft Azure", "gcp": "Google Cloud", "ibmcloud": "IBM Cloud"}
+
 # These aliases describe *different* physical GPUs from the SDK identities used
 # by the legacy aggregate feed. Do not inherit those historical approximations.
 UNSUPPORTED_VARIANTS = {"p4d.24xlarge", "Standard_ND96asr_v4", "Standard_NC80adis_H100_v5"}
+
+
+class IncompleteCollection(ValueError):
+    """A provider collection missed part of its scope, so it must not replace a complete snapshot."""
 
 
 def snapshot(offers: list[RentalOffer], scope: dict) -> dict:
@@ -41,7 +47,7 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
     """The provider is fetched once; this is a second view of the raw records."""
     curated = load_curated_offers().rented
     if any(record.get("collection_partial") for record in records):
-        raise ValueError("Incomplete provider collection; retain the last complete snapshot")
+        raise IncompleteCollection("Incomplete provider collection; retain the last complete snapshot")
     result: dict[tuple, RentalOffer] = {}
     now = datetime.now(UTC)
     managed = set()
@@ -60,7 +66,7 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
             hourly_cost=record["instance_hourly_cost"], rate_kind=kind,
             max_instances_per_replica=prior.max_instances_per_replica if prior else None,
             interconnect=prior.interconnect if prior else None,
-            source=PriceSource(kind="automated", label=f"{provider.upper()} public instance price",
+            source=PriceSource(kind="automated", label=f"{PROVIDER_LABELS.get(provider, provider.upper())} public instance price",
                                url=record["source_url"], retrieved_at=now, effective_at=record.get("effective_at")),
         )
         key = (region, name, kind)
@@ -83,6 +89,9 @@ def snapshot_from_rates(provider: str, records: list[RateRecord]) -> dict:
                                             "rate_kinds": ["on_demand", "spot"]})
 
 
+COREWEAVE_REGION = "global"
+
+
 class CoreWeavePricingParser(HTMLParser):
     """Read the published GPU rows, not desktop/mobile price duplicates.
 
@@ -93,47 +102,44 @@ class CoreWeavePricingParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.depth = 0
-        self.region = ""
-        self.region_text: list[str] | None = None
         self.row_depth: int | None = None
         self.cell_depth: int | None = None
         self.cell: list[str] = []
         self.cells: list[str] = []
-        self.rows: list[tuple[str, list[str]]] = []
+        self.rows: list[list[str]] = []
+        self.unrecognized = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == "h5":
-            self.region_text = []
         if tag != "div":
             return
         self.depth += 1
         classes = attrs.get("class", "").split()
-        if "kubernetes-gpu-pricing" in classes:
+        # A product listed in more than one CMS collection carries a combined
+        # token such as `gpu-pricing-and-kubernetes-gpu-pricing`.
+        if any(token == "kubernetes-gpu-pricing" or token.endswith("-and-kubernetes-gpu-pricing") for token in classes):
             self.row_depth = self.depth
             self.cells = []
         elif self.row_depth is not None and "table-v2-cell" in classes:
             self.cell_depth = self.depth
             self.cell = []
+        elif self.row_depth is None and "table-row-v2" in classes and any("gpu-pricing" in token for token in classes):
+            # Looks like a GPU price row but is not a recognised variant: never
+            # skip it silently, or a listed product would vanish from the snapshot.
+            self.unrecognized += 1
 
     def handle_data(self, data):
-        if self.region_text is not None:
-            self.region_text.append(data)
         if self.cell_depth is not None:
             self.cell.append(data)
 
     def handle_endtag(self, tag):
-        if tag == "h5" and self.region_text is not None:
-            label = " ".join(self.region_text).strip().upper()
-            self.region = {"REGION: NORTH AMERICA": "north-america", "REGION: EUROPE": "europe"}.get(label, "")
-            self.region_text = None
         if tag != "div":
             return
         if self.cell_depth == self.depth:
             self.cells.append(" ".join(" ".join(self.cell).split()))
             self.cell_depth = None
         if self.row_depth == self.depth:
-            self.rows.append((self.region, self.cells))
+            self.rows.append(self.cells)
             self.row_depth = None
         self.depth -= 1
 
@@ -153,22 +159,22 @@ def parse_coreweave_prices(
 ) -> list[RentalOffer]:
     parser = CoreWeavePricingParser()
     parser.feed(html)
-    if complete_page:
-        # The public page currently publishes the same product rows in two
-        # regional tables. Validate that contract before replacing the provider
-        # snapshot. Do not hardcode prices or demand that delisted GPUs remain.
-        regions = {region for region, _ in parser.rows}
-        if (not html.rstrip().lower().endswith("</html>") or regions != {"north-america", "europe"}
-                or "w-pagination-next" in html or any(len(cells) not in {8, 9} for _, cells in parser.rows)):
-            raise ValueError("CoreWeave pricing page is incomplete or its table contract changed")
-        tables = [Counter((cells[0], cells[1], cells[2]) for region, cells in parser.rows if region == name)
-                  for name in ("north-america", "europe")]
-        if tables[0] != tables[1]:
-            raise ValueError("CoreWeave regional product tables differ; completeness requires review")
+    if parser.unrecognized:
+        raise ValueError("CoreWeave GPU pricing rows use an unrecognised layout")
+    # The public page publishes one GPU table with no regional split. Validate
+    # that contract before replacing the provider snapshot. Do not hardcode
+    # prices or demand that delisted GPUs remain. A regional split returning
+    # would repeat product rows, which fails as duplicate offers.
+    if complete_page and (
+        not html.rstrip().lower().endswith("</html>") or not parser.rows
+        or "w-pagination-next" in html or any(len(cells) not in {8, 9} for cells in parser.rows)
+    ):
+        raise ValueError("CoreWeave pricing page is incomplete or its table contract changed")
     offers = []
     now = datetime.now(UTC)
-    for region, cells in parser.rows:
-        if not region or len(cells) not in {8, 9}:
+    region = COREWEAVE_REGION
+    for cells in parser.rows:
+        if len(cells) not in {8, 9}:
             raise ValueError("CoreWeave GPU pricing layout changed")
         name = cells[0]
         system = COREWEAVE_SYSTEMS.get(name)
@@ -256,22 +262,22 @@ def parse_gcp_a2_prices(skus: list[dict], regions: list[str]) -> list[RentalOffe
             if hourly > 0:
                 components[component].append((hourly, sku.get("skuId", ""), current.get("effectiveTime")))
         if any(len(matches) != 1 for matches in components.values()):
-            raise ValueError(f"GCP region {region} has incomplete or ambiguous A2 Ultra component prices")
+            raise ValueError(f"Google Cloud region {region} has incomplete or ambiguous A2 Ultra component prices")
         rates = {key: matches[0][0] for key, matches in components.items()}
         for count in (1, 2, 4, 8):
             name = f"a2-ultragpu-{count}g"
             offers.append(RentalOffer(
                 id=f"gcp:{region}:{name}:on_demand", system_id="a100_sxm", provider="gcp",
-                provider_region=f"gcp.{region}", instance_name=f"GCP {name}", gpu_count=count,
+                provider_region=f"gcp.{region}", instance_name=name, gpu_count=count,
                 hourly_cost=count * (rates["gpu"] + 12 * rates["cpu"] + 170 * rates["ram"] + 375 * rates["ssd"]),
                 rate_kind="on_demand", source=PriceSource(
-                    kind="automated", label="GCP public catalogue: GPU + vCPU + RAM + bundled Local SSD",
+                    kind="automated", label="Google Cloud public catalogue: GPU + vCPU + RAM + bundled Local SSD",
                     url=GCP_SKUS_URL,
                     retrieved_at=now, effective_at=max(match[0][2] or "" for match in components.values()) or None,
                 ),
             ))
     if not offers:
-        raise ValueError("GCP catalogue has no unambiguous complete A2 Ultra prices; component mapping requires validation")
+        raise ValueError("Google Cloud catalogue has no unambiguous complete A2 Ultra prices; component mapping requires validation")
     return offers
 
 
@@ -286,24 +292,24 @@ async def scrape_gcp_offers(session: aiohttp.ClientSession) -> dict:
             async with session.get(GCP_SKUS_URL, params=params, headers={"X-Goog-Api-Key": key},
                                    allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as response:
                 if response.status != 200:
-                    raise RuntimeError(f"GCP public catalogue returned HTTP {response.status}")
+                    raise RuntimeError(f"Google Cloud public catalogue returned HTTP {response.status}")
                 data = await response.json()
         except (aiohttp.ClientError, TimeoutError):
             # Transport exceptions may contain request details; never expose credentials.
-            raise RuntimeError("GCP public catalogue request failed") from None
+            raise RuntimeError("Google Cloud public catalogue request failed") from None
         if (not isinstance(data, dict) or not isinstance(data.get("skus"), list)
                 or any(not isinstance(sku, dict) for sku in data["skus"])
                 or not isinstance(data.get("nextPageToken", ""), str)):
-            raise ValueError("GCP public catalogue returned an invalid page")
+            raise ValueError("Google Cloud public catalogue returned an invalid page")
         skus.extend(data["skus"])
         token = data.get("nextPageToken", "")
         if not token:
             break
         if token in seen:
-            raise ValueError("Repeated GCP pagination token")
+            raise ValueError("Repeated Google Cloud pagination token")
         seen.add(token)
     regions = [region.strip() for region in os.getenv("GCP_PRICING_REGIONS", "us-central1").split(",") if region.strip()]
     offers = parse_gcp_a2_prices(skus, regions)
-    return snapshot(offers, {"instances": [f"GCP a2-ultragpu-{count}g" for count in (1, 2, 4, 8)],
+    return snapshot(offers, {"instances": [f"a2-ultragpu-{count}g" for count in (1, 2, 4, 8)],
                              "regions": [f"gcp.{region}" for region in regions] + ["gcp.public-reference"],
                              "rate_kinds": ["on_demand"]})

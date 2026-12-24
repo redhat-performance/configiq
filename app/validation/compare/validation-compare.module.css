@@ -17,6 +17,13 @@
 
 .heading { margin-bottom: 24px; }
 
+/* The page actions float at the top right. The sources float below them, and
+   the intro wraps around both, so a flex row here would be narrowed by the
+   actions for its whole height. */
+.heading { display: block; }
+.heading::after { content: ''; display: table; clear: both; }
+.headingAside { float: right; clear: right; margin-left: 24px; max-width: 60%; }
+
 
 .intro,
 .cardHead p,
@@ -631,6 +638,9 @@
   .assumptionsHead,
   .filterFooter,
   .settingsRow { flex-direction: column; align-items: flex-start; }
+  .heading { display: flex; }
+  .heading::after { display: none; }
+  .headingAside { order: 1; float: none; max-width: none; margin: 12px 0 0; }
   .resolveStatus { justify-content: flex-start; }
   .flipCard { min-height: 460px; }
 }

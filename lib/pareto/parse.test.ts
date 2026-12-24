@@ -111,6 +111,69 @@ describe('parseSweep', () => {
     expect(parseSweep({ modes_searched: null })?.modesSearched).toBeNull();
   });
 
+  it('keeps what a planned sweep reported it left out', () => {
+    expect(
+      parseSweep({
+        max_trials: 728,
+        evaluated: 252,
+        skipped_exact: 165,
+        skipped_screened: 311,
+        skipped_unrun: 0,
+        anchor_concurrency: [4, 32, 'x'],
+      }),
+    ).toMatchObject({
+      maxTrials: 728,
+      evaluated: 252,
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    });
+  });
+
+  it('reports no plan facts as null for a sampled sweep', () => {
+    const sweep = parseSweep({ algorithm: 'random', evaluated: 20 });
+
+    expect(sweep?.skippedExact).toBeNull();
+    expect(sweep?.skippedScreened).toBeNull();
+    expect(sweep?.skippedUnrun).toBeNull();
+    expect(sweep?.anchorConcurrency).toBeNull();
+  });
+
+  it('reads the camelCase sweep the same-origin proxy forwards', () => {
+    expect(
+      parseSweep({
+        maxTrials: 728,
+        evaluated: 252,
+        budgetExhausted: true,
+        strictSla: true,
+        algorithm: 'screened_enumeration',
+        seed: 7,
+        windowMinGpus: 1,
+        windowMaxGpus: 8,
+        modesSearched: ['agg', 'disagg', 'pd'],
+        skippedExact: 165,
+        skippedScreened: 311,
+        skippedUnrun: 0,
+        anchorConcurrency: [4, 32, 'x'],
+      }),
+    ).toEqual({
+      maxTrials: 728,
+      evaluated: 252,
+      budgetExhausted: true,
+      strictSla: true,
+      algorithm: 'screened_enumeration',
+      seed: 7,
+      windowMinGpus: 1,
+      windowMaxGpus: 8,
+      modesSearched: ['agg', 'disagg'],
+      skippedExact: 165,
+      skippedScreened: 311,
+      skippedUnrun: 0,
+      anchorConcurrency: [4, 32],
+    });
+  });
+
   it('returns no sweep facts when the service sent none', () => {
     expect(parseSweep(null)).toBeNull();
   });
@@ -140,15 +203,17 @@ describe('parseDecisionFront', () => {
     expect(front!.artifact?.writer_commit).toBe('519a9d96');
   });
 
-  it('keeps an unavailable report and the reason instead of inventing a prediction', () => {
+  it('keeps an unavailable report, its code and its reason instead of inventing a prediction', () => {
     const front = parseDecisionFront({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
     });
 
     expect(front).toEqual({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
       epsilon: null,
       points: [],
       certification: null,
@@ -157,6 +222,39 @@ describe('parseDecisionFront', () => {
       dimensions: [],
       front_basis: null,
     });
+  });
+
+  it.each(['no_candidates', 'out_of_budget', 'timeout', 'failed'])(
+    'reads the %s reason code',
+    code => {
+      expect(parseDecisionFront({ available: false, reason_code: code, reason: 'x' })?.reason_code)
+        .toBe(code);
+    },
+  );
+
+  it('tolerates a service that predates the reason code', () => {
+    const front = parseDecisionFront({ available: false, reason: 'No prediction.' });
+
+    expect(front).toMatchObject({ available: false, reason_code: 'failed', reason: 'No prediction.' });
+  });
+
+  it('reads a reason code it does not know as a generic failure', () => {
+    expect(parseDecisionFront({ available: false, reason_code: 'quota_exceeded', reason: 'x' })?.reason_code)
+      .toBe('failed');
+    expect(parseDecisionFront({ available: false, reason_code: 7, reason: 'x' })?.reason_code)
+      .toBe('failed');
+  });
+
+  it('carries no reason code on an available report', () => {
+    const front = parseDecisionFront({
+      available: true,
+      reason_code: 'failed',
+      epsilon: 0.05,
+      points: [],
+    });
+
+    expect(front?.available).toBe(true);
+    expect(front?.reason_code).toBeNull();
   });
 
   it('keeps the training-support caveat and dimension classes the service reported', () => {

@@ -1,0 +1,41 @@
+{
+  "adapter": {
+    "snapshotApiVersion": "hardware.inference.openshift.io/v1alpha1",
+    "version": "0.1.0a5"
+  },
+  "catalog": {
+    "available": false,
+    "reason": "Catalog browsing is not available in this release."
+  },
+  "deployableTargets": [
+    {
+      "platform": "rhoai",
+      "version": "3.6"
+    }
+  ],
+  "inputs": {
+    "catalog": {
+      "dirty": false,
+      "entries": 1,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "schemaVersion": 2
+    },
+    "snapshot": {
+      "capturedAt": "2026-12-22T00:00:00Z",
+      "platform": "3.6",
+      "revision": "sha256:012664b952fe67995d81fbc035b2f364f4373fd4cdd8255eb32c62e1508e50dd"
+    }
+  },
+  "liveReview": {
+    "available": true,
+    "reason": null
+  },
+  "match": {
+    "available": true,
+    "reason": null
+  },
+  "service": {
+    "name": "aimanifests",
+    "version": "0.1.0"
+  }
+}

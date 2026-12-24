@@ -19,9 +19,10 @@ beforeEach(() => {
   localStorage.clear()
   vi.mocked(useSettings).mockReturnValue({
     hydrated: true, defaultModel: '', defaultSystem: '', hfToken: '', backendVersion: '', inferenceBackend: 'vllm', simulator: 'aisim',
-    costingsEnabled: false, deploymentEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null, preferredCloudProvider: null, pricingSource: 'merged',
+    costingsEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null, preferredCloudProvider: null, pricingSource: 'merged',
     setDefaultModel: vi.fn(), setDefaultSystem: vi.fn(), setHfToken: vi.fn(), setInferenceBackend: vi.fn(), setSimulator: vi.fn(), setBackendVersion: vi.fn(),
-    setCostingsEnabled: vi.fn(), setDeploymentEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(), setPricingSource: vi.fn(),
+    setCostingsEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(), setPricingSource: vi.fn(),
+    recipesIncludeOlder: false, recipesIncludeNewer: false, setRecipesIncludeOlder: vi.fn(), setRecipesIncludeNewer: vi.fn(),
     applyViewForSession: vi.fn(),
   })
   vi.mocked(useCostings).mockReturnValue({
@@ -63,5 +64,31 @@ describe('Sources shared assumptions', () => {
     await click('Reset assumptions'); await click('Purchased hardware')
     expect(host.querySelector<HTMLInputElement>('#cost-assumption-hardwareLifeYears')!.value).toBe('4')
     expect(JSON.parse(localStorage.getItem(COST_ASSUMPTIONS_STORAGE_KEY)!)).toEqual({})
+  })
+})
+
+describe('Sources cloud provider preference', () => {
+  const rate = { on_demand: 1, reserved_1yr: null, reserved_3yr: null, spot_median: null, rate_basis: 'gpu_hour' as const, gpus_per_instance: 1 }
+
+  it('shows provider names as written and keeps the stored preference on the provider id', async () => {
+    const setPreferredCloudProvider = vi.fn()
+    vi.mocked(useSettings).mockReturnValue({ ...vi.mocked(useSettings)(), setPreferredCloudProvider })
+    vi.mocked(useCostings).mockReturnValue({
+      ...vi.mocked(useCostings)(true, 'merged'),
+      gpuCloudRates: new Map([['h100_sxm', {
+        'aws.us-east-1': rate, 'azure.eastus': rate, 'ibmcloud.us-south': rate, 'ibmcloud.eu-de': rate, 'vastai.marketplace': rate,
+      }]]),
+    })
+    await render()
+    const groups = [...host.querySelectorAll('button[aria-expanded]')].map(button => button.textContent ?? '')
+    expect(groups).toEqual(expect.arrayContaining([
+      expect.stringContaining('IBM Cloud'), expect.stringContaining('Vast.ai'), expect.stringContaining('Azure'),
+    ]))
+    expect(groups.some(group => /IBMCLOUD|VASTAI/.test(group))).toBe(false)
+    expect(groups.find(group => group.includes('IBM Cloud'))).toContain('2 regions')
+
+    await click(groups.find(group => group.includes('IBM Cloud'))!)
+    await click('us-south')
+    expect(setPreferredCloudProvider).toHaveBeenCalledWith('ibmcloud.us-south')
   })
 })

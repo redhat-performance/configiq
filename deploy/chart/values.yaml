@@ -65,7 +65,13 @@ aisimulators:
     port: 7860
   resources:
     requests:
-      cpu: 200m
+      # A Pareto sweep runs many short simulator processes at once, about fifty
+      # CPU-seconds of work for a BLIS sweep, so the request reserves a core and
+      # the pod may burst above it. A CPU *limit* is honoured: the service reads
+      # it and runs no more simulator processes at once than it allows, so a
+      # sweep on a one-core limit takes several times as long and may stop at
+      # its time budget with a partial frontier, which the response reports.
+      cpu: "1"
       memory: 512Mi
     limits:
       # A sweep starts simulator workers only while the host-memory budget
@@ -75,6 +81,26 @@ aisimulators:
       # released aisimulators:0.5.2 image at 2Gi a 20-trial sweep evaluated
       # nothing; at 8Gi it evaluated all 20 and stayed near 1.1GiB resident.
       memory: 8Gi
+  # How much a Pareto sweep may do. These are the cluster defaults, which assume
+  # the sweep has a node to itself more often than the public site does: a
+  # longer time budget and more simulator processes at once than the image's
+  # own defaults. Parallelism is only a ceiling. The service lowers it to the
+  # pod's CPU limit and to what its memory limit holds.
+  pareto:
+    # BLIS: the search's time budget in seconds (the API caps it at 60), the
+    # simulator processes it may run at once, and the most runs it may start.
+    blisBudgetSeconds: 60
+    blisParallelism: 16
+    blisMaxRuns: 640
+    # "on" screens out topologies another topology beats at the anchor loads and
+    # runs about a third of the grid. "off" stops screening, so every point that
+    # can be busy runs (574 of 728 for a one-node grid), as long as blisMaxRuns
+    # and blisBudgetSeconds leave room and the CPU is there to spare.
+    blisScreening: "on"
+    # AISim: trials in the sweep and how many run at once. A trial takes about
+    # six seconds, so 80 trials at 16 at a time is five waves.
+    aisimTrials: 80
+    aisimParallelism: 16
 
 # The pricing service. It scrapes public provider catalogues into Valkey on a
 # schedule, so it needs egress to those catalogues. An install without egress

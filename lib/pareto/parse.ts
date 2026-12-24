@@ -11,6 +11,7 @@ import type {
   DecisionFrontDimension,
   DecisionFrontMembership,
   DecisionFrontPoint,
+  DecisionFrontReasonCode,
   DecisionFrontReport,
   FrontierSweep,
 } from '../types/pareto'
@@ -239,6 +240,26 @@ function parseDecisionFrontArtifact(value: unknown): DecisionFrontArtifact | nul
   }
 }
 
+const DECISION_FRONT_REASON_CODES: ReadonlySet<string> = new Set([
+  'case_not_covered',
+  'no_candidates',
+  'out_of_budget',
+  'timeout',
+  'failed',
+])
+
+/**
+ * The classification of an unavailable report. A service that predates the
+ * field sends none, and a newer one may send a code this client does not know;
+ * both are a generic failure, so the reason text is shown without a claim about
+ * its cause.
+ */
+function parseDecisionFrontReasonCode(value: unknown): DecisionFrontReasonCode {
+  return typeof value === 'string' && DECISION_FRONT_REASON_CODES.has(value)
+    ? (value as DecisionFrontReasonCode)
+    : 'failed'
+}
+
 /**
  * Parse the optional decision-stage report. Its prediction is separate from the
  * measured frontier; a malformed or absent report yields null rather than a
@@ -251,6 +272,7 @@ export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
   if (!value.available) {
     return {
       available: false,
+      reason_code: parseDecisionFrontReasonCode(value.reason_code),
       reason,
       epsilon: null,
       points: [],
@@ -272,6 +294,7 @@ export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
   if (value.extrapolated !== undefined && typeof value.extrapolated !== 'boolean') return null
   return {
     available: true,
+    reason_code: null,
     reason,
     epsilon: value.epsilon,
     points: points as DecisionFrontPoint[],
@@ -283,22 +306,39 @@ export function parseDecisionFront(value: unknown): DecisionFrontReport | null {
   }
 }
 
+/**
+ * Parse the sweep facts. The service sends snake_case; the same-origin
+ * `/api/recommend` proxy forwards the already-parsed camelCase form, so both
+ * spellings are read.
+ */
 export function parseSweep(value: unknown): FrontierSweep | null {
   if (!isRecord(value)) return null
-  const number = (raw: unknown): number | null => (typeof raw === 'number' ? raw : null)
+  const pick = (snake: string, camel: string): unknown => value[snake] ?? value[camel]
+  const number = (snake: string, camel: string): number | null => {
+    const raw = pick(snake, camel)
+    return typeof raw === 'number' ? raw : null
+  }
+  const modes = pick('modes_searched', 'modesSearched')
+  const anchors = pick('anchor_concurrency', 'anchorConcurrency')
+  const strictSla = pick('strict_sla', 'strictSla')
+  const algorithm = value.algorithm
   return {
-    maxTrials: number(value.max_trials),
-    evaluated: number(value.evaluated),
-    budgetExhausted: value.budget_exhausted === true,
-    strictSla: typeof value.strict_sla === 'boolean' ? value.strict_sla : null,
-    algorithm: typeof value.algorithm === 'string' ? value.algorithm : null,
-    seed: number(value.seed),
-    windowMinGpus: number(value.window_min_gpus),
-    windowMaxGpus: number(value.window_max_gpus),
-    modesSearched: Array.isArray(value.modes_searched)
-      ? value.modes_searched.filter(
-          (mode): mode is 'agg' | 'disagg' => mode === 'agg' || mode === 'disagg',
-        )
+    maxTrials: number('max_trials', 'maxTrials'),
+    evaluated: number('evaluated', 'evaluated'),
+    budgetExhausted: pick('budget_exhausted', 'budgetExhausted') === true,
+    strictSla: typeof strictSla === 'boolean' ? strictSla : null,
+    algorithm: typeof algorithm === 'string' ? algorithm : null,
+    seed: number('seed', 'seed'),
+    windowMinGpus: number('window_min_gpus', 'windowMinGpus'),
+    windowMaxGpus: number('window_max_gpus', 'windowMaxGpus'),
+    modesSearched: Array.isArray(modes)
+      ? modes.filter((mode): mode is 'agg' | 'disagg' => mode === 'agg' || mode === 'disagg')
+      : null,
+    skippedExact: number('skipped_exact', 'skippedExact'),
+    skippedScreened: number('skipped_screened', 'skippedScreened'),
+    skippedUnrun: number('skipped_unrun', 'skippedUnrun'),
+    anchorConcurrency: Array.isArray(anchors)
+      ? anchors.filter((level): level is number => typeof level === 'number')
       : null,
   }
 }

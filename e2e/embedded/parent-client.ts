@@ -15,6 +15,7 @@
 
 import { attachConfigiqAdapter } from '../../plugin/src/adapter'
 import { createDeploymentOperations } from '../../plugin/src/operations'
+import { createRecipesRelay } from '../../plugin/src/recipes'
 import { TOOLS, consolePath, sitePath, toolFor, type ConfigiqTool } from '../../plugin/src/tools'
 
 declare global {
@@ -87,11 +88,17 @@ for (const tool of entries) {
 }
 
 const operations = createDeploymentOperations()
+// A console with the recipes service installed reads its address from site.json;
+// the harness has no such file, so `?recipes=1` states the same two names.
+const recipes = new URLSearchParams(window.location.search).get('recipes') === '1'
+  ? createRecipesRelay({ namespace: 'configiq', service: 'configiq-plugin-recipes' })
+  : null
 attachConfigiqAdapter({
   frame: iframe,
   configiqOrigin: origin,
   getCapabilities: () => operations.capabilities(),
   execute: operation => operations.execute(operation),
+  ...(recipes ? { recipes } : {}),
   entries: entries.map(tool => tool.path),
   onNavigate: path => navigate(consolePath(path)),
 })

@@ -7,14 +7,16 @@ import math
 import os
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from aisimulate_core.sdk.perf_database import load_system_spec
+from aisim_core.sdk.perf_database import load_system_spec
 
 from ..demand_metrics import ConcurrencyBasis, demand_replay_metrics
+from ..host_limits import bounded_parallelism, positive_int_env, run_slots
 from ..replay.capture import active_recorder, capture_blis_run
 from .catalog import (
     BlisCatalog,
@@ -42,10 +44,30 @@ from .scenario import (
     scenario_layout,
     write_scenario,
 )
+from .sweep import (
+    DEFAULT_SCREEN_TOLERANCE,
+    LADDER_STOP_MARGIN,
+    RESERVE_FRACTION,
+    anchor_indices,
+    is_idle,
+    screen_topologies,
+)
 
 logger = logging.getLogger(__name__)
 
 _MAX_RECOMMEND_BUDGET_SECONDS = 60.0
+
+#: A Pareto sweep's own defaults. A deployment with more CPU to spare raises
+#: them through the environment; the image's values suit a host shared by many
+#: callers.
+_DEFAULT_PARETO_BUDGET_SECONDS = 30
+_DEFAULT_PARETO_PARALLELISM = 8
+#: The most simulator runs one sweep may start. The plan is normally smaller;
+#: this bounds it for a grid or tolerance that is not.
+_DEFAULT_PARETO_MAX_RUNS = 400
+#: Memory one simulator process may use, for limiting parallelism to what a
+#: container's memory limit holds. Measured peaks are about 125 MiB.
+_DEFAULT_RUN_PEAK_BYTES = 256 * 1024 * 1024
 _DEFAULT_RUN_TIMEOUT_SECONDS = 60.0
 #: The workload lengths a memory-only scenario states. BLIS validates them, but
 #: the memory kernel's occupancy is request-independent, so these change nothing.
@@ -906,7 +928,14 @@ def _run_scenario(
     rate: float | None = None,
     num_requests: int | None = None,
     candidate_id: str | None = None,
+    capture_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
+    """Run one scenario.
+
+    ``capture_sink`` receives the replay artifact of the run instead of it being
+    recorded here. A caller that runs scenarios on worker threads, where the
+    recorder is not visible, records the artifacts itself in a fixed order.
+    """
     with tempfile.TemporaryDirectory(prefix="configiq-blis-") as scenario_directory:
         filename = write_scenario(scenario_directory, scenario, resolved.runtime)
         request = RunRequest(
@@ -927,7 +956,7 @@ def _run_scenario(
             prefill_instances=prefill_instances,
             decode_instances=decode_instances,
         )
-        _capture_scenario(resolved, request, scenario_directory, candidate_id)
+        _capture_scenario(resolved, request, scenario_directory, candidate_id, capture_sink)
         return run_blis(
             resolved.runtime,
             request,
@@ -949,21 +978,26 @@ def _capture_scenario(
     request: RunRequest,
     scenario_directory: str,
     candidate_id: str | None = None,
+    capture_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     """Record the files and argv of a run before its temp directory is removed."""
-    if active_recorder() is None:
+    if capture_sink is None and active_recorder() is None:
         return
     try:
-        capture_blis_run(
+        artifact = {
             # A Pareto row copies its own candidate's command, so the candidate
             # id is the label that row can find again.
-            label=candidate_id or request.scenario.removesuffix(".yaml"),
-            argv=build_run_command(resolved.runtime, request),
-            files=_scenario_files(scenario_directory),
-            binary=resolved.runtime.binary,
-            scenario_directory=scenario_directory,
-            candidate_id=candidate_id,
-        )
+            "label": candidate_id or request.scenario.removesuffix(".yaml"),
+            "argv": build_run_command(resolved.runtime, request),
+            "files": _scenario_files(scenario_directory),
+            "binary": resolved.runtime.binary,
+            "scenario_directory": scenario_directory,
+            "candidate_id": candidate_id,
+        }
+        if capture_sink is not None:
+            capture_sink(artifact)
+        else:
+            capture_blis_run(**artifact)
     except Exception:
         logger.exception("could not capture a BLIS replay artifact")
 
@@ -2143,6 +2177,196 @@ def _pareto_frontier(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return frontier
 
 
+@dataclass(frozen=True)
+class _ParetoOutcome:
+    """One evaluated point of a Pareto sweep: its ledger row and what built it."""
+
+    row: dict[str, Any]
+    #: The BLIS Result the row was measured from, absent for a failed run.
+    result: dict[str, Any] | None = None
+    engine_version: str | None = None
+    #: The replay artifact of the run, recorded by the caller in plan order.
+    capture: dict[str, Any] | None = None
+    #: How far over its latency bound the point is (1.0 is exactly at it), or
+    #: 0.0 when it is not bounded or did not miss.
+    sla_overshoot: float = 0.0
+
+    @property
+    def objectives(self) -> tuple[float, float] | None:
+        objectives = self.row["candidate"].get("objectives")
+        if not objectives:
+            return None
+        return objectives["throughput_per_user"], objectives["throughput_per_gpu"]
+
+    @property
+    def ends_ladder(self) -> bool:
+        """Whether the point misses its latency bound clearly enough that no higher load can pass."""
+        return (
+            self.row["candidate"].get("reason_category") == "latency_sla"
+            and self.sla_overshoot >= LADDER_STOP_MARGIN
+        )
+
+
+def _sla_overshoot(request: RecommendInput, metrics: dict[str, float | None]) -> float:
+    """The largest ratio of a latency to the bound the request set on it."""
+    if request.request_latency is not None:
+        pairs = [(metrics.get("request_latency_ms"), request.request_latency)]
+    else:
+        pairs = [(metrics.get("ttft_ms"), request.ttft), (metrics.get("tpot_ms"), request.tpot)]
+    ratios = [
+        measured / bound
+        for measured, bound in pairs
+        if isinstance(measured, (int, float)) and isinstance(bound, (int, float)) and bound > 0
+    ]
+    return max(ratios, default=0.0)
+
+
+def _pareto_budget_cap_seconds() -> int:
+    return positive_int_env("BLIS_PARETO_BUDGET_SECONDS", _DEFAULT_PARETO_BUDGET_SECONDS)
+
+
+def _pareto_screen_tolerance() -> float | None:
+    """The margin a topology must be beaten by to skip its other loads.
+
+    None turns screening off, so every topology that can be busy runs every
+    load. A deployment with the CPU to spare uses that for the exhaustive grid.
+    """
+    if os.environ.get("BLIS_PARETO_SCREENING", "on").strip().lower() in {"off", "false", "0", "no"}:
+        return None
+    raw = os.environ.get("BLIS_PARETO_SCREEN_TOLERANCE", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_SCREEN_TOLERANCE
+    return value if value >= 0 else DEFAULT_SCREEN_TOLERANCE
+
+
+def _pareto_failure_row(
+    candidate: _RecommendCandidate,
+    candidate_id: str,
+    topology: dict[str, Any],
+    *,
+    status: str,
+    reason: str,
+) -> dict[str, Any]:
+    """A ledger row for a run that produced no Result."""
+    return {
+        "candidate": {
+            "candidate_id": candidate_id,
+            "status": status,
+            "reason_category": reason,
+            "mode": candidate.mode,
+            "topology": topology,
+            "used_gpus": candidate.total_gpus,
+            "metrics": {},
+            "objectives": None,
+            "transfer_delay_modeled": candidate.mode == "disagg",
+            "provenance_sources": ["blis"],
+            "simulator": "blis",
+        },
+        "config": None,
+    }
+
+
+def _pareto_row(
+    request: RecommendInput,
+    resolved: _ResolvedRequest,
+    candidate: _RecommendCandidate,
+    *,
+    candidate_id: str,
+    topology: dict[str, Any],
+    concurrency: int,
+    scenario: ScenarioRequest,
+    raw: dict[str, Any],
+    pools: tuple[PoolMemory, ...],
+    engine_version: str | None,
+    fabric: str | None,
+) -> dict[str, Any]:
+    """The ledger row for one measured point."""
+    metrics = _pareto_metrics(raw, concurrency)
+    ttft = metrics["ttft_ms"]
+    tpot = metrics["tpot_ms"]
+    e2e = metrics["request_latency_ms"]
+    tokens_per_second = metrics["tokens_per_second"]
+    completed = raw.get("completed_requests")
+    dropped = raw.get("dropped_unservable", 0)
+    dropped = dropped if isinstance(dropped, (int, float)) else 0
+    status = "feasible"
+    reason: str | None = None
+    if not isinstance(completed, (int, float)) or completed <= 0:
+        status, reason = "infeasible", "no_completed_requests"
+    elif dropped > 0:
+        status, reason = "infeasible", "dropped_unservable"
+    elif not isinstance(tokens_per_second, (int, float)) or tokens_per_second <= 0:
+        status, reason = "infeasible", "no_throughput"
+    elif request.strict_sla:
+        if request.request_latency is not None:
+            if not isinstance(e2e, (int, float)) or e2e > request.request_latency:
+                status, reason = "infeasible", "latency_sla"
+        elif (
+            request.ttft is None
+            or request.tpot is None
+            or not isinstance(ttft, (int, float))
+            or not isinstance(tpot, (int, float))
+            or ttft > request.ttft
+            or tpot > request.tpot
+        ):
+            status, reason = "infeasible", "latency_sla"
+
+    objectives: dict[str, float] | None = None
+    if status == "feasible" and isinstance(tokens_per_second, (int, float)):
+        objectives = {
+            "throughput_per_user": tokens_per_second / concurrency,
+            "throughput_per_gpu": tokens_per_second / candidate.total_gpus,
+        }
+    engine_payload = (
+        _engine_section_payload(
+            request,
+            resolved,
+            scenario,
+            engine_version,
+            replicas=1,
+            prefill_replicas=(candidate.prefill_workers if candidate.mode != "agg" else None),
+            decode_replicas=(candidate.decode_workers if candidate.mode != "agg" else None),
+        )
+        if request.include_engine and objectives is not None
+        else None
+    )
+    config = (
+        _pareto_config(
+            request,
+            resolved,
+            candidate,
+            concurrency=concurrency,
+            metrics=metrics,
+            engine_version=engine_version,
+            fabric=fabric,
+            pools=pools,
+        )
+        if objectives is not None
+        else None
+    )
+    if config is not None and engine_payload is not None:
+        config["engine"] = engine_payload
+    return {
+        "candidate": {
+            "candidate_id": candidate_id,
+            "status": status,
+            "reason_category": reason,
+            "mode": candidate.mode,
+            "topology": topology,
+            "used_gpus": candidate.total_gpus,
+            "metrics": metrics,
+            "objectives": objectives,
+            "transfer_delay_modeled": candidate.mode == "disagg",
+            "provenance_sources": ["blis"],
+            "simulator": "blis",
+            "engine": engine_payload,
+        },
+        "config": config,
+    }
+
+
 def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
     """Enumerate topology/load candidates and return BLIS's efficiency frontier.
 
@@ -2186,36 +2410,56 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
             f"No BLIS topology fits the requested {lower}-{upper} GPU window"
         )
 
-    total_budget_seconds = min(max(request.search_budget_seconds, 1), int(_MAX_RECOMMEND_BUDGET_SECONDS))
+    total_budget_seconds = min(
+        max(request.search_budget_seconds, 1),
+        int(_MAX_RECOMMEND_BUDGET_SECONDS),
+        _pareto_budget_cap_seconds(),
+    )
     started = time.monotonic()
-    ledger: list[dict[str, Any]] = []
-    # The decision stage reads the same Results the measured frontier was built
-    # from. Keep each one under the candidate id every ledger row already uses,
-    # and let the optional prediction fail to unavailable without touching the
-    # measured answer.
-    front_results: list[tuple[str, dict[str, Any]]] = []
-    evaluated: list[_RecommendCandidate] = []
-    timed_out = False
-    stop = False
-    engine_version: str | None = None
+    hard_deadline = started + total_budget_seconds
+    # The decision-stage prediction is optional and runs on the same Results, so
+    # the search leaves it a share of the budget instead of spending all of it.
+    search_deadline = started + total_budget_seconds * (1.0 - RESERVE_FRACTION)
+    parallelism = bounded_parallelism(
+        positive_int_env("BLIS_PARETO_PARALLELISM", _DEFAULT_PARETO_PARALLELISM),
+        bytes_per_run=positive_int_env("BLIS_RUN_PEAK_BYTES", _DEFAULT_RUN_PEAK_BYTES),
+    )
+    max_runs = positive_int_env("BLIS_PARETO_MAX_RUNS", _DEFAULT_PARETO_MAX_RUNS)
+    tolerance = _pareto_screen_tolerance()
+    slots = run_slots(parallelism)
+    recording = active_recorder() is not None
 
-    for concurrency in levels:
-        for candidate in candidates:
-            remaining = total_budget_seconds - (time.monotonic() - started)
-            if remaining <= 0:
-                timed_out = True
-                stop = True
-                break
+    workers = [
+        (1,) if candidate.mode == "agg" else (candidate.prefill_workers, candidate.decode_workers)
+        for candidate in candidates
+    ]
+    grid_size = len(candidates) * len(levels)
+    runnable = [
+        [not is_idle(workers[index], level) for level in levels]
+        for index in range(len(candidates))
+    ]
+    skipped_idle = grid_size - sum(flag for row in runnable for flag in row)
+
+    outcomes: dict[tuple[int, int], _ParetoOutcome] = {}
+    budget_stopped = False
+
+    def evaluate(index: int, level_index: int) -> _ParetoOutcome | None:
+        """Run one point, or None when the search time is already spent."""
+        nonlocal budget_stopped
+        candidate = candidates[index]
+        concurrency = levels[level_index]
+        candidate_id = _pareto_candidate_id(candidate, concurrency)
+        topology = _pareto_topology(candidate, fabric)
+        captured: list[dict[str, Any]] = []
+        with slots:
+            # A slot can be a long wait behind another sweep.
+            if time.monotonic() >= search_deadline:
+                budget_stopped = True
+                return None
             scenario, prefill_instances, decode_instances = _candidate_scenario(
-                resolved,
-                request,
-                candidate,
-                concurrency=concurrency,
-                fabric=fabric,
+                resolved, request, candidate, concurrency=concurrency, fabric=fabric,
             )
-            evaluated.append(candidate)
-            candidate_id = _pareto_candidate_id(candidate, concurrency)
-            topology = _pareto_topology(candidate, fabric)
+            remaining = max(hard_deadline - time.monotonic(), 0.001)
             try:
                 result = _run_scenario(
                     resolved,
@@ -2226,142 +2470,182 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
                     decode_instances=decode_instances,
                     num_requests=concurrency,
                     candidate_id=candidate_id,
+                    capture_sink=captured.append if recording else None,
                 )
-                front_results.append((candidate_id, result))
-                raw = normalize_result(result)
-                pools = pool_memory_from_result(result) if request.include_memory else ()
-                if engine_version is None:
-                    engine_version = _reported_engine_version(result, resolved)
             except BlisTimeoutError:
-                ledger.append({
-                    "candidate": {
-                        "candidate_id": candidate_id,
-                        "status": "timed_out",
-                        "reason_category": "timeout",
-                        "mode": candidate.mode,
-                        "topology": topology,
-                        "used_gpus": candidate.total_gpus,
-                        "metrics": {},
-                        "objectives": None,
-                        "transfer_delay_modeled": candidate.mode == "disagg",
-                        "provenance_sources": ["blis"],
-                        "simulator": "blis",
-                    },
-                    "config": None,
-                })
-                continue
+                # The artifact is captured before the run starts, so a debug
+                # request keeps the command of the run that needs diagnosing.
+                if remaining < _run_timeout_seconds():
+                    # The search budget cut this run short, not its own limit,
+                    # so the sweep stopped on time and the frontier may lack it.
+                    budget_stopped = True
+                return _ParetoOutcome(
+                    row=_pareto_failure_row(candidate, candidate_id, topology, status="timed_out", reason="timeout"),
+                    capture=captured[0] if captured else None,
+                )
             except BlisExecutionError:
-                ledger.append({
-                    "candidate": {
-                        "candidate_id": candidate_id,
-                        "status": "failed",
-                        "reason_category": "execution_error",
-                        "mode": candidate.mode,
-                        "topology": topology,
-                        "used_gpus": candidate.total_gpus,
-                        "metrics": {},
-                        "objectives": None,
-                        "transfer_delay_modeled": candidate.mode == "disagg",
-                        "provenance_sources": ["blis"],
-                        "simulator": "blis",
-                    },
-                    "config": None,
-                })
+                return _ParetoOutcome(
+                    row=_pareto_failure_row(candidate, candidate_id, topology, status="failed", reason="execution_error"),
+                    capture=captured[0] if captured else None,
+                )
+        raw = normalize_result(result)
+        pools = pool_memory_from_result(result) if request.include_memory else ()
+        version = _reported_engine_version(result, resolved)
+        row = _pareto_row(
+            request,
+            resolved,
+            candidate,
+            candidate_id=candidate_id,
+            topology=topology,
+            concurrency=concurrency,
+            scenario=scenario,
+            raw=raw,
+            pools=pools,
+            engine_version=version,
+            fabric=fabric,
+        )
+        overshoot = (
+            _sla_overshoot(request, row["candidate"]["metrics"])
+            if row["candidate"]["reason_category"] == "latency_sla"
+            else 0.0
+        )
+        return _ParetoOutcome(
+            row=row,
+            result=result,
+            engine_version=version,
+            capture=captured[0] if captured else None,
+            sla_overshoot=overshoot,
+        )
+
+    def run_tasks(tasks: list[Callable[[], list[tuple[tuple[int, int], _ParetoOutcome | None]]]]) -> None:
+        """Run tasks on the sweep's worker threads and keep their outcomes."""
+        if not tasks:
+            return
+        with ThreadPoolExecutor(max_workers=parallelism, thread_name_prefix="blis-pareto") as pool:
+            futures = [pool.submit(task) for task in tasks]
+            try:
+                for future in futures:
+                    for key, outcome in future.result():
+                        if outcome is not None:
+                            outcomes[key] = outcome
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+
+    def single(index: int, level_index: int):
+        return lambda: [((index, level_index), evaluate(index, level_index))]
+
+    # Phase A: every topology that can be busy, at the anchor loads.
+    anchors = anchor_indices(len(levels))
+    first_phase = [
+        (index, level_index)
+        for level_index in anchors
+        for index in range(len(candidates))
+        if runnable[index][level_index]
+    ][:max_runs]
+    run_tasks([single(index, level_index) for index, level_index in first_phase])
+
+    # Phase B: the remaining loads, for the topologies the anchors keep.
+    refine_levels = [level_index for level_index in range(len(levels)) if level_index not in anchors]
+    kept: set[int] = set(range(len(candidates)))
+    if refine_levels:
+        measured: dict[int, list[tuple[float, float]]] = {}
+        for index in range(len(candidates)):
+            ran = [outcomes[(index, level_index)] for level_index in anchors if (index, level_index) in outcomes]
+            if ran:
+                measured[index] = [point for outcome in ran if (point := outcome.objectives) is not None]
+        order = (
+            sorted(measured)
+            if tolerance is None
+            else screen_topologies(measured, tolerance=tolerance)
+        )
+        kept = set(order) | {index for index in range(len(candidates)) if index not in measured}
+        order += [index for index in range(len(candidates)) if index not in measured]
+
+        def sla_ceiling(index: int) -> int:
+            """The lowest load that already missed the SLA; nothing above it runs."""
+            if not request.strict_sla:
+                return len(levels)
+            missed = [
+                level_index
+                for level_index in range(len(levels))
+                if (index, level_index) in outcomes and outcomes[(index, level_index)].ends_ladder
+            ]
+            return min(missed) if missed else len(levels)
+
+        budget_left = max_runs - len(outcomes)
+        ladders: list[tuple[int, list[int]]] = []
+        for index in order:
+            rungs = [
+                level_index
+                for level_index in refine_levels
+                if runnable[index][level_index]
+                and (index, level_index) not in outcomes
+                and level_index < sla_ceiling(index)
+            ]
+            if not rungs:
                 continue
+            if len(rungs) > budget_left:
+                # Screening kept this topology; the run cap is what stops it,
+                # so its points are counted as unrun, not as screened out.
+                continue
+            budget_left -= len(rungs)
+            ladders.append((index, rungs))
 
-            metrics = _pareto_metrics(raw, concurrency)
-            ttft = metrics["ttft_ms"]
-            tpot = metrics["tpot_ms"]
-            e2e = metrics["request_latency_ms"]
-            tokens_per_second = metrics["tokens_per_second"]
-            completed = raw.get("completed_requests")
-            dropped = raw.get("dropped_unservable", 0)
-            dropped = dropped if isinstance(dropped, (int, float)) else 0
-            status = "feasible"
-            reason: str | None = None
-            if not isinstance(completed, (int, float)) or completed <= 0:
-                status, reason = "infeasible", "no_completed_requests"
-            elif dropped > 0:
-                status, reason = "infeasible", "dropped_unservable"
-            elif not isinstance(tokens_per_second, (int, float)) or tokens_per_second <= 0:
-                status, reason = "infeasible", "no_throughput"
-            elif request.strict_sla:
-                if request.request_latency is not None:
-                    if not isinstance(e2e, (int, float)) or e2e > request.request_latency:
-                        status, reason = "infeasible", "latency_sla"
-                elif (
-                    request.ttft is None
-                    or request.tpot is None
-                    or not isinstance(ttft, (int, float))
-                    or not isinstance(tpot, (int, float))
-                    or ttft > request.ttft
-                    or tpot > request.tpot
-                ):
-                    status, reason = "infeasible", "latency_sla"
+        def ladder(index: int, rungs: list[int]):
+            def run() -> list[tuple[tuple[int, int], _ParetoOutcome | None]]:
+                done: list[tuple[tuple[int, int], _ParetoOutcome | None]] = []
+                for level_index in rungs:
+                    outcome = evaluate(index, level_index)
+                    done.append(((index, level_index), outcome))
+                    if outcome is None or (request.strict_sla and outcome.ends_ladder):
+                        break
+                return done
+            return run
 
-            objectives: dict[str, float] | None = None
-            if status == "feasible" and isinstance(tokens_per_second, (int, float)):
-                objectives = {
-                    "throughput_per_user": tokens_per_second / concurrency,
-                    "throughput_per_gpu": tokens_per_second / candidate.total_gpus,
-                }
-            engine_payload = (
-                _engine_section_payload(
-                    request,
-                    resolved,
-                    scenario,
-                    engine_version,
-                    replicas=1,
-                    prefill_replicas=(
-                        candidate.prefill_workers if candidate.mode != "agg" else None
-                    ),
-                    decode_replicas=(
-                        candidate.decode_workers if candidate.mode != "agg" else None
-                    ),
-                )
-                if request.include_engine and objectives is not None
-                else None
-            )
-            config = (
-                _pareto_config(
-                    request,
-                    resolved,
-                    candidate,
-                    concurrency=concurrency,
-                    metrics=metrics,
-                    engine_version=engine_version,
-                    fabric=fabric,
-                    pools=pools,
-                )
-                if objectives is not None
-                else None
-            )
-            if config is not None and engine_payload is not None:
-                config["engine"] = engine_payload
-            ledger.append({
-                "candidate": {
-                    "candidate_id": candidate_id,
-                    "status": status,
-                    "reason_category": reason,
-                    "mode": candidate.mode,
-                    "topology": topology,
-                    "used_gpus": candidate.total_gpus,
-                    "metrics": metrics,
-                    "objectives": objectives,
-                    "transfer_delay_modeled": candidate.mode == "disagg",
-                    "provenance_sources": ["blis"],
-                    "simulator": "blis",
-                    "engine": engine_payload,
-                },
-                "config": config,
-            })
-        if stop:
-            break
+        run_tasks([ladder(index, rungs) for index, rungs in ladders])
 
-    if not ledger:
+    if not outcomes:
         raise BlisUnsupportedRequest(
             "BLIS did not evaluate any Pareto candidate within the search budget"
         )
+
+    # The ledger keeps the grid's own order (load, then topology), whatever
+    # order the workers finished in, so the same request returns the same rows.
+    order_keys = sorted(outcomes, key=lambda key: (key[1], key[0]))
+    ledger = [outcomes[key].row for key in order_keys]
+    evaluated = [candidates[index] for index, _ in order_keys]
+    front_results = [
+        (outcomes[key].row["candidate"]["candidate_id"], outcomes[key].result)
+        for key in order_keys
+        if outcomes[key].result is not None
+    ]
+    engine_version = next(
+        (outcomes[key].engine_version for key in order_keys if outcomes[key].engine_version),
+        None,
+    )
+    if recording:
+        for key in order_keys:
+            capture = outcomes[key].capture
+            if capture is not None:
+                capture_blis_run(**capture)
+
+    # What the plan chose not to run, by reason.
+    skipped_sla = skipped_screened = skipped_unrun = 0
+    for index in range(len(candidates)):
+        ceiling = len(levels)
+        if request.strict_sla:
+            missed = [li for li in range(len(levels)) if (index, li) in outcomes and outcomes[(index, li)].ends_ladder]
+            ceiling = min(missed) if missed else len(levels)
+        for level_index in range(len(levels)):
+            if not runnable[index][level_index] or (index, level_index) in outcomes:
+                continue
+            if level_index > ceiling:
+                skipped_sla += 1
+            elif index not in kept and level_index not in anchors:
+                skipped_screened += 1
+            else:
+                skipped_unrun += 1
 
     feasible_rows = [
         row
@@ -2388,16 +2672,23 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
         hardware_max,
         upper,
         total_budget_seconds,
-        timed_out,
+        budget_stopped,
     )
-    summary["strategy"] = "enumerated_topology_and_concurrency_grid"
-    summary["candidate_configurations"] = len(candidates) * len(levels)
-    summary["max_candidates"] = summary["candidate_configurations"]
+    summary["strategy"] = "anchored_screening"
+    summary["candidate_configurations"] = grid_size
+    summary["max_candidates"] = grid_size
     summary["evaluated_configurations"] = len(ledger)
+    summary["skipped_idle_workers"] = skipped_idle
+    summary["skipped_sla_ladder"] = skipped_sla
+    summary["skipped_screened"] = skipped_screened
+    summary["skipped_unrun"] = skipped_unrun
+    summary["anchor_concurrency"] = [levels[index] for index in anchors]
+    summary["screen_tolerance"] = tolerance
+    summary["parallelism"] = parallelism
     # The prediction is optional, so it may only spend what remains of the
     # search budget. Spending its own default timeout after the search would
     # push a completed measured frontier past the caller's deadline.
-    front_budget_seconds = total_budget_seconds - (time.monotonic() - started)
+    front_budget_seconds = hard_deadline - time.monotonic()
     front = build_front(
         resolved.runtime,
         front_results,
