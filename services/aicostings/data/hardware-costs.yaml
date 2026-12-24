@@ -32,16 +32,6 @@ systems:
     tdp_watts: 700
     gpus_per_node: 8
 
-  - id: h100_pcie
-    new_usd: 28000
-    new_usd_low: 24000
-    new_usd_high: 32000
-    used_usd: 15000
-    source_label: "Market range for H100 PCIe cards"
-    source_date: "2026-08-01"
-    tdp_watts: 350
-    gpus_per_node: 8
-
   - id: a100_sxm
     new_usd: 14000
     new_usd_low: 11000
@@ -50,16 +40,6 @@ systems:
     source_label: "Market range for A100 80GB SXM cards"
     source_date: "2026-08-01"
     tdp_watts: 400
-    gpus_per_node: 8
-
-  - id: a100_pcie
-    new_usd: 11000
-    new_usd_low: 9000
-    new_usd_high: 13000
-    used_usd: 5500
-    source_label: "Market range for A100 80GB PCIe cards"
-    source_date: "2026-08-01"
-    tdp_watts: 300
     gpus_per_node: 8
 
   - id: l40s

@@ -32,7 +32,7 @@ def offer(**overrides):
 def test_catalogue_preserves_full_servers_not_card_prices():
     data = load_curated_offers()
     assert len(data.rented) == 28
-    assert len(data.purchased) == 19
+    assert len(data.purchased) == 17
     server = next(record for record in data.purchased if record.id == "l40s:server:1")
     assert server.purchase_price == 35000
     assert server.installation_cost == 2500

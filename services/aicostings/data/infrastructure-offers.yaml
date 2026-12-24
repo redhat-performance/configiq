@@ -634,30 +634,6 @@ purchased:
       label: Exeton eight-GPU HGX B200 optimized configuration range
       url: https://exeton.com/configure/ts4-169219634
       price_date: '2026-09-09'
-  - id: l4:server:1
-    system_id: l4
-    gpu_count: 1
-    purchase_price: 18000
-    installation_cost: 1300
-    includes: Complete-server planning estimate; configuration and commercial quote require validation.
-    indicative: true
-    source:
-      kind: curated
-      label: OEM and GPU-server reseller market range
-      url: https://www.thinkmate.com/systems/servers/gpx/a10
-      price_date: '2026-08-01'
-  - id: l4:server:4
-    system_id: l4
-    gpu_count: 4
-    purchase_price: 24000
-    installation_cost: 1700
-    includes: Complete-server planning estimate; configuration and commercial quote require validation.
-    indicative: true
-    source:
-      kind: curated
-      label: Public four-GPU L4 server and OEM chassis market range
-      url: https://jarvislabs.ai/blog/l4-gpu-price
-      price_date: '2026-08-01'
   - id: rtx_pro_6000_server:server:1
     system_id: rtx_pro_6000_server
     gpu_count: 1
