@@ -26,6 +26,11 @@
 {{- printf "%s-aisimulators" (include "configiq.fullname" . | trunc 50 | trimSuffix "-") -}}
 {{- end -}}
 
+{{- define "configiq.aimanifestsName" -}}
+{{- /* Reserve "-aimanifests" (12) for the same reason. */ -}}
+{{- printf "%s-aimanifests" (include "configiq.fullname" . | trunc 51 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "configiq.aicostingsName" -}}
 {{- /* Reserve "-aicostings" (11) for the same reason. */ -}}
 {{- printf "%s-aicostings" (include "configiq.fullname" . | trunc 52 | trimSuffix "-") -}}
@@ -38,17 +43,20 @@
 
 {{- define "configiq.valuesShape" -}}
 {{- /* A release created before the pricing workloads existed has no aicostings or
-       valkey block, and one from before the scrape mode has no
-       aicostings.scrapers: `helm upgrade --reuse-values` discards the new
-       chart's defaults instead of adopting them, and a missing mode would
-       otherwise read as an empty string and refuse to start. Fail with the
-       command that works rather than a nil-pointer or an unexplained crash. */ -}}
+       valkey block, one from before the scrape mode has no
+       aicostings.scrapers, and one from before deployment artifacts moved to
+       their own service has no aimanifests block: `helm upgrade --reuse-values`
+       discards the new chart's defaults instead of adopting them, and a missing
+       mode would otherwise read as an empty string and refuse to start. Fail
+       with the command that works rather than a nil-pointer or an unexplained
+       crash. */ -}}
 {{- $complete := and
       (hasKey .Values "aicostings")
       (hasKey .Values "valkey")
+      (hasKey .Values "aimanifests")
       (hasKey .Values.aicostings "scrapers") -}}
 {{- if not $complete -}}
-{{- fail "this chart added aicostings, valkey and aicostings.scrapers values, and --reuse-values does not adopt new chart defaults: upgrade with --reset-then-reuse-values (Helm 3.14 or later), or pass every new value with --set" -}}
+{{- fail "this chart added aicostings, valkey, aimanifests and aicostings.scrapers values, and --reuse-values does not adopt new chart defaults: upgrade with --reset-then-reuse-values (Helm 3.14 or later), or pass every new value with --set" -}}
 {{- end -}}
 {{- end -}}
 

@@ -1,5 +1,6 @@
-# aimanifests FastAPI service: matches published recipes to approved hardware and
-# returns manifests to review. Read-only; it has no write access to any cluster.
+# aimanifests FastAPI service: matches published recipes to approved hardware,
+# renders deployment artifacts from evaluated engine sections, and returns
+# manifests to review. Read-only; it has no write access to any cluster.
 #
 # Build context is the repository root, so the image can pull in the shared
 # configiq-py package alongside this service and the repository LICENSE. Build
@@ -11,6 +12,41 @@
 # provenance and the recorded digests of every manifest. A catalog that fails
 # stops the build; there is no fallback and no catalog committed to this repository.
 # The running image never reaches the network for it, so it works air-gapped.
+#
+# The deployment renderer needs three more inputs, all fixed here for the same
+# reason: the aisim SDK (installed from the wheels pinned in pyproject.toml), the
+# pinned llm-d source tree, and kustomize. The Hugging Face model configs the SDK
+# reads are fetched once at build time and the image runs offline from then on.
+
+# --- llm-d deployment target ------------------------------------------------------
+# The llm-d overlay the renderer builds references files in the llm-d repository
+# by relative path, so the bundle has to carry them. Vendor exactly the pinned
+# revision through the same script CI uses, which keeps the path list and the
+# revision in one place instead of duplicating them here.
+FROM docker.io/alpine/git:2.47.2 AS llm_d
+ARG LLM_D_REVISION=378b42d18dabe0b9c4ced4e6f3670d93b52db08e
+RUN apk add --no-cache bash
+COPY services/aimanifests/scripts/fetch-llm-d-vendor.sh /tmp/fetch-llm-d-vendor.sh
+RUN LLM_D_VENDOR_DIR=/opt/llm-d bash /tmp/fetch-llm-d-vendor.sh "${LLM_D_REVISION}"
+
+# The render gate builds the overlay before the service returns it, so the image
+# needs kustomize itself, not only the tree. Pin the release: the gate's verdict
+# must not depend on whichever kustomize a base image happens to carry.
+#
+# kustomize publishes one tarball per platform, named by Go's GOARCH. Ask this
+# stage's own base image which platform it is (`apk --print-arch`) instead of
+# relying on an injected `TARGETARCH`, which a cross-platform build does not
+# reliably set: a build targeting linux/arm64 once baked an x86_64 binary into
+# the arm64 image, and it only surfaced when the gate ran.
+FROM docker.io/library/alpine:3.22 AS kustomize
+ARG KUSTOMIZE_VERSION=5.7.1
+RUN apk add --no-cache curl tar \
+    && arch="$(apk --print-arch)" \
+    && case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac \
+    && echo "kustomize ${KUSTOMIZE_VERSION} for linux/${arch}" \
+    && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${arch}.tar.gz" \
+       | tar -xz -C /usr/local/bin kustomize \
+    && /usr/local/bin/kustomize version
 
 FROM registry.access.redhat.com/ubi9/python-311:latest
 
@@ -25,7 +61,11 @@ USER 0
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    LLM_D_VENDOR_DIR=/opt/llm-d
+
+COPY --from=llm_d /opt/llm-d /opt/llm-d
+COPY --from=kustomize /usr/local/bin/kustomize /usr/local/bin/kustomize
 
 # Shared ConfigIQ library, with the observability extra so /metrics and tracing
 # light up in the deployed container.
@@ -65,6 +105,19 @@ RUN case "$(uname -m)" in \
 # when the pod runs with a read-only root filesystem.
 ENV KUBECACHEDIR=/tmp/kube-cache
 
+# The SDK reads a model's Hugging Face config through its data cache, and offline it
+# refuses any model that cache has not pinned. Fetch the configs of the SDK's
+# shipped model manifest now, so a render never depends on the Hub: the deployed
+# hosts are rate-limited, and a model the render needs would otherwise fail on the
+# first request after every restart. Gated repositories (the meta-llama ones) are
+# skipped without a token and stay unavailable offline, as `aisim data fetch`
+# reports; a caller can still send that model's config with the request.
+ENV AISIM_DATA_CACHE=/opt/aisim/data \
+    AISIM_DATA_MAX_BYTES=4294967296
+RUN AISIM_DATA_OFFLINE=0 aisim data fetch --category model-config >/dev/null \
+    && test -d /opt/aisim/data/model-configs
+ENV AISIM_DATA_OFFLINE=1
+
 COPY services/aimanifests /app
 
 # The published catalog, verified with the adapter just installed. Docker caches a
@@ -84,8 +137,14 @@ ENV CATALOG_PATH=/opt/catalog/catalog.json.gz
 
 # OpenShift / rootless compatibility: numeric UID 1001, group 0 (root group),
 # group-writable so an arbitrary assigned UID can still write.
-RUN chown -R 1001:0 /app /opt/catalog \
-    && chmod -R g=u /app /opt/catalog
+RUN chown -R 1001:0 /app /opt/catalog /opt/aisim \
+    && chmod -R g=u /app /opt/catalog /opt/aisim
+
+# Fail the build, not a deployment: the SDK imports, kustomize runs, and the gate
+# renders both pinned llm-d layouts with the pair the service really uses.
+RUN python -c 'import aisim, aisim_core' \
+    && kustomize version \
+    && PYTHONPATH=/app python /app/scripts/smoke_deploy_gate.py
 
 # The Apache 2.0 text travels with every published image, as the last layer so a
 # license change never invalidates the install or the catalog fetch.

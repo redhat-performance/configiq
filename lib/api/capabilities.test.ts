@@ -40,12 +40,12 @@ it('ignores a malformed payload instead of throwing', () => {
 
 it('reads a render service that is not configured, with the variable to set', () => {
   const capabilities = parseCapabilities({
-    deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+    deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
   })
 
   expect(capabilities.deploy).toEqual({
     available: false,
-    reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).',
+    reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).',
   })
   // One feature being unavailable says nothing about the others.
   expect(capabilities.costings).toEqual({ available: true, reason: null })

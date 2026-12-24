@@ -20,6 +20,7 @@ function upstream(response: Response): void {
 }
 
 beforeEach(() => {
+  vi.stubEnv('AIMANIFESTS_GATEWAY_URL', 'https://aimanifests.dev')
   vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://aisimulators.dev')
 })
 
@@ -29,14 +30,14 @@ afterEach(() => {
 })
 
 describe('deployment proxies', () => {
-  it('says the gateway is unconfigured rather than reporting a failure', async () => {
-    vi.stubEnv('AISIMULATORS_GATEWAY_URL', '')
+  it('says the render service is unconfigured rather than reporting a failure', async () => {
+    vi.stubEnv('AIMANIFESTS_GATEWAY_URL', '')
 
     const res = await handleDeployTargets(request('/api/deploy/targets', { method: 'GET' }))
 
     expect(res.status).toBe(503)
     await expect(res.json()).resolves.toMatchObject({
-      error: { code: 'AISIM_NOT_CONFIGURED' },
+      error: { code: 'AIMANIFESTS_NOT_CONFIGURED' },
     })
   })
 
@@ -60,7 +61,7 @@ describe('deployment proxies', () => {
     const res = await handleDeployTargets(request('/api/deploy/targets', { method: 'GET' }))
 
     expect(res.status).toBe(502)
-    await expect(res.json()).resolves.toMatchObject({ error: { code: 'AISIM_UNAVAILABLE' } })
+    await expect(res.json()).resolves.toMatchObject({ error: { code: 'AIMANIFESTS_UNAVAILABLE' } })
   })
 
   it('reports a gateway that did not answer in time as a timeout', async () => {
@@ -71,7 +72,7 @@ describe('deployment proxies', () => {
     const res = await handleDeploy(request('/api/deploy'))
 
     expect(res.status).toBe(504)
-    await expect(res.json()).resolves.toMatchObject({ error: { code: 'AISIM_TIMEOUT' } })
+    await expect(res.json()).resolves.toMatchObject({ error: { code: 'AIMANIFESTS_TIMEOUT' } })
   })
 
   it('refuses a body that is not JSON before calling the gateway', async () => {
@@ -110,7 +111,7 @@ describe('deployment proxies', () => {
 
     expect(res.status).toBe(502)
     await expect(res.json()).resolves.toMatchObject({
-      error: { code: 'AISIM_INVALID_RESPONSE' },
+      error: { code: 'AIMANIFESTS_INVALID_RESPONSE' },
     })
   })
 
@@ -121,6 +122,32 @@ describe('deployment proxies', () => {
 
     await handleDeploy(request('/api/deploy'))
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://aisimulators.dev/deploy')
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://aimanifests.dev/deploy')
+  })
+
+  it('never falls back to the simulator service when the render service is not configured', async () => {
+    vi.stubEnv('AIMANIFESTS_GATEWAY_URL', '')
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json({ files: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const targets = await handleDeployTargets(request('/api/deploy/targets', { method: 'GET' }))
+    const deploy = await handleDeploy(request('/api/deploy'))
+
+    expect(targets.status).toBe(503)
+    expect(deploy.status).toBe(503)
+    await expect(deploy.json()).resolves.toMatchObject({
+      error: { code: 'AIMANIFESTS_NOT_CONFIGURED', message: expect.stringContaining('AIMANIFESTS_GATEWAY_URL') },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('tolerates a trailing slash on the configured URL', async () => {
+    vi.stubEnv('AIMANIFESTS_GATEWAY_URL', 'https://aimanifests.dev/')
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(Response.json({ files: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await handleDeploy(request('/api/deploy'))
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://aimanifests.dev/deploy')
   })
 })

@@ -1,9 +1,11 @@
 # Defaults for the ConfigIQ site chart.
 #
-# One release runs the site and the AISimulators service it sizes against, so
-# the site never has to guess where its sizing service is. An installation that
-# points at a shared AISimulators sets `aisimulators.enabled=false` and
-# `site.aisimulatorsUrl`, and nothing is created for it here.
+# One release runs the site, the AISimulators service it sizes against and the
+# aimanifests service that renders its deployment artifacts, so the site never
+# has to guess where either is. An installation that points at a shared
+# AISimulators sets `aisimulators.enabled=false` and `site.aisimulatorsUrl`, and
+# nothing is created for it here. The same holds for `aimanifests.enabled` and
+# `site.aimanifestsUrl`.
 
 image:
   repository: ghcr.io/redhat-performance/configiq
@@ -25,6 +27,12 @@ service:
 site:
   # Where this site reaches AISimulators. Empty means the release's own Service.
   aisimulatorsUrl: ""
+  # Where this site reaches the service that renders deployment artifacts. Empty
+  # means the Service this release renders for `aimanifests`. With
+  # `aimanifests.enabled=false` and this empty, the variable is omitted so
+  # site.existingSecret may supply it; with neither, the site offers no
+  # deployment artifact and says why.
+  aimanifestsUrl: ""
   # Dashboard origins allowed to frame this site and offer deployment actions,
   # as exact https origins, for example https://rh-ai.apps.example.com
   # An empty list keeps the site standalone: it sizes normally and shows no
@@ -101,6 +109,28 @@ aisimulators:
     # six seconds, so 80 trials at 16 at a time is five waves.
     aisimTrials: 80
     aisimParallelism: 16
+
+# The service that renders deployment artifacts from an evaluated engine
+# section. It is read-only: it applies nothing, holds no token and gets no RBAC.
+# It carries the aisim SDK, kustomize and the pinned llm-d tree, and runs offline
+# from the model configs fetched when the image was built, so it needs no egress.
+aimanifests:
+  enabled: true
+  image:
+    repository: ghcr.io/redhat-performance/aimanifests
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080
+  # Idle it is about 90 MiB, and rendering all three targets in turn peaked at
+  # 124 MiB, so the limit is headroom for a large bundle rather than a budget.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 # The pricing service. It scrapes public provider catalogues into Valkey on a
 # schedule, so it needs egress to those catalogues. An install without egress

@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from configiq.engine import EngineSection
 from pydantic import BaseModel, Field, field_validator
 
-from ..engine_models import EngineSection
+from ..schemas import Check, Fact
 
 #: RFC 1123 label: what Kubernetes accepts for a namespace, and what is safe to
 #: interpolate unquoted into the generated shell scripts.
@@ -204,62 +205,6 @@ class DeployRequest(BaseModel):
         return value
 
 
-class ModelInfo(BaseModel):
-    """Architecture facts for one model, resolved from its evaluated config.
-
-    The section is returned beside a recommendation or prediction only when the
-    request asked for ``include=model_info``. It is not a sizing input: the
-    caller still deploys the engine section it evaluated, with the same tensor
-    parallelism.
-
-    ``available`` is the answer to "could these facts be established", not a
-    default. When it is false, ``is_moe`` and ``architecture`` stay null and
-    ``reason`` explains why, so an unresolvable model is never reported as
-    dense.
-
-    The facts are classified once, before evaluation, from a config this request
-    can pin: a supplied ``model_config_data`` or a model id whose config ships
-    inside the service image. An id whose config would be fetched at evaluation
-    time, and a local checkpoint directory whose files can change, report
-    unavailable rather than resolving the config a second time and claiming the
-    two are the same. On a simulator that prices its own catalog graph, a
-    supplied config is not its input, so the facts are unavailable there too.
-    """
-
-    model: str = Field(description="The model id the run evaluated.")
-    available: bool = Field(
-        description=(
-            "True when the model config resolved to an architecture. False "
-            "means the facts are unknown and must not be treated as dense."
-        )
-    )
-    is_moe: bool | None = Field(
-        default=None,
-        description=(
-            "True when expert layers exist, so expert tensor/expert parallelism "
-            "apply. False means those limits are inapplicable and must not be "
-            "mapped. Null when the facts are unavailable. Resolved from model "
-            "config, never a model-name guess."
-        ),
-    )
-    architecture: str | None = Field(
-        default=None, description="Architecture the resolved config states."
-    )
-    source: Literal["resolved", "supplied-config"] | None = Field(
-        default=None,
-        description=(
-            "Where the config came from: `resolved` for a config that ships "
-            "inside the service image (a bundled model id), `supplied-config` "
-            "for the caller's `model_config_data`. Null when the facts are "
-            "unavailable."
-        ),
-    )
-    reason: str | None = Field(
-        default=None,
-        description="Why the facts are unavailable, when `available` is false.",
-    )
-
-
 class DeployTargetInfo(BaseModel):
     """One entry in the target catalog."""
 
@@ -319,6 +264,36 @@ class DeployCheck(BaseModel):
     detail: str
 
 
+class RendererInfo(BaseModel):
+    name: str
+    version: str
+
+
+class EvaluatedProvenance(BaseModel):
+    renderer: RendererInfo
+    target: str
+    artifactSchemaVersion: str
+    pins: dict[str, str] = Field(description="The pinned inputs the artifact was rendered and checked against.")
+
+
+class EvaluatedReview(BaseModel):
+    """What a reviewer sees before applying a manifest rendered from an evaluated engine section.
+
+    The same fields as a recipe review, so one screen shows either. `source` says which it is.
+    """
+
+    source: Literal["evaluated"]
+    manifest: dict[str, Any] = Field(description="The manifest to apply. Identical to `DeployArtifact.manifest`.")
+    yaml: str = Field(description="The `manifest.yaml` the artifact carries, byte for byte.")
+    digest: str = Field(description="Of the manifest.")
+    reviewDigest: str = Field(description="Of everything the reviewer sees: the manifest, facts, checks, warnings and changes.")
+    facts: list[Fact]
+    checks: list[Check]
+    warnings: list[str]
+    changes: str = Field(description="Empty: nothing was adapted from a published recipe.")
+    provenance: EvaluatedProvenance
+
+
 class DeployArtifact(BaseModel):
     target: str
     artifact_schema_version: str
@@ -333,5 +308,12 @@ class DeployArtifact(BaseModel):
             "The single Kubernetes object the artifact creates, when the target "
             "renders one. A client applies this value; it never parses a file to "
             "reconstruct the object, so the two cannot drift."
+        ),
+    )
+    review: EvaluatedReview | None = Field(
+        default=None,
+        description=(
+            "The review object for `manifest`, with what a reviewer must see before applying it. "
+            "Null when the target renders no single object to review."
         ),
     )

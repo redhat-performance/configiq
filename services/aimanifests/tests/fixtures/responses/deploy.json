@@ -1,0 +1,395 @@
+{
+  "artifact_schema_version": "1",
+  "checks": [
+    {
+      "detail": "rendered agg: tensor 2, 7 flags",
+      "id": "engine-limits",
+      "status": "passed"
+    },
+    {
+      "detail": "requests 2 nvidia.com/gpu per replica set, one per tensor-parallel rank",
+      "id": "accelerator-resources",
+      "status": "passed"
+    },
+    {
+      "detail": "none stated: the platform decides pod placement, CPU and host memory",
+      "id": "platform-assumptions",
+      "status": "skipped"
+    },
+    {
+      "detail": "pvc:// is a mount source; a preflight can confirm the claim exists",
+      "id": "model-source",
+      "status": "passed"
+    },
+    {
+      "detail": "failureThreshold 133 at 10 s (1311 s budget): 1311 s = 2 x 68719476736 bytes read at 100 MiB/s, floored at 60 s",
+      "id": "startup-probe",
+      "status": "passed"
+    },
+    {
+      "detail": "left unset so the platform serving template applies",
+      "id": "image",
+      "status": "passed"
+    }
+  ],
+  "engine": {
+    "agg": {
+      "block_size": {
+        "source": "evaluated",
+        "value": 64
+      },
+      "context_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "data_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "decode_context_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "enable_chunked_prefill": {
+        "source": "not-modeled",
+        "value": null
+      },
+      "enable_prefix_caching": {
+        "source": "evaluated",
+        "value": false
+      },
+      "env": {},
+      "extra_args": [],
+      "gpu_memory_utilization": {
+        "source": "evaluated",
+        "value": 0.9
+      },
+      "kv_cache_dtype": {
+        "source": "backend-default",
+        "value": "auto"
+      },
+      "max_model_len": {
+        "source": "evaluated",
+        "value": 5056
+      },
+      "max_num_batched_tokens": {
+        "source": "evaluated",
+        "value": 8192
+      },
+      "max_num_seqs": {
+        "source": "evaluated",
+        "value": 128
+      },
+      "moe_expert_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "moe_tensor_parallel_size": {
+        "source": "evaluated",
+        "value": 2
+      },
+      "pipeline_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "quantization": {
+        "source": "backend-default",
+        "value": null
+      },
+      "replicas": {
+        "source": "evaluated",
+        "value": 2
+      },
+      "tensor_parallel_size": {
+        "source": "evaluated",
+        "value": 2
+      }
+    },
+    "backend": "vllm",
+    "backend_version": "0.31.0",
+    "decode": null,
+    "mode": "agg",
+    "model": "Qwen/Qwen3-32B",
+    "prefill": null,
+    "router": null
+  },
+  "files": [
+    {
+      "contents": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: configiq-qwen3-32b-agg\n  namespace: configiq\n  labels:\n    app.kubernetes.io/managed-by: configiq\nspec:\n  model:\n    name: Qwen/Qwen3-32B\n    uri: pvc://models/Qwen3-32B\n  parallelism:\n    tensor: 2\n  replicas: 2\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - name: main\n      resources:\n        limits:\n          nvidia.com/gpu: '2'\n        requests:\n          nvidia.com/gpu: '2'\n      volumeMounts:\n      - name: dshm\n        mountPath: /dev/shm\n      startupProbe:\n        httpGet:\n          path: /health\n          port: 8000\n          scheme: HTTPS\n        periodSeconds: 10\n        timeoutSeconds: 1\n        failureThreshold: 133\n      env:\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --max-model-len 5056 --max-num-seqs 128 --max-num-batched-tokens 8192\n          --block-size 64 --gpu-memory-utilization 0.9 --no-enable-prefix-caching\n          --kv-cache-dtype auto\n    volumes:\n    - name: dshm\n      emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n",
+      "mode": 420,
+      "path": "manifest.yaml"
+    },
+    {
+      "contents": "# Deployment provenance\n\n- Target: `llminferenceservice` (LLMInferenceService)\n- API: `serving.kserve.io/v1alpha2`\n- Resource: `configiq/configiq-qwen3-32b-agg`\n- Mode: agg\n- Model: `Qwen/Qwen3-32B` served as `Qwen/Qwen3-32B`\n- Model source: `pvc://models/Qwen3-32B`\n- Accelerators: nvidia.com/gpu, one per tensor-parallel rank\n- Image: platform default; version unknown at render time\n- Startup budget: 1311 s = 2 x 68719476736 bytes read at 100 MiB/s, floored at 60 s\n- Platform assumptions: none stated; the platform decides placement, CPU and host memory\n\n## Evaluated limits\n\n| Role | Replicas | Tensor | Flags |\n| --- | --- | --- | --- |\n| agg | 2 | 2 | 7 |\n\n## Checks\n\n- `engine-limits`: passed \u2014 rendered agg: tensor 2, 7 flags\n- `accelerator-resources`: passed \u2014 requests 2 nvidia.com/gpu per replica set, one per tensor-parallel rank\n- `platform-assumptions`: skipped \u2014 none stated: the platform decides pod placement, CPU and host memory\n- `model-source`: passed \u2014 pvc:// is a mount source; a preflight can confirm the claim exists\n- `startup-probe`: passed \u2014 failureThreshold 133 at 10 s (1311 s budget): 1311 s = 2 x 68719476736 bytes read at 100 MiB/s, floored at 60 s\n- `image`: passed \u2014 left unset so the platform serving template applies\n\n## Warnings\n\n- The model-server image is the platform default. Its engine release is not checked against the vllm 0.31.0 at render time; read it from the running pod if the exact release matters.\n- No node selector, CPU or host memory was stated, so the platform's serving template decides pod placement and resources. This artifact cannot say what those defaults are.\n\n## Pins\n\n- deployment_target: llminferenceservice\n- api: serving.kserve.io/v1alpha2\n- engine: platform default (not pinned by this target)\n- accelerator_resource: nvidia.com/gpu\n",
+      "mode": 420,
+      "path": "PROVENANCE.md"
+    }
+  ],
+  "manifest": {
+    "apiVersion": "serving.kserve.io/v1alpha2",
+    "kind": "LLMInferenceService",
+    "metadata": {
+      "labels": {
+        "app.kubernetes.io/managed-by": "configiq"
+      },
+      "name": "configiq-qwen3-32b-agg",
+      "namespace": "configiq"
+    },
+    "spec": {
+      "model": {
+        "name": "Qwen/Qwen3-32B",
+        "uri": "pvc://models/Qwen3-32B"
+      },
+      "parallelism": {
+        "tensor": 2
+      },
+      "replicas": 2,
+      "router": {
+        "gateway": {},
+        "route": {}
+      },
+      "storageInitializer": {
+        "enabled": true
+      },
+      "template": {
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "VLLM_ADDITIONAL_ARGS",
+                "value": "--max-model-len 5056 --max-num-seqs 128 --max-num-batched-tokens 8192 --block-size 64 --gpu-memory-utilization 0.9 --no-enable-prefix-caching --kv-cache-dtype auto"
+              }
+            ],
+            "name": "main",
+            "resources": {
+              "limits": {
+                "nvidia.com/gpu": "2"
+              },
+              "requests": {
+                "nvidia.com/gpu": "2"
+              }
+            },
+            "startupProbe": {
+              "failureThreshold": 133,
+              "httpGet": {
+                "path": "/health",
+                "port": 8000,
+                "scheme": "HTTPS"
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 1
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/dev/shm",
+                "name": "dshm"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "4Gi"
+            },
+            "name": "dshm"
+          }
+        ]
+      }
+    }
+  },
+  "pins": {
+    "accelerator_resource": "nvidia.com/gpu",
+    "api": "serving.kserve.io/v1alpha2",
+    "deployment_target": "llminferenceservice",
+    "engine": "platform default (not pinned by this target)"
+  },
+  "review": {
+    "changes": "",
+    "checks": [
+      {
+        "detail": "rendered agg: tensor 2, 7 flags",
+        "id": "engine-limits",
+        "status": "passed"
+      },
+      {
+        "detail": "requests 2 nvidia.com/gpu per replica set, one per tensor-parallel rank",
+        "id": "accelerator-resources",
+        "status": "passed"
+      },
+      {
+        "detail": "none stated: the platform decides pod placement, CPU and host memory",
+        "id": "platform-assumptions",
+        "status": "skipped"
+      },
+      {
+        "detail": "pvc:// is a mount source; a preflight can confirm the claim exists",
+        "id": "model-source",
+        "status": "passed"
+      },
+      {
+        "detail": "failureThreshold 133 at 10 s (1311 s budget): 1311 s = 2 x 68719476736 bytes read at 100 MiB/s, floored at 60 s",
+        "id": "startup-probe",
+        "status": "passed"
+      },
+      {
+        "detail": "left unset so the platform serving template applies",
+        "id": "image",
+        "status": "passed"
+      }
+    ],
+    "digest": "sha256:110ad02b204f419d386690cbd3f1c99bb35b28e10628d63953569b4cfaa7b8d7",
+    "facts": [
+      {
+        "explanation": null,
+        "id": "topology",
+        "label": "Replicas and parallelism",
+        "severity": "info",
+        "value": "serving: 2 replica(s), tensor parallel 2"
+      },
+      {
+        "explanation": "The platform's serving template picks the image, and its engine release is not checked against the vllm 0.31.0 the run evaluated. Read the release from the running pod if it matters.",
+        "id": "image",
+        "label": "Model-server image",
+        "severity": "attention",
+        "value": "Platform default"
+      },
+      {
+        "explanation": null,
+        "id": "evaluated-release",
+        "label": "Engine release the run evaluated",
+        "severity": "info",
+        "value": "vllm 0.31.0"
+      },
+      {
+        "explanation": "pvc:// is mounted and read in place.",
+        "id": "model-source",
+        "label": "Model source",
+        "severity": "info",
+        "value": "pvc://models/Qwen3-32B"
+      },
+      {
+        "explanation": "1311 s = 2 x 68719476736 bytes read at 100 MiB/s, floored at 60 s",
+        "id": "startup",
+        "label": "Startup budget",
+        "severity": "info",
+        "value": "1311 s"
+      },
+      {
+        "explanation": "None was stated, so the platform's serving template decides. This review cannot say what it chooses.",
+        "id": "placement",
+        "label": "Placement, CPU and host memory",
+        "severity": "attention",
+        "value": "Decided by the platform"
+      },
+      {
+        "explanation": null,
+        "id": "workload",
+        "label": "Workload the limits were evaluated for",
+        "severity": "info",
+        "value": "4000 input and 1000 output tokens"
+      }
+    ],
+    "manifest": {
+      "apiVersion": "serving.kserve.io/v1alpha2",
+      "kind": "LLMInferenceService",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "configiq"
+        },
+        "name": "configiq-qwen3-32b-agg",
+        "namespace": "configiq"
+      },
+      "spec": {
+        "model": {
+          "name": "Qwen/Qwen3-32B",
+          "uri": "pvc://models/Qwen3-32B"
+        },
+        "parallelism": {
+          "tensor": 2
+        },
+        "replicas": 2,
+        "router": {
+          "gateway": {},
+          "route": {}
+        },
+        "storageInitializer": {
+          "enabled": true
+        },
+        "template": {
+          "containers": [
+            {
+              "env": [
+                {
+                  "name": "VLLM_ADDITIONAL_ARGS",
+                  "value": "--max-model-len 5056 --max-num-seqs 128 --max-num-batched-tokens 8192 --block-size 64 --gpu-memory-utilization 0.9 --no-enable-prefix-caching --kv-cache-dtype auto"
+                }
+              ],
+              "name": "main",
+              "resources": {
+                "limits": {
+                  "nvidia.com/gpu": "2"
+                },
+                "requests": {
+                  "nvidia.com/gpu": "2"
+                }
+              },
+              "startupProbe": {
+                "failureThreshold": 133,
+                "httpGet": {
+                  "path": "/health",
+                  "port": 8000,
+                  "scheme": "HTTPS"
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 1
+              },
+              "volumeMounts": [
+                {
+                  "mountPath": "/dev/shm",
+                  "name": "dshm"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "4Gi"
+              },
+              "name": "dshm"
+            }
+          ]
+        }
+      }
+    },
+    "provenance": {
+      "artifactSchemaVersion": "1",
+      "pins": {
+        "accelerator_resource": "nvidia.com/gpu",
+        "api": "serving.kserve.io/v1alpha2",
+        "deployment_target": "llminferenceservice",
+        "engine": "platform default (not pinned by this target)"
+      },
+      "renderer": {
+        "name": "aimanifests",
+        "version": "0.1.0"
+      },
+      "target": "llminferenceservice"
+    },
+    "reviewDigest": "sha256:44804059b1c0b3b1e9dd5d364dd8473d5552a9cf5024ae79ca78428bc8d96b0c",
+    "source": "evaluated",
+    "warnings": [
+      "The model-server image is the platform default. Its engine release is not checked against the vllm 0.31.0 at render time; read it from the running pod if the exact release matters.",
+      "No node selector, CPU or host memory was stated, so the platform's serving template decides pod placement and resources. This artifact cannot say what those defaults are."
+    ],
+    "yaml": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: configiq-qwen3-32b-agg\n  namespace: configiq\n  labels:\n    app.kubernetes.io/managed-by: configiq\nspec:\n  model:\n    name: Qwen/Qwen3-32B\n    uri: pvc://models/Qwen3-32B\n  parallelism:\n    tensor: 2\n  replicas: 2\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - name: main\n      resources:\n        limits:\n          nvidia.com/gpu: '2'\n        requests:\n          nvidia.com/gpu: '2'\n      volumeMounts:\n      - name: dshm\n        mountPath: /dev/shm\n      startupProbe:\n        httpGet:\n          path: /health\n          port: 8000\n          scheme: HTTPS\n        periodSeconds: 10\n        timeoutSeconds: 1\n        failureThreshold: 133\n      env:\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --max-model-len 5056 --max-num-seqs 128 --max-num-batched-tokens 8192\n          --block-size 64 --gpu-memory-utilization 0.9 --no-enable-prefix-caching\n          --kv-cache-dtype auto\n    volumes:\n    - name: dshm\n      emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n"
+  },
+  "target": "llminferenceservice",
+  "warnings": [
+    "The model-server image is the platform default. Its engine release is not checked against the vllm 0.31.0 at render time; read it from the running pod if the exact release matters.",
+    "No node selector, CPU or host memory was stated, so the platform's serving template decides pod placement and resources. This artifact cannot say what those defaults are."
+  ]
+}

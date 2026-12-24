@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GET } from './route'
 
 beforeEach(() => {
+  vi.stubEnv('AIMANIFESTS_GATEWAY_URL', '')
   vi.stubEnv('AISIMULATORS_GATEWAY_URL', '')
   vi.stubEnv('AICOSTINGS_GATEWAY_URL', '')
   vi.stubEnv('HF_BASE_URL', '')
@@ -26,13 +27,13 @@ it('reports every optional service as unavailable when nothing is configured', a
   expect(body.assistant.available).toBe(false)
   // Each reason names the variable an operator has to set.
   expect(body.costings.reason).toContain('AICOSTINGS_GATEWAY_URL')
-  expect(body.deploy.reason).toContain('AISIMULATORS_GATEWAY_URL')
+  expect(body.deploy.reason).toContain('AIMANIFESTS_GATEWAY_URL')
   expect(body.hfConfig.reason).toContain('HF_BASE_URL')
   expect(body.inferencex.reason).toContain('INFERENCEX_HF_TOKEN')
 })
 
 it('reports a service as available from configuration alone', async () => {
-  vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://simulators.example')
+  vi.stubEnv('AIMANIFESTS_GATEWAY_URL', 'https://manifests.example')
   vi.stubEnv('AICOSTINGS_GATEWAY_URL', 'https://pricing.example')
   vi.stubEnv('HF_BASE_URL', 'https://hub.example')
   vi.stubEnv('INFERENCEX_HF_TOKEN', 'hf_read_token')
@@ -75,4 +76,12 @@ it('passes the assistant reason through instead of a boolean alone', async () =>
 
   expect(body.assistant.available).toBe(false)
   expect(body.assistant.reason).toContain('model')
+})
+
+it('does not report deployment as available because the simulator service is configured', async () => {
+  vi.stubEnv('AISIMULATORS_GATEWAY_URL', 'https://simulators.example')
+
+  const body = await (await GET()).json()
+
+  expect(body.deploy.available).toBe(false)
 })

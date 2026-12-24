@@ -58,3 +58,6 @@ test-results/
 
 # Local scorecard build output and prediction cache
 artifacts/
+
+# The llm-d tree the deployment renderer vendors for a local run
+services/aimanifests/vendor/

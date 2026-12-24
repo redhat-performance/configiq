@@ -211,7 +211,7 @@ describe('deployment target selector', () => {
       costings: { available: true, reason: null },
       deploy: {
         available: false,
-        reason: 'This deployment has no service that renders deployment artifacts configured (AISIMULATORS_GATEWAY_URL is unset).',
+        reason: 'This deployment has no service that renders deployment artifacts configured (AIMANIFESTS_GATEWAY_URL is unset).',
       },
       hfConfig: { available: true, reason: null },
       inferencex: { available: true, reason: null },
@@ -221,7 +221,7 @@ describe('deployment target selector', () => {
     await openDeploymentSection()
 
     expect(host.querySelector('#settings-deployment-target')).toBeNull()
-    expect(host.textContent).toContain('AISIMULATORS_GATEWAY_URL is unset')
+    expect(host.textContent).toContain('AIMANIFESTS_GATEWAY_URL is unset')
     // Once the deployment is known to be unable, the targets are not requested.
     // The first render, before the probe answers, may still have asked.
     expect(vi.mocked(useDeployTargets)).toHaveBeenLastCalledWith(false)

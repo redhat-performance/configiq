@@ -143,8 +143,8 @@ Two things stay outside what the updater may do:
 `helm upgrade --reuse-values` keeps the values stored in the release and drops
 the new chart's defaults. A key the chart added since the release was installed
 then stays unset, and the next version fails in a way that names a missing value
-instead of the flag that caused it. This chart hit that already: `aicostings`
-and `valkey` had to be added with `--reset-then-reuse-values`.
+instead of the flag that caused it. This chart hit that already: `aicostings`,
+`valkey` and `aimanifests` had to be added with `--reset-then-reuse-values`.
 
 The updater therefore always passes the operator's file with `--values`. Keep
 that ConfigMap in step with the chart: a value you never set is the chart's
@@ -165,7 +165,7 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | `timeout` | `10m` | how long `helm upgrade --wait` may take before it rolls back |
 | `activeDeadlineSeconds` | `3600` | how long the Job may run before Kubernetes kills it; must exceed twice `timeout` for each release a run upgrades (the upgrade, then the rollback) |
 | `extraVolumes`, `extraVolumeMounts` | empty | extra volumes, for a mirrored chart mounted outside the values ConfigMap |
-| `dev.images` | the site plus `aisimulators` and `aicostings` | the images whose `dev` tags `dev` inspects and pins, and the `valuesKey` each is set under; drop one that the install disables |
+| `dev.images` | the site plus `aisimulators`, `aicostings` and `aimanifests` | the images whose `dev` tags `dev` inspects and pins, and the `valuesKey` each is set under; drop one that the install disables |
 | `plugin.releaseName` | `configiq-plugin` | the plugin release to manage whenever it exists in this namespace |
 | `plugin.valuesConfigMap`, `plugin.valuesKey` | empty, `values.yaml` | the plugin chart's values, mounted at `/plugin-config`; empty reads them from the release |
 | `plugin.imageRepository` | `ghcr.io/redhat-performance/configiq-plugin` | the bundle whose `dev` tag `dev` inspects |

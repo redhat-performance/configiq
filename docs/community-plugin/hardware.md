@@ -7,7 +7,7 @@
 Choose one source for serving behavior:
 
 - **Quick deploy:** preserve the pinned [Inference Playbooks](https://github.com/openshift-psap/inference-playbooks) platform manifest, including the model revision, runtime, arguments and parallelism. A matching recipe requires no ConfigIQ simulation.
-- **Size with ConfigIQ:** if no suitable recipe exists or the user wants to customize, pass the model and explicit intent. Ask for service-level objectives in ConfigIQ. Use the selected evaluated result and AISimulators renderer without merging recipe flags or treating benchmark results as targets.
+- **Size with ConfigIQ:** if no suitable recipe exists or the user wants to customize, pass the model and explicit intent. Ask for service-level objectives in ConfigIQ. Use the selected evaluated result and the aimanifests renderer without merging recipe flags or treating benchmark results as targets.
 
 The [inference hardware adapter](https://github.com/openshift-psap/inference-hardware-adapter) provides this. It is a reusable library with a CLI and an optional local API. It checks the artifact against the approved class, substitutes site-specific settings and returns the manifest and diff or specific reasons. Only the dashboard performs server dry-run, confirmation and creation as the caller. A missing site binding is not a reason to change the model or rerun sizing.
 

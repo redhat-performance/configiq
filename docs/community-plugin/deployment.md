@@ -6,7 +6,7 @@
 
 Keep the regular ConfigIQ sizing experience. Recommend searches for configurations; Predict evaluates a chosen configuration. Neither a successful prediction nor an accepted request field establishes that the target can run the result.
 
-Carry the evaluated result through selection, review and comparison. Use the [AISimulators contract](../../services/aisimulators/README.md) and [service renderer](../../services/aisimulators/tools/api_service/deploy/llmisvc.py) as the source of truth.
+Carry the evaluated result through selection, review and comparison. Use the [aimanifests contract](../../services/aimanifests/README.md#deployment-artifacts) and [service renderer](../../services/aimanifests/tools/api_service/deploy/llmisvc.py) as the source of truth; the evaluated limits come from the [AISimulators `engine` section](../../services/aisimulators/README.md#engine-limits-includeengine).
 
 | Check | Required behavior |
 |---|---|

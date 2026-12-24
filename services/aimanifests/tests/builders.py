@@ -153,3 +153,26 @@ class FakeInventory:
 
 def clone(value: Any) -> Any:
     return deepcopy(value)
+
+
+def deploy_request() -> dict[str, Any]:
+    """A render request for the serving-resource target, from an evaluated aggregated section."""
+
+    def stated(value: Any, source: str = "evaluated") -> dict[str, Any]:
+        return {"value": value, "source": source}
+
+    agg = {
+        "replicas": stated(2), "tensor_parallel_size": stated(2), "pipeline_parallel_size": stated(1),
+        "data_parallel_size": stated(1), "context_parallel_size": stated(1),
+        "decode_context_parallel_size": stated(1), "moe_tensor_parallel_size": stated(2),
+        "moe_expert_parallel_size": stated(1), "max_model_len": stated(5056), "max_num_seqs": stated(128),
+        "max_num_batched_tokens": stated(8192), "block_size": stated(64), "gpu_memory_utilization": stated(0.9),
+        "enable_prefix_caching": stated(False), "enable_chunked_prefill": stated(None, "not-modeled"),
+        "kv_cache_dtype": stated("auto", "backend-default"), "quantization": stated(None, "backend-default"),
+    }
+    return {
+        "target": "llminferenceservice",
+        "engine": {"model": "Qwen/Qwen3-32B", "backend": "vllm", "backend_version": "0.31.0", "mode": "agg", "agg": agg},
+        "system": "h200_sxm", "isl": 4000, "osl": 1000,
+        "model": {"uri": "pvc://models/Qwen3-32B", "weight_bytes": 64 * 1024**3},
+    }
