@@ -563,10 +563,20 @@ describe('CompareResults', () => {
       })]));
       await act(async () => buttonByText('Recompute with current prices')?.click());
 
-      expect(host.textContent).toContain('No saved result could be repriced yet');
+      expect(host.textContent).toContain('Every saved result already uses current prices');
       expect(host.textContent).not.toContain('uses the older per-GPU cost estimate');
       expect(cellsFor('Rented basis')[0]).not.toBe('Legacy per-GPU estimate');
       expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
+    });
+
+    it('counts the results a recompute cannot price because they carry no deployment', async () => {
+      writeComparison(doc([entry({ figures: { ...entry().figures, gpus: 8.5 } })]));
+      await render(costSources());
+
+      await act(async () => buttonByText('Recompute with current prices')?.click());
+
+      expect(host.textContent).toContain('1 saved result lacks deployment information and cannot be repriced');
+      expect(loadComparison().document.entries[0].costBasis).toBeUndefined();
     });
   });
   describe('candidate memory', () => {

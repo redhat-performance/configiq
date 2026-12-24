@@ -416,7 +416,13 @@ export function CompareResults({
       // Another tab may have repriced the saved set meanwhile; show that set
       // while keeping memory estimates displayed but not yet saved.
       setDocument(applyUnsavedMemory(current.document));
-      setNotice({ kind: 'info', message: 'No saved result could be repriced yet. Its prices may still be loading.' });
+      const remaining = current.document.entries.filter(isLegacyCost).length;
+      setNotice(remaining === 0
+        ? { kind: 'info', message: 'Every saved result already uses current prices.' }
+        : {
+          kind: 'info',
+          message: `${remaining} saved result${remaining === 1 ? '' : 's'} ${remaining === 1 ? 'lacks' : 'lack'} deployment information and cannot be repriced.`,
+        });
       return;
     }
     const merged = mergeRecomputedCosts(current.document, recomputed.document);
