@@ -1,0 +1,40 @@
+.panel {
+  margin-top: 36px;
+}
+
+.panel :global(.pf-v6-c-card) {
+  border: 1px solid var(--gc-border);
+  border-radius: 8px;
+  background: var(--gc-bg);
+  box-shadow: none;
+}
+
+.panel :global(.pf-v6-c-card__title) {
+  padding-bottom: 12px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--gc-text);
+}
+
+.panel :global(.pf-v6-c-card__body) {
+  padding-top: 16px;
+}
+
+.list {
+  margin: 0;
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--gc-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  margin: 12px 0 0;
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--gc-text-2);
+}

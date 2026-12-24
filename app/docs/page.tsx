@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { VersionsPanel } from '@/components/docs/VersionsPanel';
 import { DOCS_SECTIONS } from '@/lib/docs/manifest';
 import styles from './docs.module.css';
 
@@ -32,6 +33,8 @@ export default function DocsIndexPage() {
           ))}
         </ul>
       </nav>
+
+      <VersionsPanel />
     </div>
   );
 }

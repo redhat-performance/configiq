@@ -4,39 +4,22 @@ import type { SimulatorDescriptor } from '@/lib/hooks/useCatalog';
 import { getShortCommit, getVersionString } from '@/lib/version';
 
 /**
- * What this page is running, in one place for both chrome shapes.
+ * What this page is running, in the footer on the console's dark navigation.
  *
- * `sidebar` is the footer on the console's dark navigation. A framed page hides
- * that navigation, so `framed` draws the same lines as a compact strip outside
- * it. The plugin line appears only when the bundle announced its version over
- * the embed channel: an older console has nothing to announce, and printing the
- * site's version twice would be worse than printing one.
+ * A framed page hides that navigation, so it no longer carries a second
+ * version line; the same details, plus the dashboard plugin, are listed on the
+ * Documentation page. The plugin line appears only when the bundle announced
+ * its version over the embed channel: an older console has nothing to announce,
+ * and printing the site's version twice would be worse than printing one.
  */
 export function VersionFooter({
-  variant,
   simulators,
   pluginVersion,
 }: {
-  variant: 'sidebar' | 'framed';
   simulators: readonly SimulatorDescriptor[];
   pluginVersion?: string | null;
 }) {
   const site = `ConfigIQ ${getVersionString()} · ${getShortCommit()}`;
-
-  if (variant === 'framed') {
-    return (
-      <div className="gc-version-strip" data-testid="version-strip">
-        <span>{site}</span>
-        {pluginVersion ? <span>Plugin {pluginVersion}</span> : null}
-        {simulators.map(simulator => (
-          <span key={simulator.id}>
-            {simulator.label} {simulator.version ?? 'version unavailable'}
-            {simulator.revision ? ` · ${simulator.revision.slice(0, 7)}` : ''}
-          </span>
-        ))}
-      </div>
-    );
-  }
 
   return (
     // Intentional typography exception: this is chrome, not console content,
