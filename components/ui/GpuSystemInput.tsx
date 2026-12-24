@@ -45,7 +45,16 @@ export function GpuSystemInput({
   labelHelp,
 }: GpuSystemInputProps) {
   const [open, setOpen] = React.useState(false)
-  const current = gpuOptions.find(g => g.systemId === value)
+  /**
+   * The option a value names: exactly first, then ignoring case, so a value a
+   * link spelled differently still shows the filter it selects. The value
+   * itself is never rewritten: the request keeps what the reader's link said.
+   */
+  const selectedOption = value
+    ? gpuOptions.find(g => g.systemId === value)
+      ?? gpuOptions.find(g => g.systemId.toLowerCase() === value.toLowerCase())
+    : undefined
+  const current = selectedOption
   const testedSystems = React.useMemo(() => new Set(testedSystemIds), [testedSystemIds])
   const preferredSystems = React.useMemo(() => new Set(preferredSystemIds), [preferredSystemIds])
 
@@ -82,7 +91,6 @@ export function GpuSystemInput({
     )
   }, [gpuOptions, preferredSystems])
 
-  const selectedOption = gpuOptions.find(g => g.systemId === value)
   const selectedLabel = value === '' && allLabel
     ? allLabel
     : selectedOption
@@ -142,7 +150,7 @@ export function GpuSystemInput({
                   <SelectOption
                     key={g.systemId}
                     value={g.systemId}
-                    isSelected={g.systemId === value}
+                    isSelected={g === selectedOption}
                   >
                     <div className={styles.optionContent}>
                       <span>

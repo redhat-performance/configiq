@@ -129,6 +129,18 @@ describe('Recipes shared views', () => {
     expect(container.textContent).toContain('chat-h200-tp8');
   });
 
+  it('shows the GPU filter a link spells with different casing', async () => {
+    // The catalog matches accelerators without regard to case, so the link
+    // filters the recipes; the control must say which GPU that is, while the
+    // request carries the value exactly as the link wrote it.
+    await mountAt('?v=1&gpu=h200');
+
+    expect(queries().at(-1)).toEqual({ gpu: 'h200' });
+    const toggle = container.querySelectorAll('.pf-v6-c-menu-toggle')[1];
+    expect(toggle.textContent).toContain('NVIDIA H200');
+    expect(toggle.textContent).toContain('141 GB');
+  });
+
   it('round-trips the filters the reader narrowed by', async () => {
     await mountAt('?v=1&model=chat&gpu=H200&platform=rhoai+3.6');
 
