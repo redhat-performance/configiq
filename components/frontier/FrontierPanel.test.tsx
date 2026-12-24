@@ -291,7 +291,7 @@ describe('FrontierPanel table sorting', () => {
   it('orders feasible rows by GPUs until a header is clicked', async () => {
     await render(ready(rows()));
 
-    expect(firstColumn()).toEqual(['agg-tp1-r1-c64', 'agg-tp1-r1-c8', 'agg-tp2-r1-c32']);
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp1-r1-c64', 'agg-tp2-r1-c32']);
   });
 
   it('sorts by a numeric column in both directions, then returns to the default order', async () => {
@@ -307,7 +307,7 @@ describe('FrontierPanel table sorting', () => {
     expect(firstColumn()).toEqual(['agg-tp1-r1-c64', 'agg-tp2-r1-c32', 'agg-tp1-r1-c8']);
 
     await act(async () => header!.click());
-    expect(firstColumn()).toEqual(['agg-tp1-r1-c64', 'agg-tp1-r1-c8', 'agg-tp2-r1-c32']);
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp1-r1-c64', 'agg-tp2-r1-c32']);
   });
 
   it('marks the active header for assistive technology', async () => {

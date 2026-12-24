@@ -70,11 +70,21 @@ export function describeCandidateId(id: string): string | null {
   if (parts[0] === 'pd') {
     const reads: string[] = ['Prefill/decode deployment']
     let sawLoad = false
+    let pool: 'prefill' | 'decode' | null = null
     for (const part of parts.slice(1)) {
-      const pool = /^([pd])(\d+)x(\d+)$/.exec(part)
-      if (pool) {
-        const role = pool[1] === 'p' ? 'prefill' : 'decode'
-        reads.push(`${role}: ${pool[2]}-way tensor parallel × ${pool[3]} replica${pool[3] === '1' ? '' : 's'}`)
+      const pools = /^([pd])(\d+)x(\d+)$/.exec(part)
+      if (pools) {
+        pool = pools[1] === 'p' ? 'prefill' : 'decode'
+        reads.push(`${pool}: ${pools[2]}-way tensor parallel × ${pools[3]} replica${pools[3] === '1' ? '' : 's'}`)
+        continue
+      }
+      // A pool's non-default widths follow its own segment.
+      const width = /^(pp|dp|mtp|mep)(\d+)$/.exec(part)
+      if (width && pool != null) {
+        const label = width[1] === 'pp' ? 'pipeline stages'
+          : width[1] === 'dp' ? 'attention data-parallel width'
+          : width[1] === 'mtp' ? 'expert tensor shards' : 'expert parallel width'
+        reads.push(`${pool} ${width[2]}-way ${label}`)
         continue
       }
       const concurrency = /^c(\d+)$/.exec(part)

@@ -549,7 +549,9 @@ function CandidateTable({
       if (feasibleDiff !== 0) return feasibleDiff;
       const gpuDiff = (a.used_gpus ?? Number.MAX_SAFE_INTEGER) - (b.used_gpus ?? Number.MAX_SAFE_INTEGER);
       if (gpuDiff !== 0) return gpuDiff;
-      return a.candidate_id.localeCompare(b.candidate_id);
+      // Shape-named ids carry unpadded numbers (c16, r10), so compare them
+      // numerically or c16 sorts before c4.
+      return a.candidate_id.localeCompare(b.candidate_id, undefined, { numeric: true });
     })
     if (sort == null) return ordered
     const { key, dir } = sort
@@ -557,11 +559,11 @@ function CandidateTable({
     ordered.sort((a, b) => {
       const av = sortValue(a, key)
       const bv = sortValue(b, key)
-      if (av == null && bv == null) return a.candidate_id.localeCompare(b.candidate_id)
+      if (av == null && bv == null) return a.candidate_id.localeCompare(b.candidate_id, undefined, { numeric: true })
       if (av == null) return 1
       if (bv == null) return -1
       if (typeof av === 'string' || typeof bv === 'string') {
-        return flip * String(av).localeCompare(String(bv))
+        return flip * String(av).localeCompare(String(bv), undefined, { numeric: true })
       }
       return flip * (av - bv)
     })

@@ -74,6 +74,14 @@ describe('describeCandidateId', () => {
     )
   })
 
+  it('reads the pool widths a prefill/decode id can carry', () => {
+    expect(describeCandidateId('pd-p8x1-mtp8-d4x2-pp2-c16')).toBe(
+      'Prefill/decode deployment, prefill: 8-way tensor parallel × 1 replica, '
+      + 'prefill 8-way expert tensor shards, decode: 4-way tensor parallel × 2 replicas, '
+      + 'decode 2-way pipeline stages, run at 16 concurrent requests',
+    )
+  })
+
   it('returns null for ids the sweep grammar did not produce', () => {
     expect(describeCandidateId('candidate-000001')).toBeNull()
     expect(describeCandidateId('sizing-recommendation')).toBeNull()
