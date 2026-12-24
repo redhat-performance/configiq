@@ -1,0 +1,34 @@
+{
+  "_comment": "The GPU systems each simulator can size, as ConfigIQ system ids, with the board power the simulator states. A committed snapshot, so the coverage contract does not depend on a Linux-only SDK wheel. Refresh it with `uv run python -m tools.refresh_simulator_systems --url <aisimulators base url>` whenever the AISim SDK or BLIS pin moves, then review the diff and update data/system-coverage.yaml.",
+  "simulators": {
+    "aisim": {
+      "source": "aisim v0.16.0 via https://aisimulators.configiq.dev/systems",
+      "systems": {
+        "a100_sxm": 400.0,
+        "b200_sxm": 1000.0,
+        "b300_sxm": 1100.0,
+        "b60": 200.0,
+        "gb200": 1200.0,
+        "gb300": 1400.0,
+        "h100_sxm": 700.0,
+        "h200_sxm": 700.0,
+        "l40s": 350.0,
+        "rtx_pro_6000_server": 600.0
+      }
+    },
+    "blis": {
+      "source": "blis v0.26.0 via https://aisimulators.configiq.dev/systems",
+      "systems": {
+        "a100_sxm": 400.0,
+        "b200_sxm": 1000.0,
+        "b300_sxm": 1100.0,
+        "gb200": 1200.0,
+        "gb300": 1400.0,
+        "h100_sxm": 700.0,
+        "h200_sxm": 700.0,
+        "l40s": 350.0,
+        "rtx_pro_6000_server": 600.0
+      }
+    }
+  }
+}
