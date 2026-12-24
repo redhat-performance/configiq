@@ -363,6 +363,15 @@ upgrades clone the same tag for the site chart they apply. A cluster where the
 plugin release is installed also follows the newest `plugin-v*` tag for it;
 that tag, not a merge, is what carries a plugin fix to it.
 
+A fleet with `selfUpgrade.enabled` moves itself to the newest site tag, so a
+site release is also a fleet release for those clusters. It can do that only
+while the new chart asks for no more permission than the old one granted:
+Kubernetes refuses the rest. When a release changes
+`deploy/fleet/templates/rbac.yaml`, say so in the release notes, and rerun
+`deploy/fleet/bootstrap.sh` on each cluster once. Do not release a change to the
+fleet script or image without `scripts/fleet-update.test.mjs` passing: a broken
+updater cannot repair itself.
+
 A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
 builds a candidate and moves the moving `dev` tag; it publishes no chart and no
 version tag. That is why a merged plugin fix does not appear in a chart-based
