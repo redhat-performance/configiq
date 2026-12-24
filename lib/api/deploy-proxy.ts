@@ -1,7 +1,7 @@
 /**
  * Same-origin proxies for the deployment artifact endpoints.
  *
- * The browser never reaches AISimulators directly: the gateway host differs per
+ * The browser never reaches the render service directly: its host differs per
  * deployment and may not be publicly resolvable. These handlers forward the
  * request server-side, preserve the status the service chose, and pass a zip
  * response through as bytes so the archive is not re-encoded.
@@ -10,28 +10,35 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 import { gatewayTimeoutSeconds } from './timeout'
+import { deployGatewayUrl } from './optional-services'
 import { recordErrorCode } from '@/lib/otel-metrics'
 
 const DEPLOY_ROUTE = '/api/deploy'
 const TARGETS_ROUTE = '/api/deploy/targets'
 
 function notConfigured(route: string): NextResponse {
-  recordErrorCode(route, 'AISIM_NOT_CONFIGURED', 503)
+  recordErrorCode(route, 'AIMANIFESTS_NOT_CONFIGURED', 503)
   return NextResponse.json(
-    { status: 'failed', error: { code: 'AISIM_NOT_CONFIGURED', message: 'AISimulators API URL is not configured' } },
+    {
+      status: 'failed',
+      error: {
+        code: 'AIMANIFESTS_NOT_CONFIGURED',
+        message: 'This deployment has no service that renders deployment artifacts (AIMANIFESTS_GATEWAY_URL is unset).',
+      },
+    },
     { status: 503 },
   )
 }
 
 function unavailable(route: string, status: 502 | 504): NextResponse {
   const timeout = status === 504
-  recordErrorCode(route, timeout ? 'AISIM_TIMEOUT' : 'AISIM_UNAVAILABLE', status)
+  recordErrorCode(route, timeout ? 'AIMANIFESTS_TIMEOUT' : 'AIMANIFESTS_UNAVAILABLE', status)
   return NextResponse.json(
     {
       status: 'failed',
       error: {
-        code: timeout ? 'AISIM_TIMEOUT' : 'AISIM_UNAVAILABLE',
-        message: timeout ? 'AISimulators API timed out' : 'AISimulators API is unreachable',
+        code: timeout ? 'AIMANIFESTS_TIMEOUT' : 'AIMANIFESTS_UNAVAILABLE',
+        message: timeout ? 'The deployment render service timed out' : 'The deployment render service is unreachable',
       },
     },
     { status },
@@ -59,9 +66,9 @@ async function upstreamFailure(response: Response, route: string): Promise<Upstr
   return { status: response.status, payload }
 }
 
-/** GET /api/deploy/targets -> AISimulators GET /deploy/targets. */
+/** GET /api/deploy/targets -> the render service's GET /deploy/targets. */
 export async function handleDeployTargets(req: NextRequest): Promise<NextResponse> {
-  const baseUrl = process.env.AISIMULATORS_GATEWAY_URL
+  const baseUrl = deployGatewayUrl()
   if (!baseUrl) return notConfigured(TARGETS_ROUTE)
 
   try {
@@ -87,9 +94,9 @@ export async function handleDeployTargets(req: NextRequest): Promise<NextRespons
   }
 }
 
-/** POST /api/deploy -> AISimulators POST /deploy, JSON or zip. */
+/** POST /api/deploy -> the render service's POST /deploy, JSON or zip. */
 export async function handleDeploy(req: NextRequest): Promise<NextResponse> {
-  const baseUrl = process.env.AISIMULATORS_GATEWAY_URL
+  const baseUrl = deployGatewayUrl()
   if (!baseUrl) return notConfigured(DEPLOY_ROUTE)
 
   let body: unknown
@@ -128,9 +135,9 @@ export async function handleDeploy(req: NextRequest): Promise<NextResponse> {
       const contentType = res.headers.get('content-type') ?? ''
       if (!contentType.includes('application/zip')) {
         // A mislabelled body would be saved as a corrupt archive; fail loudly.
-        recordErrorCode(DEPLOY_ROUTE, 'AISIM_INVALID_RESPONSE', 502)
+        recordErrorCode(DEPLOY_ROUTE, 'AIMANIFESTS_INVALID_RESPONSE', 502)
         return NextResponse.json(
-          { status: 'failed', error: { code: 'AISIM_INVALID_RESPONSE', message: 'The deployment service did not return an archive.' } },
+          { status: 'failed', error: { code: 'AIMANIFESTS_INVALID_RESPONSE', message: 'The deployment service did not return an archive.' } },
           { status: 502 },
         )
       }

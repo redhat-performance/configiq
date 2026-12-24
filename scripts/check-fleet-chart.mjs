@@ -129,7 +129,7 @@ for (const [channel, want] of Object.entries(expected)) {
   const devImages = JSON.parse(env('DEV_IMAGES'))
   assert.deepEqual(
     devImages.map((image) => image.valuesKey),
-    ['image', 'aisimulators.image', 'aicostings.image'],
+    ['image', 'aisimulators.image', 'aicostings.image', 'aimanifests.image'],
     `${channel}: the dev channel does not follow every image the chart builds`,
   )
   for (const image of devImages) {

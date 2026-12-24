@@ -1,7 +1,7 @@
 # ADR: Render deployment artifacts in aimanifests, not AISimulators
 
 **Date**: 2026-12-23
-**Status**: Proposed
+**Status**: Accepted
 
 ## Context
 
@@ -102,13 +102,15 @@ nothing.
 - The move touches the site proxies, the MCP gateway, the site chart, the fleet
   updater, the air-gapped notes, the service READMEs and the OpenAPI documents. The
   earlier decision is amended by this one on acceptance.
-- During a rollout the site must not start before the render service is ready, so
-  the chart orders them as it does for the other services. A rolling update can
-  still leave an old site pod calling AISimulators' removed `/deploy` route for
-  the time the pods take to roll. Downloading is not a critical path, so this is
-  accepted: the request fails with the page's existing explicit error and works
-  on retry once the site pod is replaced. The release notes say that a render
-  request may fail while an upgrade completes.
+- The chart does not order the site after its services: the site's pods start
+  whenever they are scheduled, as they do for sizing and pricing, and a request
+  made before the render service is ready fails with the explicit
+  `AIMANIFESTS_UNAVAILABLE` error. A rolling update can also leave an old site pod
+  calling AISimulators' removed `/deploy` route for the time the pods take to
+  roll. Downloading is not a critical path, so this is accepted: the request fails
+  with the page's existing explicit error and works on retry once the pods are
+  ready. The install documentation says that a render request may fail while an
+  upgrade completes.
 - The experimental setting is removed as part of the control's change, described in
   the service ADR.
 - The hosted sites are not Kubernetes installs. They run each image as a Podman
@@ -128,3 +130,47 @@ nothing.
 - Whether other tools call the render service directly.
 - Where the render service runs when a site is hosted outside the cluster. The
   capability model lets each deployment say what it has.
+
+## What the move found
+
+Recorded when the renderer moved, so the decision's numbers are measured.
+
+- **Parity.** The deployment tests of both services were run with every request
+  and response recorded, the old implementation at the commit before the move and
+  the new one after it. All 65 requests matched: 38 artifacts, 1 archive and 26
+  refusals, byte for byte, apart from the `review` field and one sentence in
+  `PROVENANCE.md` that names the rendering service. The old implementation was then
+  deleted.
+- **Image.** About 2.2 GB on arm64. The SDK and what it installs are 840 MB of
+  that, the model configs 52 MB, and the pinned llm-d tree and kustomize a few
+  tens of MB. A build takes several minutes, almost all of it fetching the model
+  configs, and that layer is cached. The service holds about 90 MiB idle and
+  peaked at 124 MiB while rendering all three targets.
+- **Engine contract and model facts.** The model-facts classifier also moved to
+  the shared package (`configiq.model_facts`), because the simulator reports the
+  same facts with `include=model_info` and the two must classify a model
+  identically. Neither service imports the other, and a test keeps it so.
+- **Names.** The two environment variables the renderer read are now
+  `LLM_D_VENDOR_DIR` and `KUSTOMIZE_BIN`, matching the service's other unprefixed
+  variables. The site's error codes for this path are `AIMANIFESTS_*`, because
+  `AISIM_*` named a different service.
+- **Errors.** The routes keep FastAPI's `{"detail": ...}` bodies, including for a
+  malformed request, so a caller that moved changes only the base URL. The
+  service's other routes keep their coded errors. A request to `/deploy` may be
+  1 MiB, because it can carry a model's config; elsewhere the limit is 32 KiB.
+- **Capability.** `render` is available when the SDK is installed and at least one
+  target can render. A target that lacks its inputs is reported unavailable by
+  `GET /deploy/targets`, as before. The routes are not registered when `render` is
+  off.
+- **The review.** `review` is built from the request and the rendered object. It
+  uses the recipe review's fields, with `source: "evaluated"` and a provenance
+  that names the renderer, the target, the artifact schema and the pins, because
+  no catalog or snapshot is involved. `yaml` is the downloaded `manifest.yaml`
+  byte for byte, so Download and Deploy show the same text. A target that renders
+  files rather than one object has `review: null`. Whether the facts cover
+  everything a review must show is still checked when the review screen is
+  unified.
+- **Callers.** The site's proxies and the `deploy` capability read
+  `AIMANIFESTS_GATEWAY_URL`. The MCP gateway has no default for it and answers
+  both deployment tools with a 503 naming the variable. Neither asks the
+  simulator service.

@@ -13,7 +13,8 @@ configuration; substitute your own names where a placeholder appears.
 | Requirement | Why | If it is missing |
 | --- | --- | --- |
 | A namespace and a reachable Route or Ingress | The site and the framed page load from it | The dashboard frame is blank |
-| The AISimulators service (`AISIMULATORS_GATEWAY_URL`) | Sizing, prediction, memory, catalogs and `/deploy` all run there | Every sizing request reports the service unavailable; nothing falls back to a public host |
+| The AISimulators service (`AISIMULATORS_GATEWAY_URL`) | Sizing, prediction, memory and catalogs run there | Every sizing request reports the service unavailable; nothing falls back to a public host |
+| The aimanifests service (`AIMANIFESTS_GATEWAY_URL`) | `/deploy` runs there, and the site's Download and Deploy controls depend on it | The site offers no deployment artifact and says why; it never asks the AISimulators service |
 | `CONFIGIQ_EMBED_ORIGINS` with the dashboard origin | Tells the site which dashboard may frame it and drive deployment | The page sizes normally and shows no deployment control |
 | OpenShift AI Dashboard with community plugin support | Loads the Module Federation remote | The plugin has nowhere to register |
 | `community-plugins-config` in `redhat-ods-community-plugins` | The only registration the dashboard reads | No ConfigIQ entries appear |
@@ -64,14 +65,14 @@ user. The site page that uses it is a separate change.
 
 ## Creating a deployment from a result
 
-The dialog asks the AISimulators deployment service for an object, then posts it
+The dialog asks the aimanifests service for an object, then posts it
 through the dashboard's own `/api/k8s` proxy. The target catalog
 (`GET /deploy/targets`) is the authority on what that service can render; the
 cluster decides whether the object becomes Ready.
 
 ```mermaid
 flowchart TB
-  dialog["Deploy to OpenShift AI"] --> render["AISimulators POST /deploy"]
+  dialog["Deploy to OpenShift AI"] --> render["aimanifests POST /deploy"]
   render --> manifest["Rendered LLMInferenceService"]
   manifest --> proxy["Dashboard /api/k8s<br/>signed-in user"]
   proxy --> controller["KServe / LLMInferenceService controller"]
@@ -95,7 +96,7 @@ Check the platform before blaming the plugin:
 
 ```bash
 # The target the deployment service offers.
-curl -s "$AISIMULATORS_GATEWAY_URL/deploy/targets" | jq '.targets[] | {id, available, unavailable_reason}'
+curl -s "$AIMANIFESTS_GATEWAY_URL/deploy/targets" | jq '.targets[] | {id, available, unavailable_reason}'
 
 # The serving CRD and the user-facing API the dashboard proxies to.
 kubectl api-resources | grep -i llminferenceservice

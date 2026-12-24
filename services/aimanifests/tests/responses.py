@@ -38,6 +38,7 @@ def responses() -> dict[str, object]:
         "review": http.post("/recipes/review", json={**selection, "entryId": entry_id}).json(),
         "review-edited": http.post("/recipes/review", json={**selection, "entryId": entry_id, "edits": edits}).json(),
         "error-blocked": _blocked(selection, entry_id),
+        "deploy": http.post("/deploy", json=b.deploy_request()).json(),
     }
 
 

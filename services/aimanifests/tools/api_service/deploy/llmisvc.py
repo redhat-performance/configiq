@@ -29,8 +29,8 @@ import re
 from typing import Any
 
 import yaml
+from configiq.engine import EngineField, EngineRole, EngineSection
 
-from ..engine_models import EngineField, EngineRole, EngineSection
 from .catalog import MODEL_SOURCES, DeployTarget
 from .engine import DeployUnsupportedRequest, flag_name, roles_for_mode
 

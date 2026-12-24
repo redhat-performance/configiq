@@ -34,6 +34,10 @@
     "available": true,
     "reason": null
   },
+  "render": {
+    "available": true,
+    "reason": null
+  },
   "service": {
     "name": "aimanifests",
     "version": "0.1.0"

@@ -1,7 +1,9 @@
 # ADR: Render deployment artifacts from evaluated engine limits
 
 **Date**: 2026-11-25
-**Status**: Accepted
+**Status**: Accepted. Amended by
+[2026-12-23](2026-12-23-deployment-render-in-aimanifests.md): the two endpoints
+moved from AISimulators to the aimanifests service.
 
 ## Context
 
@@ -27,7 +29,8 @@ reject request shapes we would otherwise have to encode in the browser.
 ## Decision
 
 **The service renders; the browser never assembles manifests.** Two endpoints
-live in AISimulators (`services/aisimulators/tools/api_service/deploy/`):
+were placed in AISimulators and now live in the aimanifests service
+(`services/aimanifests/tools/api_service/deploy/`):
 `GET /deploy/targets` lists what this deployment can render with its pins and
 availability, and `POST /deploy` renders one bundle from an
 already-evaluated `engine` section. No new service, and no sizing formula moves

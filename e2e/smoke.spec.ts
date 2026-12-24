@@ -504,7 +504,7 @@ test('Predict shows no Download when no service can render an artifact', async (
   await stubApi(page, {
     '/api/predict': downloadEstimate,
     '/api/capabilities': {
-      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
     },
   })
   await calculatePredict(page)
@@ -517,14 +517,14 @@ test('Predict shows no Download when no service can render an artifact', async (
 test('Settings has no deployment switch and says why a deployment cannot render', async ({ page }) => {
   await stubApi(page, {
     '/api/capabilities': {
-      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
     },
   })
   await page.goto('/settings')
 
   await expect(page.getByText('Deployment artifacts')).toHaveCount(0)
   await page.getByRole('button', { name: /Deployment target/ }).click()
-  await expect(page.getByText('AISIMULATORS_GATEWAY_URL is unset')).toBeVisible()
+  await expect(page.getByText('AIMANIFESTS_GATEWAY_URL is unset')).toBeVisible()
   await expect(page.locator('#settings-deployment-target')).toHaveCount(0)
 })
 

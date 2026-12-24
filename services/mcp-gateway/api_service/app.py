@@ -10,7 +10,7 @@ import httpx
 from configiq import mcp as mcp_support
 from configiq import observability
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 DEFAULT_AISIMULATORS_URL = "http://host.containers.internal"
@@ -115,16 +115,38 @@ class DeployRequest(BaseModel):
 
 
 class GatewayClients:
-    def __init__(self, client: httpx.AsyncClient, aisimulators_url: str, aicostings_url: str):
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        aisimulators_url: str,
+        aicostings_url: str,
+        aimanifests_url: str | None = None,
+    ):
         self.client = client
         self.aisimulators_url = aisimulators_url.rstrip("/")
         self.aicostings_url = aicostings_url.rstrip("/")
+        # No default: a host that has not set it has no render service, and the
+        # deployment tools say so rather than asking the simulator service.
+        self.aimanifests_url = aimanifests_url.rstrip("/") if aimanifests_url else None
+
+
+def render_not_configured() -> Response:
+    return JSONResponse(
+        {
+            "detail": (
+                "This gateway has no service that renders deployment artifacts "
+                "(AIMANIFESTS_GATEWAY_URL is unset)."
+            ),
+        },
+        status_code=503,
+    )
 
 
 def create_app(
     *,
     aisimulators_url: str | None = None,
     aicostings_url: str | None = None,
+    aimanifests_url: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     resolved_aisimulators_url = aisimulators_url or os.getenv(
@@ -134,11 +156,13 @@ def create_app(
         "AICOSTINGS_GATEWAY_URL", DEFAULT_AICOSTINGS_URL,
     )
 
+    resolved_aimanifests_url = aimanifests_url or os.getenv("AIMANIFESTS_GATEWAY_URL") or None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0), transport=transport) as client:
             app.state.gateway_clients = GatewayClients(
-                client, resolved_aisimulators_url, resolved_aicostings_url,
+                client, resolved_aisimulators_url, resolved_aicostings_url, resolved_aimanifests_url,
             )
             yield
 
@@ -247,16 +271,20 @@ def create_app(
     @app.get("/deploy/targets", operation_id="deploy_targets", tags=["deployment"])
     async def deploy_targets(request: Request) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
-        return await proxy(request, base_url=clients.aisimulators_url, path="/deploy/targets")
+        if clients.aimanifests_url is None:
+            return render_not_configured()
+        return await proxy(request, base_url=clients.aimanifests_url, path="/deploy/targets")
 
     @app.post("/deploy", operation_id="deploy", tags=["deployment"])
     async def deploy(request: Request, body: DeployRequest) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
+        if clients.aimanifests_url is None:
+            return render_not_configured()
         # A tool result is JSON, so the gateway always asks for the file list.
         # The binary zip form stays a REST-only convenience.
         return await proxy(
             request,
-            base_url=clients.aisimulators_url,
+            base_url=clients.aimanifests_url,
             path="/deploy",
             body=body,
             forced_params={"format": "json"},

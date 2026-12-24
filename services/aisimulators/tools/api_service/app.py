@@ -11,7 +11,6 @@ See docs/api/openapi.yaml for the full spec.
 import argparse
 import concurrent.futures
 import hashlib
-import io
 import json
 import logging
 import math
@@ -21,7 +20,6 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from copy import deepcopy
@@ -32,8 +30,9 @@ from urllib.parse import unquote
 
 import pandas as pd
 import uvicorn
+from configiq.model_facts import ModelFactsError, resolve_model_facts
 from configiq.systems import load_device_names_from_perf_data, supported_systems
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
@@ -65,31 +64,11 @@ from .blis.service import memory as blis_memory
 from .blis.service import recommend as run_blis_recommend
 from .blis.service import supported_model_ids
 from .demand_metrics import ConcurrencyBasis, DemandReplayMetrics, demand_replay_metrics
-from .deploy import (
-    TARGETS as DEPLOY_TARGETS,
-)
-from .deploy import (
-    DeployArtifact,
-    DeployModelFactsError,
-    DeployRenderError,
-    DeployRequest,
-    DeployTarget,
-    DeployTargetInfo,
-    DeployTargetsResponse,
-    DeployUnsupportedRequest,
-    ModelInfo,
-    resolve_model_facts,
-)
-from .deploy import (
-    render_artifact as render_deploy_artifact,
-)
-from .deploy import (
-    render_llmisvc as render_llmisvc_artifact,
-)
 from .engine_memory import EngineMemoryError
 from .engine_memory import read_role as read_engine_role
 from .engine_memory import resolve_role as resolve_engine_role
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
+from .model_info import ModelInfo
 from .pareto_ids import CandidateIdAssigner
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
@@ -5878,7 +5857,7 @@ def _model_info_from_path(model: str, path: str, source: str) -> ModelInfo:
         return _unavailable_model_info(model, str(exc))
     try:
         facts = resolve_model_facts(model, model_info=config)
-    except DeployModelFactsError as exc:
+    except ModelFactsError as exc:
         return _unavailable_model_info(model, str(exc))
     except Exception as exc:  # pragma: no cover - reported as an explicit answer
         logger.exception("model-info resolution failed for %s", model)
@@ -7752,137 +7731,6 @@ def get_metrics(request: Request):
             detail="Metrics unavailable (install with: pip install '.[otel]')",
         )
     return observability.metrics_response(request.headers.get("accept", "text/plain"))
-
-
-# ─── Deployment artifacts ───────────────────────────────────────────────────
-
-def _deploy_target(target_id: str) -> DeployTarget:
-    """The requested target, or an explicit refusal that says what is available."""
-    target = DEPLOY_TARGETS.get(target_id)
-    if target is None:
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"unknown deployment target {target_id!r}; "
-                f"choose one of {', '.join(sorted(DEPLOY_TARGETS))}"
-            ),
-        )
-    reason = target.unavailable_reason()
-    if reason is not None:
-        raise HTTPException(
-            status_code=503,
-            detail=f"deployment target {target_id!r} is unavailable in this deployment: {reason}",
-        )
-    return target
-
-
-@app.get("/deploy/targets")
-def get_deploy_targets():
-    """List the deployment targets this service can render, with their pins.
-
-    Availability is reported per target so a client can disable one instead of
-    discovering the gap after a render request. A target is unavailable when the
-    inputs its render gate needs (the pinned source tree, or kustomize itself)
-    are absent from this deployment.
-    """
-    return DeployTargetsResponse(
-        targets=[DeployTargetInfo(**target.as_dict()) for target in DEPLOY_TARGETS.values()]
-    )
-
-
-def _deploy_zip(artifact: DeployArtifact, target: DeployTarget) -> Response:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in artifact.files:
-            info = zipfile.ZipInfo(item.path)
-            # Preserve the executable bit so the bundled scripts run after an
-            # unzip without a chmod.
-            info.external_attr = (item.mode & 0xFFFF) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, item.contents)
-    filename = f"configiq-{target.id}-{artifact.engine.mode}.zip"
-    return Response(
-        content=buffer.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.post("/deploy", response_model=None)
-def post_deploy(
-    req: DeployRequest,
-    format: Literal["json", "zip"] = Query(
-        default="json",
-        description=(
-            "`json` returns the bundle as a file list; `zip` returns the same files "
-            "as an archive with executable modes preserved."
-        ),
-    ),
-):
-    """Render a deployable artifact from an already-evaluated engine section.
-
-    The service does not size anything here. The caller passes the `engine`
-    section a prediction or recommendation returned with `include=engine`, and
-    the artifact is rendered from exactly those limits. A target that cannot
-    reproduce a limit the run evaluated is refused rather than defaulted, so a
-    render either matches the measured configuration or fails explicitly.
-    """
-    target = _deploy_target(req.target)
-    unused = [
-        name
-        for name, value in (
-            ("model", req.model),
-            ("startup_probe_seconds", req.startup_probe_seconds),
-            ("node_selector", req.node_selector),
-            ("cpu_cores", req.cpu_cores),
-            ("memory_gib", req.memory_gib),
-        )
-        if value is not None
-    ]
-    if target.kind != "llminferenceservice" and unused:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"target {target.id!r} renders its own pod template, so it does not "
-                f"accept {', '.join(unused)}. Send those fields to a target that "
-                "renders the serving resource, or apply your own placement to the "
-                "artifact's output."
-            ),
-        )
-    try:
-        manifest = None
-        if target.kind == "llminferenceservice":
-            files, checks, warnings, manifest = render_llmisvc_artifact(req, target)
-        else:
-            files, checks, warnings = render_deploy_artifact(req, target)
-    except DeployUnsupportedRequest as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except DeployRenderError as exc:
-        logger.exception("deploy render gate failed for target %s", target.id)
-        raise HTTPException(
-            status_code=500,
-            detail=f"the render gate rejected the artifact for {target.id!r}: {exc}",
-        ) from exc
-    except Exception as exc:
-        # An evaluated candidate the generator refuses (an unaligned token
-        # budget, an unsupported topology) is the caller's to fix, not a crash.
-        if type(exc).__name__ in {"SweeperCandidateError", "GeneratorRequestError"}:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        raise
-
-    artifact = DeployArtifact(
-        target=target.id,
-        artifact_schema_version=target.as_dict()["artifact_schema_version"],
-        engine=req.engine,
-        pins=dict(target.pins),
-        checks=checks,
-        warnings=warnings,
-        files=files,
-        manifest=manifest,
-    )
-    if format == "zip":
-        return _deploy_zip(artifact, target)
-    return artifact
 
 
 # ─── MCP ─────────────────────────────────────────────────────────────────────

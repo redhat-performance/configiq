@@ -23,11 +23,13 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import VERSION, hardware
+from .deploy import routes as deploy_routes
 from .errors import ManifestsError
 from .limits import BodyLimit
 from .recipes import Recipes
@@ -102,6 +104,7 @@ class State:
     recipes: Recipes | None = None
     match_reason: str | None = None
     live_reason: str | None = None
+    render_reason: str | None = None
 
 
 def load_catalog(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -127,7 +130,7 @@ def load_catalog(path: Path) -> tuple[dict[str, Any] | None, str | None]:
 
 
 def build_state(settings: Settings) -> State:
-    state = State(settings=settings)
+    state = State(settings=settings, render_reason=deploy_routes.unavailable_reason())
     state.catalog, state.catalog_reason = load_catalog(settings.catalog_path)
     if settings.problems:
         state.match_reason = " ".join(settings.problems)
@@ -188,6 +191,7 @@ def capabilities_payload(state: State) -> dict[str, Any]:
             recipes is not None and recipes.live_review,
             state.match_reason if recipes is None else state.live_reason,
         ),
+        "render": _availability(state.render_reason is None, state.render_reason),
         "deployableTargets": [{"platform": p, "version": v} for p, v in hardware.DEPLOYABLE_TARGETS],
     }
 
@@ -201,8 +205,8 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
         title="aimanifests",
         version=_version(),
         description=(
-            "Read-only. Matches published recipes to approved hardware and returns manifests to review. "
-            "It has no write access to any cluster."
+            "Read-only. Matches published recipes to approved hardware and renders deployment artifacts from "
+            "evaluated engine sections. Both return manifests to review. It has no write access to any cluster."
         ),
     )
     app.state.manifests = state
@@ -212,14 +216,19 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
         except Exception:
             logger.warning("observability could not be enabled", exc_info=True)
 
-    app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
+    app.add_middleware(
+        BodyLimit, max_bytes=MAX_BODY_BYTES, overrides={"/deploy": deploy_routes.MAX_DEPLOY_BODY_BYTES}
+    )
 
     @app.exception_handler(ManifestsError)
     async def _manifests_error(_: Request, exc: ManifestsError):
         return JSONResponse(exc.body(), status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
-    async def _invalid(_: Request, exc: RequestValidationError):
+    async def _invalid(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/deploy"):
+            # The render routes keep the error body they had in AISimulators.
+            return await request_validation_exception_handler(request, exc)
         where = ".".join(str(part) for part in exc.errors()[0]["loc"][1:]) if exc.errors() else ""
         return JSONResponse(
             {"code": "invalid_request", "message": f"Check the request{': ' + where if where else ''}."},
@@ -239,6 +248,9 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
     )
     def capabilities():
         return capabilities_payload(state)
+
+    if state.render_reason is None:
+        deploy_routes.register(app)
 
     recipes = state.recipes
     if recipes is not None:
