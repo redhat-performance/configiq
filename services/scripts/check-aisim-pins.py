@@ -16,14 +16,27 @@ finding nothing to compare.
 
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 
+def normalize(requirement: str) -> str:
+    """One spelling per requirement, so `aisim @ url ; marker` and `aisim@url;marker` agree.
+
+    Whitespace around the `@` and the marker separator carries no meaning in a
+    dependency specifier. The URL and the marker are kept exactly, so a different
+    wheel, or a different or missing architecture, still differs.
+    """
+    return re.sub(r"\s*([@;])\s*", r"\1", requirement.strip())
+
+
 def pins(pyproject: Path) -> frozenset[str]:
     dependencies = tomllib.loads(pyproject.read_text())["project"].get("dependencies", [])
-    return frozenset(item for item in dependencies if item.replace(" ", "").lower().startswith("aisim@"))
+    return frozenset(
+        normalize(item) for item in dependencies if item.replace(" ", "").lower().startswith("aisim@")
+    )
 
 
 def collect(services: Path) -> dict[str, frozenset[str]]:

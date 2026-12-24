@@ -50,8 +50,9 @@ site.aimanifestsUrl ({{ .Values.site.aimanifestsUrl }}).
 {{- else }}
 
 This release rendered no deployment service and site.aimanifestsUrl is empty, so
-AIMANIFESTS_GATEWAY_URL is unset. The site offers no deployment artifact until
-one of them is set.
+AIMANIFESTS_GATEWAY_URL is not set by this release. It can still come from the
+site.existingSecret Secret; with no source at all the site offers no deployment
+artifact.
 {{- end }}
 
 {{- if .Values.aicostings.enabled }}

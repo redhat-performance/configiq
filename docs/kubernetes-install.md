@@ -98,7 +98,7 @@ for it.
 | `site.aisimulatorsUrl` | the release's own Service | Point at a shared AISimulators instead of running one. |
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
 | `site.aimanifestsUrl` | the release's own Service | Point at a shared deployment service instead of running one. |
-| `aimanifests.enabled` | `true` | `false` renders no deployment service; pair with `site.aimanifestsUrl`, or the site offers no deployment artifact. |
+| `aimanifests.enabled` | `true` | `false` renders no deployment service; pair with `site.aimanifestsUrl`, or with `AIMANIFESTS_GATEWAY_URL` from `site.existingSecret`; with none of the three the site offers no deployment artifact. |
 | `aimanifests.resources` | `100m` CPU and `128Mi` request, `512Mi` limit | Idle it is about 90 MiB, and rendering every target peaked at 124 MiB. |
 | `aisimulators.resources` | CPU request `1`, limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. A BLIS sweep is about fifty CPU-seconds of short simulator runs, so give the pod two or more CPUs. A CPU *limit* is honoured: sweeps run no more processes at once than it allows, and on one CPU a BLIS sweep stops at its time budget with a partial frontier. |
 | `aisimulators.pareto.*` | BLIS: 60 s budget, 16 at once, 640 runs, screening `on`. AISim: 80 trials, 16 at once | How much a Pareto sweep may do. These are the cluster defaults and assume more room than the public site's image defaults (30 s, 8 at once, 400 runs, 30 or 40 trials). Parallelism is a ceiling that the pod's CPU and memory limits lower. Set `blisScreening: "off"` to run every point that can be busy when the CPU is there for it: the chart's 640-run cap covers the 574 of a one-node grid, and `blisBudgetSeconds` must allow the time. Setting a value to `0` leaves the image default. |
@@ -291,8 +291,9 @@ in-cluster services or leave them unset:
   the SDK, the pinned llm-d tree, `kustomize` and the model configs it reads, all
   fetched when it was built, so it needs no egress; mirror it like the others.
   With neither the release's Service nor `site.aimanifestsUrl`, the variable is
-  left unset and the site offers no deployment artifact rather than asking the
-  sizing service.
+  omitted so that `site.existingSecret` can still supply it. With no source at
+  all the site offers no deployment artifact rather than asking the sizing
+  service.
 - `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
   to its own Service; an air-gapped install that uses a shared one sets
   `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports

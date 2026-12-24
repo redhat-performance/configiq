@@ -188,6 +188,9 @@ describe('documented hosts', () => {
     for (const gateway of ['AICOSTINGS_GATEWAY_URL', 'AIMANIFESTS_GATEWAY_URL', 'HF_BASE_URL']) {
       const line = env.split('\n').find((entry) => entry.startsWith(`# ${gateway}=`));
       expect(line, `.env.example documents no optional ${gateway}`).toBeDefined();
+      // Documented is not set: no active assignment may sit beside the example.
+      const active = env.split('\n').filter((entry) => entry.startsWith(`${gateway}=`));
+      expect(active, `.env.example sets optional ${gateway}`).toEqual([]);
     }
   });
 

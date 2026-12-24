@@ -54,8 +54,9 @@ the same rule with one difference: `aicostings.enabled=false` with no
 `site.costingsUrl` omits the variable instead, so `site.existingSecret` can
 still supply `AICOSTINGS_GATEWAY_URL`; with neither, pricing reports itself
 unconfigured. The deployment service follows the pricing rule: `aimanifests.enabled=false`
-with no `site.aimanifestsUrl` omits `AIMANIFESTS_GATEWAY_URL`, and the site offers no
-deployment artifact. It never asks the sizing service instead.
+with no `site.aimanifestsUrl` omits `AIMANIFESTS_GATEWAY_URL`, so `site.existingSecret`
+can still supply it; with no source at all the site offers no deployment artifact. It
+never asks the sizing service instead.
 
 ## Install
 
@@ -90,7 +91,7 @@ referrer, a query string or `window.parent`.
 | `site.hfBaseUrl` | empty | `HF_BASE_URL`; only images built after v0.5.2 read it |
 | `site.existingSecret` | empty | Secret keys imported as environment variables; it may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false` |
 | `site.extraEnv` | `[]` | Additional `{name, value}` entries |
-| `site.aimanifestsUrl` | the release's own Service | Shared deployment service instead of the release's; unset with `aimanifests.enabled=false` the site offers no deployment artifact |
+| `site.aimanifestsUrl` | the release's own Service | Shared deployment service instead of the release's; unset with `aimanifests.enabled=false` the variable is omitted, so `site.existingSecret` may supply it, and without that the site offers no deployment artifact |
 | `aisimulators.enabled` | `true` | Render the sizing workload |
 | `aisimulators.image.*` | `ghcr.io/redhat-performance/aisimulators` | Sizing image, tag and digest |
 | `aisimulators.service.port` | `7860` | Sizing Service port |
