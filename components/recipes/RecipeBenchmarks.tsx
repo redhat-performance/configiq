@@ -37,7 +37,7 @@ export function PlaybooksLink({ sha, path, children }: React.PropsWithChildren<{
  * run has a sweep, because a figure from an unproven configuration must never
  * appear without saying so.
  */
-export function RecipeBenchmarks({ recipe }: { recipe: Recipe }) {
+export function RecipeBenchmarks({ recipe }: { recipe: Pick<Recipe, 'benchmarks' | 'platform' | 'sourceSha'> }) {
   const [index, setIndex] = React.useState(0);
   const run = recipe.benchmarks[index];
   if (!run) return <p className={styles.meta}>No benchmark results published for this recipe.</p>;

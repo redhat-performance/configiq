@@ -81,6 +81,19 @@ def test_a_review_declares_every_field_returned(recipes):
     assert set(review["provenance"]["snapshot"]) == fields(schemas.SnapshotProvenance)
 
 
+def test_a_catalog_answer_declares_every_field_returned():
+    from tools.api_service.catalog import Catalog
+
+    catalog = b.make_catalog(b.entry("chat-h200-tp8"))
+    answer = Catalog(catalog).browse("chat")
+
+    assert set(answer) == fields(schemas.CatalogBrowse)
+    assert all(set(card) == fields(schemas.ModelCard) for card in answer["cards"])
+    (recipe,) = answer["recipes"]
+    assert set(recipe) == fields(schemas.CatalogRecipe)
+    assert set(recipe["manifest"]) == fields(schemas.ManifestAvailability)
+
+
 def test_an_evaluated_review_declares_every_field_returned():
     from fastapi.testclient import TestClient
 
@@ -113,11 +126,14 @@ def test_the_spec_describes_each_route_and_its_refusals():
 
     assert set(paths) == {
         "/health", "/capabilities", "/recipes/options", "/recipes/match", "/recipes/review",
-        "/deploy", "/deploy/targets",
+        "/recipes/catalog", "/recipes/manifest", "/deploy", "/deploy/targets",
     }
     for path, methods in paths.items():
         for operation in methods.values():
             assert operation["summary"], path
     assert {"409", "422"} <= set(paths["/recipes/review"]["post"]["responses"])
+    assert {"409", "422"} <= set(paths["/recipes/manifest"]["get"]["responses"])
+    assert "application/yaml" in paths["/recipes/manifest"]["get"]["responses"]["200"]["content"]
+    assert "422" in paths["/recipes/catalog"]["get"]["responses"]
     assert {"404", "422", "503"} <= set(paths["/deploy"]["post"]["responses"])
     assert "application/zip" in paths["/deploy"]["post"]["responses"]["200"]["content"]

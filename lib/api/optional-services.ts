@@ -63,6 +63,17 @@ export function deployAvailability(): ServiceAvailability {
   };
 }
 
+/** Browsing the published recipe catalog needs the same service as rendering. */
+export function recipesAvailability(): ServiceAvailability {
+  if (deployGatewayUrl()) return AVAILABLE;
+  return {
+    available: false,
+    reason:
+      'This deployment has no recipes service configured (AIMANIFESTS_GATEWAY_URL is unset), '
+      + 'so the published recipes cannot be browsed here.',
+  };
+}
+
 export function hfConfigAvailability(): ServiceAvailability {
   if (hfHubBaseUrl()) return AVAILABLE;
   return {
@@ -95,6 +106,7 @@ export function capabilities(): Capabilities {
     deploy: deployAvailability(),
     hfConfig: hfConfigAvailability(),
     inferencex: inferencexAvailability(),
+    recipes: recipesAvailability(),
     assistant: { available: assistant.enabled, reason: assistant.reason },
   };
 }

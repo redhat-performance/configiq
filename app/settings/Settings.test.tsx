@@ -97,6 +97,7 @@ beforeEach(() => {
     hfConfig: { available: true, reason: null },
     inferencex: { available: true, reason: null },
     assistant: { available: true, reason: null },
+    recipes: { available: false, reason: null },
   })
   host = document.createElement('div')
   document.body.append(host)
@@ -173,6 +174,7 @@ describe('costings availability', () => {
       hfConfig: { available: true, reason: null },
       inferencex: { available: true, reason: null },
       assistant: { available: true, reason: null },
+      recipes: { available: false, reason: null },
     })
     await render()
     await openCostingsSection()
@@ -216,6 +218,7 @@ describe('deployment target selector', () => {
       hfConfig: { available: true, reason: null },
       inferencex: { available: true, reason: null },
       assistant: { available: true, reason: null },
+      recipes: { available: false, reason: null },
     })
     await render()
     await openDeploymentSection()

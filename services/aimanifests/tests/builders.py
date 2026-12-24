@@ -45,8 +45,9 @@ def entry(
     scope: str = "single-node",
     body: bytes = MANIFEST,
     maturity: str = "validated",
+    gpu: str = "H200",
 ) -> dict[str, Any]:
-    facts = hardware_facts()
+    facts = hardware_facts(gpu)
     identity = [model, recipe, stack, version]
     return {
         "id": f'["{model}","{recipe}","{stack}","{version}"]',

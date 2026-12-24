@@ -16,9 +16,18 @@ const fixture = <T = Record<string, unknown>>(name: string): T => JSON.parse(
 const settings = vi.hoisted(() => ({ recipesIncludeOlder: false, recipesIncludeNewer: false }));
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => settings }));
 
+const probe = vi.hoisted(() => ({
+  capabilities: { recipes: { available: false, reason: null as string | null } },
+  settled: true,
+}));
+vi.mock('@/lib/hooks/useCapabilities', () => ({ useCapabilityProbe: () => probe }));
+
+vi.mock('./CatalogBrowser', () => ({ CatalogBrowser: () => <div data-testid="catalog-browser">catalog browser</div> }));
+
 const embed = vi.hoisted(() => ({
   recipes: null as unknown,
   answered: true,
+  framed: true,
   canDeploy: false,
   request: vi.fn(),
   requestRecipes: vi.fn(),
@@ -61,7 +70,9 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   settings.recipesIncludeOlder = false;
   settings.recipesIncludeNewer = false;
-  Object.assign(embed, { recipes: offer(true), answered: true, canDeploy: true });
+  Object.assign(embed, { recipes: offer(true), answered: true, framed: true, canDeploy: true });
+  Object.assign(probe, { settled: true });
+  probe.capabilities.recipes = { available: false, reason: null };
   embed.request.mockReset().mockImplementation(async (op: { action: string }) => {
     if (op.action === 'projects') return { projects: ['team', 'elsewhere'] };
     throw new Error(`unexpected ${op.action}`);
@@ -106,6 +117,62 @@ async function openModel(label = 'View recipes for Chat') {
   await click(buttons(label)[0]);
   await settle();
 }
+
+describe('which page it is', () => {
+  const catalogOn = () => { probe.capabilities.recipes = { available: true, reason: null }; };
+
+  it('browses the published catalog at once when not framed and the deployment has the service', async () => {
+    Object.assign(embed, { recipes: null, framed: false });
+    catalogOn();
+    await render();
+
+    expect(host.querySelector('[data-testid="catalog-browser"]')).not.toBeNull();
+    expect(host.textContent).toContain('Choose a model to see the recipes published for it');
+    expect(embed.requestRecipes).not.toHaveBeenCalled();
+  });
+
+  it('says there is nothing to browse, with the deployment\'s reason, when not framed and there is no service', async () => {
+    Object.assign(embed, { recipes: null, framed: false });
+    probe.capabilities.recipes = { available: false, reason: 'This deployment has no recipes service configured.' };
+    await render();
+
+    expect(host.querySelector('[data-testid="catalog-browser"]')).toBeNull();
+    expect(host.textContent).toContain('Recipes are not available here');
+    expect(host.textContent).toContain('This deployment has no recipes service configured.');
+  });
+
+  it('does not say anything until the capabilities have answered', async () => {
+    Object.assign(embed, { recipes: null, framed: false });
+    Object.assign(probe, { settled: false });
+    catalogOn();
+    await render();
+
+    expect(host.querySelector('[data-testid="catalog-browser"]')).toBeNull();
+    expect(host.textContent).toContain('Looking for the recipes service');
+    expect(host.textContent).not.toContain('not available here');
+  });
+
+  it('gives a console time to offer matching before it falls back to the catalog', async () => {
+    vi.useFakeTimers();
+    Object.assign(embed, { recipes: null, framed: true });
+    catalogOn();
+    await render();
+
+    expect(host.querySelector('[data-testid="catalog-browser"]')).toBeNull();
+    expect(host.textContent).toContain('Looking for the recipes service');
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    expect(host.querySelector('[data-testid="catalog-browser"]')).not.toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('matches to the cluster, not the catalog, whenever the console offered it', async () => {
+    catalogOn();
+    await openModel();
+
+    expect(host.querySelector('[data-testid="catalog-browser"]')).toBeNull();
+    expect(host.textContent).toContain('Approved hardware');
+  });
+});
 
 describe('when the console has not offered recipes', () => {
   it('looks first, and says so only after giving the console time to offer', async () => {

@@ -26,6 +26,13 @@ export interface Capabilities {
   hfConfig: ServiceAvailability
   inferencex: ServiceAvailability
   assistant: ServiceAvailability
+  /**
+   * Whether this deployment can browse the published recipe catalog without a
+   * cluster. Unlike the others, anything but an explicit `available: true` is
+   * unavailable: it is a page that exists only because a service does, so an
+   * unknown answer must not show a link to it.
+   */
+  recipes: ServiceAvailability
 }
 
 const UNKNOWN_SERVICE: ServiceAvailability = { available: true, reason: null }
@@ -36,6 +43,7 @@ export const UNKNOWN_CAPABILITIES: Capabilities = {
   hfConfig: UNKNOWN_SERVICE,
   inferencex: UNKNOWN_SERVICE,
   assistant: UNKNOWN_SERVICE,
+  recipes: { available: false, reason: null },
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,6 +61,14 @@ function parseService(value: unknown): ServiceAvailability {
   }
 }
 
+function parseOffered(value: unknown): ServiceAvailability {
+  if (isRecord(value) && value.available === true) return { available: true, reason: null }
+  return {
+    available: false,
+    reason: isRecord(value) && typeof value.reason === 'string' && value.reason.trim() ? value.reason : null,
+  }
+}
+
 export function parseCapabilities(payload: unknown): Capabilities {
   const record = isRecord(payload) ? payload : {}
   return {
@@ -61,5 +77,6 @@ export function parseCapabilities(payload: unknown): Capabilities {
     hfConfig: parseService(record.hfConfig),
     inferencex: parseService(record.inferencex),
     assistant: parseService(record.assistant),
+    recipes: parseOffered(record.recipes),
   }
 }

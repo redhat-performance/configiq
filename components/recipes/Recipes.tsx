@@ -10,8 +10,8 @@ import { z } from 'zod';
 import { FieldHelp } from '@/components/ui/FieldHelp';
 import { useEmbed } from '@/contexts/EmbedContext';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useCapabilityProbe } from '@/lib/hooks/useCapabilities';
 import { RecipesRequestError } from '@/lib/embed/bridge';
-import { recommendLink } from '@/lib/deep-links/pages';
 import {
   bareCard, classLabel, searchModels, searchTarget,
 } from '@/lib/recipes/format';
@@ -21,6 +21,9 @@ import {
   type RecipesOperation,
 } from '@/shared/embed-protocol/recipes';
 
+import { sizingHref } from '@/lib/recipes/sizing-link';
+
+import { CatalogBrowser } from './CatalogBrowser';
 import { ModelGallery, ModelHeading, type ModelCard } from './ModelGallery';
 import { RecipeCard } from './RecipeCard';
 import { RecipeDeployDialog } from './RecipeDeployDialog';
@@ -42,16 +45,14 @@ function useWaitedLong(started: boolean): boolean {
   return waited;
 }
 
-/** The sizing page, opened on a checkpoint, through the page's own link contract. */
-function sizingHref(checkpoint: string): string | undefined {
-  return recommendLink.fields.model.safeParse(checkpoint).success
-    ? recommendLink.build({ model: checkpoint })
-    : undefined;
-}
-
 export default function Recipes() {
-  const { recipes: offer, answered } = useEmbed();
-  const waited = useWaitedLong(answered && offer === null);
+  const { recipes: offer, answered, framed } = useEmbed();
+  const { capabilities, settled } = useCapabilityProbe();
+  // A framed page gives its console time to offer matching before it settles for
+  // the catalog. A page that is not framed has no console to wait for.
+  const waited = useWaitedLong(answered && framed && offer === null);
+  const decided = answered && settled && (!framed || waited);
+  const browsing = !offer && decided && capabilities.recipes.available;
   // A console that stops answering withdraws the offer, and a dialog that has
   // already attempted a submission is the only place that says to look for a
   // deployment before creating another. So the page that holds it stays mounted,
@@ -63,14 +64,20 @@ export default function Recipes() {
       <div>
         <h1 className="gc-page-title">Recipes</h1>
         <p className={styles.subtitle}>
-          Choose a model to see benchmark results and the recipes that match your cluster&apos;s approved hardware.
+          {browsing
+            ? 'Choose a model to see the recipes published for it, with the benchmark results behind them.'
+            : "Choose a model to see benchmark results and the recipes that match your cluster's approved hardware."}
         </p>
       </div>
-      {!offer && (answered && waited ? (
+      {browsing && <CatalogBrowser />}
+      {!offer && !browsing && (decided ? (
         <Alert isInline variant="info" title="Recipes are not available here">
-          This page matches published recipes to the hardware your cluster administrator has approved. It needs the
-          recipes service installed beside the dashboard plugin, and access to it for your account. Ask your
-          administrator, or see the recipes section of the documentation.
+          {framed
+            ? 'This page matches published recipes to the hardware your cluster administrator has approved. It needs the '
+              + 'recipes service installed beside the dashboard plugin, and access to it for your account. Ask your '
+              + 'administrator, or see the recipes section of the documentation.'
+            : capabilities.recipes.reason
+              ?? 'This deployment has no recipes service, so there is nothing to browse. See the recipes section of the documentation.'}
         </Alert>
       ) : (
         <div className={styles.status} role="status">

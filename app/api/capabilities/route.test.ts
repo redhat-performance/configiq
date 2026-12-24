@@ -85,3 +85,12 @@ it('does not report deployment as available because the simulator service is con
 
   expect(body.deploy.available).toBe(false)
 })
+
+it('offers recipes to browse when the recipes service is configured, and says why not when it is not', async () => {
+  const absent = await (await GET()).json()
+  expect(absent.recipes.available).toBe(false)
+  expect(absent.recipes.reason).toContain('AIMANIFESTS_GATEWAY_URL')
+
+  vi.stubEnv('AIMANIFESTS_GATEWAY_URL', 'https://manifests.example')
+  expect((await (await GET()).json()).recipes).toEqual({ available: true, reason: null })
+})

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect, test, type Page } from '@playwright/test'
 import type { ClassifierPrediction } from '@/lib/tested-models/types'
 
@@ -272,6 +275,41 @@ for (const route of secondaryPages) {
     await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible()
   })
 }
+
+test('Recipes browses the published catalog with no cluster, and offers Download, never Deploy', async ({ page }) => {
+  // The service's own committed answer, so the page is held to what it really returns.
+  const catalog = JSON.parse(readFileSync(
+    join(process.cwd(), 'services/aimanifests/tests/fixtures/responses/catalog.json'), 'utf8',
+  ))
+  await stubApi(page, {
+    '/api/capabilities': { recipes: { available: true, reason: null } },
+    '/api/recipes/catalog': catalog,
+  })
+
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Recipes' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Recipes', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: 'View recipes for Chat' }).click()
+
+  const download = page.getByRole('link', { name: 'Download manifest for chat-h200-tp8' })
+  await expect(download).toBeVisible()
+  await expect(download).toHaveAttribute('href', /^\/api\/recipes\/manifest\?entryId=/)
+  await expect(download).toHaveAttribute('download', '')
+  await expect(page.getByRole('button', { name: /Deploy/ })).toHaveCount(0)
+  await expect(page.getByText('Approved hardware')).toHaveCount(0)
+})
+
+test('Recipes is neither linked nor browsable where no recipes service is configured', async ({ page }) => {
+  await stubApi(page, {
+    '/api/capabilities': { recipes: { available: false, reason: 'This deployment has no recipes service configured.' } },
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: 'Recipes' })).toHaveCount(0)
+  await page.goto('/recipes')
+  await expect(page.getByText('Recipes are not available here')).toBeVisible()
+  await expect(page.getByText('This deployment has no recipes service configured.')).toBeVisible()
+})
 
 test('Simulator scorecard says plainly when no snapshot is published', async ({ page }) => {
   await stubApi(page)

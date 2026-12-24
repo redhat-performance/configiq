@@ -216,6 +216,70 @@
         "title": "Capabilities",
         "type": "object"
       },
+      "CatalogBrowse": {
+        "properties": {
+          "cards": {
+            "description": "Models that have a recipe after `gpu` and `platform` are applied.",
+            "items": {
+              "$ref": "#/components/schemas/ModelCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "gpus": {
+            "description": "Every accelerator model in the catalog, so a reader can switch to another.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "platforms": {
+            "description": "Every platform release in the catalog, as `stack version`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "recipes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CatalogRecipe"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The named model's recipes after `gpu` and `platform` are applied. Null when no model was named.",
+            "title": "Recipes"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Playbooks source revision the catalog was built from.",
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "revision",
+          "cards",
+          "gpus",
+          "platforms",
+          "recipes"
+        ],
+        "title": "CatalogBrowse",
+        "type": "object"
+      },
       "CatalogInput": {
         "properties": {
           "dirty": {
@@ -282,6 +346,126 @@
           "digest"
         ],
         "title": "CatalogProvenance",
+        "type": "object"
+      },
+      "CatalogRecipe": {
+        "description": "A recipe as published. No compatibility claim: there is no hardware to be compatible with.",
+        "properties": {
+          "benchmarks": {
+            "items": {
+              "$ref": "#/components/schemas/Benchmark"
+            },
+            "title": "Benchmarks",
+            "type": "array"
+          },
+          "checkpoint": {
+            "title": "Checkpoint",
+            "type": "string"
+          },
+          "configuration": {
+            "title": "Configuration",
+            "type": "string"
+          },
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The accelerator model the recipe was written for.",
+            "title": "Gpu"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ManifestAvailability"
+          },
+          "maturity": {
+            "title": "Maturity",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "servingArgs": {
+            "title": "Servingargs",
+            "type": "string"
+          },
+          "sourceSha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcesha"
+          }
+        },
+        "required": [
+          "entryId",
+          "sourceSha",
+          "path",
+          "precision",
+          "model",
+          "recipe",
+          "checkpoint",
+          "platform",
+          "gpu",
+          "maturity",
+          "scope",
+          "configuration",
+          "servingArgs",
+          "notes",
+          "benchmarks",
+          "manifest"
+        ],
+        "title": "CatalogRecipe",
         "type": "object"
       },
       "Check": {
@@ -1080,7 +1264,8 @@
               "project_mismatch",
               "not_deployable",
               "blocked",
-              "live_review_unavailable"
+              "live_review_unavailable",
+              "manifest_unavailable"
             ],
             "title": "Code",
             "type": "string"
@@ -1319,6 +1504,33 @@
           "snapshot"
         ],
         "title": "Inputs",
+        "type": "object"
+      },
+      "ManifestAvailability": {
+        "properties": {
+          "available": {
+            "description": "The catalog holds a verified manifest for this recipe that can be downloaded.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not, when it cannot be. Null when available.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ManifestAvailability",
         "type": "object"
       },
       "ModelCard": {
@@ -2247,6 +2459,140 @@
           }
         },
         "summary": "Liveness. Answers whatever the capabilities are."
+      }
+    },
+    "/recipes/catalog": {
+      "get": {
+        "description": "Requires `catalog`. Narrow by `gpu` (an accelerator model) and `platform` (`stack version`). Name a `model` to get its recipes as well. Nothing here is a compatibility claim: a recipe is shown as published, with its evidence, and is never offered as deployable.",
+        "operationId": "browse_catalog_recipes_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gpu",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Gpu"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBrowse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "Published models and recipes, with no cluster"
+      }
+    },
+    "/recipes/manifest": {
+      "get": {
+        "description": "Requires `catalog`. The manifest as published, whose digest the catalog records. It is not adapted to any hardware. Refused with `manifest_unavailable` when the recipe's image is a private pre-release placeholder, or when the manifest cannot be verified.",
+        "operationId": "source_manifest_recipes_manifest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Entryid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The manifest."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`manifest_unavailable`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "One recipe's verified source manifest, for download"
       }
     },
     "/recipes/match": {

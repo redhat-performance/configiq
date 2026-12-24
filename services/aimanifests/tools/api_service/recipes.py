@@ -18,15 +18,13 @@ from typing import Any
 import yaml
 
 from . import hardware
+from .catalog import PRIVATE_IMAGE_REASON, checkpoint_of, model_cards, verified_source
 from .customize import NAME, customize, deployment_fields
 from .errors import ManifestsError
 from .evidence import benchmark
 from .facts import build_facts
+from .text import to_yaml
 from .versions import version_group
-
-# A manifest that names this host carries a private pre-release image that the
-# catalog deliberately withholds. It cannot run, so it is never offered.
-PRIVATE_IMAGE_MARKER = "private.invalid"
 
 PLACEMENT_KEYS = {
     "nodeSelector": "node_selector",
@@ -34,21 +32,6 @@ PLACEMENT_KEYS = {
     "requiredAffinity": "required_affinity",
     "roleAffinities": "role_affinities",
 }
-
-
-class _Dumper(yaml.SafeDumper):
-    def represent_str(self, value: str):
-        return self.represent_scalar("tag:yaml.org,2002:str", value, style="|" if "\n" in value else None)
-
-
-_Dumper.add_representer(str, _Dumper.represent_str)
-
-
-def to_yaml(value: Any) -> str:
-    """Stable, human-readable YAML. Multi-line strings stay block scalars."""
-    if value is None:
-        return ""
-    return yaml.dump(value, Dumper=_Dumper, sort_keys=False, allow_unicode=True).rstrip()
 
 
 def parse_placement(text: str) -> dict[str, Any]:
@@ -111,30 +94,7 @@ class Recipes:
         return {key: entry for key, entry in self.entries.items() if self.groups[key] in allowed}
 
     def cards(self, entries_by_id: dict[str, dict[str, Any]]):
-        for model in self.catalog.get("models") or []:
-            entries = [e for e in entries_by_id.values() if e["identity"][0] == model["id"]]
-            if not entries:
-                continue
-            metadata = model.get("metadata") or {}
-            profiles = [(e.get("hardware") or {}).get("data") or {} for e in entries]
-            accelerators = [p.get("accelerators") or {} for p in profiles]
-            yield {
-                "id": model["id"],
-                "name": model.get("name") or model["id"],
-                "family": metadata.get("family") or model["id"],
-                "hub": metadata.get("huggingface_id"),
-                "recipes": len({e["identity"][1] for e in entries}),
-                "runs": len(
-                    {
-                        ev["result"]["run_id"]
-                        for e in entries
-                        for ev in e.get("evidence") or []
-                        if (ev.get("result") or {}).get("run_id")
-                    }
-                ),
-                "precision": sorted({e["quantization"] for e in entries if e.get("quantization")}),
-                "hardware": sorted({a["model"] for a in accelerators if a.get("model")}),
-            }
+        return model_cards(self.catalog, entries_by_id)
 
     def options(self, versions: tuple[str, ...] | list[str] = ()) -> dict[str, Any]:
         entries = self.visible(versions)
@@ -166,35 +126,11 @@ class Recipes:
         model, recipe, platform, version = match["identity"]
         serving = entry.get("serving") or {}
         reasons = [dict(reason) for reason in match["reasons"]]
-        source = None
-        defaults = None
-        if platform == "rhoai" and not entry.get("blocked"):
-            try:
-                body, _ = hardware.verified_entry(entry)
-                text = body.decode()
-                if PRIVATE_IMAGE_MARKER in text:
-                    reasons.append({
-                        "role": "all",
-                        "code": "private_image",
-                        "message": "The recipe's image is a private pre-release placeholder, so its manifest is "
-                                   "neither offered for download nor deployable.",
-                    })
-                else:
-                    source = text
-                    defaults = deployment_fields(hardware.load_yaml(body))
-            except (ValueError, KeyError, TypeError):
-                # Keep the screening explanation. Never present unverified YAML.
-                pass
-        checkpoint = next(
-            (
-                spec["value"]
-                for spec in entry.get("specs") or []
-                if spec.get("source") == "model.yaml#/huggingface_id"
-                and spec.get("state") == "resolved"
-                and isinstance(spec.get("value"), str)
-            ),
-            serving.get("model") or model,
-        )
+        found = verified_source(entry)
+        if found.private:
+            reasons.append({"role": "all", "code": "private_image", "message": PRIVATE_IMAGE_REASON})
+        source, defaults = found.text, found.defaults
+        checkpoint = checkpoint_of(entry)
         return {
             "entryId": entry["id"],
             "newer": self.groups[entry["id"]] == "newer",

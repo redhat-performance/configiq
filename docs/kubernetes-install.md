@@ -43,7 +43,7 @@ model deployment from the page, check
 | Route `configiq` | Optional. Edge TLS by default. |
 | Deployment `configiq-aisimulators` | The sizing service. CPU only: it runs the simulator and never needs a GPU. |
 | Service `configiq-aisimulators` | Port 7860, used as `AISIMULATORS_GATEWAY_URL` by the site. |
-| Deployment `configiq-aimanifests` | The service that renders the deployment artifact behind Download and Deploy. CPU only and read-only: it holds no token, the chart creates no RBAC for it, and it makes no outbound request. |
+| Deployment `configiq-aimanifests` | The service that renders the deployment artifact behind Download and Deploy, and serves the published recipe catalog behind the Recipes page. CPU only and read-only: it holds no token, the chart creates no RBAC for it, and it makes no outbound request. |
 | Service `configiq-aimanifests` | Port 8080, used as `AIMANIFESTS_GATEWAY_URL` by the site. |
 | Deployment `configiq-aicostings` | The pricing service. CPU only; it scrapes provider catalogues on a schedule (`aicostings.scrapers`), caches them in its store and serves them from there. |
 | Service `configiq-aicostings` | Port 8080, used as `AICOSTINGS_GATEWAY_URL` by the site. |
@@ -98,7 +98,7 @@ for it.
 | `site.aisimulatorsUrl` | the release's own Service | Point at a shared AISimulators instead of running one. |
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
 | `site.aimanifestsUrl` | the release's own Service | Point at a shared deployment service instead of running one. |
-| `aimanifests.enabled` | `true` | `false` renders no deployment service; pair with `site.aimanifestsUrl`, or with `AIMANIFESTS_GATEWAY_URL` from `site.existingSecret`; with none of the three the site offers no deployment artifact. |
+| `aimanifests.enabled` | `true` | `false` renders no deployment or recipes service; pair with `site.aimanifestsUrl`, or with `AIMANIFESTS_GATEWAY_URL` from `site.existingSecret`; with none of the three the site offers no deployment artifact. |
 | `aimanifests.resources` | `100m` CPU and `128Mi` request, `512Mi` limit | Idle it is about 90 MiB, and rendering every target peaked at 124 MiB. |
 | `aisimulators.resources` | CPU request `1`, limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. A BLIS sweep is about fifty CPU-seconds of short simulator runs, so give the pod two or more CPUs. A CPU *limit* is honoured: sweeps run no more processes at once than it allows, and on one CPU a BLIS sweep stops at its time budget with a partial frontier. |
 | `aisimulators.pareto.*` | BLIS: 60 s budget, 16 at once, 640 runs, screening `on`. AISim: 80 trials, 16 at once | How much a Pareto sweep may do. These are the cluster defaults and assume more room than the public site's image defaults (30 s, 8 at once, 400 runs, 30 or 40 trials). Parallelism is a ceiling that the pod's CPU and memory limits lower. Set `blisScreening: "off"` to run every point that can be busy when the CPU is there for it: the chart's 640-run cap covers the 574 of a one-node grid, and `blisBudgetSeconds` must allow the time. Setting a value to `0` leaves the image default. |

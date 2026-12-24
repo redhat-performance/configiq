@@ -21,6 +21,7 @@ STATUS = {
     "not_deployable": 409,
     "blocked": 409,
     "live_review_unavailable": 409,
+    "manifest_unavailable": 409,
 }
 
 

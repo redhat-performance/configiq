@@ -58,7 +58,7 @@ const tools: ToolCard[] = [
   {
     title: "Recipes",
     description:
-      "Browse published deployment recipes and benchmarks, matched to your cluster's approved hardware.",
+      "Browse published deployment recipes and benchmarks, and in a dashboard, match them to your cluster's approved hardware.",
     href: "/recipes",
     icon: <BookOpenIcon />,
     requiresRecipes: true,
@@ -117,10 +117,11 @@ export default function HomePage() {
   const { recipes } = useEmbed();
   // An unanswered probe counts as available, so a deployment whose capabilities
   // could not be read keeps its links; only a stated absence removes one. Recipes
-  // are the other way round: they appear only when a console said it has them.
+  // are the other way round: they appear only when a console said it has them, or
+  // this deployment said it has a recipes service to browse.
   const pricedTools = tools.filter(
     (tool) => (capabilities.costings.available || tool.requiresPricing !== true)
-      && (recipes !== null || tool.requiresRecipes !== true),
+      && (recipes !== null || capabilities.recipes.available || tool.requiresRecipes !== true),
   );
   const visibleTools = costingsEnabled ? [...pricedTools, ...costingsTools] : pricedTools;
 
