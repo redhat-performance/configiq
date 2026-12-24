@@ -310,6 +310,21 @@ describe('FrontierPanel table sorting', () => {
     expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp1-r1-c64', 'agg-tp2-r1-c32']);
   });
 
+  it('leaves the name and status columns as plain headers', async () => {
+    await render(ready(rows()));
+
+    // Only the comparison columns sort; the row's name and its status are not
+    // axes a reader ranks by.
+    const sortable = Array.from(host.querySelectorAll('thead th'))
+      // The Candidate header keeps its help popover trigger, which is a
+      // button; only the sort controls count here.
+      .filter(th => th.querySelector('button[class*="sortButton"]') != null)
+      .map(th => th.textContent);
+    expect(sortable).toEqual([
+      'GPUs\u2195', 'tok/s/user\u2195', 'tok/s/GPU\u2195', 'TTFT\u2195', 'TPOT\u2195', 'Topology\u2195',
+    ]);
+  });
+
   it('marks the active header for assistive technology', async () => {
     await render(ready(rows()));
 
