@@ -35,6 +35,15 @@ export interface DashboardState {
   reviewStatus: number | null
   /** The uid the stub reports for a created object. */
   uid: string
+  /** The projects the stub reports, so a page can offer one the service covers. */
+  projects: string[]
+  /** What the stub recipes service does next. */
+  recipes: {
+    /** Answer a review that carries `expectedReviewDigest` as if what was shown had changed. */
+    changed: boolean
+    /** Answer a match as if the approved hardware changed since the page read it. */
+    stale: boolean
+  }
   calls: K8sCall[]
 }
 
@@ -61,7 +70,57 @@ const LIVE_COLLECTION =
 const API = `${SERVICE_API}/namespaces`
 
 function freshState(): DashboardState {
-  return { denied: false, reviewStatus: null, uid: 'd1e5f0a4-0000-4000-8000-000000000001', calls: [] }
+  return {
+    denied: false,
+    reviewStatus: null,
+    uid: 'd1e5f0a4-0000-4000-8000-000000000001',
+    projects: ['configiq'],
+    recipes: { changed: false, stale: false },
+    calls: [],
+  }
+}
+
+/** The recipes service as the plugin chart installs it: namespace, name and the fixed port. */
+const RECIPES_PROXY = /^\/api\/v1\/namespaces\/configiq\/services\/configiq-plugin-recipes:8080\/proxy(\/.*)$/
+
+/**
+ * The service's own answers, captured from it (`services/aimanifests/tests/fixtures/responses`)
+ * and kept current by a test in that service, so this stub cannot drift from what it returns.
+ */
+function recipesFixture(name: string): unknown {
+  return JSON.parse(readFileSync(
+    join(process.cwd(), 'services/aimanifests/tests/fixtures/responses', `${name}.json`), 'utf8',
+  )) as unknown
+}
+
+/**
+ * Answer a request to the recipes service the way the dashboard does.
+ *
+ * The one behaviour worth reproducing exactly is the status: through the
+ * dashboard's `/api/k8s` proxy a service's refusal (a 409, a 422) reaches the
+ * browser as a 200 carrying the service's own body, observed on a real console.
+ * A relay that read the status line would call it success.
+ */
+function answerRecipes(res: ServerResponse, state: DashboardState, method: string, path: string, body: unknown): void {
+  const { pathname } = new URL(path, 'http://stub')
+  const sent = body !== null && typeof body === 'object' ? body as Record<string, unknown> : {}
+  const revision = (recipesFixture('options') as { revision: string }).revision
+  if (method === 'GET' && pathname === '/capabilities') { sendJson(res, 200, recipesFixture('capabilities')); return }
+  if (method === 'GET' && pathname === '/recipes/options') { sendJson(res, 200, recipesFixture('options')); return }
+  if (method === 'POST' && (pathname === '/recipes/match' || pathname === '/recipes/review')) {
+    if (state.recipes.stale || sent.revision !== revision) {
+      sendJson(res, 200, { code: 'snapshot_changed', message: 'Hardware or recipe data changed. Reload and select again.' })
+      return
+    }
+    if (pathname === '/recipes/match') { sendJson(res, 200, recipesFixture('match')); return }
+    if (state.recipes.changed && sent.expectedReviewDigest !== undefined) {
+      sendJson(res, 200, { code: 'review_changed', message: 'What the review shows changed. Review again.' })
+      return
+    }
+    sendJson(res, 200, recipesFixture('review'))
+    return
+  }
+  sendJson(res, 200, { detail: 'Not Found' })
 }
 
 /** A throwaway certificate covering both host names the harness serves. */
@@ -151,7 +210,12 @@ function answerKubernetes(res: ServerResponse, state: DashboardState, method: st
     return
   }
   if (method === 'GET' && pathname === PROJECTS) {
-    sendJson(res, 200, { items: state.denied ? [] : [{ metadata: { name: 'configiq' } }] })
+    sendJson(res, 200, { items: state.denied ? [] : state.projects.map(name => ({ metadata: { name } })) })
+    return
+  }
+  const recipes = RECIPES_PROXY.exec(pathname)
+  if (recipes?.[1]) {
+    answerRecipes(res, state, method, `${recipes[1]}${path.includes('?') ? path.slice(path.indexOf('?')) : ''}`, body)
     return
   }
   if (pathname.startsWith(`${API}/`)) {

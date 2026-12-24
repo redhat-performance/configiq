@@ -15,7 +15,7 @@ ConfigIQ in the active project. Native RHOAI owns editing, scaling, redeployment
 ## Architecture
 
 The [embedded deployment guide](../embedded-deployment.md) describes the current implementation.
-AISimulators renders the `LLMInferenceService` from an evaluated configuration, and the dashboard applies
+aimanifests renders the `LLMInferenceService` from an evaluated configuration, and the dashboard applies
 the reviewed object through `/api/k8s` as the signed-in user. The iframe never receives cluster credentials.
 
 [The manifests ADR](../decisions/2026-12-22-aimanifests-service.md) adds a read-only, cluster-local service,
@@ -30,10 +30,11 @@ flowchart TD
     Plugin["Dashboard plugin"]
   end
   Site <-->|"Validated embed protocol"| Plugin
-  Site -->|"Size and render via web API"| Sim["AISimulators"]
+  Site -->|"Size via web API"| Sim["AISimulators"]
+  Site -->|"Render via web API"| AIM
   Plugin -->|"Signed-in user's session"| Proxy["Dashboard k8s and service proxy"]
   Proxy -->|"Apply a reviewed manifest"| K["Kubernetes and KServe"]
-  Proxy -.->|"Read-only requests"| AIM["aimanifests, planned"]
+  Proxy -.->|"Read-only requests"| AIM["aimanifests"]
   PB["Inference Playbooks catalog"] -.->|"Baked into the image at build"| AIM
   HW["Hardware adapter, external"] -.->|"Approved hardware snapshot"| AIM
 ```
@@ -68,10 +69,10 @@ release.
 | [H1 · Hosted compatibility](qualification.md#hosted-compatibility) | Partial | Check hosted catalog coverage, runtime versions, proxy trust and failures. |
 | [U1 · Dashboard usability](qualification.md#team-checkpoint) | Partial | The dashboard owns navigation and the page follows light and dark schemes. Test the complete journey with participants, and desktop scaling. |
 | [D2 · Release qualification](qualification.md#release-evidence) | Partial | Record supported versions, exclusions and integrated results. Site and plugin release separately. |
-| [R1 · Recipes](hardware.md#hardware-fit) | Partial | The [manifests service](../../services/aimanifests/README.md) matches published recipes to approved hardware and returns the adapted manifest to review, and the plugin chart installs it. The plugin relays the site's requests through the Dashboard's service proxy, and the path through the Dashboard, the NetworkPolicy and RBAC has been verified on an OpenShift 4.22 cluster running OpenShift AI 3.6. Remaining: the site page with its three modes, live review end to end against a published inventory, and a hosted catalog with a standalone **Download**. [What became of each behaviour in the original draft](recipes-ui-inventory.md) is the page's checklist. |
+| [R1 · Recipes](hardware.md#hardware-fit) | Partial | The [manifests service](../../services/aimanifests/README.md) matches published recipes to approved hardware and returns the adapted manifest to review, and the plugin chart installs it. The plugin relays the site's requests through the Dashboard's service proxy, and the path through the Dashboard, the NetworkPolicy and RBAC has been verified on an OpenShift 4.22 cluster running OpenShift AI 3.6. The site page works inside a dashboard that offers recipes, with Deploy and with download of a verified manifest. Remaining: live review end to end against a published inventory, a hosted catalog with a standalone **Download**, and one review screen shared with sizing. [What became of each behaviour in the original draft](recipes-ui-inventory.md) is the page's checklist. |
 | [M1 · Manifest download](deployment.md#download-and-deploy) | Outstanding | Offer the rendered manifest as a **Download** wherever a deployment can render one, with no setting, and extend it to recipes' source manifests. |
-| D3 · Host deployment | Outstanding | The hosted sites run each image as a Podman quadlet from the deployment repository (`configiq-deploy`). Nothing changes there for the cluster-local recipes service, which runs only from the plugin chart. When the site starts calling aimanifests, for the `/deploy` move and the hosted catalog, that repository needs an `aimanifests` quadlet beside `aicostings` (a tag per host, an unprivileged user, a health probe and a metrics scrape), the gateway URL in the site's and the MCP gateway's quadlets, the unit in `deploy.sh` and its CI lists, and the image in its README and agent guide. The service is reached over the host's container network like the others, so no hostname, certificate or domain change is needed. Roll the host first: a site release that requires the URL must not reach a host with no service. Decide whether the hosted catalog is refreshed between releases, since the catalog is fixed when the image is built. |
-| D4 · Cluster install | Partial | The plugin chart installs the cluster-local recipes service, and the updater's Role and a check cover what it renders. Remaining: a site-chart component for the instance the site calls for rendering and the hosted catalog, with `AIMANIFESTS_GATEWAY_URL`, an image entry for the dev channel and the air-gapped notes, moving with the `/deploy` move; deciding whether the updater should follow the recipes image; and verifying on a real cluster, with a restricted user, the service proxy path, the NetworkPolicy peers (including a direct call that must be refused) and the RBAC an administrator has to grant. |
+| D3 · Host deployment | Outstanding | The hosted sites run each image as a Podman quadlet from the deployment repository (`configiq-deploy`). The `/deploy` move makes the site and the MCP gateway call aimanifests, so that repository needs an `aimanifests` quadlet beside `aicostings` (a tag per host, an unprivileged user, a health probe and a metrics scrape), `AIMANIFESTS_GATEWAY_URL` in the site's and the MCP gateway's quadlets, the unit in `deploy.sh` and its CI lists, and the image in its README and agent guide. The service is reached over the host's container network like the others, so no hostname, certificate or domain change is needed, and a hosted user's direct calls to the old `/deploy` host move to the site's `/api/deploy`. **Roll the host first:** a site release that requires the URL must not reach a host with no service, because the host follows the release tag on its own. Decide whether the hosted catalog is refreshed between releases, since the catalog is fixed when the image is built. |
+| D4 · Cluster install | Partial | The plugin chart installs the cluster-local recipes service, and the updater's Role and a check cover what it renders. The site chart now renders the instance the site calls for rendering, with `AIMANIFESTS_GATEWAY_URL`, an image entry for the dev channel and the air-gapped notes. Remaining: the same instance for the hosted catalog; deciding whether the updater should follow the recipes image; and verifying on a real cluster, with a restricted user, the service proxy path, the NetworkPolicy peers (including a direct call that must be refused) and the RBAC an administrator has to grant. |
 
 ### Security requirements and authorization isolation
 

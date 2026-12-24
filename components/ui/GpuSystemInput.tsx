@@ -20,6 +20,8 @@ interface GpuSystemInputProps {
   gpuOptions: GpuOption[]
   /** Systems with measurements for the selected model; annotated and sorted first. */
   testedSystemIds?: string[]
+  /** Systems with measurements may sort first even without a validated badge. */
+  preferredSystemIds?: readonly string[]
   /** When set, prepend an option with an empty value that clears the filter. */
   allLabel?: string
   /** Shown in place of the options when the list is empty. */
@@ -34,6 +36,7 @@ export function GpuSystemInput({
   onChange,
   gpuOptions,
   testedSystemIds = [],
+  preferredSystemIds = testedSystemIds,
   allLabel,
   emptyLabel = 'Loading GPU catalog…',
   isDisabled = false,
@@ -41,6 +44,7 @@ export function GpuSystemInput({
   const [open, setOpen] = React.useState(false)
   const current = gpuOptions.find(g => g.systemId === value)
   const testedSystems = React.useMemo(() => new Set(testedSystemIds), [testedSystemIds])
+  const preferredSystems = React.useMemo(() => new Set(preferredSystemIds), [preferredSystemIds])
 
   const architectureGroups = React.useMemo(() => {
     const groups = new Map<string, GpuOption[]>()
@@ -67,13 +71,13 @@ export function GpuSystemInput({
           [
             groupLabel,
             [...gpus].sort((a, b) => {
-              const tested = Number(testedSystems.has(b.systemId)) - Number(testedSystems.has(a.systemId))
-              return tested !== 0 ? tested : a.label.localeCompare(b.label)
+              const priority = Number(preferredSystems.has(b.systemId)) - Number(preferredSystems.has(a.systemId))
+              return priority !== 0 ? priority : a.label.localeCompare(b.label)
             }),
           ] as const,
         ),
     )
-  }, [gpuOptions, testedSystems])
+  }, [gpuOptions, preferredSystems])
 
   const selectedOption = gpuOptions.find(g => g.systemId === value)
   const selectedLabel = value === '' && allLabel

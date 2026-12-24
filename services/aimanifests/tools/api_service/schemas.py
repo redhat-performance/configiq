@@ -70,6 +70,10 @@ class Capabilities(BaseModel):
     catalog: Availability = Field(description="Browsing the published catalog without a cluster.")
     match: Availability = Field(description="Matching recipes to approved hardware. Needs a catalog and a snapshot.")
     liveReview: Availability = Field(description="Reviewing a deployment against live cluster state.")
+    render: Availability = Field(
+        description="Rendering a deployment artifact from an evaluated engine section: `GET /deploy/targets` and "
+        "`POST /deploy`. Individual targets can still be unavailable; `/deploy/targets` says which."
+    )
     deployableTargets: list[DeployableTarget] = Field(
         description="Platform releases a recipe can be reviewed for. Others are shown but never offered as deployable."
     )

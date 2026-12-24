@@ -435,3 +435,53 @@ describe('Simulator/backend compatibility', () => {
     expect(simulatorSupportsBackend('unknown', 'sglang', undefined)).toBe(true)
   })
 })
+
+function RecipesConsumer() {
+  const { hydrated, recipesIncludeOlder, recipesIncludeNewer, setRecipesIncludeOlder, setRecipesIncludeNewer } = useSettings()
+  return <>
+    <output>{JSON.stringify({ hydrated, recipesIncludeOlder, recipesIncludeNewer })}</output>
+    <button onClick={() => setRecipesIncludeOlder(true)}>Older on</button>
+    <button onClick={() => setRecipesIncludeNewer(true)}>Newer on</button>
+    <button onClick={() => setRecipesIncludeNewer(false)}>Newer off</button>
+  </>
+}
+
+async function renderRecipes() {
+  await act(async () => root.render(<SettingsProvider><RecipesConsumer /></SettingsProvider>))
+}
+
+const press = (label: string) => act(async () => {
+  ;[...host.querySelectorAll('button')].find(button => button.textContent === label)!.click()
+})
+
+describe('Recipes preferences', () => {
+  it('start off, so nothing a reader could deploy by mistake is added', async () => {
+    await renderRecipes()
+
+    expect(state()).toEqual({ hydrated: true, recipesIncludeOlder: false, recipesIncludeNewer: false })
+  })
+
+  it('are saved in this browser, one at a time, and restored on the next visit', async () => {
+    await renderRecipes()
+    await press('Older on')
+    expect(localStorage.getItem('settings_recipes_include_older')).toBe('true')
+    expect(localStorage.getItem('settings_recipes_include_newer')).toBeNull()
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await renderRecipes()
+    expect(state()).toEqual({ hydrated: true, recipesIncludeOlder: true, recipesIncludeNewer: false })
+
+    await press('Newer on')
+    await press('Newer off')
+    expect(localStorage.getItem('settings_recipes_include_newer')).toBe('false')
+  })
+
+  it('treat anything but an explicit true as off', async () => {
+    localStorage.setItem('settings_recipes_include_older', 'yes')
+    localStorage.setItem('settings_recipes_include_newer', '')
+    await renderRecipes()
+
+    expect(state()).toMatchObject({ recipesIncludeOlder: false, recipesIncludeNewer: false })
+  })
+})

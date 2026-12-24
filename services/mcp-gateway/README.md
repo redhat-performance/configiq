@@ -16,6 +16,19 @@ process, separate from the horizontally-scaled AISimulators REST service.
 - `recommend`, `predict`, `estimate`, `memory`
 - `backends`, `models`, `systems`
 - `pricing_sources`, `pricing_models`, `pricing_systems`
+- `deploy_targets`, `deploy`
+
+## Upstream services
+
+| Variable | Used by | Default |
+|---|---|---|
+| `AISIMULATORS_GATEWAY_URL` | the sizing and catalog tools | `http://host.containers.internal` |
+| `AICOSTINGS_GATEWAY_URL` | the pricing tools | `http://host.containers.internal:8080` |
+| `AIMANIFESTS_GATEWAY_URL` | `deploy_targets`, `deploy` | none |
+
+`AIMANIFESTS_GATEWAY_URL` has no default on purpose. A gateway without it answers
+the two deployment tools with a 503 that names the variable, and never asks the
+sizing service, which no longer serves `/deploy`.
 
 The canonical gateway URL is `https://aisimulators.configiq.dev/mcp` for the
 commit-tracking environment and `https://aisimulators.configiq.io/mcp` for the

@@ -104,6 +104,8 @@ dev:
       valuesKey: aisimulators.image
     - repository: ghcr.io/redhat-performance/aicostings
       valuesKey: aicostings.image
+    - repository: ghcr.io/redhat-performance/aimanifests
+      valuesKey: aimanifests.image
 
 image:
   repository: ghcr.io/redhat-performance/configiq-fleet

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { ClassifierPrediction } from '@/lib/tested-models/types'
 
 // Synthetic catalog values for local smoke tests; they do not come from a live service.
 const smokeCatalog = {
@@ -96,6 +97,14 @@ async function stubApi(page: Page, responses: Record<string, unknown> = {}): Pro
       payload = smokeCatalog
     } else if (pathname === '/api/tested-models') {
       payload = { available: true, pairs: [], approvedModels: [] }
+    } else if (pathname === '/api/tested-models/classify' && responses[pathname] === undefined) {
+      payload = {
+        status: 'no_measurements',
+        confidence: null,
+        pair_id: null,
+        classifier: null,
+        reasons: ['No measurements are available for this model and GPU system.'],
+      } satisfies ClassifierPrediction
     } else if (pathname === '/api/costings/offers') {
       payload = { schema_version: 1, rented: [], purchased: [], sources: {} }
     } else if (pathname.endsWith('/models')) {
@@ -387,6 +396,8 @@ test('Predict forwards the simulator and backend chosen in Settings', async ({ p
     simulator: 'blis',
     backend: 'sglang',
   })
+  // Wait for classification so the badge check exercises the settled result.
+  await expect(page.getByText('No measurements yet', { exact: true })).toBeVisible()
   // The badge reports the simulator that answered, not the profile default.
   await expect(page.getByText('BLIS', { exact: true })).toBeVisible()
   await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
@@ -493,7 +504,7 @@ test('Predict shows no Download when no service can render an artifact', async (
   await stubApi(page, {
     '/api/predict': downloadEstimate,
     '/api/capabilities': {
-      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
     },
   })
   await calculatePredict(page)
@@ -506,14 +517,14 @@ test('Predict shows no Download when no service can render an artifact', async (
 test('Settings has no deployment switch and says why a deployment cannot render', async ({ page }) => {
   await stubApi(page, {
     '/api/capabilities': {
-      deploy: { available: false, reason: 'No render service is configured (AISIMULATORS_GATEWAY_URL is unset).' },
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
     },
   })
   await page.goto('/settings')
 
   await expect(page.getByText('Deployment artifacts')).toHaveCount(0)
   await page.getByRole('button', { name: /Deployment target/ }).click()
-  await expect(page.getByText('AISIMULATORS_GATEWAY_URL is unset')).toBeVisible()
+  await expect(page.getByText('AIMANIFESTS_GATEWAY_URL is unset')).toBeVisible()
   await expect(page.locator('#settings-deployment-target')).toHaveCount(0)
 })
 

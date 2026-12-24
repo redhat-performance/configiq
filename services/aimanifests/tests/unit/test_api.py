@@ -111,6 +111,16 @@ class TestErrors:
             "details": {"reasons": ["The approved network binding changed."]},
         }
 
+    def test_a_blank_project_matches_but_a_named_stranger_does_not(self):
+        http = client()
+
+        blank = http.post("/recipes/match", json=selection(http, project=""))
+        stranger = http.post("/recipes/match", json=selection(http, project="elsewhere"))
+
+        assert blank.status_code == 200 and blank.json()
+        assert not any(row["deployable"] for row in blank.json())
+        assert (stranger.status_code, stranger.json()["code"]) == (409, "project_mismatch")
+
     def test_a_review_that_is_not_deployable_is_a_coded_conflict(self):
         http = client()
         response = http.post(

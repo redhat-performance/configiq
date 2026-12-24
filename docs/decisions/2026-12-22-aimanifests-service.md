@@ -38,10 +38,11 @@ available or unavailable, with a reason:
   result. It is cluster-local (see below), and `liveReview` is a further
   capability inside it.
 - `render` turns an evaluated configuration into a deployment artifact. It
-  already exists in AISimulators and moves here under a separate decision
+  existed in AISimulators and moved here under a separate decision
   ([the deployment renderer](2026-12-23-deployment-render-in-aimanifests.md)).
 
-The service starts with `catalog` and `match`.
+The service started with `catalog` and `match`, and gained `render` when the
+renderer moved.
 
 **Both sources return one review object** (see the appendix), so the site has one
 review screen. It carries the exact manifest, its digest, the checks and
@@ -214,7 +215,7 @@ when the service lands.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
+| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match`, `liveReview` and `render` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
 | `GET /recipes/catalog` | Published models and recipes, filtered by model, GPU model, platform and whether older or newer versions are included. Each carries its maturity, scope, evidence and source link, with no compatibility verdict. |
 | `GET /recipes/manifest` | The verified source manifest of one recipe as YAML, for download. Refused when its image is a private placeholder. |
 | `GET /recipes/options` | Approved hardware classes, the projects the operator configured, and model cards, for the platform versions the caller chose to include, and the current `revision`. The project list is the same for every caller. The plugin's `projects` operation narrows it to the projects the user may create in. |

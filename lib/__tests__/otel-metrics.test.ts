@@ -26,6 +26,20 @@ describe('OpenTelemetry application metrics', () => {
     });
   });
 
+  it('keeps the deployment service\'s own codes distinct instead of recording them as unknown', () => {
+    for (const code of [
+      'AIMANIFESTS_NOT_CONFIGURED',
+      'AIMANIFESTS_TIMEOUT',
+      'AIMANIFESTS_UNAVAILABLE',
+      'AIMANIFESTS_INVALID_RESPONSE',
+    ]) {
+      add.mockClear();
+      recordErrorCode('/api/deploy', code, 503);
+
+      expect(add).toHaveBeenCalledWith(1, expect.objectContaining({ 'error.code': code }));
+    }
+  });
+
   it('adds a bounded model category for recommendation errors', () => {
     recordErrorCode('/api/recommend', 'AISIM_TIMEOUT', 504, 'Qwen/Qwen3-32B');
 

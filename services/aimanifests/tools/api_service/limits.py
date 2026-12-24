@@ -27,9 +27,16 @@ def _with_no_store(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, byte
 
 
 class BodyLimit:
-    def __init__(self, app: Callable[..., Awaitable[None]], max_bytes: int) -> None:
+    def __init__(
+        self, app: Callable[..., Awaitable[None]], max_bytes: int, overrides: dict[str, int] | None = None
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        # A larger limit for the paths that legitimately carry more, matched by prefix.
+        self.overrides = overrides or {}
+
+    def limit_for(self, path: str) -> int:
+        return max((limit for prefix, limit in self.overrides.items() if path.startswith(prefix)), default=self.max_bytes)
 
     async def __call__(self, scope: MutableMapping[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -49,8 +56,9 @@ class BodyLimit:
             })
             await respond({"type": "http.response.body", "body": TOO_LARGE})
 
+        limit = self.limit_for(scope.get("path", ""))
         declared = dict(scope["headers"]).get(b"content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > self.max_bytes):
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
             await refuse()
             return
 
@@ -62,7 +70,7 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request" and not refused:
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     refused = True
                     await refuse()
                     # Tell the application the client is gone, so it stops reading.

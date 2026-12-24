@@ -6,15 +6,13 @@
 The gate shells out to kustomize over the tree the image vendors at build time,
 so a binary that runs but cannot build that tree — a missing vendor path, a
 kustomize that predates the pinned release — leaves `/deploy` broken on a host
-whose only other health signal (`/systems`) answers fine. This runs the pair the
+whose only other health signal (`/health`) answers fine. This runs the pair the
 gate really uses, through the service's own constants and command builder, so
 the check cannot drift from the code path it stands for.
 
 Runs wherever the service imports: inside the release image (which carries the
-vendored tree and kustomize), or on a host that has both, with
-``PYTHONPATH=services/aisimulators/tools``. That is the module path the image
-uses — it copies the wrapper to ``/app/api_service`` — so one import works in
-both places.
+vendored tree and kustomize, and whose working directory is the service root), or
+on a host that has both, with ``PYTHONPATH=services/aimanifests``.
 """
 
 from __future__ import annotations
@@ -22,21 +20,11 @@ from __future__ import annotations
 import subprocess
 import sys
 
-# The service keeps this package under `tools/` in the repository and copies it
-# to `/app/api_service` in the image, so the smoke resolves whichever layout it
-# is running in rather than being edited to match.
-try:
-    from tools.api_service.deploy.catalog import (
-        LLM_D_BASE_BY_MODE,
-        kustomize_command,
-        llm_d_vendor_dir,
-    )
-except ModuleNotFoundError:  # pragma: no cover - the image's layout
-    from api_service.deploy.catalog import (  # type: ignore[no-redef]
-        LLM_D_BASE_BY_MODE,
-        kustomize_command,
-        llm_d_vendor_dir,
-    )
+from tools.api_service.deploy.catalog import (
+    LLM_D_BASE_BY_MODE,
+    kustomize_command,
+    llm_d_vendor_dir,
+)
 
 #: Both layouts the target renders. A failure in either is a broken deployment
 #: gate, so the check covers each rather than trusting one to stand for the pair.

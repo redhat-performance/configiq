@@ -74,6 +74,15 @@ a framed reader can apply the same bundle themselves.
 See [Using ConfigIQ in a dashboard](dashboard-plugin.md) for the framed flow and
 the [REST API](api.md#deployment-artifacts) for the request the service accepts.
 
+## Recipes
+
+Where a dashboard offers [Recipes](recipes.md), **Recipes** in Settings chooses
+whether the page also lists recipes for releases **older** or **newer** than your
+cluster's. Both are off, and each is saved in this browser only. A recipe for
+another release can be read, and a newer one downloaded as published, but neither
+can be deployed from the page. A shared link never carries these choices, and the
+section is absent where there is no Recipes page.
+
 ## Sharing a view
 
 A shared link records the simulator, backend, and backend version used to build

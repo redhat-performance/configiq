@@ -3,9 +3,9 @@
 For the roadmap, acceptance criteria and open design questions, see the
 [community plugin roadmap](community-plugin/README.md).
 
-> **Status.** The deployment renderer lives in AISimulators as the
+> **Status.** The deployment renderer lives in the aimanifests service as the
 > `llminferenceservice` target: `POST /deploy` returns the object it creates in
-> `manifest`, and `services/aisimulators/README.md` is the contract for it. The
+> `manifest`, and `services/aimanifests/README.md` is the contract for it. The
 > dashboard applies that object as it received it; it renders nothing and maps
 > no limits.
 
@@ -277,11 +277,14 @@ renderer with a reason. The browser does not map expert fields or decide whether
 a model is dense: that judgement belongs to the evaluated limits and to the
 object the service renders from them.
 
-This makes the AISimulators deployment service a dependency of every deployment:
-the object is rendered there, not in the browser. This repository does not ship
-that service; point `AISIMULATORS_GATEWAY_URL` at a deployment of it. A service
-that predates the `llminferenceservice` target refuses the request explicitly,
-and the dialog reports that refusal instead of offering a different target.
+This makes the aimanifests service a dependency of every deployment: the object
+is rendered there, not in the browser, and not by the sizing service. The site
+chart runs it and points the site at it with `AIMANIFESTS_GATEWAY_URL`; an
+installation that runs its own sets that variable. With the variable unset the
+site offers no deployment artifact and says why, and it never asks another
+service. A service that predates the `llminferenceservice` target refuses the
+request explicitly, and the dialog reports that refusal instead of offering a
+different target.
 
 The dashboard deployment asks the service for the model's architecture facts
 beside an evaluated answer, and a saved comparison records them, but no review
@@ -302,7 +305,7 @@ and multi-node mappings require later implementations.
 | `plugin/` | dashboard | Module Federation remote `configiq`: `src/tools.ts` lists the tools, `extensions.ts` registers the app area, the nested navigation section, one entry per tool and its route; `ConfigIQPage` frames the site at the mounted entry and mounts the adapter |
 | `plugin/src/` | dashboard | Parent-side adapter and `/api/k8s` operations |
 | `plugin/chart/` | cluster | Helm chart: the static bundle Service and its registration entry |
-| `deploy/chart/` | cluster | Helm chart: the site, its Route, the AISimulators service it sizes against and the pricing service it costs against |
+| `deploy/chart/` | cluster | Helm chart: the site, its Route, the AISimulators service it sizes against, the aimanifests service that renders its deployment artifacts and the pricing service it costs against |
 | `components/deploy/` | site, in the iframe | The review dialog; it renders the object the service returned |
 
 The site imports nothing from `plugin/` in shipped code; its embed tests import
@@ -336,7 +339,7 @@ each value says where that remote's bundle is served. There is no separate
 plugin manifest.
 
 The site this plugin frames is installed separately: `deploy/chart` runs the
-site, its AISimulators service and its pricing service. See
+site, its AISimulators service, its aimanifests service and its pricing service. See
 [Installing ConfigIQ on Kubernetes](kubernetes-install.md).
 
 ```bash
@@ -376,6 +379,10 @@ silently:
 - **Simulators.** `AISIMULATORS_GATEWAY_URL` must point at an in-cluster
   AISimulators; with no reachable service every sizing request reports
   `AISIM_UNAVAILABLE`. Nothing falls back to a public host.
+- **Deployment artifacts.** `AIMANIFESTS_GATEWAY_URL` must point at an
+  in-cluster aimanifests service. Its image carries everything it renders with,
+  including the model configs it reads, so it makes no outbound request. With the
+  variable unset the site offers no deployment artifact.
 - **Optional services.** Set `AICOSTINGS_GATEWAY_URL` to a mirrored pricing
   service or leave it unset: the cost features then report the service as
   unconfigured, with that reason, instead of calling a public host.
@@ -415,7 +422,7 @@ at `https://127.0.0.1:9443` through one TLS listener, with
 `CONFIGIQ_EMBED_ORIGINS=https://localhost:9443`. A third origin is served but not
 allowed, to prove an unlisted dashboard is never answered. Only the site's
 `/api/*` answers and the dashboard's Kubernetes calls are fixtures; the renderer
-cannot run on macOS or a CI runner, so `deploy-artifact.json` is a captured
+is Python and this suite is JavaScript, so `deploy-artifact.json` is a captured
 `POST /deploy` response.
 
 The same harness forwards to a live API server for a read-only run:

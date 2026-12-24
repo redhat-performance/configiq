@@ -9,7 +9,7 @@
 # the render gate is exercised against the real files.
 #
 # Usage: scripts/fetch-llm-d-vendor.sh [revision]
-#   AISIMULATORS_LLM_D_VENDOR_DIR  destination root (default: ../vendor/llm-d)
+#   LLM_D_VENDOR_DIR  destination root (default: ../vendor/llm-d)
 #
 # The destination layout is <root>/<revision>/<repo-relative path>, which is
 # what tools/api_service/deploy/catalog.py resolves.
@@ -30,7 +30,7 @@ PATHS=(
   guides/optimized-baseline/router
 )
 
-destination="${AISIMULATORS_LLM_D_VENDOR_DIR:-$(cd "$(dirname "$0")/.." && pwd)/vendor/llm-d}"
+destination="${LLM_D_VENDOR_DIR:-$(cd "$(dirname "$0")/.." && pwd)/vendor/llm-d}"
 target="${destination}/${REVISION}"
 
 if [ -f "${target}/.complete" ]; then

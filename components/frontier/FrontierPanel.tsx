@@ -54,6 +54,7 @@ interface FrontierPanelProps {
   gpuLabel: string;
   /** Re-run only the Pareto sweep. */
   onRetry: () => void;
+  retryDisabledReason?: string | null;
   /** Seconds elapsed since the sweep started, while it is loading. */
   elapsed?: number;
   /** Gateway timeout the sweep must finish inside, when known. */
@@ -892,6 +893,7 @@ export function FrontierPanel({
   state,
   gpuLabel,
   onRetry,
+  retryDisabledReason = null,
   elapsed = 0,
   timeoutSeconds = null,
   deployEnabled = false,
@@ -984,6 +986,21 @@ export function FrontierPanel({
 
   if (state.status === 'idle') return null;
 
+  const retry = (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        className={styles.retryButton}
+        onClick={onRetry}
+        isDisabled={retryDisabledReason != null}
+      >
+        Retry Pareto sweep
+      </Button>
+      {retryDisabledReason && <div className={styles.noticeBody}>{retryDisabledReason}</div>}
+    </>
+  );
+
   const failuresDisclosure = failed.length > 0 && (
     <div className={styles.failuresBlock}>
       <Button
@@ -1052,9 +1069,7 @@ export function FrontierPanel({
               <div>
                 <div className={styles.noticeTitle}>The Pareto sweep did not complete</div>
                 <div className={styles.noticeBody}>{state.message}</div>
-                <Button variant="secondary" size="sm" className={styles.retryButton} onClick={onRetry}>
-                  Retry Pareto sweep
-                </Button>
+                {retry}
               </div>
             </div>
           )}
@@ -1075,9 +1090,7 @@ export function FrontierPanel({
                   No candidate configuration met the workload constraints. Try a different model, GPU system, or
                   workload context.
                 </div>
-                <Button variant="secondary" size="sm" className={styles.retryButton} onClick={onRetry}>
-                  Retry Pareto sweep
-                </Button>
+                {retry}
               </EmptyStateBody>
             </EmptyState>
           )}
