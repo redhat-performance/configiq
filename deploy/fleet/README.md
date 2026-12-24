@@ -211,9 +211,6 @@ Nothing in the script names a cluster. Keep each cluster's two values files
 somewhere private and versioned; they hold its host names. The plugin values
 default to the site URL and `registration.manage: false`, which is required.
 
-Janus-style custom plugin builds are not installed by this script: it installs
-the released plugin chart only.
-
 ## Why not `--reuse-values`
 
 `helm upgrade --reuse-values` keeps the values stored in the release and drops
