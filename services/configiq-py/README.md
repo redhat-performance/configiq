@@ -14,6 +14,7 @@ Import name: `configiq`. Distribution name: `configiq`.
 | `configiq.otel` | `otel` | OpenTelemetry tracing + dual Prometheus/OTLP-JSON metric providers. |
 | `configiq.metrics` | `otel` | Generic HTTP + process instruments, `record_http_request`, `MetricsMiddleware`, and `get_meter` for domain instruments. |
 | `configiq.observability` | `otel` | One call — `enable(app, ...)` — to wire tracing + metrics + middleware, plus `metrics_response(accept)` for a `/metrics` endpoint. |
+| `configiq.engine` | `engine` | The engine-limit contract (`EngineSection` and its parts): what a run evaluated and how each value is known. The simulator service produces it and the deployment service consumes it, so neither owns it. `contracts/engine-section.schema.json` is the committed schema both services are tested against; rewrite it with `python -m configiq.engine contracts/engine-section.schema.json` from this directory. |
 | `configiq.mcp` | `mcp` | `mount(app, ...)` to expose a FastAPI app as MCP tools — SSE at `/mcp`, streamable HTTP at `/mcp/http`. Call it after the last route. |
 
 The `otel`/`metrics`/`observability`/`mcp` modules import their dependencies at

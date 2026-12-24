@@ -26,6 +26,9 @@ otel = [
     "prometheus-client",
     "psutil",
 ]
+# Import `configiq.engine`, the engine-limit contract. Services that use it declare
+# pydantic themselves; this extra is for a consumer that does not.
+engine = ["pydantic>=2.0"]
 # Import `configiq.mcp`.
 mcp = [
     "fastapi-mcp",

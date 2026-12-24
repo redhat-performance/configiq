@@ -1,0 +1,261 @@
+{
+  "$defs": {
+    "EngineField": {
+      "description": "One resolved engine limit, and how the service knows it.\n\nA deployable artifact has to state every limit it renders. ``source`` says\nwhether the value came from the run the simulator evaluated, from the\ncaller without being evaluated, from the pinned backend's documented\ndefault, or whether no value can be stated at all:\n\n- ``evaluated``: the simulator's evaluated configuration holds this value,\n  so the reported metrics depend on it.\n- ``requested``: the caller stated it and it is carried into an artifact,\n  but the simulator's configuration does not hold it, so the metrics do not\n  reflect it.\n- ``backend-default``: nothing stated it; the pinned backend version applies\n  its documented default. ``value`` is the default when it is known, or\n  null when the artifact should leave the setting unset so the pinned\n  engine resolves it at startup.\n- ``not-modeled``: the simulator reports no value and no pinned default\n  exists. An artifact that must render this field cannot be produced.",
+      "properties": {
+        "source": {
+          "enum": [
+            "evaluated",
+            "requested",
+            "backend-default",
+            "not-modeled"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "EngineField",
+      "type": "object"
+    },
+    "EngineRole": {
+      "description": "Resolved engine limits for one worker role.\n\nFields are reported even when they are unset, so a reader can tell \"the\nsimulator used 1\" from \"the simulator has no pipeline axis\".",
+      "properties": {
+        "block_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "context_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "data_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "decode_context_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "enable_chunked_prefill": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "enable_prefix_caching": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables set verbatim on the role's model-server container, after the target's own, so they take precedence. The simulator did not evaluate them.",
+          "title": "Env",
+          "type": "object"
+        },
+        "extra_args": {
+          "description": "Model-server arguments a validated recipe needs beyond the limits above, appended verbatim to the role's argv. The simulator did not evaluate them. A flag the limits or the target already render is refused.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Extra Args",
+          "type": "array"
+        },
+        "gpu_memory_utilization": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "kv_cache_dtype": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "max_model_len": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "max_num_batched_tokens": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "max_num_seqs": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "moe_expert_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "moe_tensor_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "pipeline_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "quantization": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "replicas": {
+          "$ref": "#/$defs/EngineField"
+        },
+        "tensor_parallel_size": {
+          "$ref": "#/$defs/EngineField"
+        }
+      },
+      "required": [
+        "replicas",
+        "tensor_parallel_size",
+        "pipeline_parallel_size",
+        "data_parallel_size",
+        "context_parallel_size",
+        "decode_context_parallel_size",
+        "moe_tensor_parallel_size",
+        "moe_expert_parallel_size",
+        "max_model_len",
+        "max_num_seqs",
+        "max_num_batched_tokens",
+        "block_size",
+        "gpu_memory_utilization",
+        "enable_prefix_caching",
+        "enable_chunked_prefill",
+        "kv_cache_dtype",
+        "quantization"
+      ],
+      "title": "EngineRole",
+      "type": "object"
+    },
+    "RouterInput": {
+      "description": "The router configuration the evaluated run routed with.\n\nA scenario that names no router configuration runs the router's built-in\ndefault, and a recipe that needs a policy of its own names a reference file.\n``sha256`` is the digest of that file's text as the simulator read it, so a\ndeployment can assert that the file it installs is the one the prediction\ndepended on instead of comparing policy names.",
+      "properties": {
+        "path": {
+          "description": "The configuration file inside the simulator's pinned router build, relative to that build's reference-configs root.",
+          "title": "Path",
+          "type": "string"
+        },
+        "policy": {
+          "description": "The reference policy the simulator selected, as its router build names it. It identifies the file for a reader; the digest is what a deployment verifies.",
+          "title": "Policy",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The digest of the configuration text the run evaluated. An artifact whose own router values carry different text deploys a different router.",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The router module version the simulator build embeds, when it reports one.",
+          "title": "Version"
+        }
+      },
+      "required": [
+        "policy",
+        "path",
+        "sha256"
+      ],
+      "title": "RouterInput",
+      "type": "object"
+    }
+  },
+  "description": "The exact engine limits the simulator evaluated (``include=engine``).\n\nThis is the deploy contract: a deployment artifact renders these values\nverbatim instead of re-deriving them, and a field marked ``not-modeled``\nblocks a target that has to render it.",
+  "properties": {
+    "agg": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EngineRole"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "backend": {
+      "title": "Backend",
+      "type": "string"
+    },
+    "backend_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Backend Version"
+    },
+    "decode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EngineRole"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "mode": {
+      "default": "agg",
+      "enum": [
+        "agg",
+        "disagg"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "prefill": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EngineRole"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "router": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RouterInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The router configuration the run routed with. Null when the simulator does not report one, which is a capability it either lacks or does not model."
+    }
+  },
+  "required": [
+    "model",
+    "backend"
+  ],
+  "title": "EngineSection",
+  "type": "object"
+}

@@ -692,8 +692,9 @@ requires-dist = [
     { name = "opentelemetry-sdk", marker = "extra == 'otel'" },
     { name = "prometheus-client", marker = "extra == 'otel'" },
     { name = "psutil", marker = "extra == 'otel'" },
+    { name = "pydantic", marker = "extra == 'engine'", specifier = ">=2.0" },
 ]
-provides-extras = ["otel", "mcp"]
+provides-extras = ["otel", "engine", "mcp"]
 
 [[package]]
 name = "contourpy"
