@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { writeComparison, loadComparison } from '@/lib/comparison/storage';
 import type { ComparisonCostSources } from '@/lib/comparison/backfill';
-import { costSources } from '@/lib/comparison/__fixtures__/costing';
+import { costingFor, costSources } from '@/lib/comparison/__fixtures__/costing';
 import {
   COMPARISON_SCHEMA_VERSION,
   type ComparisonCandidateEntry,
@@ -549,6 +549,24 @@ describe('CompareResults', () => {
 
       expect(host.textContent).not.toContain('Recompute with current prices');
       expect(cellsFor('Rented GPU cost / month')).toEqual(['$14.6K']);
+    });
+
+    it('shows the set another tab repriced when recompute finds nothing left', async () => {
+      writeComparison(doc([entry()]));
+      await render(costSources());
+      expect(host.textContent).toContain('uses the older per-GPU cost estimate');
+
+      const priced = costingFor('h200_sxm', 8, 1);
+      writeComparison(doc([entry({
+        figures: { ...entry().figures, ...priced.figures },
+        costBasis: priced.basis,
+      })]));
+      await act(async () => buttonByText('Recompute with current prices')?.click());
+
+      expect(host.textContent).toContain('No saved result could be repriced yet');
+      expect(host.textContent).not.toContain('uses the older per-GPU cost estimate');
+      expect(cellsFor('Rented basis')[0]).not.toBe('Legacy per-GPU estimate');
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
     });
   });
   describe('candidate memory', () => {

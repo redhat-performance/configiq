@@ -413,6 +413,9 @@ export function CompareResults({
     }
     const recomputed = recomputeLegacyCosts(current.document, costSources);
     if (recomputed.recomputed === 0) {
+      // Another tab may have repriced the saved set meanwhile; show that set
+      // while keeping memory estimates displayed but not yet saved.
+      setDocument(applyUnsavedMemory(current.document));
       setNotice({ kind: 'info', message: 'No saved result could be repriced yet. Its prices may still be loading.' });
       return;
     }

@@ -27,8 +27,12 @@ export default function SavedResultsPage() {
   // record every purchased path as unavailable for lack of a board power, which a
   // later recovery could not complete. A catalogue with systems, loaded now or
   // cached, is the only usable one; one whose power is genuinely unknown is fine.
-  const ready = assumptionsHydrated && !catalogLoading && gpuOptions.length > 0 && !offers.isLoading &&
-    (offers.rented.length > 0 || offers.purchased.length > 0);
+  //
+  // A successful offer load with no offers is ready too: the saved entries then
+  // record why they have no price instead of being left blank. A failed offer
+  // load is not ready unless a cached catalogue is still usable.
+  const offersReady = !offers.isLoading && (offers.error == null || offers.stale);
+  const ready = assumptionsHydrated && !catalogLoading && gpuOptions.length > 0 && offersReady;
   const costSources = React.useMemo<ComparisonCostSources | null>(() => {
     if (!ready) return null;
     return {

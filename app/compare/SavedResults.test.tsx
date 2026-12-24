@@ -101,11 +101,29 @@ describe('SavedResultsPage', () => {
     ['the assumptions have not hydrated', () => useCostAssumptions.mockReturnValue({ assumptions: DEFAULT_COST_ASSUMPTIONS, hydrated: false })],
     ['the catalogue is loading', () => useCatalog.mockReturnValue({ isLoading: true, gpuOptions: [] })],
     ['the catalogue failed to load and has no systems', () => useCatalog.mockReturnValue({ isLoading: false, error: 'Catalog fetch failed (503)', gpuOptions: [] })],
-    ['no offer has been published', () => useInfrastructureOffers.mockReturnValue({ ...offers, rented: [], purchased: [] })],
+    ['the offer load failed with no cache', () => useInfrastructureOffers.mockReturnValue({ ...offers, rented: [], purchased: [], error: 'Offers fetch failed (503)' })],
   ])('prices nothing while %s', async (_name, arrange) => {
     arrange()
     await render()
 
     expect(shown.costSources).toBeNull()
+  })
+
+  it('records unavailable reasons from a successfully loaded empty offer catalogue', async () => {
+    useInfrastructureOffers.mockReturnValue({ ...offers, rented: [], purchased: [] })
+    await render()
+
+    expect(shown.costSources).toMatchObject({
+      rentedOffers: [],
+      purchasedServers: [],
+      preferredProvider: 'aws.us-east-1',
+    })
+  })
+
+  it('still prices from a cached offer catalogue after a failed refresh', async () => {
+    useInfrastructureOffers.mockReturnValue({ ...offers, error: 'Offers fetch failed (503)', stale: true })
+    await render()
+
+    expect(shown.costSources).not.toBeNull()
   })
 })
