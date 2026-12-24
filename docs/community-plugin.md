@@ -93,7 +93,7 @@ plugin relay that connect them are separate changes, tracked in the
 
 | Capability | Standalone | Embedded | Where it is decided |
 | --- | --- | --- | --- |
-| Console navigation | The site's own masthead and sidebar | Eleven entries under **Community plugins → ConfigIQ**; the console supplies title and routes | `plugin/src/tools.ts`, `plugin/extensions.ts` |
+| Console navigation | The site's own masthead and sidebar | Twelve entries under **Community plugins → ConfigIQ**; the console supplies title and routes | `plugin/src/tools.ts`, `plugin/extensions.ts` |
 | Page chrome | Full site chrome | Hidden before first paint; restored if the console offers no entries | `components/embed/FramedNavigation.tsx`, root layout |
 | Deployment | A **Download** of the rendered bundle when the deployment can render one | A **Deploy** control that reviews and creates the serving resource | `app/recommend/Sizing.tsx`, `components/deploy/` |
 | Download instead of create | The bundle itself | **Download files** inside the review dialog | `components/deploy/ClusterDeployButton.tsx` |

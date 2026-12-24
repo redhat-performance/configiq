@@ -78,6 +78,13 @@
       "description": "How the page behaves inside a dashboard: console navigation, deploy controls, and saved preferences."
     },
     {
+      "slug": "recipes",
+      "title": "Recipes",
+      "file": "docs/recipes.md",
+      "order": 77,
+      "description": "Match published deployment recipes to your cluster's approved hardware, read the evidence, and deploy."
+    },
+    {
       "slug": "costs",
       "title": "Costs",
       "file": "docs/costs.md",

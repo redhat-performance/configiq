@@ -26,6 +26,7 @@ const settings = vi.hoisted(() => ({ costingsEnabled: false }));
 const embed = vi.hoisted(() => ({
   paths: [] as string[],
   pluginVersion: null as string | null,
+  recipes: null as object | null,
 }));
 
 const catalog = vi.hoisted(() => ({
@@ -47,6 +48,7 @@ vi.mock('@/contexts/EmbedContext', () => ({
   useEmbed: () => ({
     paths: embed.paths,
     pluginVersion: embed.pluginVersion,
+    recipes: embed.recipes,
     answered: true,
     canDeploy: false,
     request: async () => { throw new Error('unavailable in this test'); },
@@ -97,6 +99,7 @@ beforeEach(() => {
   settings.costingsEnabled = false;
   embed.paths = [];
   embed.pluginVersion = null;
+  embed.recipes = null;
   catalog.simulators = [];
   host = document.createElement('div');
   document.body.append(host);
@@ -137,6 +140,26 @@ describe('sidebar tools', () => {
     // that could evaluate the workload instead. Settings carries the reason.
     expect(navLabels()).not.toContain('Hybrid savings');
     expect(navLabels()).toContain('GPU explorer');
+  });
+});
+
+describe('Recipes in the sidebar', () => {
+  const offer = { match: { available: true, reason: null }, liveReview: { available: false, reason: 'x' }, deployableTargets: [] };
+
+  it('is offered only when the console said it has recipes, and right after Recommend sizing', async () => {
+    embed.recipes = offer;
+    await render();
+
+    const labels = navLabels();
+    expect(labels).toContain('Recipes');
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+  });
+
+  it('is not a link to nowhere anywhere else', async () => {
+    await render();
+
+    expect(navLabels()).not.toContain('Recipes');
+    expect(host.querySelector('a[href="/recipes"]')).toBeNull();
   });
 });
 

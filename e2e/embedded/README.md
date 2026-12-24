@@ -50,6 +50,16 @@ stays inside the frame, and that a second genuine ConfigIQ frame in the same
 document cannot move the console. `?entries=/` narrows the advertised list for
 that second case.
 
+`embedded-recipes.spec.ts` adds the recipes relay. The console runs the plugin's
+real relay when the page is opened with `?recipes=1`, and the stub answers the
+service proxy from the service's own captured responses
+(`services/aimanifests/tests/fixtures/responses`, kept current by a test in that
+service). The stub reproduces one thing exactly: through the dashboard's proxy a
+service's refusal reaches the browser with status 200, so a refusal is only
+recognisable by its body. The suite proves that the offer arrives after the
+handshake, that the object created is the one the service produced, and that
+nothing is created when what the reviewer saw has changed.
+
 ## Running
 
 ```bash
