@@ -110,7 +110,7 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.match(cron, /readOnlyRootFilesystem: true/)
 
   const rules = docs.get('Role')
-  for (const resource of ['deployments', 'services', 'routes', 'replicasets', 'pods']) {
+  for (const resource of ['deployments', 'services', 'routes', 'routes/custom-host', 'replicasets', 'pods']) {
     assert.ok(rules.includes(`resources: ["${resource}"]`), `${channel}: Role cannot read ${resource}`)
   }
 

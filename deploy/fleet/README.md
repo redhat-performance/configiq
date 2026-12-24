@@ -211,6 +211,28 @@ Nothing in the script names a cluster. Keep each cluster's two values files
 somewhere private and versioned; they hold its host names. The plugin values
 default to the site URL and `registration.manage: false`, which is required.
 
+## A shared login for trying it out
+
+The standalone site is anonymous, so trying the sizing pages needs no login. The
+Dashboard-embedded version, whose **Deploy** control acts as the signed-in user,
+does. `tryout-access.sh` gives a cluster one shared, limited account for that,
+from a password hash you supply (`htpasswd -nbB configiq <password>`), so the
+password itself is never in a file or a repository:
+
+```bash
+deploy/fleet/tryout-access.sh --htpasswd-file ./configiq.htpasswd --dry-run
+```
+
+It adds a second HTPasswd identity provider (`configiq-tryout`, so an existing
+provider keeps working), a `configiq-users` group, a `configiq-sandbox` project
+where the group may edit, and a `ClusterResourceQuota` keyed on who requested a
+project. OpenShift lets any signed-in user create projects, so a quota on the
+sandbox alone would not hold: this one follows the account into every project it
+has and allows no GPUs and a small CPU and memory budget. A shared login on a
+cluster whose GPUs other people need would otherwise be a way to take them.
+Running it again with a new hash changes the password; the identity provider
+restarts the login service briefly the first time it is added.
+
 ## Why not `--reuse-values`
 
 `helm upgrade --reuse-values` keeps the values stored in the release and drops

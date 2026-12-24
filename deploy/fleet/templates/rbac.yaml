@@ -24,6 +24,12 @@ rules:
   - apiGroups: ["route.openshift.io"]
     resources: ["routes"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Setting `route.host` is a separate permission in OpenShift: without it the
+  # Route is refused ("you do not have permission to set the host field") and
+  # the first install of a site with a host rolls back.
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes/custom-host"]
+    verbs: ["create"]
   # The plugin chart's recipes service limits who may call it with one.
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
