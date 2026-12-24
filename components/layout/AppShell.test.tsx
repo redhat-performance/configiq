@@ -183,23 +183,20 @@ describe('version footer', () => {
       .toContain('Plugin 0.3.0');
   });
 
-  it('draws the compact strip only once the console routes the page', async () => {
+  it('does not add a second version strip when the console routes the page', async () => {
     embed.pluginVersion = '0.3.0';
-    await render();
-
-    // No offered path: the dashboard is not owning navigation, so the sidebar
-    // (and its footer) is the one that shows, and a second strip would repeat it.
-    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
-
     embed.paths = ['/'];
     catalog.simulators = [{
       id: 'aisim', label: 'AISim', version: '1.2.3', revision: 'abcdef1234',
     }];
     await render();
 
-    const strip = host.querySelector('[data-testid="version-strip"]');
-    expect(strip?.textContent).toContain('ConfigIQ test · deadbee');
-    expect(strip?.textContent).toContain('Plugin 0.3.0');
-    expect(strip?.textContent).toContain('AISim 1.2.3 · abcdef1');
+    // The versions are listed on the Documentation page; the sidebar footer is
+    // the only version element in the shell itself.
+    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
+    const footer = host.querySelector('[data-testid="version-footer"]');
+    expect(footer?.textContent).toContain('ConfigIQ test · deadbee');
+    expect(footer?.textContent).toContain('Plugin 0.3.0');
+    expect(footer?.textContent).toContain('AISim 1.2.3 · abcdef1');
   });
 });
