@@ -496,14 +496,12 @@ function SaveControl({
   );
 }
 
-type SortKey = 'candidate' | 'status' | 'gpus' | 'user' | 'gpu' | 'ttft' | 'tpot' | 'topology'
+type SortKey = 'gpus' | 'user' | 'gpu' | 'ttft' | 'tpot' | 'topology'
 type SortDir = 'asc' | 'desc'
 
 /** The value one sort key compares rows by; null sorts after every value. */
 function sortValue(candidate: Candidate, key: SortKey): number | string | null {
   switch (key) {
-    case 'candidate': return candidate.candidate_id
-    case 'status': return isFeasibleCandidate(candidate) ? 'feasible' : candidate.status
     case 'gpus': return candidate.used_gpus
     case 'user': return throughputPerUser(candidate)
     case 'gpu': return throughputPerGpu(candidate)
@@ -601,17 +599,8 @@ function CandidateTable({
         <caption className={styles.tableCaption}>{caption}</caption>
         <thead>
           <tr>
-            <th scope="col" aria-sort={sort?.key === 'candidate' ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-              <button
-                type="button"
-                className={styles.sortButton}
-                onClick={() => applySort('candidate')}
-              >
-                Candidate
-                <span aria-hidden="true" className={styles.sortArrow}>
-                  {sort?.key === 'candidate' ? (sort.dir === 'asc' ? '\u2191' : '\u2193') : '\u2195'}
-                </span>
-              </button>
+            <th scope="col">
+              <span className={styles.candidateHeader}>Candidate</span>
               <FieldHelp
                 label="Candidate"
                 title="Candidate ids"
@@ -635,7 +624,7 @@ function CandidateTable({
                 }
               />
             </th>
-            {sortHeader('status', 'Status')}
+            <th scope="col">Status</th>
             {sortHeader('gpus', 'GPUs', true)}
             {sortHeader('user', 'tok/s/user', true)}
             {sortHeader('gpu', 'tok/s/GPU', true)}
