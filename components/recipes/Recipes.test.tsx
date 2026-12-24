@@ -357,6 +357,32 @@ describe('deploying', () => {
     expect(host.textContent).toContain('No project this service covers lets you create deployments');
   });
 
+  it('matches again for the project it ends up showing, when the project list arrives after the match', async () => {
+    let release: (value: unknown) => void = () => {};
+    embed.request.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    await openModel();
+
+    // The first match went out before the list of projects was known.
+    expect(calls('match').at(-1)?.selection?.project).toBe('');
+    expect(buttons('Deploy')).toHaveLength(0);
+
+    await act(async () => { release({ projects: ['team', 'elsewhere'] }); });
+    await settle();
+    await settle();
+
+    // The rows on screen come from a match for the project the page shows.
+    expect(calls('match')).toHaveLength(2);
+    expect(calls('match').at(-1)?.selection?.project).toBe('team');
+    expect(buttons('Deploy').length).toBeGreaterThan(0);
+  });
+
+  it('does not match again when the project did not change under the rows', async () => {
+    await openModel();
+    await settle();
+
+    expect(calls('match')).toHaveLength(1);
+  });
+
   it('keeps an open deployment dialog when the console stops offering recipes, and lets nothing new start', async () => {
     await openModel();
     await click(buttons('Deploy')[0]);

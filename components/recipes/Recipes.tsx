@@ -114,6 +114,9 @@ function Browser({ onDialog }: { onDialog: (open: boolean) => void }) {
   const [placement, setPlacement] = React.useState('');
   const [model, setModel] = React.useState('');
   const [rows, setRows] = React.useState<Recipe[] | null>(null);
+  // The project the rows were matched for. A match without one marks nothing
+  // deployable, so rows are only shown for the project the page shows.
+  const [rowsFor, setRowsFor] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState('');
   const [error, setError] = React.useState('');
   const [stale, setStale] = React.useState(false);
@@ -203,21 +206,33 @@ function Browser({ onDialog }: { onDialog: (open: boolean) => void }) {
     } finally { locked.current = false; setBusy(''); }
   }
 
-  function reset(change: () => void) {
+  function reset(change: () => void, keepDialog = false) {
     change();
     setRows(null);
+    setRowsFor(null);
     setError('');
-    setDeploying(null);
+    if (!keepDialog) setDeploying(null);
   }
 
-  function find(id: string) {
+  // The project list can arrive after a match was asked for, or while one is in
+  // flight. Rows from a match for another project are never left on screen: ask
+  // again for the project the page now shows, so the rows and Deploy agree.
+  React.useEffect(() => {
+    if (offer && rows && rowsFor !== null && rowsFor !== project && model && !busy && !locked.current) find(model, true);
+    // `find` is recreated every render and reads the state this effect lists.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offer, rows, rowsFor, project, model, busy]);
+
+  // `again` is the page asking for the same model for a different project, which
+  // is not the reader starting over, so an open dialog is left alone.
+  function find(id: string, again = false) {
     if (locked.current || !options || !nodeType) return;
     setQuery(cards.find(card => card.id === id)?.name ?? id);
-    reset(() => setModel(id));
+    reset(() => setModel(id), again);
     void perform('Matching recipes', async () => {
-      setRows(recipeMatchSchema.parse(await requestRecipes({
-        action: 'match', selection: selectionFor(id), include,
-      })));
+      const selection = selectionFor(id);
+      setRows(recipeMatchSchema.parse(await requestRecipes({ action: 'match', selection, include })));
+      setRowsFor(selection.project);
       requestAnimationFrame(() => results.current?.focus());
     });
   }
