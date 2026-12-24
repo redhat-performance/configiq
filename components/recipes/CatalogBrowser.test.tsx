@@ -129,6 +129,41 @@ describe('browsing with no cluster', () => {
     expect(queries().at(-1)).toEqual({ model: 'other' });
   });
 
+  it('hides the recipes while a new GPU filter is awaited, and after it fails', async () => {
+    let release: (response: Response) => void = () => {};
+    served = url => url.searchParams.has('gpu')
+      ? new Promise<Response>(resolve => { release = resolve; })
+      : Response.json({ ...two, recipes: detail.recipes });
+    await render();
+    await click(buttons('View recipes for Chat')[0]);
+    expect(host.textContent).toContain('chat-h200-tp8');
+
+    // Changing the GPU filter leaves the old recipes off screen while it runs.
+    await choose('recipe-gpu', 'H200');
+    expect(host.textContent).not.toContain('chat-h200-tp8');
+
+    // And after it fails: the error is shown, not stale rows with a Download.
+    await act(async () => { release(Response.json({ code: 'AIMANIFESTS_TIMEOUT', message: 'The recipes service timed out' }, { status: 504 })); });
+    await settle();
+    expect(host.textContent).toContain('The recipes service timed out');
+    expect(host.textContent).not.toContain('chat-h200-tp8');
+    expect(host.querySelector('a[aria-label^="Download manifest for"]')).toBeNull();
+  });
+
+  it('shows the recipes again once the answer for the current filters arrives', async () => {
+    let release: (response: Response) => void = () => {};
+    served = url => url.searchParams.has('gpu')
+      ? new Promise<Response>(resolve => { release = resolve; })
+      : Response.json({ ...two, recipes: detail.recipes });
+    await render();
+    await click(buttons('View recipes for Chat')[0]);
+    await choose('recipe-gpu', 'H200');
+    await act(async () => { release(Response.json({ ...two, recipes: detail.recipes })); });
+    await settle();
+
+    expect(host.textContent).toContain('chat-h200-tp8');
+  });
+
   it('never shows one model\'s recipes under another while the next answer is awaited', async () => {
     let release: (response: Response) => void = () => {};
     await render();

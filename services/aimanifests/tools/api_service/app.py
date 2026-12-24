@@ -252,8 +252,20 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
     if state.render_reason is None:
         deploy_routes.register(app)
 
+    published = None
     if state.catalog is not None:
-        published = Catalog(state.catalog)
+        # A catalog that loads but cannot be used (an entry missing its id, for
+        # example) turns the capability off with the reason, the way a snapshot
+        # that cannot be screened does. It must not take the service down: /health
+        # answers whatever the catalog is, and rendering has nothing to do with it.
+        try:
+            published = Catalog(state.catalog)
+        except (KeyError, IndexError, TypeError, ValueError, ManifestsError) as exc:
+            state.catalog = None
+            state.catalog_reason = f"The recipe catalog could not be used: {exc}"
+            logger.error(state.catalog_reason)
+
+    if published is not None:
 
         @app.get(
             "/recipes/catalog",

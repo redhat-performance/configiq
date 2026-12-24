@@ -98,8 +98,18 @@ async function relayRefusal(response: Response, route: string): Promise<NextResp
 export async function handleCatalog(req: NextRequest): Promise<NextResponse> {
   const result = await forward(req, CATALOG_ROUTE, '/recipes/catalog', CATALOG_PARAMS, 'application/json')
   if ('refusal' in result) return result.refusal
-  if (!result.response.ok) return relayRefusal(result.response, CATALOG_ROUTE)
-  return NextResponse.json(await result.response.json(), { headers: { 'Cache-Control': 'no-store' } })
+  const { response } = result
+  if (!response.ok) return relayRefusal(response, CATALOG_ROUTE)
+  // The body can still fail after the headers arrived (a dropped connection
+  // mid-transfer), and that is the service being unavailable, not invalid JSON
+  // worth a framework 500.
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    return failure(CATALOG_ROUTE, 'AIMANIFESTS_INVALID_RESPONSE', 502, 'The recipes service did not answer with JSON.')
+  }
+  return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } })
 }
 
 /** GET /api/recipes/manifest -> the recipes service's GET /recipes/manifest, as the bytes it sent. */
@@ -110,6 +120,8 @@ export async function handleManifest(req: NextRequest): Promise<NextResponse> {
   if (!response.ok) return relayRefusal(response, MANIFEST_ROUTE)
   if (!(response.headers.get('content-type') ?? '').includes('application/yaml')) {
     // A mislabelled body would be saved as a corrupt manifest; fail loudly.
+    // Cancel the transfer rather than leave it running behind a refused request.
+    void response.body?.cancel().catch(() => {})
     return failure(MANIFEST_ROUTE, 'AIMANIFESTS_INVALID_RESPONSE', 502, 'The recipes service did not return a manifest.')
   }
   const headers = new Headers({

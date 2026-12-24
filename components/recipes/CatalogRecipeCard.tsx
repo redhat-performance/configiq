@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import {
-  Accordion, AccordionContent, AccordionItem, AccordionToggle, Alert, Card, CardBody, CardTitle, Label, Spinner,
+  Accordion, AccordionContent, AccordionItem, AccordionToggle, Alert, Button, Card, CardBody, CardTitle, Label, Spinner,
 } from '@patternfly/react-core';
 import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 
@@ -32,21 +32,29 @@ function SourceManifest({ entryId }: { entryId: string }) {
   const [open, setOpen] = React.useState(false);
   const [state, setState] = React.useState<{ text: string } | { error: string } | null>(null);
 
+  // A successful read is kept; a failed one is tried again when the reader
+  // reopens, because a temporary failure should not make the preview dead until
+  // the whole card remounts. The download link beside it always works.
   React.useEffect(() => {
-    if (!open || state) return;
-    const controller = new AbortController();
+    if (!open) return
+    if (state && 'text' in state) return
+    const controller = new AbortController()
+    setState(null)
     fetchManifest(entryId, controller.signal).then(
-      text => setState({ text }),
-      error => { if (!controller.signal.aborted) setState({ error: error instanceof Error ? error.message : 'The manifest could not be loaded.' }); },
-    );
-    return () => controller.abort();
-  }, [open, state, entryId]);
+      text => { if (!controller.signal.aborted) setState({ text }) },
+      error => { if (!controller.signal.aborted) setState({ error: error instanceof Error ? error.message : 'The manifest could not be loaded.' }) },
+    )
+    return () => controller.abort()
+  }, [open, entryId])
 
   return (
     <AccordionItem isExpanded={open}>
       <AccordionToggle id={id} onClick={() => setOpen(!open)}>Source manifest · as published</AccordionToggle>
       <AccordionContent aria-labelledby={id}>
         {!state && <div role="status"><Spinner size="md" aria-label="Loading the manifest" /> Loading the manifest…</div>}
+        {state && 'error' in state && (
+          <Button variant="link" isInline onClick={() => { setState(null); setOpen(false); requestAnimationFrame(() => setOpen(true)); }}>Try again</Button>
+        )}
         {state && 'text' in state && <pre className={styles.pre}>{state.text}</pre>}
         {state && 'error' in state && <Alert isInline variant="danger" title={state.error} />}
       </AccordionContent>

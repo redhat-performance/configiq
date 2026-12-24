@@ -106,6 +106,22 @@ describe('reading the manifest', () => {
     await open();
 
     expect(host.textContent).toContain('Withheld.');
+
+    // A failed read does not make the preview dead: closing and reopening the
+    // accordion tries again, and so does the Try again link.
+    fetchMock.mockResolvedValue(new Response('apiVersion: serving.kserve.io/v1alpha2\n', { status: 200 }));
+    const toggle = [...host.querySelectorAll('button')].find(node => node.textContent?.includes('Source manifest'))!;
+    await act(async () => toggle.click());
+    await act(async () => toggle.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('apiVersion: serving.kserve.io/v1alpha2');
+
+    // A successful read is kept: reopening does not fetch again.
+    await act(async () => toggle.click());
+    await act(async () => toggle.click());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
     expect(host.querySelector('pre')?.textContent ?? '').not.toContain('apiVersion');
   });
 });

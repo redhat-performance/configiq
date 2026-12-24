@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from tests import builders as b
 from tools.api_service.app import State, build_state, capabilities_payload, create_app
-from tools.api_service.catalog import PRIVATE_IMAGE_MARKER, Catalog
+from tools.api_service.catalog import BLOCKED_REASON, PRIVATE_IMAGE_MARKER, Catalog
+from tools.api_service.errors import ManifestsError
 from tools.api_service.settings import Settings
 
 PRIVATE = b.MANIFEST + f"\n# image: registry.{PRIVATE_IMAGE_MARKER}/model:rc\n".encode()
@@ -44,6 +45,21 @@ class TestCapability:
         assert body["available"] is False and "No recipe catalog could be read" in body["reason"]
         assert http.get("/recipes/catalog").status_code == 404
         assert http.get("/recipes/manifest", params={"entryId": "x"}).status_code == 404
+
+    def test_a_catalog_that_cannot_be_used_turns_only_catalog_off(self):
+        # Loads, but an entry is missing its id: construction fails after load.
+        broken = {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [{}]}
+        state = State(settings=Settings(), catalog=broken)
+        http = TestClient(create_app(state, observe=False))
+
+        body = http.get("/capabilities").json()["catalog"]
+        assert body["available"] is False and "could not be used" in body["reason"]
+        # The service stays up, and its other capabilities are untouched.
+        assert http.get("/health").json()["status"] == "ok"
+        assert http.get("/recipes/catalog").status_code == 404
+        assert http.get("/recipes/manifest", params={"entryId": "x"}).status_code == 404
+        assert http.get("/deploy/targets").status_code == 200
+        assert state.catalog is None  # the input is not reported as serving anything
 
     def test_the_capability_payload_names_it(self):
         assert capabilities_payload(State(settings=Settings(), catalog=CATALOG))["catalog"]["available"] is True
@@ -141,14 +157,20 @@ class TestManifest:
         assert row["manifest"]["available"] is False and "could not be verified" in row["manifest"]["reason"]
         assert (response.status_code, response.json()["code"]) == (409, "manifest_unavailable")
 
-    def test_a_blocked_recipe_has_no_manifest(self):
+    def test_a_blocked_recipe_is_reported_as_blocked_not_as_unverified(self):
+        # A blocked entry's manifest is deliberately withheld. Saying it failed
+        # verification would claim a digest check ran.
         blocked = b.entry("chat-blocked")
         blocked["blocked"] = True
+        published = Catalog(b.make_catalog(blocked))
 
-        with pytest.raises(Exception) as caught:
-            Catalog(b.make_catalog(blocked)).manifest(blocked["id"])
+        row = published.browse("chat")["recipes"][0]
+        assert row["manifest"] == {"available": False, "reason": BLOCKED_REASON}
 
-        assert getattr(caught.value, "code", None) == "manifest_unavailable"
+        with pytest.raises(ManifestsError) as caught:
+            published.manifest(blocked["id"])
+        assert caught.value.code == "manifest_unavailable"
+        assert caught.value.message == BLOCKED_REASON
 
     def test_an_unknown_recipe_is_a_coded_refusal(self):
         response = client().get("/recipes/manifest", params={"entryId": "nope"})

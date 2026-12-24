@@ -41,11 +41,19 @@ class Source:
     text: str | None = None
     defaults: dict[str, Any] | None = None
     private: bool = False
+    blocked: bool = False
+
+
+BLOCKED_REASON = "This recipe is blocked in the catalog, so its manifest is not offered."
 
 
 def verified_source(entry: dict[str, Any]) -> Source:
     """The manifest the catalog recorded a digest for, or nothing. Never unverified YAML."""
-    if entry["identity"][2] != "rhoai" or entry.get("blocked"):
+    if entry.get("blocked"):
+        # Deliberately withheld, which is not a verification failure: saying so
+        # would claim a digest check ran and failed.
+        return Source(blocked=True)
+    if entry["identity"][2] != "rhoai":
         return Source()
     try:
         body, _ = hardware.verified_entry(entry)
@@ -153,6 +161,8 @@ class Catalog:
         serving = entry.get("serving") or {}
         if source.text is not None:
             manifest = {"available": True, "reason": None}
+        elif source.blocked:
+            manifest = {"available": False, "reason": BLOCKED_REASON}
         elif source.private:
             manifest = {"available": False, "reason": PRIVATE_IMAGE_REASON}
         elif entry["identity"][2] != "rhoai":
