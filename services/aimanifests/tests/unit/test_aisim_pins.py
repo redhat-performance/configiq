@@ -99,3 +99,17 @@ def test_only_the_sdk_is_taken_for_the_sdk(tmp_path):
     )
 
     assert check.collect(tmp_path) == {"a": frozenset({"aisim[extra]@https://example/x.whl"})}
+
+
+def test_the_case_of_the_package_name_is_not_a_difference_but_the_case_of_the_url_is(tmp_path):
+    service(tmp_path, "a", "https://example/aisim-1-x86_64.whl")
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "pyproject.toml").write_text(
+        '[project]\nname = "b"\ndependencies = ["AISIM @ https://example/aisim-1-x86_64.whl"]\n'
+    )
+    assert check.problems(check.collect(tmp_path)) == []
+
+    (tmp_path / "b" / "pyproject.toml").write_text(
+        '[project]\nname = "b"\ndependencies = ["AISIM @ https://example/AISIM-1-x86_64.whl"]\n'
+    )
+    assert len(check.problems(check.collect(tmp_path))) == 1

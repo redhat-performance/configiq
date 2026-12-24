@@ -26,10 +26,13 @@ def normalize(requirement: str) -> str:
     """One spelling per requirement, so `aisim @ url ; marker` and `aisim@url;marker` agree.
 
     Whitespace around the `@` and the marker separator carries no meaning in a
-    dependency specifier. The URL and the marker are kept exactly, so a different
-    wheel, or a different or missing architecture, still differs.
+    dependency specifier, and nor does the case of the package name. The URL and
+    the marker are kept exactly, so a different wheel, or a different or missing
+    architecture, still differs.
     """
-    return re.sub(r"\s*([@;])\s*", r"\1", requirement.strip())
+    spaced = re.sub(r"\s*([@;])\s*", r"\1", requirement.strip())
+    # Package names are case-insensitive. Only the name is folded: the URL is case-sensitive.
+    return SDK.sub("aisim", spaced, count=1)
 
 
 # The SDK by name, so `aisim==0.15`, `aisim[extra] @ url` and `aisim @ url` are all
