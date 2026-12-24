@@ -117,6 +117,20 @@ def test_an_entry_the_service_cannot_read_stops_the_build():
         validate(raw, provenance)
 
 
+def test_a_nested_value_the_browse_code_cannot_read_stops_the_build():
+    for changes in (
+        {"hardware": {"data": ["invalid"]}},
+        {"evidence": [{"result": ["invalid"]}]},
+        {"quantization": ["fp8"]},
+    ):
+        catalog = b.make_catalog()
+        catalog["entries"][0].update(changes)
+        raw, provenance = publish(catalog)
+
+        with pytest.raises(CatalogRejected, match="cannot be read"):
+            validate(raw, provenance)
+
+
 def test_a_blocked_entry_must_still_have_the_shape_the_routes_read():
     catalog = b.make_catalog()
     catalog["entries"][0]["blocked"] = True

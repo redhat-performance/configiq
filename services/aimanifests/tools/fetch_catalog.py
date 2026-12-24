@@ -87,12 +87,13 @@ def validate(raw: bytes, provenance_raw: bytes, expect_revision: str | None = No
     if not isinstance(entries, list) or not entries:
         raise CatalogRejected("The catalog has no entries.")
 
-    # The same shape the service reads when it browses, so a catalog that would
-    # break the catalog routes stops the build instead of turning the capability
-    # off at run time. Runs for blocked entries too: they are listed.
+    # The same construction the service performs, so a catalog the browse code
+    # cannot read stops the build instead of turning the capability off at run
+    # time. Runs for blocked entries too: they are listed, and their withheld
+    # artifacts are read but not verified here.
     try:
-        catalog_shape.validate(catalog)
-    except (TypeError, ValueError) as exc:
+        catalog_shape.Catalog(catalog)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         raise CatalogRejected(f"The catalog has an entry the service cannot read: {exc}.") from exc
 
     if not all(isinstance(entry, dict) for entry in entries):

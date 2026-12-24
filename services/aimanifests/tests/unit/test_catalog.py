@@ -26,6 +26,18 @@ def client(catalog=CATALOG) -> TestClient:
     return TestClient(create_app(State(settings=Settings(), catalog=catalog), observe=False))
 
 
+def _with_entry(**changes):
+    entry = b.entry("chat-broken")
+    entry.update(changes)
+    return {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [entry]}
+
+
+def _with_blocked_entry(**changes):
+    entry = _with_entry(**changes)["entries"][0]
+    entry["blocked"] = True
+    return {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [entry]}
+
+
 class TestCapability:
     def test_it_needs_only_the_catalog_and_registers_no_matching_route(self):
         http = client()
@@ -76,6 +88,13 @@ class TestCapability:
             {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [{}], "entries": [
                 {"id": "x", "identity": ["m", "r", "rhoai", "3.6"], "scope": "single-node"},
             ]},
+            # Nested values the readers walk into: construction dry-runs the
+            # browse code, so these fail with the entry named rather than 500ing
+            # the first request that reaches them.
+            _with_entry(hardware={"data": ["invalid"]}),
+            _with_entry(evidence=[{"result": ["invalid"]}]),
+            _with_entry(quantization=["fp8"]),
+            _with_blocked_entry(scope=None),
         ):
             state = State(settings=Settings(), catalog=broken)
             http = TestClient(create_app(state, observe=False))

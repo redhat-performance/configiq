@@ -165,6 +165,25 @@ class Catalog:
         self.catalog = catalog
         self.entries = {entry["id"]: entry for entry in catalog["entries"]}
         self._sources: dict[str, Source] = {}
+        # Prove the browse code can read every entry before the capability is
+        # offered. This is a dry run of the readers themselves, and its output
+        # is validated against the response contract, so there is no second
+        # schema to drift: a value the routes cannot read, or one the response
+        # would reject, fails construction here, with the entry named, instead
+        # of 500ing a request later. The image build runs the same code, so a
+        # bad catalog stops the build. Blocked entries are included because
+        # they are listed; their withheld artifacts are not verified, only read.
+        from . import schemas
+
+        for entry in self.entries.values():
+            try:
+                schemas.CatalogRecipe.model_validate(self.recipe(entry))
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"catalog entry {entry.get('id')!r} cannot be read: {exc}") from exc
+        try:
+            schemas.CatalogBrowse.model_validate(self.browse())
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"the catalog's models cannot be read: {exc}") from exc
 
     def source(self, entry_id: str) -> Source:
         if entry_id not in self._sources:
