@@ -33,6 +33,17 @@ function messageOf(error: unknown, fallback: string): string {
 const STALE = new Set(['review_changed', 'snapshot_changed', 'blocked', 'live_review_unavailable']);
 
 /**
+ * The dashboard forgets a review this long after it made it, and refuses a submit
+ * for it with the same words it uses for a review that was already consumed, which
+ * may have created the deployment. This dialog cannot tell those apart from the
+ * refusal, so it never reaches it for an expiry it can see coming: a review older
+ * than this is dropped before submit, when nothing has been sent and reviewing
+ * again is safe. The margin covers the round trips between the two clocks, which
+ * are the same browser's. A refusal inside the window stays ambiguous.
+ */
+const EXPIRY_MARGIN_MS = 30_000;
+
+/**
  * Review, then create, one recipe's deployment.
  *
  * The service renders the object for the hardware the cluster approved; this
@@ -58,7 +69,9 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
   const [edits, setEdits] = React.useState<DeploymentFields>(
     recipe.defaults ?? { name: '', uri: '', displayName: '', description: '' },
   );
-  const [review, setReview] = React.useState<{ recipes: RecipeReview; reviewId: string; warnings: string[] } | null>(null);
+  const [review, setReview] = React.useState<{
+    recipes: RecipeReview; reviewId: string; warnings: string[]; reviewedAt: number;
+  } | null>(null);
   const [confirmed, setConfirmed] = React.useState(false);
   const [receipt, setReceipt] = React.useState<z.infer<typeof receiptSchema> | null>(null);
   const [status, setStatus] = React.useState<unknown>(null);
@@ -88,11 +101,17 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
     // The dashboard dry-runs the object as the signed-in user under strict
     // validation. That is what proves it is well formed and permitted here.
     const proof = dryRun.parse(await request({ action: 'review', manifest: recipes.manifest }));
-    setReview({ recipes, reviewId: proof.reviewId, warnings: [...recipes.warnings, ...proof.warnings] });
+    setReview({
+      recipes, reviewId: proof.reviewId, warnings: [...recipes.warnings, ...proof.warnings], reviewedAt: Date.now(),
+    });
   });
 
   const createDeployment = () => run(async () => {
     if (!review) return;
+    if (Date.now() - review.reviewedAt >= REVIEW_TTL_MS - EXPIRY_MARGIN_MS) {
+      invalidate();
+      throw new Error('This review has expired, so nothing was created. Review it again.');
+    }
     // Ask again with the digest the reviewer saw. The service refuses with
     // `review_changed` if anything shown has changed, whether or not the YAML did.
     const current = recipeReviewSchema.parse(await requestRecipes({
@@ -107,7 +126,11 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
     setReceipt(receiptSchema.parse(await request({ action: 'submit', reviewId: review.reviewId })));
   });
 
-  const incomplete = busy || !project || !edits.name.trim() || !edits.uri.trim();
+  // The page can stop offering deployment while this dialog is open: the console
+  // withdrew it, or this account lost the project. The reader's choice of project
+  // is kept, and it has to remain one they may create in.
+  const available = projects.includes(project);
+  const incomplete = busy || !available || !edits.name.trim() || !edits.uri.trim();
   const attention = review?.recipes.facts.filter(fact => fact.severity === 'attention') ?? [];
   const info = review?.recipes.facts.filter(fact => fact.severity === 'info') ?? [];
 
@@ -121,6 +144,15 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
           four fields below. The rest of the manifest is what the cluster&apos;s approved hardware produced.
         </p>
         {error && <Alert isInline variant="danger" title={error} />}
+        {!available && !submitted && (
+          <Alert
+            isInline
+            variant="warning"
+            title={projects.length === 0
+              ? 'Deployment is no longer available here. Nothing can be reviewed or created.'
+              : `You can no longer create deployments in ${project || 'this project'}. Choose another project, or close this.`}
+          />
+        )}
         {submitted && !receipt && (
           <Alert
             isInline
@@ -133,10 +165,11 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
             <FormGroup label="Project" fieldId="recipe-project" isRequired>
               <FormSelect
                 id="recipe-project"
-                value={project}
+                value={available ? project : ''}
                 isDisabled={busy}
                 onChange={(_, value) => { setProject(value); invalidate(); }}
               >
+                {!available && <FormSelectOption value="" label="Choose a project" isDisabled />}
                 {projects.map(name => <FormSelectOption key={name} value={name} label={name} />)}
               </FormSelect>
             </FormGroup>
@@ -235,7 +268,7 @@ export function RecipeDeployDialog({ recipe, selection, projects, onClose }: {
           <Button isDisabled={incomplete} onClick={() => void reviewDeployment()}>Review deployment</Button>
         )}
         {review && !submitted && (
-          <Button variant="danger" isDisabled={busy || !confirmed} onClick={() => void createDeployment()}>
+          <Button variant="danger" isDisabled={busy || !confirmed || !available} onClick={() => void createDeployment()}>
             Create deployment
           </Button>
         )}

@@ -87,8 +87,8 @@ describe('benchmarks', () => {
     ] });
 
     expect(output).toContain('GuideLLM 8k/1k');
-    expect(output).toContain('AIPerf Agentx - 128k Context');
-    expect(output).toContain('AIPerf Agentx - 1M Context');
+    expect(output).toContain('AIPerf Agentx - 128k context');
+    expect(output).toContain('AIPerf Agentx - 1M context');
     expect(output).toContain('>AIPerf</span>');
   });
 

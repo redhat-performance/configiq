@@ -29,7 +29,7 @@ export function benchmarkLabel({ harness, profile, run }: Pick<Benchmark, 'harne
   if (harness === 'aiperf') {
     const context = profile?.match(/^aiperf-agentx-(\d+)([km])$/);
     if (!context) return 'AIPerf';
-    return `AIPerf Agentx - ${context[1]}${context[2] === 'm' ? 'M' : 'k'} Context`;
+    return `AIPerf Agentx - ${context[1]}${context[2] === 'm' ? 'M' : 'k'} context`;
   }
   return harness || run;
 }
@@ -113,7 +113,8 @@ export function searchTarget(cards: readonly Card[], query: string): Card | unde
   const term = query.trim().toLowerCase();
   const matches = searchModels(cards, query);
   if (matches.length === 1) return matches[0];
-  return matches.find(card => [card.id, card.name, card.hub].some(tag => lower(tag) === term));
+  // A card with no hub id is not an exact match for an empty search.
+  return matches.find(card => [card.id, card.name, card.hub].some(tag => !!tag && lower(tag) === term));
 }
 
 /** A file name for a downloaded source manifest. */

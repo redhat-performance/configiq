@@ -570,7 +570,7 @@ export function Settings() {
               <div className={styles.sectionText}>
                 <div className={styles.sectionTitle}>
                   Recipes
-                  <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                     {recipesOpen ? '▲' : '▼'}
                   </span>
                 </div>

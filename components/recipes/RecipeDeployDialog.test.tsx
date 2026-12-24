@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RecipesRequestError } from '@/lib/embed/bridge';
+import { REVIEW_TTL_MS } from '@/shared/embed-protocol/protocol';
 
 const fixture = <T = Record<string, unknown>>(name: string): T => JSON.parse(
   readFileSync(join(process.cwd(), 'services/aimanifests/tests/fixtures/responses', `${name}.json`), 'utf8'),
@@ -249,5 +250,115 @@ describe('creating', () => {
     await click('Refresh deployment status');
 
     expect(deploymentCalls('status')).toEqual([{ action: 'status', ...receipt }]);
+  });
+});
+
+describe('when deployment stops being offered while the dialog is open', () => {
+  const confirm = async () => {
+    await reviewed();
+    await act(async () => document.getElementById('recipe-confirm')!.click());
+  };
+  const rerender = async (projects: string[]) => {
+    await act(async () => {
+      root.render(<RecipeDeployDialog recipe={recipe} selection={selection} projects={projects} onClose={onClose} />);
+    });
+  };
+
+  it('keeps the reader\'s project and refuses to create once it is no longer one they may create in', async () => {
+    await render(['team', 'other']);
+    await confirm();
+    await rerender(['other']);
+
+    expect(text()).toContain('You can no longer create deployments in team.');
+    expect(button('Create deployment')!.disabled).toBe(true);
+    expect(button('Review deployment')!.disabled).toBe(true);
+    await click('Create deployment');
+    expect(deploymentCalls('submit')).toHaveLength(0);
+    // It does not quietly move the reviewer to another project.
+    expect(embed.requestRecipes.mock.calls.every(([op]) => (op as { selection: { project: string } }).selection.project === 'team')).toBe(true);
+  });
+
+  it('refuses everything when nothing is offered at all, and says so', async () => {
+    await render(['team']);
+    await confirm();
+    await rerender([]);
+
+    expect(text()).toContain('Deployment is no longer available here.');
+    expect(button('Create deployment')!.disabled).toBe(true);
+    expect(button('Review deployment')!.disabled).toBe(true);
+  });
+
+  it('lets the reader choose another project and carry on', async () => {
+    await render(['team', 'other']);
+    await rerender(['other']);
+    await type('recipe-name', 'chat');
+    await type('recipe-uri', 'pvc://weights/chat');
+    await act(async () => {
+      const select = document.getElementById('recipe-project') as HTMLSelectElement;
+      select.value = 'other';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(button('Review deployment')!.disabled).toBe(false);
+  });
+
+  it('does not warn when the project is still offered', async () => {
+    await render(['team', 'other']);
+    await rerender(['team']);
+
+    expect(text()).not.toContain('no longer');
+  });
+});
+
+describe('a review that has aged out', () => {
+  const confirm = async () => {
+    await reviewed();
+    await act(async () => document.getElementById('recipe-confirm')!.click());
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is dropped before anything is sent, and the reader can review again without losing their edits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await render();
+    await type('recipe-name', 'chat-prod');
+    await confirm();
+    // Past what the dashboard keeps, less the margin the dialog leaves itself.
+    vi.setSystemTime(Date.now() + REVIEW_TTL_MS - 20_000);
+    const before = embed.requestRecipes.mock.calls.length;
+    await click('Create deployment');
+
+    expect(deploymentCalls('submit')).toHaveLength(0);
+    expect(embed.requestRecipes.mock.calls).toHaveLength(before);
+    expect(text()).toContain('This review has expired, so nothing was created.');
+    expect(button('Create deployment')).toBeUndefined();
+    expect(button('Review deployment')).toBeDefined();
+    expect(input('recipe-name').value).toBe('chat-prod');
+
+    await click('Review deployment');
+    expect(button('Create deployment')).toBeDefined();
+  });
+
+  it('is submitted while it is comfortably inside the window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await render();
+    await confirm();
+    vi.setSystemTime(Date.now() + REVIEW_TTL_MS - 60_000);
+    await click('Create deployment');
+
+    expect(deploymentCalls('submit')).toHaveLength(1);
+  });
+
+  it('keeps the ambiguous refusal ambiguous: inside the window nothing offers a second create', async () => {
+    await render();
+    await confirm();
+    embed.request.mockImplementation(async (op: { action: string }) => {
+      if (op.action === 'review') return { reviewId, warnings: [] };
+      throw new Error('Review expired or already submitted. Review again before submitting.');
+    });
+    await click('Create deployment');
+
+    expect(text()).toContain('Submission attempted. Check team/');
+    expect(button('Review deployment')).toBeUndefined();
+    expect(button('Create deployment')).toBeUndefined();
   });
 });

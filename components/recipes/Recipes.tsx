@@ -98,6 +98,8 @@ function Browser() {
   const [options, setOptions] = React.useState<RecipeOptions | null>(null);
   const [loadError, setLoadError] = React.useState('');
   const [permitted, setPermitted] = React.useState<string[]>([]);
+  // Not knowing yet and being told there are none are different answers to the reader.
+  const [projectsRead, setProjectsRead] = React.useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const [query, setQuery] = React.useState('');
   const [nodeType, setNodeType] = React.useState('');
   const [project, setProject] = React.useState('');
@@ -141,11 +143,18 @@ function Browser() {
   // The projects this user may create in. Deploying needs both that and a service
   // that reviews against a live inventory; without either there is no control.
   React.useEffect(() => {
-    if (!liveReview || !canDeploy) { setPermitted([]); return; }
+    if (!liveReview || !canDeploy) { setPermitted([]); setProjectsRead('idle'); return; }
     let active = true;
+    setProjectsRead('loading');
     request({ action: 'projects' }).then(
-      result => { if (active) setPermitted(z.object({ projects: z.array(z.string()) }).parse(result).projects); },
-      () => { if (active) setPermitted([]); },
+      result => {
+        if (!active) return;
+        try {
+          setPermitted(z.object({ projects: z.array(z.string()) }).parse(result).projects);
+          setProjectsRead('ready');
+        } catch { setPermitted([]); setProjectsRead('failed'); }
+      },
+      () => { if (active) { setPermitted([]); setProjectsRead('failed'); } },
     );
     return () => { active = false; };
   }, [liveReview, canDeploy, request]);
@@ -308,7 +317,29 @@ function Browser() {
           {offer?.liveReview.reason ?? 'Live review of a deployment is not configured.'}
         </Alert>
       )}
-      {liveReview && canDeploy && permitted.length > 0 && deployProjects.length === 0 && (
+      {liveReview && !canDeploy && (
+        <Alert isInline variant="info" title="This console does not offer deployment to this page">
+          Recipes are listed and their manifests can be downloaded, but deploying is done through the dashboard, and
+          it has not offered that here.
+        </Alert>
+      )}
+      {liveReview && canDeploy && projectsRead === 'loading' && (
+        <div className={styles.status} role="status">
+          <Spinner size="md" aria-label="Checking your projects" /> Checking which projects you can deploy to…
+        </div>
+      )}
+      {liveReview && canDeploy && projectsRead === 'failed' && (
+        <Alert isInline variant="warning" title="Could not read which projects you can deploy to">
+          Recipes are listed and their manifests can be downloaded, but deploying needs that list. Reload the page to
+          try again.
+        </Alert>
+      )}
+      {liveReview && canDeploy && projectsRead === 'ready' && permitted.length === 0 && (
+        <Alert isInline variant="info" title="Your account cannot create deployments in any project">
+          Recipes are listed and their manifests can be downloaded, but none can be deployed from this account.
+        </Alert>
+      )}
+      {liveReview && canDeploy && projectsRead === 'ready' && permitted.length > 0 && deployProjects.length === 0 && (
         <Alert isInline variant="info" title="No project this service covers lets you create deployments">
           Recipes are listed, and their manifests can be downloaded, but none can be deployed from this account.
         </Alert>

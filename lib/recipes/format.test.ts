@@ -39,8 +39,8 @@ describe('benchmarks', () => {
   it('labels a run by its own workload and leaves unknown context unspecified', () => {
     expect(benchmarkLabel(run({ harness: 'guidellm', profile: 'IP-8k/1k' }))).toBe('GuideLLM 8k/1k');
     expect(benchmarkLabel(run({ harness: 'guidellm', profile: 'other' }))).toBe('GuideLLM');
-    expect(benchmarkLabel(run({ harness: 'aiperf', profile: 'aiperf-agentx-128k' }))).toBe('AIPerf Agentx - 128k Context');
-    expect(benchmarkLabel(run({ harness: 'aiperf', profile: 'aiperf-agentx-1m' }))).toBe('AIPerf Agentx - 1M Context');
+    expect(benchmarkLabel(run({ harness: 'aiperf', profile: 'aiperf-agentx-128k' }))).toBe('AIPerf Agentx - 128k context');
+    expect(benchmarkLabel(run({ harness: 'aiperf', profile: 'aiperf-agentx-1m' }))).toBe('AIPerf Agentx - 1M context');
     expect(benchmarkLabel(run({ harness: 'aiperf', profile: null }))).toBe('AIPerf');
     expect(benchmarkLabel(run({ harness: 'Unknown harness', run: 'abc' }))).toBe('Unknown harness');
     expect(benchmarkLabel(run({ harness: '', run: 'abc' }))).toBe('abc');
@@ -108,6 +108,18 @@ describe('choosing hardware and models', () => {
     // An exact name wins over a longer one that contains it.
     expect(searchTarget(cards, 'GLM-5.3')?.id).toBe('glm-5.3');
     expect(searchTarget(cards, 'zai-org/glm-5.3-flash')?.id).toBe('glm-5.3-flash');
+  });
+
+  it('does not take a card with no hub id for an exact match of an empty search', () => {
+    // A model the options name but no card describes has no hub id.
+    const mixed = [bareCard('mystery'), ...cards];
+
+    expect(searchTarget(mixed, '')).toBeUndefined();
+    expect(searchTarget(mixed, '   ')).toBeUndefined();
+    // One card is still the one the search points at, and a real exact match still wins.
+    expect(searchTarget([bareCard('mystery')], '')?.id).toBe('mystery');
+    expect(searchTarget(mixed, 'mystery')?.id).toBe('mystery');
+    expect(searchTarget(mixed, 'GLM-5.3')?.id).toBe('glm-5.3');
   });
 
   it('names a downloaded manifest safely', () => {

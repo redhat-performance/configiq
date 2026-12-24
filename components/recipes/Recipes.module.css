@@ -61,7 +61,7 @@
 .tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
 .tile { background: var(--bg2); padding: 14px; border-radius: 10px; }
 .tileLabel { color: var(--t2); font-size: 14px; }
-.tileValue { font: 700 26px var(--font-display, "Red Hat Display", sans-serif); display: block; }
+.tileValue { font: 700 26px var(--font-display, "Red Hat Display", sans-serif); font-variant-numeric: tabular-nums; display: block; }
 .qualifiers { margin: 0; color: var(--t2); font-size: 14px; }
 .table { width: 100%; text-align: right; border-spacing: 8px; font-size: 13px; }
 .tableScroll { overflow-x: auto; }

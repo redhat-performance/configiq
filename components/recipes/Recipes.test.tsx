@@ -191,13 +191,23 @@ describe('browsing', () => {
     const before = calls('options').length;
 
     // Each probe replaces the context value, and with it the functions in it.
-    embed.requestRecipes = vi.fn(embed.requestRecipes) as typeof embed.requestRecipes;
-    embed.request = vi.fn(embed.request) as typeof embed.request;
-    embed.recipes = offer(true);
-    await render();
-    await settle();
+    // `vi.fn(mock)` returns the same mock, so these are wrappers that really are
+    // new functions, forwarding to the mocks the baseline above was counted on.
+    const original = { requestRecipes: embed.requestRecipes, request: embed.request };
+    const optionsCalls = () => original.requestRecipes.mock.calls.filter(([op]) => (op as Op).action === 'options').length;
+    try {
+      embed.requestRecipes = ((op: Op) => original.requestRecipes(op)) as typeof embed.requestRecipes;
+      embed.request = ((op: never) => original.request(op)) as typeof embed.request;
+      expect(embed.requestRecipes).not.toBe(original.requestRecipes);
+      expect(embed.request).not.toBe(original.request);
+      embed.recipes = offer(true);
+      await render();
+      await settle();
 
-    expect(calls('options').length).toBe(before);
+      expect(optionsCalls()).toBe(before);
+    } finally {
+      Object.assign(embed, original);
+    }
     expect(host.textContent).toContain('Models (5)');
   });
 
@@ -299,6 +309,44 @@ describe('deploying', () => {
 
     expect(buttons('Deploy')).toHaveLength(0);
     expect(embed.request).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('This console does not offer deployment to this page');
+    expect(host.textContent).toContain('Download source manifest');
+  });
+
+  it('says so when the account can create in no project at all', async () => {
+    embed.request.mockResolvedValue({ projects: [] });
+    await openModel();
+
+    expect(buttons('Deploy')).toHaveLength(0);
+    expect(host.textContent).toContain('Your account cannot create deployments in any project');
+    expect(host.textContent).not.toContain('Could not read which projects');
+  });
+
+  it('says so when the projects cannot be read, and does not call that "none"', async () => {
+    embed.request.mockRejectedValue(new Error('The dashboard did not answer.'));
+    await openModel();
+
+    expect(buttons('Deploy')).toHaveLength(0);
+    expect(host.textContent).toContain('Could not read which projects you can deploy to');
+    expect(host.textContent).not.toContain('cannot create deployments in any project');
+  });
+
+  it('says it is still checking while the projects are being read, not that there are none', async () => {
+    embed.request.mockReturnValue(new Promise(() => {}));
+    await openModel();
+
+    expect(host.textContent).toContain('Checking which projects you can deploy to');
+    expect(host.textContent).not.toContain('cannot create deployments in any project');
+    expect(buttons('Deploy')).toHaveLength(0);
+  });
+
+  it('shows none of these when deployment is available', async () => {
+    await openModel();
+
+    expect(buttons('Deploy').length).toBeGreaterThan(0);
+    expect(host.textContent).not.toContain('does not offer deployment');
+    expect(host.textContent).not.toContain('Checking which projects');
+    expect(host.textContent).not.toContain('cannot create deployments');
   });
 
   it('says so when no project the service covers lets the user create', async () => {
