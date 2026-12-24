@@ -102,7 +102,9 @@ type Site = Pick<Page, 'locator' | 'getByRole' | 'getByTestId'>
 
 /** Choose the only system the fixture catalog offers. */
 export async function selectSystem(site: Site): Promise<void> {
-  const field = site.locator('label[for="predict-performance-gpu"]').locator('..')
+  // The label sits beside its help trigger in a group inside the component's
+  // wrapper, so step up to the nearest div that contains the toggle.
+  const field = site.locator('label[for="predict-performance-gpu"]').locator('xpath=ancestor::div[1]')
   const button = field.getByRole('button')
   await expect(button).not.toHaveText('Select GPU system…')
   await button.click()
