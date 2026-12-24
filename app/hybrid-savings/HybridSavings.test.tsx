@@ -100,6 +100,10 @@ beforeEach(async () => {
     setDefaultModel: vi.fn(), setDefaultSystem: vi.fn(), setHfToken: vi.fn(), setInferenceBackend: vi.fn(), setSimulator: vi.fn(),
     setBackendVersion: vi.fn(), setCostingsEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(),
     setPricingSource: vi.fn(),
+    recipesIncludeOlder: false,
+    recipesIncludeNewer: false,
+    setRecipesIncludeOlder: vi.fn(),
+    setRecipesIncludeNewer: vi.fn(),
     applyViewForSession: vi.fn(),
   })
   vi.mocked(useCostings).mockReturnValue({

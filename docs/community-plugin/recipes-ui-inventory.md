@@ -72,38 +72,38 @@ image, refusal of a snapshot in an unknown format, and the capability report.
 
 ## The page
 
-The site's Recipes page is built together with the draft's author, with these as
-its checklist.
+The site's Recipes page, in `components/recipes/`, is built together with the draft's author, with these
+as its checklist. Rows marked **Done** are built; the notes say where it differs from the draft.
 
 | Draft behaviour | Status | Notes |
 | --- | --- | --- |
-| Model gallery: search over id, name, hub id and family; one match selects itself; an exact name or id selects | Site | |
-| Model card: family initial with a per-family colour, Hugging Face link only for a well-formed repository id | Site | Keep the validation, and use the design system's colours instead of fixed ones |
-| Counts: "N recipes · M benchmark runs" or "No benchmarks yet" | Site | |
-| Approved hardware select, labelled by nodes, GPUs and product; chosen automatically when there is one class | Site | |
-| Target project: a list when the service names projects, a free field for offline matching | Site | The list is intersected with the projects the user may create in, as the signed-in user |
-| Placement constraints in a disclosure, with the class, platform, capture time and the labels the export captured; a marker when set | Site | |
-| **Find recipes**, and a link to size another model | Site | |
-| Switches to include older and newer releases, stored per browser, with a warning that newer recipes are inspect-and-download only | Site | Moves into the site's Settings, which the page reads. The draft kept it in the plugin, in a different origin from the framed site, so the two never agreed |
-| Alerts: offline matching only; no approved hardware; no recipes for this release; no verified release in the export | Site | Read from the capabilities and options, not guessed |
-| Results split into recommended and other, with counts and an alert when nothing is compatible | Site | |
-| A back link to all models | Site | |
-| Recipe card: decision label with colour, reasons prefixed by role, "unsupported on this release" for newer | Site | |
-| **Quick deploy** only for a suggested, deployable recipe that is not newer; disabled for newer | Site | Becomes **Deploy** when framed. Standalone offers **Download** |
-| **Download YAML** of the verified source manifest for a newer recipe; "No verified source manifest available" otherwise | Site | The service already withholds an unverifiable manifest |
-| **Customize** opens sizing with the checkpoint | Site | Through the site's own shared-view link, validated by the sizing page. The draft translated a console query in the plugin, which is removed |
-| **Recipe source** link: pinned to a 40-character revision, a `models/` path, no `.` or `..` segments | Site | Keep exactly this validation |
-| Collapsed details: configuration, serving arguments, source manifest before adaptation, notes | Site | |
-| Benchmark picker, one button per run, labelled by harness and profile ("GuideLLM 8k/1k", "AIPerf Agentx - 128k Context", unknown stays unspecified) | Site | |
-| Hardware shown as "8 × H200"; "Tested on …" only when the run's platform differs; reference concurrency | Site | |
-| Metric tiles for output tokens per second, first-token latency and inter-token latency, with `—` for a missing value | Site | |
-| Sweep charts, only for runs that are not smoke runs and have more than two points; a gap for a missing point, not a line across it; values readable by assistive technology | Site | Use the site's chart library |
-| Table of measurements by concurrency with failed requests | Site | |
-| **Open review finding:** the completeness and attribution qualifiers were hidden for a run with no sweep, so an unproven configuration could show figures with no caveat | Site | Show the qualifiers whenever a run is shown, whether or not it has a sweep |
-| Deployment settings dialog: name (63), namespace, model URI (2048) with a reminder that the model must be reachable from the namespace, display name (128), description (1024) | Site | The review dialog is shared with the sizing flow's, one screen for both sources |
-| Review dialog: warnings, changes from the recipe, the YAML, then **Deploy to \<project>**, **Edit settings**, **Cancel**; editing after a review discards it | Site | Now also shows `facts`, `checks` and `provenance` |
-| One action at a time: controls are disabled while a request is in flight | Site | |
-| A failure is shown inline with the service's message | Site | Chosen by `code` |
+| Model gallery: search over id, name, hub id and family; one match selects itself; an exact name or id selects | Done | |
+| Model card: family initial with a per-family colour, Hugging Face link only for a well-formed repository id | Done | The validation is kept. The initial uses the design system's link colour instead of a fixed colour per family |
+| Counts: "N recipes · M benchmark runs" or "No benchmarks yet" | Done | |
+| Approved hardware select, labelled by nodes, GPUs and product; chosen automatically when there is one class | Done | |
+| Target project: a list when the service names projects, a free field for offline matching | Done | The list is the service's projects intersected with the ones the user may create in. With no live review there is no project control at all, because a free field would collect a value nothing uses |
+| Placement constraints in a disclosure, with the class, platform, capture time and the labels the export captured; a marker when set | Done | |
+| **Find recipes**, and a link to size another model | Done | |
+| Switches to include older and newer releases, stored per browser, with a warning that newer recipes are inspect-and-download only | Done | In the site's Settings, which the page reads, shown only where recipes were offered. The draft kept them in the plugin, in a different origin from the framed site, so the two never agreed. The warning is on the recipe itself and in the setting's help |
+| Alerts: offline matching only; no approved hardware; no recipes for this release; no verified release in the export | Done | Read from the capabilities and options, not guessed. The offline alert now carries the service's own reason, and a new one says when no project the service covers lets the user create |
+| Results split into recommended and other, with counts and an alert when nothing is compatible | Done | |
+| A back link to all models | Done | |
+| Recipe card: decision label with colour, reasons prefixed by role, "unsupported on this release" for newer | Done | |
+| **Quick deploy** only for a suggested, deployable recipe that is not newer; disabled for newer | Done | **Deploy** when framed. A recipe for a newer release gets no button at all, rather than a disabled one, because nothing disabled stands in for what is missing. Standalone **Download** comes with the hosted catalog |
+| **Download YAML** of the verified source manifest for a newer recipe; "No verified source manifest available" otherwise | Done | Offered for any recipe whose manifest the service verified, not only newer ones, and named "Download source manifest" to match the other Download controls |
+| **Customize** opens sizing with the checkpoint | Done | **Customize sizing**, through the sizing page's own link contract, and only for a checkpoint that contract accepts. The draft translated a console query in the plugin, which is removed |
+| **Recipe source** link: pinned to a 40-character revision, a `models/` path, no `.` or `..` segments | Done | Keep exactly this validation |
+| Collapsed details: configuration, serving arguments, source manifest before adaptation, notes | Done | |
+| Benchmark picker, one button per run, labelled by harness and profile ("GuideLLM 8k/1k", "AIPerf Agentx - 128k Context", unknown stays unspecified) | Done | |
+| Hardware shown as "8 × H200"; "Tested on …" only when the run's platform differs; reference concurrency | Done | |
+| Metric tiles for output tokens per second, first-token latency and inter-token latency, with `—` for a missing value | Done | |
+| Sweep charts, only for runs that are not smoke runs and have more than two points; a gap for a missing point, not a line across it; values readable by assistive technology | Done | A small SVG, as the draft had, in the series colours the other charts use |
+| Table of measurements by concurrency with failed requests | Done | |
+| **Open review finding:** the completeness and attribution qualifiers were hidden for a run with no sweep, so an unproven configuration could show figures with no caveat | Done | Fixed: the qualifiers show whenever a run does, with or without a sweep, and a test pins it |
+| Deployment settings dialog: name (63), namespace, model URI (2048) with a reminder that the model must be reachable from the namespace, display name (128), description (1024) | Done | The same limits, in one dialog with the review, as the sizing flow's dialog is. Making both one screen is later work |
+| Review dialog: warnings, changes from the recipe, the YAML, then **Deploy to \<project>**, **Edit settings**, **Cancel**; editing after a review discards it | Done | Editing after a review discards it. It now also shows the facts a reviewer must see (attention first) and the checks that ran, asks the reviewer to confirm, and re-reviews with the digest they saw just before creating |
+| One action at a time: controls are disabled while a request is in flight | Done | The page locks on a request in flight, and the relay allows four at once |
+| A failure is shown inline with the service's message | Done | A stale selection is recognised by its `code` and offers a reload; a review the service says has changed is dropped and made again |
 | After creating, an alert with a link to the deployment in OpenShift AI | Dropped | The public site does not link to one product's console, and a framed page learns nothing it could link to without a new protocol message. The review's own status step reports the outcome |
 | Plugin **Recipes** console entry, the Overview card and the `native` flag that excluded it from the frame's navigation offer | Dropped | The console entry and the Overview card are generated from the site's own tool list when the page exists. There is no native page, so no flag |
 | Plugin **Settings** panel for the release switches | Dropped | See the Settings row above |

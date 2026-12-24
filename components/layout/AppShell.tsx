@@ -52,7 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { simulators } = useCatalog();
   const capabilities = useCapabilities();
   const { canControlTheme } = useTheme();
-  const { paths, pluginVersion } = useEmbed();
+  const { paths, pluginVersion, recipes } = useEmbed();
 
   const masthead = (
     <Masthead display={{ default: 'inline' }} style={{ backgroundColor: "#1a1a1a", borderBottom: "1px solid #2d2d2d" }}>
@@ -193,6 +193,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               href="/recommend"
               isActive={pathname === "/recommend"}
             />
+            {/* Only a console that offered recipes has a page to go to, so
+                a reader anywhere else is not shown a link that leads nowhere. */}
+            {recipes && (
+              <NavItemWithIcon
+                icon={BookOpenIcon}
+                label="Recipes"
+                href="/recipes"
+                isActive={pathname === "/recipes"}
+              />
+            )}
             <NavItemWithIcon
               icon={BoltIcon}
               label="Predict performance"
