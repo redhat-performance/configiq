@@ -653,7 +653,7 @@ describe('recommend sizing tested GPU selection', () => {
     settings.simulator = 'blis';
     const sent = await finishPareto();
     expect(sent.system).toBe('h200_sxm');
-    const picker = container.querySelector('label[for="adv-gpu"]')!.parentElement!.querySelector('button')!;
+    const picker = container.querySelector('label[for="adv-gpu"]')!.closest('div')!.querySelector('button')!;
     await act(async () => picker.click());
     expect(gpuOptions().find(option => option.textContent?.includes('NVIDIA H100'))?.textContent).toContain('Tested');
     expect(gpuOptions().find(option => option.textContent?.includes('NVIDIA H200'))?.textContent).not.toContain('Tested');

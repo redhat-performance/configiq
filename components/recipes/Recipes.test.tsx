@@ -16,6 +16,13 @@ const fixture = <T = Record<string, unknown>>(name: string): T => JSON.parse(
 const settings = vi.hoisted(() => ({ recipesIncludeOlder: false, recipesIncludeNewer: false }));
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => settings }));
 
+// The page reads its shared-view link through `useSearchParams`.
+const navigation = vi.hoisted(() => ({ search: '' }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(navigation.search),
+  useRouter: () => ({ replace: () => {}, push: () => {} }),
+}));
+
 const probe = vi.hoisted(() => ({
   capabilities: { recipes: { available: false, reason: null as string | null } },
   settled: true,

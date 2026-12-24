@@ -277,7 +277,7 @@ async function openAdjust() {
 
 describe('KV cache calculator tested GPU selection', () => {
   const model = 'Qwen/Qwen2.5-7B-Instruct';
-  const picker = () => container.querySelector('label[for="kv-gpu"]')!.parentElement!.querySelector('button')!;
+  const picker = () => container.querySelector('label[for="kv-gpu"]')!.closest('div')!.querySelector('button')!;
   const toggle = () => container.querySelector<HTMLInputElement>('#kv-model-validated-only')!;
 
   it.each([true, false])('restores the deferred GPU only in the absence of a manual pick (%s)', async manualPick => {

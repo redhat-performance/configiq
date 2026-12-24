@@ -6,6 +6,7 @@ import {
   gpuExplorerLink,
   hybridSavingsLink,
   kvCacheLink,
+  recipesLink,
   recommendLink,
   scorecardLink,
   validationCompareLink,
@@ -75,6 +76,7 @@ describe('the page registry', () => {
         validationCompareLink.path,
         scorecardLink.path,
         testedModelLink.path,
+        recipesLink.path,
       ].sort(),
     );
   });
@@ -279,5 +281,13 @@ describe('golden links', () => {
     }, '/tested-models/google_gemma_4_31b_it__h200')).toMatchInlineSnapshot(
       `"/tested-models/google_gemma_4_31b_it__h200?v=1&isl=1000&osl=1000&turns=1&tp=2&predIsl=1000&predOsl=1000&predConcurrency=32&predTp=2&predThroughput=1234.5&predReplicas=1&predPp=1&predStatus=within_validated_range&predConfidence=0.87&predBackend=vllm&predBackendVersion=0.24.0&predServingMode=agg"`,
     );
+  });
+
+  it('/recipes', () => {
+    expect(recipesLink.build({
+      model: 'chat',
+      gpu: 'H200',
+      platform: 'rhoai 3.6',
+    })).toMatchInlineSnapshot(`"/recipes?v=1&model=chat&gpu=H200&platform=rhoai+3.6"`);
   });
 });

@@ -28,6 +28,8 @@ interface GpuSystemInputProps {
   emptyLabel?: string
   /** Disable the toggle and its menu, for example while a request is running. */
   isDisabled?: boolean
+  /** Optional help trigger rendered beside the label. */
+  labelHelp?: React.ReactNode
 }
 
 export function GpuSystemInput({
@@ -40,6 +42,7 @@ export function GpuSystemInput({
   allLabel,
   emptyLabel = 'Loading GPU catalog…',
   isDisabled = false,
+  labelHelp,
 }: GpuSystemInputProps) {
   const [open, setOpen] = React.useState(false)
   const current = gpuOptions.find(g => g.systemId === value)
@@ -109,7 +112,10 @@ export function GpuSystemInput({
 
   return (
     <div className={styles.wrapper}>
-      <label htmlFor={id} className={styles.label}>GPU system</label>
+      <span className={styles.labelGroup}>
+        <label htmlFor={id} className={styles.label}>GPU system</label>
+        {labelHelp}
+      </span>
       <Select
         id={id}
         isOpen={open && !isDisabled}
