@@ -89,6 +89,7 @@ export const MAX_REQUESTS_PER_LOAD_UNIT = 1_000_000;
 const FIELDS = {
   model: modelPath,
   system: systemId,
+  testedOnly: z.enum(['on', 'off']),
   isl: positiveInt(MAX_SEQUENCE_LENGTH),
   osl: positiveInt(MAX_SEQUENCE_LENGTH),
   concurrency: positiveInt(1_000_000),

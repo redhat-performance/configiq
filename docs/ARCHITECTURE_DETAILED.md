@@ -296,6 +296,12 @@ the dashboard proxy, and submitted unchanged. See
 2. Model pickers treat only registry-validated models as tested. Approved models
    and measured-only pairs remain selectable but never claim a validated
    envelope.
+   With Tested only off, the GPU picker keeps the full active catalog. Predict
+   and Recommend prioritize systems with measurements and badge only validated
+   pairings as Tested. Turning on Tested only limits GPU choices or Hybrid
+   Savings candidates to systems with a validated pairing for the current
+   model. A shared view carries the filter when it is active. Older links
+   open with the filter off.
 3. Before a prediction result is shown, the sizing pages call
    `/api/tested-models/classify`. A pair that fails the gate returns
    `measured_no_envelope` with no verdict; a backend the pair was not measured

@@ -3,6 +3,8 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { registryPair } from '@/lib/tested-models/__fixtures__/pair';
+import { validatedModelIds, type RegistryPair } from '@/lib/tested-models/registry-types';
 
 // The page reads its shared view through `useSearchParams`. Tests mount it
 // directly, so supply the current window search rather than the app router.
@@ -97,6 +99,8 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
     modelOptions: ['Qwen/Qwen2.5-7B-Instruct'],
     gpuOptions: [
       { systemId: 'h200_sxm', label: 'NVIDIA H200', vendor: 'nvidia', vramGb: 141 },
+      { systemId: 'h100_sxm', label: 'NVIDIA H100', vendor: 'nvidia', vramGb: 80 },
+      { systemId: 'b200_sxm', label: 'NVIDIA B200', vendor: 'nvidia', vramGb: 180 },
     ],
     modelSpecs: new Map(),
     backendOptions: [
@@ -122,7 +126,7 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
       blis: {
         available: true,
         models: ['Qwen/Qwen2.5-7B-Instruct'],
-        systems: ['h200_sxm'],
+        systems: ['h200_sxm', 'h100_sxm', 'b200_sxm'],
         backends: [],
         networks: ['ib-400g'],
         objectives: [],
@@ -137,8 +141,13 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
   hasDefaultMemoryFractionForVersion: () => true,
 }));
 
+const registry = vi.hoisted(() => ({ pairs: [] as RegistryPair[], isAvailable: false }));
 vi.mock('@/lib/hooks/useTestedModels', () => ({
-  useTestedModels: () => ({ validatedModelIds: [], isAvailable: false }),
+  useTestedModels: () => ({
+    ...registry,
+    isLoading: false,
+    validatedModelIds: validatedModelIds(registry),
+  }),
 }));
 
 vi.mock('@/lib/huggingface/fetch-config', () => ({
@@ -179,6 +188,8 @@ beforeEach(() => {
   // Each test starts from the saved profile, with no session override left by
   // the previous link.
   settingsStore.reset();
+  registry.pairs = [];
+  registry.isAvailable = false;
   catalogState.memoryFraction = 0.9;
   memoryBodies = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -263,6 +274,51 @@ async function openAdjust() {
     await Promise.resolve();
   });
 }
+
+describe('KV cache calculator tested GPU selection', () => {
+  const model = 'Qwen/Qwen2.5-7B-Instruct';
+  const picker = () => container.querySelector('label[for="kv-gpu"]')!.parentElement!.querySelector('button')!;
+  const toggle = () => container.querySelector<HTMLInputElement>('#kv-model-validated-only')!;
+
+  it.each([true, false])('restores the deferred GPU only in the absence of a manual pick (%s)', async manualPick => {
+    registry.pairs = [
+      registryPair(model, 'h200_sxm'),
+      registryPair(model, 'b200_sxm'),
+      registryPair(model, 'h100_sxm', 'measured_no_envelope'),
+    ];
+    registry.isAvailable = true;
+    await mountAt(`?v=1&model=${encodeURIComponent(model)}&system=h100_sxm&testedOnly=on&simulator=blis`);
+    expect(toggle().checked).toBe(true);
+    expect(picker().textContent).toContain('NVIDIA H200');
+
+    const accept = [...container.querySelectorAll('button')].find(button => /Use BLIS for this view/.test(button.textContent ?? ''))!;
+    await act(async () => accept.click());
+    await act(async () => picker().click());
+    const options = [...document.querySelectorAll<HTMLElement>('#kv-gpu [role="option"]')];
+    expect(options.map(option => option.textContent)).toEqual([
+      expect.stringContaining('NVIDIA B200'),
+      expect.stringContaining('NVIDIA H200'),
+    ]);
+    if (manualPick) await act(async () => options[0].click());
+    else await act(async () => picker().click());
+
+    await act(async () => toggle().click());
+    expect(picker().textContent).toContain(manualPick ? 'NVIDIA B200' : 'NVIDIA H100');
+  });
+
+  it('clears the GPU and flags a retained result when no validated system is offered', async () => {
+    registry.pairs = [registryPair(model, 'h100_sxm')];
+    registry.isAvailable = true;
+    await mountAt(`?v=1&model=${encodeURIComponent(model)}&system=h200_sxm`);
+    await calculate();
+    expect(memoryBodies[0].system).toBe('h200_sxm');
+    await act(async () => toggle().click());
+    expect(picker().textContent).toContain('Select GPU system');
+    expect(container.textContent).toContain('No tested GPU systems are available');
+    expect(container.textContent).toContain('Inputs have changed');
+    expect([...container.querySelectorAll('button')].find(button => button.textContent === 'Calculate')?.disabled).toBe(true);
+  });
+});
 
 describe('KV cache calculator shared views', () => {
   it('sends each disaggregated pool with its own parallelism', async () => {
