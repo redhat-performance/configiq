@@ -20,7 +20,7 @@ import styles from './VersionsPanel.module.css';
  */
 export function VersionsPanel() {
   const { pluginVersion } = useEmbed();
-  const { simulators, isLoading } = useCatalog();
+  const { simulators, isLoading, error } = useCatalog();
   const site = `${getVersionString()} · ${getShortCommit()}`;
 
   return (
@@ -57,7 +57,11 @@ export function VersionsPanel() {
           </DescriptionList>
           {simulators.length === 0 ? (
             <p className={styles.note}>
-              {isLoading ? 'Loading simulator versions…' : 'No simulators reported by the server.'}
+              {isLoading
+                ? 'Loading simulator versions…'
+                : error
+                  ? `Could not load simulator versions: ${error}`
+                  : 'No simulators reported by the server.'}
             </p>
           ) : null}
         </CardBody>

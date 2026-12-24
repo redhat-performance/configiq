@@ -14,6 +14,7 @@ const catalog = vi.hoisted(() => ({
     revision: string | null;
   }>,
   isLoading: false,
+  error: null as string | null,
 }));
 
 vi.mock('@/contexts/EmbedContext', () => ({
@@ -24,6 +25,7 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
   useCatalog: () => ({
     simulators: catalog.simulators,
     isLoading: catalog.isLoading,
+    error: catalog.error,
   }),
 }));
 
@@ -42,6 +44,7 @@ beforeEach(() => {
   embed.pluginVersion = null;
   catalog.simulators = [];
   catalog.isLoading = false;
+  catalog.error = null;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -78,12 +81,18 @@ describe('VersionsPanel', () => {
     expect(host.textContent).toContain('Plugin0.4.0');
   });
 
-  it('explains when no simulators are available yet', async () => {
+  it('explains loading, failed loads, and an empty catalog', async () => {
     catalog.isLoading = true;
     await render();
     expect(host.textContent).toContain('Loading simulator versions…');
 
     catalog.isLoading = false;
+    catalog.error = 'Catalog fetch failed (503)';
+    await render();
+    expect(host.textContent).toContain('Could not load simulator versions: Catalog fetch failed (503)');
+    expect(host.textContent).not.toContain('No simulators reported by the server.');
+
+    catalog.error = null;
     await render();
     expect(host.textContent).toContain('No simulators reported by the server.');
   });
