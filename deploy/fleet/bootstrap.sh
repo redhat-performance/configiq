@@ -95,6 +95,8 @@ done
 case "$channel" in release | dev) ;; *) fail "--channel must be release or dev" ;; esac
 [[ "$site_url" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] \
   || fail "--site-url must be an exact lowercase HTTPS origin, with no path or trailing slash"
+[[ "$site_url" != *:443 ]] \
+  || fail "--site-url must not state the default port :443; the browser drops it from the origin"
 
 if [ -n "${KUBECTL:-}" ]; then k="$KUBECTL"
 elif command -v oc >/dev/null; then k=oc
@@ -154,6 +156,60 @@ log "charts: updater and site $site_ref, plugin $plugin_ref"
 git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$site_ref" "$repo" "$workdir/site"
 git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$plugin_ref" "$repo" "$workdir/plugin"
 
+# --- the plugin's values ---------------------------------------------------
+# The plugin values live in a ConfigMap so the updater reads the same file on
+# every run. A rerun without --plugin-values keeps whatever that ConfigMap
+# already holds, and a hand-installed release seeds it from the release's own
+# values, so nothing an operator set is replaced by this script's default.
+plugin_values_configmap="configiq-plugin-values"
+plugin_values_key="values.yaml"
+write_plugin_values=false
+if [ -n "$plugin_values" ]; then
+  cp "$plugin_values" "$workdir/plugin-values.yaml"
+  write_plugin_values=true
+elif existing="$("$k" -n "$namespace" get configmap "$plugin_values_configmap" -o json 2>/dev/null)"; then
+  printf '%s' "$existing" | jq -er --arg key "$plugin_values_key" '.data[$key]' \
+    > "$workdir/plugin-values.yaml" \
+    || fail "$plugin_values_configmap has no $plugin_values_key; pass --plugin-values to replace it"
+  log "keeping the existing $plugin_values_configmap; pass --plugin-values to change it"
+elif helm status "$plugin_release" --namespace "$namespace" >/dev/null 2>&1; then
+  helm get values "$plugin_release" --namespace "$namespace" --output json 2>/dev/null \
+    | jq 'del(.fleet) | if has("image") then .image |= del(.digest, .tag, .pullPolicy) else . end' \
+    > "$workdir/plugin-values.yaml" \
+    || fail "cannot read the values of $plugin_release"
+  write_plugin_values=true
+  log "seeding $plugin_values_configmap from the existing $plugin_release release"
+else
+  cat > "$workdir/plugin-values.yaml" <<EOF
+siteUrl: $site_url
+registration:
+  manage: false
+EOF
+  write_plugin_values=true
+fi
+
+# Render through the chart before touching the cluster: this checks every
+# effective value (not a spelling of one) and finds the Service port the
+# Dashboard's registration must name.
+plugin_chart="$workdir/plugin/plugin/chart"
+plugin_render="$(helm template "$plugin_release" "$plugin_chart" \
+  --namespace "$namespace" --values "$workdir/plugin-values.yaml")" \
+  || fail "the plugin chart failed to render with the plugin values"
+extra_namespace="$(printf '%s\n' "$plugin_render" \
+  | awk '/^[[:space:]]+namespace:[[:space:]]/ { print $2 }' \
+  | sort -u | grep -vx "$namespace" || true)"
+[ -z "$extra_namespace" ] \
+  || fail "the plugin values must not render objects outside $namespace (set registration.manage=false); found $extra_namespace"
+plugin_port="$(helm template "$plugin_release" "$plugin_chart" \
+  --namespace "$namespace" --values "$workdir/plugin-values.yaml" \
+  --show-only templates/service.yaml \
+  | awk '/^[[:space:]]+port:/ { print $2; exit }')"
+case "$plugin_port" in
+  '' | *[!0-9]*) fail "cannot read the plugin Service port from the plugin chart" ;;
+esac
+[ "$plugin_port" -ge 1 ] && [ "$plugin_port" -le 65535 ] \
+  || fail "the plugin Service port $plugin_port is not a TCP port"
+
 # --- the Dashboard ---------------------------------------------------------
 
 dashboard_present() {
@@ -190,9 +246,9 @@ fi
 # The Dashboard reads one ConfigMap for community plugins. The key is merged in,
 # never the whole object replaced: other plugins keep their entries.
 
-registration="$(jq -nc --arg ns "$namespace" '{
+registration="$(jq -nc --arg ns "$namespace" --argjson port "$plugin_port" '{
   backend: {authorize: false, remoteEntry: "/remoteEntry.js", tls: false,
-            service: {name: "configiq-plugin", namespace: $ns, port: 8080}}}')"
+            service: {name: "configiq-plugin", namespace: $ns, port: $port}}}')"
 
 if ! "$k" get ns "$plugins_namespace" >/dev/null 2>&1; then
   log "creating $plugins_namespace"
@@ -229,10 +285,25 @@ dashboard_labels="$("$k" -n "$dashboard_namespace" get deployment rhods-dashboar
   -o json 2>/dev/null | jq -c '.spec.template.metadata.labels // {}' || true)"
 [ -n "$dashboard_labels" ] || dashboard_labels='{}'
 restricted="$("$k" -n "$dashboard_namespace" get networkpolicy -o json 2>/dev/null \
-  | jq --argjson labels "$dashboard_labels" '[.items[]
+  | jq --argjson labels "$dashboard_labels" '
+    def selector_matches($labels):
+      ((.matchLabels // {}) | to_entries | all(.value == $labels[.key]))
+      and ((.matchExpressions // []) | all(
+        . as $e
+        | $e.key as $key
+        | if $e.operator == "In" then
+            ($labels | has($key)) and (($e.values // []) | index($labels[$key]) != null)
+          elif $e.operator == "NotIn" then
+            (($labels | has($key)) | not) or (($e.values // []) | index($labels[$key]) == null)
+          elif $e.operator == "Exists" then
+            ($labels | has($key))
+          elif $e.operator == "DoesNotExist" then
+            (($labels | has($key)) | not)
+          else false end));
+    [.items[]
       | select(.metadata.name != "configiq-dashboard-plugin-egress")
       | select(((.spec.policyTypes // []) | index("Egress")) or (.spec.egress != null))
-      | select((.spec.podSelector.matchLabels // {}) | to_entries | all(.value == $labels[.key]))] | length' \
+      | select((.spec.podSelector // {}) | selector_matches($labels))] | length' \
   || echo 0)"
 if [ "${restricted:-0}" -gt 0 ]; then
   log "the Dashboard's egress is restricted by $restricted policies; allowing it to reach the plugin"
@@ -261,7 +332,12 @@ spec:
           port: 8080
 EOF
 else
-  log "the Dashboard's egress is not restricted; no NetworkPolicy needed"
+  if "$k" -n "$dashboard_namespace" get networkpolicy configiq-dashboard-plugin-egress >/dev/null 2>&1; then
+    log "the Dashboard's egress is no longer restricted; removing configiq-dashboard-plugin-egress"
+    mutate "$k" -n "$dashboard_namespace" delete networkpolicy configiq-dashboard-plugin-egress
+  else
+    log "the Dashboard's egress is not restricted; no NetworkPolicy needed"
+  fi
 fi
 
 # --- values and the updater ------------------------------------------------
@@ -269,18 +345,6 @@ fi
 if ! "$k" get ns "$namespace" >/dev/null 2>&1; then
   mutate "$k" create namespace "$namespace"
 fi
-
-if [ -n "$plugin_values" ]; then
-  cp "$plugin_values" "$workdir/plugin-values.yaml"
-else
-  cat > "$workdir/plugin-values.yaml" <<EOF
-siteUrl: $site_url
-registration:
-  manage: false
-EOF
-fi
-grep -q 'manage: *false' "$workdir/plugin-values.yaml" \
-  || fail "the plugin values must set registration.manage=false: the updater cannot write the Dashboard's namespace"
 
 configmap() {  # $1 name, $2 file
   if [ "$dry_run" = true ]; then
@@ -291,7 +355,9 @@ configmap() {  # $1 name, $2 file
   fi
 }
 configmap configiq-values "$site_values"
-configmap configiq-plugin-values "$workdir/plugin-values.yaml"
+if [ "$write_plugin_values" = true ]; then
+  configmap configiq-plugin-values "$workdir/plugin-values.yaml"
+fi
 
 if [ "$restart_rbac" = true ]; then
   # The updater's own Role covers this namespace only. Restarting the Dashboard
@@ -332,6 +398,7 @@ fleet_args=(
   --set plugin.valuesConfigMap=configiq-plugin-values
   --set "channel=$channel"
   --set "plugin.restartDashboard=$restart_rbac"
+  --set-string "git.repository=$repo"
 )
 [ "$self_upgrade" = true ] && [ "$channel" = release ] \
   && fleet_args+=(--set selfUpgrade.enabled=true)
@@ -372,6 +439,11 @@ run_updater() {  # one run of the CronJob now, and its log
   "$k" -n "$namespace" logs "job/$job"
 }
 
+dashboard_generation() {
+  "$k" -n "$dashboard_namespace" get deployment rhods-dashboard -o json 2>/dev/null \
+    | jq -r '.metadata.generation // empty' || true
+}
+dashboard_generation_before="$(dashboard_generation)"
 log "letting the updater install the site"
 run_updater
 
@@ -391,12 +463,20 @@ fi
 # --- the Dashboard reads its registration at start-up -------------------------
 
 if [ "$restarted" = pending ]; then
-  # With the restart permission the updater has just done this; without it, or
-  # on an updater from before that existed, do it once here.
-  have="$("$k" -n "$dashboard_namespace" get deployment rhods-dashboard -o json 2>/dev/null \
-    | jq -r '.spec.template.metadata.annotations["configiq.io/plugin-revision"] // empty' || true)"
-  if [ -z "$have" ]; then
-    log "restarting the Dashboard so it loads the plugin"
+  # The updater restarts the Dashboard only when the plugin release revision
+  # changes. Detect whether its run changed the Deployment, rather than
+  # trusting the plugin-revision annotation, which may already match from an
+  # earlier run while this one wrote a new registration.
+  dashboard_generation_after="$(dashboard_generation)"
+  updater_restarted=false
+  if [ -n "$dashboard_generation_before" ] && [ -n "$dashboard_generation_after" ] \
+    && [ "$dashboard_generation_before" != "$dashboard_generation_after" ]; then
+    updater_restarted=true
+  fi
+  if [ "$updater_restarted" = true ]; then
+    log "the updater restarted the Dashboard"
+  else
+    log "restarting the Dashboard so it loads the current registration and plugin"
     mutate "$k" -n "$dashboard_namespace" rollout restart deployment/rhods-dashboard
     [ "$dry_run" = true ] || "$k" -n "$dashboard_namespace" rollout status deployment/rhods-dashboard --timeout=10m
   fi
@@ -415,10 +495,14 @@ if [ "$dry_run" != true ]; then
     curl -fsSk --max-time 20 "$site_url$path" || printf 'unreachable'
     printf '\n'
   done
-  if curl -fsS --max-time 20 -o /dev/null "$site_url/api/health" 2>/dev/null; then
+  health_rc=0
+  curl -fsS --max-time 20 -o /dev/null "$site_url/api/health" 2>/dev/null || health_rc=$?
+  if [ "$health_rc" -eq 0 ]; then
     log "the site's certificate is trusted by this client"
-  else
+  elif [ "$health_rc" -eq 60 ] || [ "$health_rc" -eq 51 ]; then
     log "NOTE: this client does not trust the site's certificate; a browser must trust it as well (or the cluster's ingress CA) before the Dashboard can frame the site"
+  else
+    log "NOTE: /api/health did not answer cleanly (curl exit $health_rc); whether this client trusts the site's certificate was not checked"
   fi
 fi
 log "done"

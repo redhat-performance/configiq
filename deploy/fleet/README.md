@@ -210,14 +210,18 @@ upgrade itself catches up. In order, it:
 Nothing in the script names a cluster. Keep each cluster's two values files
 somewhere private and versioned; they hold its host names. The plugin values
 default to the site URL and `registration.manage: false`, which is required.
+A rerun without `--plugin-values` keeps the existing `configiq-plugin-values`
+ConfigMap, or seeds it from a hand-installed plugin release's values; it does not
+reset plugin settings to the default.
 
 ## A shared login for trying it out
 
 The standalone site is anonymous, so trying the sizing pages needs no login. The
 Dashboard-embedded version, whose **Deploy** control acts as the signed-in user,
 does. `tryout-access.sh` gives a cluster one shared, limited account for that,
-from a password hash you supply (`htpasswd -nbB configiq <password>`), so the
-password itself is never in a file or a repository:
+from a password hash you create with `htpasswd -nB configiq > configiq.htpasswd`.
+The command prompts for the password, so the password itself is never in a file,
+in the shell history, or in a repository:
 
 ```bash
 deploy/fleet/tryout-access.sh --htpasswd-file ./configiq.htpasswd --dry-run
@@ -228,10 +232,14 @@ provider keeps working), a `configiq-users` group, a `configiq-sandbox` project
 where the group may edit, and a `ClusterResourceQuota` keyed on who requested a
 project. OpenShift lets any signed-in user create projects, so a quota on the
 sandbox alone would not hold: this one follows the account into every project it
-has and allows no GPUs and a small CPU and memory budget. A shared login on a
-cluster whose GPUs other people need would otherwise be a way to take them.
+has and allows no NVIDIA GPUs (`nvidia.com/gpu`) or DRA resource claims, and a
+small CPU and memory budget. A shared login on a cluster whose GPUs other people
+need would otherwise be a way to take them. A cluster exposing another
+accelerator (such as MIG slices) needs its resource names added to the quota.
 Running it again with a new hash changes the password; the identity provider
-restarts the login service briefly the first time it is added.
+restarts the login service briefly the first time it is added. Existing objects
+must carry the script's `configiq.io/tryout-access=true` label or the run refuses
+to change them.
 
 ## Why not `--reuse-values`
 

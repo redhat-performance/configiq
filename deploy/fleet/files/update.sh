@@ -229,6 +229,14 @@ dashboard_json() {  # prints the Deployment; returns 2 when there is none
 # release's Helm revision it was last restarted for, and a run compares the two.
 # Changing that annotation is what starts the rolling restart, the same thing
 # `kubectl rollout restart` does with another annotation.
+dashboard_ready() {  # $1 Deployment JSON
+  printf '%s' "$1" | jq -e '
+    (.status.observedGeneration // 0) >= .metadata.generation
+    and (.status.replicas // 0) == .spec.replicas
+    and (.status.updatedReplicas // 0) == .spec.replicas
+    and (.status.availableReplicas // 0) == .spec.replicas' >/dev/null
+}
+
 sync_dashboard() {
   local revision json have end rc=0
   revision="$(helm status "$plugin_release" --namespace "$namespace" --output json \
@@ -241,27 +249,34 @@ sync_dashboard() {
   have="$(printf '%s' "$json" \
     | jq -r '.spec.template.metadata.annotations["configiq.io/plugin-revision"] // empty')"
   if [ "$have" = "$revision" ]; then
-    log "the Dashboard already serves plugin revision $revision"
-    return 0
+    if dashboard_ready "$json"; then
+      log "the Dashboard already serves plugin revision $revision"
+      return 0
+    fi
+    log "the Dashboard is still rolling out for plugin revision $revision"
+  else
+    log "restarting $dashboard_namespace/$dashboard_deployment for plugin revision $revision"
+    kubectl --namespace "$dashboard_namespace" patch deployment "$dashboard_deployment" \
+      --type merge --patch "$(jq -nc --arg revision "$revision" \
+        '{spec: {template: {metadata: {annotations: {"configiq.io/plugin-revision": $revision}}}}}')" \
+      >/dev/null || fail "cannot restart $dashboard_namespace/$dashboard_deployment"
   fi
-  log "restarting $dashboard_namespace/$dashboard_deployment for plugin revision $revision"
-  kubectl --namespace "$dashboard_namespace" patch deployment "$dashboard_deployment" \
-    --type merge --patch "$(jq -nc --arg revision "$revision" \
-      '{spec: {template: {metadata: {annotations: {"configiq.io/plugin-revision": $revision}}}}}')" \
-    >/dev/null || fail "cannot restart $dashboard_namespace/$dashboard_deployment"
   end=$((SECONDS + ${DASHBOARD_ROLLOUT_SECONDS:-300}))
   while [ "$SECONDS" -lt "$end" ]; do
     json="$(dashboard_json)" || fail "the Dashboard disappeared during its restart"
-    if printf '%s' "$json" | jq -e '
-        (.status.observedGeneration // 0) >= .metadata.generation
-        and (.status.replicas // 0) == .spec.replicas
-        and (.status.updatedReplicas // 0) == .spec.replicas
-        and (.status.availableReplicas // 0) == .spec.replicas' >/dev/null; then
-      log "the Dashboard restarted and serves plugin revision $revision"
+    if dashboard_ready "$json"; then
+      if [ "$have" = "$revision" ]; then
+        log "the Dashboard finished rolling out and serves plugin revision $revision"
+      else
+        log "the Dashboard restarted and serves plugin revision $revision"
+      fi
       return 0
     fi
     sleep 5
   done
+  if [ "$have" = "$revision" ]; then
+    fail "the Dashboard did not finish rolling out for plugin revision $revision; it keeps rolling out, and the next run checks again"
+  fi
   fail "the Dashboard did not finish restarting; it keeps rolling out, and the next run checks again"
 }
 
@@ -385,7 +400,7 @@ upgrade_plugin_release() {
 }
 
 upgrade_plugin_manual() {
-  local chart="$plugin_chart_ref"
+  local chart="$plugin_chart_ref" state
   # An air-gapped cluster mirrors the charts it applies. If the plugin's is not
   # among them, say so and leave that release alone: refusing here would block
   # the site behind a chart the operator did not bring.
@@ -395,6 +410,12 @@ upgrade_plugin_manual() {
   fi
   if [[ "$chart" == oci://* ]]; then
     [ -n "$plugin_chart_version" ] || fail "an OCI plugin chartRef needs plugin.chartVersion"
+    state="$(fleet_state "$plugin_release")"
+    if [ "$(marker "$state" '.release // empty')" = "$plugin_chart_version" ] \
+      && same_values "$state" "$plugin_values_digest"; then
+      log "plugin already at $plugin_chart_version"
+      return 0
+    fi
     upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
       --version "$plugin_chart_version" --set "fleet.release=$plugin_chart_version"
   else
@@ -486,6 +507,9 @@ upgrade_self() {
   helm upgrade "$fleet_release" "$ref/deploy/fleet" \
     --namespace "$namespace" \
     --reset-then-reuse-values \
+    --set-string "image.repository=$fleet_image_repository" \
+    --set-string "image.tag=$want" \
+    --set-string "image.digest=" \
     --history-max 10 \
     --atomic --timeout "$timeout" \
     || fail "cannot upgrade the updater to $want; it stays at $have"

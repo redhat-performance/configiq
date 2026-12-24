@@ -45,7 +45,16 @@ printf 'kubectl %s\\n' "$*" >> "$LOG"
 case "$*" in
   *"get deployment"*)
     [ -f "$STATE/dashboard.json" ] || { echo 'Error from server (NotFound): deployments.apps "rhods-dashboard" not found' >&2; exit 1; }
-    cat "$STATE/dashboard.json"
+    if [ -f "$STATE/rollout-finishes" ]; then
+      if [ -f "$STATE/rollout-polls" ]; then
+        jq '.status.observedGeneration = .metadata.generation | .status.replicas = .spec.replicas | .status.updatedReplicas = .spec.replicas | .status.availableReplicas = .spec.replicas' "$STATE/dashboard.json"
+      else
+        touch "$STATE/rollout-polls"
+        cat "$STATE/dashboard.json"
+      fi
+    else
+      cat "$STATE/dashboard.json"
+    fi
     ;;
   *"patch deployment"*)
     revision="$(printf '%s' "$*" | jq -rR 'capture("plugin-revision\\":\\"(?<r>[0-9]+)").r')"
@@ -225,6 +234,44 @@ describe.skipIf(!hasTools)('update.sh: the Dashboard restart', () => {
     expect(result.out).toContain('did not finish restarting')
   })
 
+  it('resumes checking a rollout that timed out on the same plugin revision', () => {
+    const first = run({
+      env: { RESTART_DASHBOARD: 'true' },
+      dashboardState: dashboard(),
+      files: ['stuck'],
+    })
+    expect(first.status).not.toBe(0)
+    expect(patches(first.calls)).toHaveLength(1)
+    const incomplete = JSON.parse(readFileSync(join(first.state, 'dashboard.json'), 'utf8'))
+    expect(incomplete.spec.template.metadata.annotations['configiq.io/plugin-revision']).toBe('5')
+
+    const second = run({
+      env: { RESTART_DASHBOARD: 'true' },
+      dashboardState: incomplete,
+      files: ['rollout-finishes'],
+    })
+    expect(second.status).toBe(0)
+    expect(patches(second.calls)).toHaveLength(0)
+    expect(second.out).toContain('finished rolling out and serves plugin revision 5')
+  })
+
+  it('leaves a manual OCI plugin release alone when chart version and values match', () => {
+    const result = run({
+      channel: 'manual',
+      env: {
+        CHART_REF: 'oci://example.invalid/configiq',
+        CHART_VERSION: '1.0.0',
+        PLUGIN_CHART_REF: 'oci://example.invalid/configiq-plugin',
+        PLUGIN_CHART_VERSION: '0.2.1',
+      },
+      plugin: { revision: 5, release: '0.2.1' },
+      dashboardState: dashboard(5),
+    })
+    expect(result.status).toBe(0)
+    expect(upgrades(result.calls, 'configiq-plugin')).toHaveLength(0)
+    expect(result.out).toContain('plugin already at 0.2.1')
+  })
+
   it('does not touch the Dashboard without the switch, and says how to restart it', () => {
     const result = run({
       plugin: { revision: 5, release: 'plugin-v0.2.1' },
@@ -258,6 +305,15 @@ describe.skipIf(!hasTools)('update.sh: the updater upgrades itself', () => {
     expect(own[0]).toContain('--atomic')
     expect(result.out).toContain('the updater is now at 1.0.0')
     expect(result.calls.some((call) => call.includes('configiq-fleet:1.0.0'))).toBe(true)
+  })
+
+  it('moves its CronJob image to the target release even when the release pinned one', () => {
+    const result = run({ env, fleet: { appVersion: '0.9.0', version: '0.1.0' }, plugin: null })
+    const own = upgrades(result.calls, 'configiq-fleet')
+    expect(own).toHaveLength(1)
+    expect(own[0]).toContain('--set-string image.repository=ghcr.io/redhat-performance/configiq-fleet')
+    expect(own[0]).toContain('--set-string image.tag=1.0.0')
+    expect(own[0]).toContain('--set-string image.digest=')
   })
 
   it('does nothing when it is current, and never moves backwards', () => {
