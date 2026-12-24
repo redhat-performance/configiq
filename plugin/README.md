@@ -58,7 +58,8 @@ The full map — site, plugin, charts, protocol and troubleshooting — is
 | `src/tools.ts` | The tool list: one label and site path per console entry |
 | `extensions.ts` | Registers the app area, the nested `Community plugins → ConfigIQ` section, one entry per tool and its route |
 | `ConfigIQPage.tsx` | Frames the site at the mounted entry's path and mounts the adapter |
-| `src/site-url.ts` | Reads the framed site from `site.json` beside the bundle and validates it |
+| `src/recipes.ts` | The relay to the recipes service: calls it through the Dashboard's proxy as the user, validates the answers, checks a review is for the project and name that were asked for, and decides what to offer the site |
+| `src/site-url.ts` | Reads the framed site, and the recipes service when there is one, from `site.json` beside the bundle and validates them |
 | `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch, navigation |
 | `src/operations.ts` | `/api/k8s` calls: discovery, projects, access reviews, review dry run, create, status |
 | `webpack.config.js` | Remote name, exposed module, dependency resolution |

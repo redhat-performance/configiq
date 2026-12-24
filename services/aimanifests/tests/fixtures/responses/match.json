@@ -1,0 +1,30 @@
+[
+  {
+    "benchmarks": [],
+    "checkpoint": "org/chat",
+    "configuration": "precision: fp8\nengine: 0.31.0\nparallelism:\n  tensor: 8\nresources: null\nplacement: {}",
+    "decision": "compatible",
+    "defaults": {
+      "description": "",
+      "displayName": "",
+      "name": "glm-5-3-flash-h200-x8-mtp3",
+      "uri": "pvc://glm53-flash-model/GLM-5.3-Flash"
+    },
+    "deployable": true,
+    "entryId": "[\"chat\",\"chat-h200-tp8\",\"rhoai\",\"3.6\"]",
+    "maturity": "validated",
+    "model": "chat",
+    "newer": false,
+    "notes": "",
+    "path": "models/chat/recipes/chat-h200-tp8/recipe.yaml",
+    "platform": "rhoai 3.6",
+    "precision": "fp8",
+    "reasons": [],
+    "recipe": "chat-h200-tp8",
+    "scope": "single-node",
+    "servingArgs": "- flag: --dtype\n  value: bf16",
+    "sourceManifest": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: glm-5-3-flash-h200-x8-mtp3\nspec:\n  model:\n    name: zai-org/GLM-5.3-Flash\n    uri: pvc://glm53-flash-model/GLM-5.3-Flash\n  parallelism:\n    tensor: 8\n  replicas: 1\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - env:\n      - name: HF_TOKEN\n        valueFrom:\n          secretKeyRef:\n            key: HF_TOKEN\n            name: hf-token\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c --dtype bfloat16\n          --kv-cache-dtype fp8 --limit-mm-per-prompt '{\"image\":0,\"video\":0}' --enable-auto-tool-choice\n          --tool-call-parser glm47 --reasoning-parser glm47 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}'\n      - name: HOME\n        value: /tmp\n      - name: HF_HOME\n        value: /home/nobody/.cache/huggingface\n      - name: VLLM_USE_RUST_FRONTEND\n        value: \"0\"\n      - name: VLLM_ENGINE_READY_TIMEOUT_S\n        value: \"1800\"\n      name: main\n      resources:\n        limits:\n          cpu: \"32\"\n          memory: 384Gi\n          nvidia.com/gpu: \"8\"\n        requests:\n          cpu: \"32\"\n          memory: 384Gi\n          nvidia.com/gpu: \"8\"\n      startupProbe:\n        failureThreshold: 240\n        periodSeconds: 10\n      volumeMounts:\n      - mountPath: /dev/shm\n        name: dshm\n    volumes:\n    - emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n      name: dshm\n",
+    "sourceSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "suggested": true
+  }
+]

@@ -58,8 +58,9 @@ before relying on them, including that a direct call to the Service from another
 pod is refused. See
 [the roadmap](community-plugin/README.md) for what is verified.
 
-The console does not call the service yet. The plugin relay and the site page
-that use it are separate changes.
+The plugin relays the framed site's requests to the service, as the signed-in
+user, and tells the site the service is available only when it answered that
+user. The site page that uses it is a separate change.
 
 ## Creating a deployment from a result
 
