@@ -39,9 +39,24 @@ export function runHardware(hardware: string): string {
   return hardware.replace(/^nvidia-(.+)-x(\d+)$/, '$2 × $1').toUpperCase();
 }
 
-/** "rhoai 3.5" as "RHOAI 3.5". */
+/**
+ * Platform names as a reader knows them, over the ids the catalog records.
+ *
+ * The catalog writes a release as a product token and a version (`rhoai 3.5`,
+ * `vllm v0.31.0`); the product token is a lower-case identifier, not a name a
+ * reader would recognise. A map, not a record: a platform id a link carries
+ * must not reach properties every object inherits.
+ */
+const PLATFORM_DISPLAY_LABELS = new Map([
+  ['rhoai', 'RHOAI'],
+  ['vllm', 'vLLM'],
+]);
+
+/** "rhoai 3.5" as "RHOAI 3.5" and "vllm v0.31.0" as "vLLM v0.31.0". */
 export function platformLabel(value: string): string {
-  return value.trim().replace(/^rhoai /i, 'RHOAI ');
+  const [name, ...rest] = value.trim().split(/\s+/);
+  const display = PLATFORM_DISPLAY_LABELS.get(name.toLowerCase());
+  return display ? [display, ...rest].join(' ') : value.trim();
 }
 
 /**

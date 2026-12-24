@@ -64,9 +64,15 @@ async function refusal(response: Response, fallback: string): Promise<CatalogErr
   )
 }
 
-export async function fetchCatalog(query: CatalogQuery, signal?: AbortSignal): Promise<CatalogBrowse> {
+/** The query parameters the catalog request carries for a view. */
+export function catalogParams(query: CatalogQuery): URLSearchParams {
   const params = new URLSearchParams()
   for (const [name, value] of Object.entries(query)) if (value) params.set(name, value)
+  return params
+}
+
+export async function fetchCatalog(query: CatalogQuery, signal?: AbortSignal): Promise<CatalogBrowse> {
+  const params = catalogParams(query)
   let response: Response
   try {
     response = await fetch(`/api/recipes/catalog?${params}`, { headers: { Accept: 'application/json' }, signal })

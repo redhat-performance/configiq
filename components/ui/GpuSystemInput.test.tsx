@@ -92,6 +92,29 @@ describe('GpuSystemInput grouping and specs', () => {
     expect(container.textContent).toContain('4.8 TB/s · 989 TFLOPS')
     expect(container.textContent).not.toContain('141 GB · 4.8 TB/s')
   })
+
+  it('shows the system a differently-cased value names, without rewriting the value', async () => {
+    // A link can spell an id differently than the catalog does. The system it
+    // selects must still be visible, and the option marked selected, while the
+    // value the request carries stays as the link wrote it.
+    const { onChange } = await mount({ value: 'H200_SXM' })
+    expect(toggle().textContent).toContain('NVIDIA H200')
+    expect(toggle().textContent).toContain('141 GB')
+    expect(container.textContent).toContain('4.8 TB/s · 989 TFLOPS')
+
+    await open()
+    const selected = [...document.querySelectorAll<HTMLElement>('.pf-v6-c-menu__item')]
+      .filter(item => item.getAttribute('aria-selected') === 'true')
+    expect(selected).toHaveLength(1)
+    expect(selected[0].textContent).toContain('NVIDIA H200')
+
+    // Choosing it still reports the catalog's own id, not the link's spelling.
+    await act(async () => {
+      optionContaining('NVIDIA H200').click()
+      await Promise.resolve()
+    })
+    expect(onChange).toHaveBeenCalledWith('h200_sxm')
+  })
 })
 
 describe('GpuSystemInput all-option mode', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  bareCard, benchmarkLabel, classLabel, graphable, huggingFaceUrl, manifestFileName, playbooksUrl,
+  bareCard, benchmarkLabel, classLabel, graphable, huggingFaceUrl, manifestFileName, platformLabel, playbooksUrl,
   runHardware, runQualifiers, searchModels, searchTarget, sortedSweep, testedElsewhere,
 } from './format';
 
@@ -56,6 +56,20 @@ describe('benchmarks', () => {
     expect(testedElsewhere({ tested: 'RHOAI 3.6' }, 'rhoai 3.6')).toBeNull();
     expect(testedElsewhere({ tested: 'rhoai 3.5' }, 'rhoai 3.6')).toBe('RHOAI 3.5');
     expect(testedElsewhere({ tested: '' }, 'rhoai 3.6')).toBeNull();
+  });
+
+  it('names a platform the way a reader knows it', () => {
+    expect(platformLabel('rhoai 3.5')).toBe('RHOAI 3.5');
+    expect(platformLabel('RHOAI 3.6')).toBe('RHOAI 3.6');
+    expect(platformLabel('vllm v0.31.0')).toBe('vLLM v0.31.0');
+    // A platform the mapping does not know is shown as recorded, not guessed at.
+    expect(platformLabel('sglang 0.5')).toBe('sglang 0.5');
+    expect(platformLabel('  rhoai  3.5  ')).toBe('RHOAI 3.5');
+    expect(platformLabel('')).toBe('');
+    // A link can carry a platform id that reaches no mapping entry; it must not
+    // reach the properties every object inherits either.
+    expect(platformLabel('__proto__ 3.6')).toBe('__proto__ 3.6');
+    expect(platformLabel('constructor 3.6')).toBe('constructor 3.6');
   });
 
   it('qualifies the figures with or without a sweep', () => {

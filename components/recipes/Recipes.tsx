@@ -2,15 +2,22 @@
 
 import * as React from 'react';
 import {
+  Accordion, AccordionContent, AccordionItem, AccordionToggle,
   Alert, AlertActionLink, Button, Card, CardBody, Form, FormGroup, FormSelect, FormSelectOption, SearchInput,
   Spinner, TextArea,
 } from '@patternfly/react-core';
 import { z } from 'zod';
 
+import { CopyLinkButton } from '@/components/help/CopyLinkButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { FieldHelp } from '@/components/ui/FieldHelp';
+import { WarningPanel } from '@/components/ui/WarningPanel';
 import { useEmbed } from '@/contexts/EmbedContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useCapabilityProbe } from '@/lib/hooks/useCapabilities';
+import { recipesLink } from '@/lib/deep-links/pages';
+import { defineAccessors } from '@/lib/deep-links/shared-view';
+import { useSharedView } from '@/lib/deep-links/useSharedView';
 import { RecipesRequestError } from '@/lib/embed/bridge';
 import {
   bareCard, classLabel, searchModels, searchTarget,
@@ -59,36 +66,76 @@ export default function Recipes() {
   // out of sight, until the dialog is closed; it cannot start anything new.
   const [dialogOpen, setDialogOpen] = React.useState(false);
 
+  // The catalog view's filters, lifted here so the shared view beside the title
+  // and the browser below always describe the same state.
+  const [model, setModel] = React.useState('');
+  const [gpu, setGpu] = React.useState('');
+  const [platform, setPlatform] = React.useState('');
+  const shared = useSharedView(recipesLink, {
+    fields: defineAccessors(recipesLink, {
+      model: { read: () => model || undefined, write: value => setModel(value) },
+      gpu: { read: () => gpu || undefined, write: value => setGpu(value) },
+      platform: { read: () => platform || undefined, write: value => setPlatform(value) },
+    }),
+    // The link describes the catalog view; the cluster-matching view sends
+    // nothing a link could carry, so it is never ready to apply one.
+    ready: browsing,
+    // A link states every filter it means to narrow by; one it leaves out is
+    // "no filter", the same meaning the builder gives an empty value, so a
+    // link copied after clearing a filter round-trips.
+    absent: { model: '', gpu: '', platform: '' },
+  });
+
   return (
-    <div className={styles.page}>
-      <div>
-        <h1 className="gc-page-title">Recipes</h1>
-        <p className={styles.subtitle}>
-          {browsing
-            ? 'Choose a model to see the recipes published for it, with the benchmark results behind them.'
-            : "Choose a model to see benchmark results and the recipes that match your cluster's approved hardware."}
-        </p>
-      </div>
-      {browsing && <CatalogBrowser />}
-      {!offer && !browsing && (decided ? (
-        <Alert isInline variant="info" title="Recipes are not available here">
-          {framed
-            ? 'This page matches published recipes to the hardware your cluster administrator has approved. It needs the '
-              + 'recipes service installed beside the dashboard plugin, and access to it for your account. Ask your '
-              + 'administrator, or see the recipes section of the documentation.'
-            : capabilities.recipes.reason
-              ?? 'This deployment has no recipes service, so there is nothing to browse. See the recipes section of the documentation.'}
-        </Alert>
-      ) : (
-        <div className={styles.status} role="status">
-          <Spinner size="md" aria-label="Looking for the recipes service" /> Looking for the recipes service…
-        </div>
-      ))}
-      {(offer || dialogOpen) && (
-        <div data-recipes-page style={{ display: offer ? 'contents' : 'none' }}>
-          <Browser onDialog={setDialogOpen} />
-        </div>
+    <div
+      className={styles.pageShell}
+      style={{ '--page-actions-inset-x': '32px', '--page-actions-inset-y': '24px' } as React.CSSProperties}
+    >
+      {browsing && (
+        <PageActions>
+          <CopyLinkButton getUrl={shared.build} />
+        </PageActions>
       )}
+      <div className={styles.page}>
+        <div>
+          <h1 className="gc-page-title">Recipes</h1>
+          <p className={styles.subtitle}>
+            {browsing
+              ? 'Choose a model to see the recipes published for it, with the benchmark results behind them.'
+              : "Choose a model to see benchmark results and the recipes that match your cluster's approved hardware."}
+          </p>
+        </div>
+        {browsing && shared.warnings.length > 0 && <WarningPanel warnings={shared.warnings} />}
+        {browsing && (
+          <CatalogBrowser
+            model={model}
+            gpu={gpu}
+            platform={platform}
+            onModelChange={setModel}
+            onGpuChange={setGpu}
+            onPlatformChange={setPlatform}
+          />
+        )}
+        {!offer && !browsing && (decided ? (
+          <Alert isInline variant="info" title="Recipes are not available here">
+            {framed
+              ? 'This page matches published recipes to the hardware your cluster administrator has approved. It needs the '
+                + 'recipes service installed beside the dashboard plugin, and access to it for your account. Ask your '
+                + 'administrator, or see the recipes section of the documentation.'
+              : capabilities.recipes.reason
+                ?? 'This deployment has no recipes service, so there is nothing to browse. See the recipes section of the documentation.'}
+          </Alert>
+        ) : (
+          <div className={styles.status} role="status">
+            <Spinner size="md" aria-label="Looking for the recipes service" /> Looking for the recipes service…
+          </div>
+        ))}
+        {(offer || dialogOpen) && (
+          <div data-recipes-page style={{ display: offer ? 'contents' : 'none' }}>
+            <Browser onDialog={setDialogOpen} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -119,6 +166,7 @@ function Browser({ onDialog }: { onDialog: (open: boolean) => void }) {
   const [nodeType, setNodeType] = React.useState('');
   const [project, setProject] = React.useState('');
   const [placement, setPlacement] = React.useState('');
+  const [placementOpen, setPlacementOpen] = React.useState(false);
   const [model, setModel] = React.useState('');
   const [rows, setRows] = React.useState<Recipe[] | null>(null);
   // The project the rows were matched for. A match without one marks nothing
@@ -327,20 +375,31 @@ function Browser({ onDialog }: { onDialog: (open: boolean) => void }) {
             <div className={styles.actions}>
               {target && <Button type="submit" isDisabled={!!busy || !nodeType}>Find recipes</Button>}
               <Link href="/recommend" label="Size another model" />
-              <details className={styles.placement}>
-                <summary>Placement constraints{placement.trim() && ' · Custom'}</summary>
-                <p>{nodeType || 'No hardware class selected'} · platform {options.platform ?? 'unknown'} · hardware
-                  captured {new Date(options.capturedAt).toLocaleString()}</p>
-                <p>Labels in the approved hardware export: {options.labels.join(', ') || 'none'}</p>
-                <TextArea
-                  aria-label="Placement YAML"
-                  rows={6}
-                  value={placement}
-                  isDisabled={!!busy}
-                  placeholder={'nodeSelector:\n  topology.kubernetes.io/zone: zone-a\n# Also: roleSelectors, requiredAffinity, roleAffinities'}
-                  onChange={(_, value) => reset(() => setPlacement(value))}
-                />
-              </details>
+              <div className={styles.placement}>
+                <Accordion>
+                  <AccordionItem isExpanded={placementOpen}>
+                    <AccordionToggle
+                      id="recipe-placement-toggle"
+                      onClick={() => setPlacementOpen(!placementOpen)}
+                    >
+                      Placement constraints{placement.trim() && ' · Custom'}
+                    </AccordionToggle>
+                    <AccordionContent aria-labelledby="recipe-placement-toggle">
+                      <p>{nodeType || 'No hardware class selected'} · platform {options.platform ?? 'unknown'} · hardware
+                        captured {new Date(options.capturedAt).toLocaleString()}</p>
+                      <p>Labels in the approved hardware export: {options.labels.join(', ') || 'none'}</p>
+                      <TextArea
+                        aria-label="Placement YAML"
+                        rows={6}
+                        value={placement}
+                        isDisabled={!!busy}
+                        placeholder={'nodeSelector:\n  topology.kubernetes.io/zone: zone-a\n# Also: roleSelectors, requiredAffinity, roleAffinities'}
+                        onChange={(_, value) => reset(() => setPlacement(value))}
+                      />
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              </div>
             </div>
           </Form>
         </CardBody>

@@ -14,6 +14,17 @@
   display: block;
 }
 
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.labelGroup .label {
+  margin: 0;
+}
+
 /* ─── PatternFly MenuToggle overrides ─── */
 .menuToggle {
   min-height: 42px;

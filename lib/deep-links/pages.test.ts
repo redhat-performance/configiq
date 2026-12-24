@@ -4,6 +4,7 @@ import {
   gpuExplorerLink,
   hybridSavingsLink,
   kvCacheLink,
+  recipesLink,
   recommendLink,
   scorecardLink,
   validationCompareLink,
@@ -11,6 +12,7 @@ import {
   type RecommendLinkValues,
   type ScorecardLinkValues,
 } from './pages';
+import { catalogParams } from '@/lib/recipes/catalog';
 import {
   SCORECARD_METRICS,
   SCORECARD_RELEASE_MATCH,
@@ -237,6 +239,24 @@ describe('page link contracts', () => {
       expect(Object.keys(link.fields)).not.toContain('result');
       expect(Object.keys(link.fields)).not.toContain('gpus');
     }
+  });
+});
+
+describe('recipes link', () => {
+  it('carries the catalog filters exactly as the catalog request writes them', () => {
+    const values = { model: 'chat', gpu: 'H200', platform: 'rhoai 3.6' };
+    const built = recipesLink.build(values);
+
+    expect(built.startsWith('/recipes?')).toBe(true);
+    expect(recipesLink.parse(query(built)).values).toEqual(values);
+    expect(Object.fromEntries(catalogParams(values).entries())).toEqual(values);
+  });
+
+  it('reads a partial view and reports what it does not know', () => {
+    const parsed = recipesLink.parse('?model=chat&entry=chat-h200-tp8');
+
+    expect(parsed.values).toEqual({ model: 'chat' });
+    expect(parsed.warnings).toEqual(['Ignored unknown parameter "entry".']);
   });
 });
 

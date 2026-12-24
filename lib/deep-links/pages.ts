@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   MAX_ID_LENGTH,
+  MAX_MODEL_LENGTH,
   MAX_SEQUENCE_LENGTH,
   PROVENANCE_FIELDS,
   SERVING_MODES,
@@ -183,9 +184,24 @@ export const scorecardLink = defineLink('/validation/scorecard', {
   pair: text(MAX_ID_LENGTH),
 });
 
+/**
+ * The published-recipe catalog a reader with no cluster browses. The fields are
+ * the catalog request's own keys, and each value is what the catalog recorded:
+ * a model's card id, an accelerator model, a release written as the service
+ * writes it. The cluster-matching view sends nothing a link could carry — its
+ * inputs are this cluster's approved hardware and projects — so only the
+ * catalog view is shareable.
+ */
+export const recipesLink = defineLink('/recipes', {
+  model: text(MAX_MODEL_LENGTH),
+  gpu: text(MAX_ID_LENGTH),
+  platform: text(MAX_ID_LENGTH),
+});
+
 export type RecommendLinkValues = LinkValues<typeof recommendLink.fields>;
 export type KvCacheLinkValues = LinkValues<typeof kvCacheLink.fields>;
 export type GpuExplorerLinkValues = LinkValues<typeof gpuExplorerLink.fields>;
 export type HybridSavingsLinkValues = LinkValues<typeof hybridSavingsLink.fields>;
 export type ValidationCompareLinkValues = LinkValues<typeof validationCompareLink.fields>;
 export type ScorecardLinkValues = LinkValues<typeof scorecardLink.fields>;
+export type RecipesLinkValues = LinkValues<typeof recipesLink.fields>;

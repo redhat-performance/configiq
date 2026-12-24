@@ -361,7 +361,9 @@ export async function selectModel(page: Page, inputId: string, model: string) {
 }
 
 export async function selectSystem(page: Page, inputId: string, name: string) {
-  const field = page.locator(`label[for="${inputId}"]`).locator('..')
+  // The label sits beside its help trigger in a group inside the component's
+  // wrapper, so step up to the nearest div that contains the toggle.
+  const field = page.locator(`label[for="${inputId}"]`).locator('xpath=ancestor::div[1]')
   await expect(field.getByRole('button')).not.toHaveText('Select GPU system…')
   await field.getByRole('button').click()
   const option = page.getByRole('option').filter({ hasText: name })

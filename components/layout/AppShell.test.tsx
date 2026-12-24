@@ -148,13 +148,13 @@ describe('sidebar tools', () => {
 describe('Recipes in the sidebar', () => {
   const offer = { match: { available: true, reason: null }, liveReview: { available: false, reason: 'x' }, deployableTargets: [] };
 
-  it('is offered only when the console said it has recipes, and right after Recommend sizing', async () => {
+  it('is offered only when the console said it has recipes, and right after Saved results', async () => {
     embed.recipes = offer;
     await render();
 
     const labels = navLabels();
     expect(labels).toContain('Recipes');
-    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Saved results') + 1);
   });
 
   it('is offered when this deployment has a recipes service to browse, with no console at all', async () => {
@@ -162,7 +162,7 @@ describe('Recipes in the sidebar', () => {
     await render();
 
     const labels = navLabels();
-    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Saved results') + 1);
     expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
   });
 

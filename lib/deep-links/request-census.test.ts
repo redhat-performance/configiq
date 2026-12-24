@@ -5,6 +5,7 @@ import { buildPredictRequestBody, type EstimateAdapterInput } from '@/lib/api/es
 import type { RecommendRequest } from '@/lib/api/schemas';
 import type { KvCacheCalcRequest } from '@/lib/api/schemas';
 import { buildHybridSizingRequest } from '@/lib/hybrid-savings/sizing-request';
+import { catalogParams } from '@/lib/recipes/catalog';
 import {
   buildDataParams,
   buildResolveParams,
@@ -13,6 +14,7 @@ import {
   gpuExplorerLink,
   hybridSavingsLink,
   kvCacheLink,
+  recipesLink,
   recommendLink,
   scorecardLink,
   validationCompareLink,
@@ -292,6 +294,15 @@ const scorecardCensus: RequestCensus = {
   },
 };
 
+const recipesCensus: RequestCensus = {
+  page: '/recipes',
+  request: {
+    model: { from: ['model'] },
+    gpu: { from: ['gpu'] },
+    platform: { from: ['platform'] },
+  },
+};
+
 describe('every request key is accounted for by a link field', () => {
   it('/predict', () => {
     expect(
@@ -348,14 +359,24 @@ describe('every request key is accounted for by a link field', () => {
   });
 });
 
-it('/hybrid-savings', () => {
-  const payload = buildHybridSizingRequest({
-    model: 'Qwen/Qwen3-32B', backend: 'vllm', simulator: 'aisim', backendVersion: '0.31.0',
-    averageInputTokens: 4096, averageOutputTokens: 512, targetTtftMs: 1000, targetTpotMs: 30,
-    targetConcurrency: 100, prefixTokens: 512, modelConfig: { hidden_size: 4096 },
-  }, 'h200_sxm');
-  expect(auditRequestCensus(Object.keys(hybridSavingsLink.fields), hybridSavingsCensus, payload)).toEqual([]);
-});
+  it('/hybrid-savings', () => {
+    const payload = buildHybridSizingRequest({
+      model: 'Qwen/Qwen3-32B', backend: 'vllm', simulator: 'aisim', backendVersion: '0.31.0',
+      averageInputTokens: 4096, averageOutputTokens: 512, targetTtftMs: 1000, targetTpotMs: 30,
+      targetConcurrency: 100, prefixTokens: 512, modelConfig: { hidden_size: 4096 },
+    }, 'h200_sxm');
+    expect(auditRequestCensus(Object.keys(hybridSavingsLink.fields), hybridSavingsCensus, payload)).toEqual([]);
+  });
+
+  it('/recipes', () => {
+    // The catalog request is the only same-origin request the browsing view
+    // sends; the cluster-matching view talks to the console's channel, which
+    // no link describes.
+    const payload = Object.fromEntries(
+      catalogParams({ model: 'chat', gpu: 'H200', platform: 'rhoai 3.6' }).entries(),
+    );
+    expect(auditRequestCensus(Object.keys(recipesLink.fields), recipesCensus, payload)).toEqual([]);
+  });
 
 describe('pages that submit no request', () => {
   it('/gpu-explorer filters a catalog response it has already received', () => {

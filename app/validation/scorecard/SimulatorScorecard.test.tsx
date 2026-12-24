@@ -425,7 +425,8 @@ function button(label: string): HTMLButtonElement | undefined {
 }
 
 function gpuToggle(): HTMLButtonElement {
-  const wrapper = container.querySelector('label[for="scorecard-gpu"]')?.parentElement;
+  // The label sits beside its help trigger in a group inside the wrapper.
+  const wrapper = container.querySelector('label[for="scorecard-gpu"]')?.closest('div');
   const toggle = wrapper?.querySelector<HTMLButtonElement>('.pf-v6-c-menu-toggle');
   if (!toggle) throw new Error('GPU control not rendered');
   return toggle;
