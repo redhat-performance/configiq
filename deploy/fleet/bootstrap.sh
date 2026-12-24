@@ -335,6 +335,11 @@ fleet_args=(
 )
 [ "$self_upgrade" = true ] && [ "$channel" = release ] \
   && fleet_args+=(--set selfUpgrade.enabled=true)
+# Helm 4 applies server-side and refuses a field somebody else edited by hand.
+# This script is what owns the updater's release, so it takes those fields back.
+if grep -q -- '--force-conflicts' <<<"$(helm upgrade --help 2>&1)"; then
+  fleet_args+=(--force-conflicts)
+fi
 mutate helm upgrade --install "$fleet_release" "$workdir/site/deploy/fleet" "${fleet_args[@]}" \
   --history-max 10 --wait
 
@@ -381,11 +386,20 @@ fi
 # --- check what it says about itself ------------------------------------------
 
 if [ "$dry_run" != true ]; then
+  # Many lab clusters serve a certificate the client does not trust, so the
+  # answers are read without verification; what the certificate is, is reported
+  # beside them because a browser has to trust it too for the Dashboard to frame
+  # the site.
   log "checking $site_url"
   for path in /api/version /api/integration; do
     printf '%s: ' "$path"
-    curl -fsS --max-time 20 "$site_url$path" || printf 'unreachable'
+    curl -fsSk --max-time 20 "$site_url$path" || printf 'unreachable'
     printf '\n'
   done
+  if curl -fsS --max-time 20 -o /dev/null "$site_url/api/health" 2>/dev/null; then
+    log "the site's certificate is trusted by this client"
+  else
+    log "NOTE: this client does not trust the site's certificate; a browser must trust it as well (or the cluster's ingress CA) before the Dashboard can frame the site"
+  fi
 fi
 log "done"
