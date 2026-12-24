@@ -357,6 +357,35 @@ describe('deploying', () => {
     expect(host.textContent).toContain('No project this service covers lets you create deployments');
   });
 
+  it('keeps an open deployment dialog when the console stops offering recipes, and lets nothing new start', async () => {
+    await openModel();
+    await click(buttons('Deploy')[0]);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    // A probe that is not answered withdraws the offer.
+    embed.recipes = null;
+    await render();
+    await settle();
+
+    // The dialog, with whatever it says about an attempted submission, is still there.
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Deploy chat-h200-tp8');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Deployment is no longer available here.');
+    // The page behind it is out of sight and offers nothing.
+    expect((host.querySelector('[data-recipes-page]') as HTMLElement).style.display).toBe('none');
+    expect(host.textContent).toContain('Looking for the recipes service');
+    const create = [...document.querySelectorAll('button')].find(node => node.textContent === 'Review deployment');
+    expect(create?.hasAttribute('disabled')).toBe(true);
+
+    // Closing it takes the hidden page with it.
+    await click([...document.querySelectorAll('button')].find(node => node.textContent === 'Close') as HTMLButtonElement);
+    expect(host.querySelector('[data-recipes-page]')).toBeNull();
+  });
+
+  it('shows the page as before when the offer is still there', async () => {
+    await openModel();
+    expect((host.querySelector('[data-recipes-page]') as HTMLElement).style.display).toBe('contents');
+  });
+
   it('opens the deployment dialog for the recipe, in the project the reader chose', async () => {
     await openModel();
     await click(buttons('Deploy')[0]);

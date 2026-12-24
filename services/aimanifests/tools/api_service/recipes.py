@@ -243,7 +243,11 @@ class Recipes:
                 "snapshot_changed", "Hardware or recipe data changed. Reload and select again."
             )
         project = _project_name(selection["project"])
-        if self.project and project not in self.projects:
+        # A blank project is matching without a deployment target, which is what a
+        # reader who may not create anywhere does. Nothing is deployable for it
+        # (`describe` requires a project this service covers), and a review of it
+        # is refused as not deployable. A named project must be one it covers.
+        if self.project and project is not None and project not in self.projects:
             raise ManifestsError("project_mismatch", "That project is not one this service was configured for.")
         constraints = parse_placement(selection["placement"])
         try:

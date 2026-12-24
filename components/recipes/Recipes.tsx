@@ -52,6 +52,11 @@ function sizingHref(checkpoint: string): string | undefined {
 export default function Recipes() {
   const { recipes: offer, answered } = useEmbed();
   const waited = useWaitedLong(answered && offer === null);
+  // A console that stops answering withdraws the offer, and a dialog that has
+  // already attempted a submission is the only place that says to look for a
+  // deployment before creating another. So the page that holds it stays mounted,
+  // out of sight, until the dialog is closed; it cannot start anything new.
+  const [dialogOpen, setDialogOpen] = React.useState(false);
 
   return (
     <div className={styles.page}>
@@ -61,9 +66,7 @@ export default function Recipes() {
           Choose a model to see benchmark results and the recipes that match your cluster&apos;s approved hardware.
         </p>
       </div>
-      {offer ? (
-        <Browser />
-      ) : answered && waited ? (
+      {!offer && (answered && waited ? (
         <Alert isInline variant="info" title="Recipes are not available here">
           This page matches published recipes to the hardware your cluster administrator has approved. It needs the
           recipes service installed beside the dashboard plugin, and access to it for your account. Ask your
@@ -73,12 +76,17 @@ export default function Recipes() {
         <div className={styles.status} role="status">
           <Spinner size="md" aria-label="Looking for the recipes service" /> Looking for the recipes service…
         </div>
+      ))}
+      {(offer || dialogOpen) && (
+        <div data-recipes-page style={{ display: offer ? 'contents' : 'none' }}>
+          <Browser onDialog={setDialogOpen} />
+        </div>
       )}
     </div>
   );
 }
 
-function Browser() {
+function Browser({ onDialog }: { onDialog: (open: boolean) => void }) {
   const embed = useEmbed();
   const { recipes: offer, canDeploy } = embed;
   // The console is probed every 15 seconds and each answer replaces the context
@@ -110,6 +118,10 @@ function Browser() {
   const [error, setError] = React.useState('');
   const [stale, setStale] = React.useState(false);
   const [deploying, setDeploying] = React.useState<Recipe | null>(null);
+  React.useEffect(() => {
+    onDialog(deploying !== null);
+    return () => onDialog(false);
+  }, [deploying, onDialog]);
   const results = React.useRef<HTMLDivElement>(null);
   const locked = React.useRef(false);
 
