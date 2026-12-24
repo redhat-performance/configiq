@@ -136,10 +136,11 @@ paths:
           fails, the service logs the failure and uses the wide
           `1 .. min(ceiling, 16)` fallback window instead of returning an early
           error. BLIS has no native Pareto
-          command, so the service enumerates topology and closed-loop
-          concurrency combinations, runs each, and computes the non-dominated
-          set itself; `sweep.algorithm="enumerate"` and
-          `sweep.budget_exhausted` report whether the whole grid ran. BLIS
+          command, so the service plans which topology and closed-loop
+          concurrency combinations to run, runs them in parallel, and computes
+          the non-dominated set itself; `sweep.algorithm="screened_enumeration"`
+          reports what the grid held, what ran and why the rest did not, and
+          `sweep.budget_exhausted` whether the time budget stopped the plan. BLIS
           includes P/D topologies only when the request names a supported
           `fabric`, and a workload may still have no feasible disaggregated
           point.
@@ -385,6 +386,20 @@ paths:
         device memory, so `memory_fraction_kind=of_free` and the quantization
         and tolerance options it does not model are refused with 422 rather
         than mapped onto a different setting.
+
+        A pool can also be described by an `engine` section a previous run
+        reported (`include=engine`, including a Pareto candidate's own
+        `engine`) and a `role` of it: the pool's parallelism, quantization,
+        batch and context limits, and memory fraction are read from that role,
+        so a caller forwards what it saved instead of translating limits into
+        the sizing fields. A section sizes one role per request (a
+        disaggregated one needs `role`, and a client asks once per pool).
+        Sizing fields sent beside `engine` are refused, `model_path` must name
+        the section's model, and a limit the section does not state is never
+        guessed: `tensor_parallel_size` and `max_num_seqs` are required, and the
+        served context falls back only to `isl + osl`. Sending `isl` and `osl`
+        adds `kv_per_request_bytes` to the answer. The answer names the
+        `simulator` that produced it and the `role` it sized.
 
         Use the `include` query parameter to add `debug`, which returns the
         snippet that reproduces this estimate.
@@ -1432,14 +1447,52 @@ components:
           nullable: true
           example: random
           description: |
-            Sampler used by AISim (`random` or `bayesian`). BLIS enumerates
-            its candidate grid and reports `enumerate`. Capacity sizing also
-            enumerates and reports `enumerate` with `budget_exhausted=false`.
+            Sampler used by AISim (`random` or `bayesian`). BLIS's Pareto sweep
+            plans which points of its topology-by-load grid to run and reports
+            `screened_enumeration`; its other searches enumerate their
+            candidates and report `enumerate`. Capacity sizing also enumerates
+            and reports `enumerate` with `budget_exhausted=false`.
         seed: { type: integer, nullable: true }
-        max_trials: { type: integer, nullable: true, description: Total trial budget, split across searched deployment modes. }
+        max_trials:
+          type: integer
+          nullable: true
+          description: |
+            Total trial budget, split across searched deployment modes. For a
+            planned sweep, the size of the full grid the plan chose from.
         evaluated: { type: integer, nullable: true }
         feasible: { type: integer, nullable: true }
         timed_out: { type: integer, nullable: true }
+        skipped_exact:
+          type: integer
+          nullable: true
+          description: |
+            Planned sweeps only. Grid points not run because they could not
+            change the frontier: a pool with more workers than requests in
+            flight (strictly dominated), or a load above one that clearly missed
+            a latency bound (latency does not improve with load).
+        skipped_screened:
+          type: integer
+          nullable: true
+          description: |
+            Planned sweeps only. Grid points not run because their topology was
+            beaten by more than the screening tolerance in both objectives at
+            every anchor load. This is a heuristic; `skipped_exact` is not.
+        skipped_unrun:
+          type: integer
+          nullable: true
+          description: |
+            Planned sweeps only. Points the plan meant to run that the run cap
+            or the time budget stopped. Non-zero with `budget_exhausted=true`
+            means the frontier may be partial.
+        anchor_concurrency:
+          type: array
+          nullable: true
+          items: { type: integer }
+          description: Planned sweeps only. The loads every topology was screened at.
+        parallelism:
+          type: integer
+          nullable: true
+          description: Planned sweeps only. Simulator processes the sweep ran at once.
         budget_exhausted:
           type: boolean
           description: |
@@ -1568,10 +1621,25 @@ components:
         available:
           type: boolean
           description: Whether the stage produced a prediction for this sweep.
+        reason_code:
+          type: string
+          nullable: true
+          enum: [case_not_covered, no_candidates, out_of_budget, timeout, failed, null]
+          description: |
+            Why no prediction exists, when `available` is false; null when it
+            is available. `case_not_covered`: the stage holds no figures for
+            this model or chip, so it declines rather than invent them.
+            `no_candidates`: the sweep produced no Result to predict from.
+            `out_of_budget`: no time remained in the sweep's budget.
+            `timeout`: the prediction ran past its time limit. `failed`: the
+            prediction could not be produced or read. A client may receive a
+            code added later; it treats an unknown code as `failed`.
         reason:
           type: string
           nullable: true
-          description: Why no prediction exists, when `available` is false.
+          description: |
+            A plain-language sentence for `reason_code`, when `available` is
+            false. It carries no command-line flags or internal diagnostics.
         epsilon:
           type: number
           nullable: true
@@ -2671,6 +2739,39 @@ components:
           nullable: true
           description: Pre-fetched HuggingFace model config.json. Skips the HF download when supplied.
           default: null
+        engine:
+          nullable: true
+          default: null
+          description: |
+            An engine section a previous run reported. The pool is sized from
+            one role of it. The sizing fields (`backend`, `backend_version`,
+            `max_num_tokens`, `max_batch_size`, `memory_fraction_kind`,
+            `memory_fraction_value`, `tp_size`, `pp_size`, `attention_dp_size`,
+            `moe_tp_size`, `moe_ep_size`, `gemm_quant_mode`, `moe_quant_mode`,
+            `kvcache_quant_mode`, `fmha_quant_mode`, `comm_quant_mode`,
+            `tolerance_fraction`) come from the section and are refused beside
+            it with 422.
+          $ref: '#/components/schemas/EngineSection'
+        role:
+          type: string
+          nullable: true
+          enum: [agg, prefill, decode]
+          default: null
+          description: |
+            Which role of `engine` to size. Optional for an aggregated section;
+            required for a disaggregated one. Refused without `engine`.
+        isl:
+          type: integer
+          nullable: true
+          minimum: 1
+          default: null
+          description: Input length of the workload the pool serves. Send it with `osl`.
+        osl:
+          type: integer
+          nullable: true
+          minimum: 1
+          default: null
+          description: Output length of the workload the pool serves. Send it with `isl`.
 
     MemoryResponse:
       type: object
@@ -2704,6 +2805,20 @@ components:
             for a simulator that reports no per-pool record.
           items:
             $ref: '#/components/schemas/MemoryPool'
+        role:
+          type: string
+          nullable: true
+          enum: [agg, prefill, decode]
+          description: |
+            The role of the request's `engine` section this answer sized. Null
+            when the request described the pool with the sizing fields.
+        kv_per_request_bytes:
+          type: integer
+          nullable: true
+          description: |
+            KV cache one request of `isl + osl` tokens holds on one GPU, which
+            is `kv_size_per_token_bytes` times that length. Null when the
+            request stated no workload.
         warnings:
           type: array
           description: |

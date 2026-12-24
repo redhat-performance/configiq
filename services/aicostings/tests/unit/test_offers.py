@@ -103,7 +103,7 @@ COREWEAVE_FIXTURE = Path(__file__).parents[1] / "fixtures" / "coreweave_pricing_
 @pytest.mark.parametrize("provider,region,instance,label", [
     ("aws", "aws.us-east-1", "p5.48xlarge", "AWS public instance price"),
     ("azure", "azure.eastus", "Standard_ND96amsr_A100_v4", "Microsoft Azure public instance price"),
-    ("gcp", "gcp.us-central1", "GCP a2-ultragpu-8g", "Google Cloud public instance price"),
+    ("gcp", "gcp.us-central1", "a2-ultragpu-8g", "Google Cloud public instance price"),
     ("ibmcloud", "ibmcloud.us-south", "gx3d-160x1792x8h100", "IBM Cloud public instance price"),
     ("newcloud", "newcloud.mars", "x1", "NEWCLOUD public instance price"),
 ])
@@ -221,7 +221,7 @@ def test_gcp_requires_all_machine_components_and_rejects_ambiguous_prices():
     offers = parse_gcp_a2_prices(skus, ["us-central1"])
     assert [record.gpu_count for record in offers] == [1, 2, 4, 8]
     for record in offers:
-        assert record.instance_name == f'GCP a2-ultragpu-{record.gpu_count}g'
+        assert record.instance_name == f'a2-ultragpu-{record.gpu_count}g'
         assert record.hourly_cost == pytest.approx(record.gpu_count * (5 + 12 * .1 + 170 * .01 + 375 * .02))
     for invalid in [skus[:-1], [*skus, skus[0]]]:
         with pytest.raises(ValueError):

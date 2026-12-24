@@ -46,9 +46,12 @@ vi.mock('@/contexts/RecommendContext', () => ({
   }),
 }));
 
+// Whether this deployment can render an artifact to download. Off by default so
+// a test opts in to the standalone control.
+const renderCapability = vi.hoisted(() => ({ available: false }));
+
 const settings = vi.hoisted(() => ({
   simulator: 'aisim',
-  deploymentEnabled: false,
   costingsEnabled: false,
   applyViewForSession: vi.fn((view: { simulator?: string }) => {
     // Model the production replacement: an override without a simulator falls
@@ -67,7 +70,6 @@ vi.mock('@/contexts/SettingsContext', () => ({
     backendVersion: '0.9.0',
     simulator: settings.simulator,
     costingsEnabled: settings.costingsEnabled,
-    deploymentEnabled: settings.deploymentEnabled,
     pricingSource: 'merged',
     preferredCloudProvider: null,
     setDefaultSystem: vi.fn(),
@@ -265,8 +267,17 @@ const deployControl = vi.hoisted(() => ({
   accessibleName: undefined as string | undefined,
   disabledReason: null as string | null,
 }));
-vi.mock('@/components/deploy/DeployArtifactButton', () => ({
-  DeployArtifactButton: (props: {
+vi.mock('@/lib/hooks/useCapabilities', () => ({
+  useCapabilities: () => {
+    const available = { available: true, reason: null };
+    return {
+      costings: available, hfConfig: available, inferencex: available, assistant: available,
+      deploy: { available: renderCapability.available, reason: null },
+    };
+  },
+}));
+vi.mock('@/components/deploy/DownloadManifestButton', () => ({
+  DownloadManifestButton: (props: {
     engine: EngineSection | null;
     accessibleName?: string;
     disabledReason: string | null;
@@ -301,14 +312,23 @@ vi.mock('@/components/deploy/ClusterDeployButton', () => ({
 
 // The panel owns candidate selection; this suite checks that the page wires
 // that selection into its header actions.
+const rowAction = vi.hoisted(() => ({
+  enabled: undefined as boolean | undefined,
+  action: undefined as string | undefined,
+}));
+
 vi.mock('@/components/frontier/FrontierPanel', async () => {
   const React = await import('react');
   return {
-    FrontierPanel: ({ state, onSelectionChange, onDeploy }: {
+    FrontierPanel: ({ state, onSelectionChange, onDeploy, deployEnabled, deployAction }: {
       state: { status: string; candidates?: Array<{ candidate_id: string; engine?: EngineSection | null }> };
       onSelectionChange?: (candidateId: string | null) => void;
       onDeploy?: (candidate: unknown) => void;
+      deployEnabled?: boolean;
+      deployAction?: string;
     }) => {
+      rowAction.enabled = deployEnabled;
+      rowAction.action = deployAction;
       const row = state.status === 'ready' ? state.candidates?.[0] ?? null : null;
       React.useEffect(() => {
         onSelectionChange?.(row?.candidate_id ?? null);
@@ -344,9 +364,11 @@ beforeEach(() => {
   deployControl.accessibleName = undefined;
   deployControl.disabledReason = null;
   embed.canDeploy = false;
+  rowAction.enabled = undefined;
+  rowAction.action = undefined;
   candidateDialog.engine = null;
   candidateDialog.concurrency = null;
-  settings.deploymentEnabled = false;
+  renderCapability.available = false;
   aisimFabric.required = false;
   aisimFabric.networks = [];
   aisimFabric.defaultNetwork = null;
@@ -648,7 +670,7 @@ describe('recommend sizing shared views', () => {
   })
 
   it('deploys the row the frontier panel selects', async () => {
-    settings.deploymentEnabled = true;
+    renderCapability.available = true;
 
     await finishPareto();
 
@@ -657,16 +679,33 @@ describe('recommend sizing shared views', () => {
     expect(deployControl.accessibleName).toBe('candidate-001');
   })
 
-  it('opens the candidate deployment when framed, even with the setting off', async () => {
-    settings.deploymentEnabled = false;
+  it('names the table action as the header control does: Download standalone, Deploy when framed', async () => {
+    renderCapability.available = true;
+    await finishPareto();
+    expect(rowAction).toEqual({ enabled: true, action: 'download' });
+
+    embed.canDeploy = true;
+    await finishPareto();
+    expect(rowAction).toEqual({ enabled: true, action: 'deploy' });
+  })
+
+  it('offers the table no action at all when nothing can render and nothing is framed', async () => {
+    renderCapability.available = false;
+    await finishPareto();
+
+    expect(rowAction.enabled).toBe(false);
+  })
+
+  it('opens the candidate deployment when framed, even when no service renders artifacts', async () => {
+    renderCapability.available = false;
     embed.canDeploy = true;
     const search = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm'
       + '&goal=latency&concurrency=32&ttft=900&tpot=20';
 
     await finishPareto({ search });
 
-    // The dashboard's reply is the authority for a framed deployment; the
-    // experimental setting controls the standalone download only.
+    // The dashboard's reply is the authority for a framed deployment; whether
+    // this deployment can render an artifact decides the standalone download only.
     expect(candidateDialog.engine).toEqual(ENGINE);
     // The form carries a concurrency, but a sweep row was measured at a load
     // the sweep chose, so the dialog does not claim it for the row.
@@ -686,8 +725,18 @@ describe('recommend sizing shared views', () => {
     expect(candidateDialog.concurrency).toBe(32);
   })
 
+  it('offers no download standalone when no service renders artifacts', async () => {
+    renderCapability.available = false;
+
+    await finishPareto();
+
+    // No control, not a disabled one: the deployment cannot do this at all.
+    expect(deployControl.engine).toBeNull();
+    expect(candidateDialog.engine).toBeNull();
+  })
+
   it('asks for a selection while the frontier has no rows', async () => {
-    settings.deploymentEnabled = true;
+    renderCapability.available = true;
 
     await finishPareto({
       frontier: { status: 'ready', candidates: [], views: null, sweep: null, front: null },

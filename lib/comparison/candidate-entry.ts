@@ -19,6 +19,10 @@ import type {
  * the limits, latency, and objectives it evaluated and no goal, memory block,
  * or resident concurrency. Every absent figure stays null so the saved row says
  * "not reported" instead of borrowing the sizing target or filling a zero.
+ *
+ * Memory is the one figure that is still obtainable: the saved engine limits
+ * are enough for the memory endpoint to size the pool. That happens when the
+ * saved results are opened (see `memory-backfill.ts`), not at save time.
  */
 
 function dimension(value: unknown): number | null {
@@ -159,7 +163,9 @@ export function buildCandidateEntry({
     tokensPerSecond: metric(candidate, 'output_throughput_tok_s', 'tokens_per_second'),
     tokensPerSecondPerGpu: finite(candidate.objectives?.throughput_per_gpu),
     tokensPerSecondPerUser: finite(candidate.objectives?.throughput_per_user),
-    // A candidate records no memory block; these stay unavailable.
+    // The sweep reports no memory; the saved-results page completes the
+    // weights and per-request KV from the saved engine limits. The rest need a
+    // load the sweep does not report.
     weightMemoryGb: null,
     kvCachePerRequestMb: null,
     kvCacheUsedGb: null,

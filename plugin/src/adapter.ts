@@ -4,7 +4,19 @@ import {
   type EmbedCapabilities,
 } from '../../shared/embed-protocol/protocol';
 import type { DeploymentOperation } from '../../shared/embed-protocol/protocol';
+import { recipesRequestSchema, type RecipesCapabilities } from '../../shared/embed-protocol/recipes';
+import { RecipesFailure } from './recipes';
 import { PLUGIN_VERSION } from './version';
+
+/**
+ * The console's relay to the recipes service. `offer` says what the site may be
+ * told, and is null when there is nothing to offer; `execute` runs one validated
+ * operation as the signed-in user.
+ */
+export interface RecipesHandler {
+  offer: () => Promise<RecipesCapabilities | null>;
+  execute: (operation: unknown) => Promise<unknown>;
+}
 
 /**
  * Parent-side entry point for the thin plugin. The plugin supplies its iframe
@@ -21,6 +33,7 @@ export function attachConfigiqAdapter({
   configiqOrigin,
   getCapabilities,
   execute,
+  recipes,
   entries = [],
   onNavigate,
   hostWindow = window,
@@ -29,12 +42,15 @@ export function attachConfigiqAdapter({
   configiqOrigin: string;
   getCapabilities: () => Promise<EmbedCapabilities>;
   execute?: (operation: DeploymentOperation) => Promise<unknown>;
+  recipes?: RecipesHandler;
   entries?: readonly string[];
   onNavigate?: (path: string) => void;
   hostWindow?: Window;
 }): () => void {
   httpsOrigin.parse(configiqOrigin);
   let active = true;
+  // Whether the page was last told it has recipes, which is what a withdrawal undoes.
+  let offered = false;
   const receive = async (event: MessageEvent<unknown>) => {
     const child = frame.contentWindow;
     if (!child || event.source !== child || event.origin !== configiqOrigin) return;
@@ -45,6 +61,26 @@ export function attachConfigiqAdapter({
       catch (error) { reply = { error: error instanceof Error ? error.message : 'Deployment request failed.' }; }
       if (active && frame.contentWindow === child) child.postMessage({
         channel: CHANNEL, type: 'deployment:response', requestId: operation.data.requestId, ...reply,
+      }, configiqOrigin);
+      return;
+    }
+    const recipe = recipesRequestSchema.safeParse(event.data);
+    if (recipe.success) {
+      let reply: { result: unknown } | { error: unknown };
+      if (!recipes) {
+        reply = { error: new RecipesFailure('recipes_unavailable', 'This console has no recipes service.').toJSON() };
+      } else {
+        try { reply = { result: await recipes.execute(recipe.data.operation) }; }
+        catch (error) {
+          reply = {
+            error: error instanceof RecipesFailure
+              ? error.toJSON()
+              : new RecipesFailure('recipes_unavailable', 'The recipes request failed.').toJSON(),
+          };
+        }
+      }
+      if (active && frame.contentWindow === child) child.postMessage({
+        channel: CHANNEL, type: 'recipes:response', requestId: recipe.data.requestId, ...reply,
       }, configiqOrigin);
       return;
     }
@@ -79,6 +115,19 @@ export function attachConfigiqAdapter({
     child.postMessage({
       channel: CHANNEL, type: 'plugin:identity', version: PLUGIN_VERSION,
     }, configiqOrigin);
+    // Last, and not awaited by anything above: whether recipes can be offered
+    // takes a call to a service the handshake must not wait for. Nothing is sent
+    // when there is nothing to offer, so the page shows no recipes control.
+    if (recipes) {
+      const offer = await recipes.offer().catch(() => null);
+      if (active && frame.contentWindow === child && (offer || offered)) {
+        // An offer that is no longer true is withdrawn once, because a page keeps
+        // the last thing it was told and silence would leave it standing. A
+        // console that never offered says nothing, as before.
+        child.postMessage({ channel: CHANNEL, type: 'recipes:offer', capabilities: offer }, configiqOrigin);
+        offered = offer !== null;
+      }
+    }
   };
   hostWindow.addEventListener('message', receive);
   return () => {

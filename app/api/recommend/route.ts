@@ -2,24 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { RecommendRequestSchema } from '@/lib/api/schemas'
 import { callPareto, callRecommend, generateRequestId, type RecommendProgressEvent } from '@/lib/api/recommend'
 import { gatewayTimeoutSeconds } from '@/lib/api/timeout'
+import { errorStatusFor } from '@/lib/api/upstream-errors'
 import { recordErrorCode, recordModelRequest } from '@/lib/otel-metrics'
 import { embeddingEnabled } from '@/lib/embed/config'
-
-const ERROR_STATUS_MAP: Record<string, number> = {
-  INVALID_REQUEST: 400,
-  AISIM_NOT_CONFIGURED: 503,
-  AISIM_UNAVAILABLE: 502,
-  AISIM_TIMEOUT: 504,
-  AISIM_INVALID_RESPONSE: 502,
-  AISIM_NO_CONFIGURATION: 422,
-  AISIM_BUSY: 429,
-  AISIM_UNSUPPORTED: 422,
-  OOM: 422,
-  OOM_MODEL: 422,
-  OOM_KV_CACHE: 422,
-  SIMULATOR_MISMATCH: 502,
-  INTERNAL_ERROR: 500,
-}
 
 async function proxyToGateway(body: Record<string, unknown>, req: NextRequest, include: string | undefined, model: unknown): Promise<NextResponse> {
   const baseUrl = process.env.AISIMULATORS_GATEWAY_URL
@@ -205,7 +190,7 @@ export async function POST(req: NextRequest) {
     if (validated.objective === 'pareto') {
       const pareto = await callPareto(validated, { signal: req.signal, includeModelInfo })
       if (pareto.status === 'failed') {
-        const httpStatus = ERROR_STATUS_MAP[pareto.error.code] ?? 500
+        const httpStatus = errorStatusFor(pareto.error.code)
         recordErrorCode('/api/recommend', pareto.error.code, httpStatus, validated.model_path)
         return NextResponse.json(pareto, { status: httpStatus })
       }
@@ -221,7 +206,7 @@ export async function POST(req: NextRequest) {
     const result = await callRecommend(validated, { includeModelInfo })
 
     if (result.status === 'failed') {
-      const httpStatus = ERROR_STATUS_MAP[result.error.code] ?? 500
+      const httpStatus = errorStatusFor(result.error.code)
       recordErrorCode('/api/recommend', result.error.code, httpStatus, validated.model_path)
       return NextResponse.json(result, { status: httpStatus })
     }

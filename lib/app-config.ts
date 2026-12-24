@@ -14,8 +14,6 @@ import type { ConcurrencyPreset } from './concurrency-presets';
 export interface EmbeddedDefaults {
   /** Simulator a framed page starts on, when the catalogue offers it. */
   simulator?: string;
-  /** Whether the deployment-artifact controls start switched on. */
-  deploymentEnabled?: boolean;
   /** Deployment target to use until the reader saves one of their own. */
   deploymentTarget?: string;
 }
@@ -48,7 +46,6 @@ function parseEmbeddedDefaults(value: unknown): EmbeddedDefaults {
   const text = (entry: unknown) => (typeof entry === 'string' && entry.trim() !== '' ? entry : undefined);
   return {
     simulator: text(record.simulator),
-    deploymentEnabled: typeof record.deploymentEnabled === 'boolean' ? record.deploymentEnabled : undefined,
     deploymentTarget: text(record.deploymentTarget),
   };
 }

@@ -1,0 +1,202 @@
+{
+  "changes": "project: team",
+  "checks": [
+    {
+      "detail": "The recipe's manifest matches the digest the catalog records.",
+      "id": "artifact-verified",
+      "status": "passed"
+    },
+    {
+      "detail": "The manifest matches the digest the adapter reported.",
+      "id": "manifest-digest",
+      "status": "passed"
+    },
+    {
+      "detail": "The adapter rendered from the catalog this service screened.",
+      "id": "catalog-digest",
+      "status": "passed"
+    },
+    {
+      "detail": "The adapter used the hardware approval this service screened.",
+      "id": "binding-revision",
+      "status": "passed"
+    },
+    {
+      "detail": "No placement constraints were set.",
+      "id": "placement-revision",
+      "status": "skipped"
+    }
+  ],
+  "digest": "sha256:71ff18c975f0b43df62a5bd8df8ddca2ae400e9c76f3ae0f529199747f4aa8d4",
+  "facts": [
+    {
+      "explanation": null,
+      "id": "hardware",
+      "label": "Hardware",
+      "severity": "info",
+      "value": "8 \u00d7 nvidia.com/gpu per pod, 1 replica, on h200-8 (0 \u00d7 ? GPU)"
+    },
+    {
+      "explanation": "Mounted from a persistent volume claim. The claim must exist in team and hold the checkpoint.",
+      "id": "weights",
+      "label": "Weights",
+      "severity": "attention",
+      "value": "pvc://glm53-flash-model/GLM-5.3-Flash"
+    },
+    {
+      "explanation": "This secret must exist in team.",
+      "id": "secret",
+      "label": "Secret",
+      "severity": "attention",
+      "value": "hf-token (key HF_TOKEN)"
+    },
+    {
+      "explanation": "The manifest sets no image, so the platform's controller chooses one. Its engine version may differ from the one the recipe was tested on.",
+      "id": "image",
+      "label": "Image",
+      "severity": "attention",
+      "value": "Controller-selected, not pinned"
+    },
+    {
+      "explanation": null,
+      "id": "startup",
+      "label": "Startup budget",
+      "severity": "info",
+      "value": "Up to 40 minutes before a restart"
+    },
+    {
+      "explanation": null,
+      "id": "platform",
+      "label": "Platform",
+      "severity": "info",
+      "value": "rhoai 3.6"
+    },
+    {
+      "explanation": null,
+      "id": "maturity",
+      "label": "Recipe maturity",
+      "severity": "info",
+      "value": "validated"
+    },
+    {
+      "explanation": "No benchmark results are published for this recipe.",
+      "id": "evidence",
+      "label": "Benchmark evidence",
+      "severity": "attention",
+      "value": "None published"
+    }
+  ],
+  "manifest": {
+    "apiVersion": "serving.kserve.io/v1alpha2",
+    "kind": "LLMInferenceService",
+    "metadata": {
+      "name": "glm-5-3-flash-h200-x8-mtp3",
+      "namespace": "team"
+    },
+    "spec": {
+      "model": {
+        "name": "zai-org/GLM-5.3-Flash",
+        "uri": "pvc://glm53-flash-model/GLM-5.3-Flash"
+      },
+      "parallelism": {
+        "tensor": 8
+      },
+      "replicas": 1,
+      "router": {
+        "gateway": {},
+        "route": {}
+      },
+      "storageInitializer": {
+        "enabled": true
+      },
+      "template": {
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "HF_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "HF_TOKEN",
+                    "name": "hf-token"
+                  }
+                }
+              },
+              {
+                "name": "VLLM_ADDITIONAL_ARGS",
+                "value": "--revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c --dtype bfloat16 --kv-cache-dtype fp8 --limit-mm-per-prompt '{\"image\":0,\"video\":0}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm47 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}'"
+              },
+              {
+                "name": "HOME",
+                "value": "/tmp"
+              },
+              {
+                "name": "HF_HOME",
+                "value": "/home/nobody/.cache/huggingface"
+              },
+              {
+                "name": "VLLM_USE_RUST_FRONTEND",
+                "value": "0"
+              },
+              {
+                "name": "VLLM_ENGINE_READY_TIMEOUT_S",
+                "value": "1800"
+              }
+            ],
+            "name": "main",
+            "resources": {
+              "limits": {
+                "cpu": "32",
+                "memory": "384Gi",
+                "nvidia.com/gpu": "8"
+              },
+              "requests": {
+                "cpu": "32",
+                "memory": "384Gi",
+                "nvidia.com/gpu": "8"
+              }
+            },
+            "startupProbe": {
+              "failureThreshold": 240,
+              "periodSeconds": 10
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/dev/shm",
+                "name": "dshm"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "4Gi"
+            },
+            "name": "dshm"
+          }
+        ]
+      }
+    }
+  },
+  "provenance": {
+    "adapter": "0.1.0a5",
+    "catalog": {
+      "digest": "sha256:7b6d199fc765e6ccff59572fd36ee414c48c1dba71daa676d39e67ff3220e6d2",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "evaluatedRevision": "sha256:e255d11c7ad7a1c7badd38a0f46779596cf1fec4d64d96dfcfd1a5b61a9b2ddb",
+    "revision": "sha256:0c032fd92a1ecedb2e180d3bc5cd87c7cdb3d77f1626fceb455f27c74496b25b",
+    "snapshot": {
+      "capturedAt": "2026-12-22T00:00:00Z",
+      "revision": "sha256:012664b952fe67995d81fbc035b2f364f4373fd4cdd8255eb32c62e1508e50dd"
+    }
+  },
+  "reviewDigest": "sha256:e460f47c26205eb9fd6f1f72f5dcd61a8e7654c2ce1b73935dbddf4cb717d2dd",
+  "source": "recipe",
+  "warnings": [
+    "Single-node placement."
+  ],
+  "yaml": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: glm-5-3-flash-h200-x8-mtp3\n  namespace: team\nspec:\n  model:\n    name: zai-org/GLM-5.3-Flash\n    uri: pvc://glm53-flash-model/GLM-5.3-Flash\n  parallelism:\n    tensor: 8\n  replicas: 1\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - env:\n      - name: HF_TOKEN\n        valueFrom:\n          secretKeyRef:\n            key: HF_TOKEN\n            name: hf-token\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c --dtype bfloat16\n          --kv-cache-dtype fp8 --limit-mm-per-prompt '{\"image\":0,\"video\":0}' --enable-auto-tool-choice\n          --tool-call-parser glm47 --reasoning-parser glm47 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}'\n      - name: HOME\n        value: /tmp\n      - name: HF_HOME\n        value: /home/nobody/.cache/huggingface\n      - name: VLLM_USE_RUST_FRONTEND\n        value: '0'\n      - name: VLLM_ENGINE_READY_TIMEOUT_S\n        value: '1800'\n      name: main\n      resources:\n        limits:\n          cpu: '32'\n          memory: 384Gi\n          nvidia.com/gpu: '8'\n        requests:\n          cpu: '32'\n          memory: 384Gi\n          nvidia.com/gpu: '8'\n      startupProbe:\n        failureThreshold: 240\n        periodSeconds: 10\n      volumeMounts:\n      - mountPath: /dev/shm\n        name: dshm\n    volumes:\n    - emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n      name: dshm\n"
+}

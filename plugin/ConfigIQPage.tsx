@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { attachConfigiqAdapter } from './src/adapter';
 import { createDeploymentOperations } from './src/operations';
-import { bundlePublicPath, resolveSiteUrl } from './src/site-url';
+import { createRecipesRelay, type RecipesService } from './src/recipes';
+import { bundlePublicPath, resolveSiteSettings } from './src/site-url';
 import {
   HOME, TOOLS, consolePath, isCurrentEntry, sitePath, toolFor, type ConfigiqTool,
 } from './src/tools';
@@ -9,7 +10,7 @@ import {
 /** The site this bundle frames, as far as this page knows. */
 type FramedSite =
   | { state: 'loading' }
-  | { state: 'ready'; url: string }
+  | { state: 'ready'; url: string; recipes: RecipesService | null }
   | { state: 'unreadable'; reason: string };
 
 /** The tool whose route mounted this page. */
@@ -47,8 +48,8 @@ export default function ConfigIQPage() {
 
   useEffect(() => {
     let live = true;
-    resolveSiteUrl(bundlePublicPath()).then(
-      url => { if (live) setSite({ state: 'ready', url }); },
+    resolveSiteSettings(bundlePublicPath()).then(
+      settings => { if (live) setSite({ state: 'ready', ...settings }); },
       (error: unknown) => {
         if (!live) return;
         setSite({
@@ -61,6 +62,7 @@ export default function ConfigIQPage() {
   }, []);
 
   const siteUrl = site.state === 'ready' ? site.url : null;
+  const recipesService = site.state === 'ready' ? site.recipes : null;
 
   useEffect(() => {
     const node = frame.current;
@@ -86,16 +88,18 @@ export default function ConfigIQPage() {
       window.dispatchEvent(new PopStateEvent('popstate'));
     };
     const operations = createDeploymentOperations();
+    const recipes = createRecipesRelay(recipesService);
     const detach = attachConfigiqAdapter({
       frame: node,
       configiqOrigin: siteUrl,
       getCapabilities: operations.capabilities,
       execute: operations.execute,
+      recipes: recipes.configured ? recipes : undefined,
       entries: TOOLS.map(entry => entry.path),
       onNavigate: navigate,
     });
     return () => { detach(); operations.dispose(); };
-  }, [siteUrl]);
+  }, [siteUrl, recipesService]);
 
   return (
     <div

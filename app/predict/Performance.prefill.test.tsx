@@ -22,6 +22,8 @@ vi.mock('@/contexts/SettingsContext', () => ({
 }));
 
 const embed = vi.hoisted(() => ({ canDeploy: false }));
+// Whether this deployment can render an artifact to download.
+const renderCapability = vi.hoisted(() => ({ available: true }));
 vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => embed }));
 
 // The tour button needs the app shell's provider; these tests render the page
@@ -181,8 +183,17 @@ vi.mock('@/components/deploy/ClusterDeployButton', () => ({
     return null;
   },
 }));
-vi.mock('@/components/deploy/DeployArtifactButton', () => ({
-  DeployArtifactButton: (props: Record<string, unknown>) => {
+vi.mock('@/lib/hooks/useCapabilities', () => ({
+  useCapabilities: () => {
+    const available = { available: true, reason: null };
+    return {
+      costings: available, hfConfig: available, inferencex: available, assistant: available,
+      deploy: { available: renderCapability.available, reason: null },
+    };
+  },
+}));
+vi.mock('@/components/deploy/DownloadManifestButton', () => ({
+  DownloadManifestButton: (props: Record<string, unknown>) => {
     deployProps.artifact = props;
     return null;
   },
@@ -213,7 +224,6 @@ const makeSettings = (
   simulator,
   backendVersion: 'latest',
   costingsEnabled,
-  deploymentEnabled: false,
   deploymentTarget: null,
   defaultDeploymentTarget: null,
   preferredCloudProvider: 'aws.us-east-1',
@@ -225,7 +235,6 @@ const makeSettings = (
   setSimulator: vi.fn(),
   setBackendVersion: vi.fn(),
   setCostingsEnabled: vi.fn(),
-  setDeploymentEnabled: vi.fn(),
   setDeploymentTarget: vi.fn(),
   setPreferredCloudProvider: vi.fn(),
   setPricingSource: vi.fn(),
@@ -285,6 +294,7 @@ const estimateResult: InferenceConfigResult = {
 beforeEach(() => {
   vi.mocked(useSettings).mockReturnValue(makeSettings(false));
   embed.canDeploy = false;
+  renderCapability.available = true;
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(navigator, 'clipboard', {
@@ -1251,7 +1261,7 @@ async function calculate() {
 
 describe('performance page deployment snapshot', () => {
   it('binds deployment model config to the evaluated request, not later edits', async () => {
-    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false));
     const firstConfig = { hidden_size: 4096, num_hidden_layers: 4 };
     const secondConfig = { hidden_size: 8192, num_hidden_layers: 8 };
     vi.mocked(fetchModelConfig).mockImplementation(async (model) => ({
@@ -1308,7 +1318,7 @@ describe('performance page deployment snapshot', () => {
 
   it('offers the cluster action instead of the download when a dashboard frames the page', async () => {
     embed.canDeploy = true;
-    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: true });
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false));
     await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
     await calculate();
 
@@ -1316,20 +1326,22 @@ describe('performance page deployment snapshot', () => {
     expect(deployProps.artifact).toBeNull();
   });
 
-  it('keeps the framed Deploy action independent of the artifact setting', async () => {
+  it('keeps the framed Deploy action independent of the render capability', async () => {
     embed.canDeploy = true;
-    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+    renderCapability.available = false;
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false));
     await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
     await calculate();
 
-    // The console's capability reply is what allows a deployment; the
-    // experimental artifact toggle controls the standalone download only.
+    // The console's capability reply is what allows a deployment; whether this
+    // deployment can render an artifact decides the standalone download only.
     expect(deployProps.cluster).not.toBeNull();
     expect(deployProps.artifact).toBeNull();
   });
 
-  it('offers no deployment action standalone when the artifact setting is off', async () => {
-    vi.mocked(useSettings).mockReturnValue({ ...makeSettings(false), deploymentEnabled: false });
+  it('offers no deployment action standalone when no service can render artifacts', async () => {
+    renderCapability.available = false;
+    vi.mocked(useSettings).mockReturnValue(makeSettings(false));
     await mountAt('?model=Qwen%2FQwen2.5-7B-Instruct&system=h100_sxm');
     await calculate();
 

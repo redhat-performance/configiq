@@ -217,6 +217,45 @@ becomes necessary, define it once in `app/globals.css` and reference it; never
 repeat the value per page. See
 [decisions/2026-11-30-page-width.md](decisions/2026-11-30-page-width.md).
 
+### Page header actions
+
+A page's header actions (save, deploy, copy link, tour) live in
+`components/layout/PageActions`, so they stay reachable while results render and
+the page scrolls. Render it as the **first child of the page container**, before
+the title, and leave the title and subtitle as a plain block:
+
+```tsx
+<div className={styles.page}>
+  <PageActions>
+    <SaveToComparisonButton … />
+    <CopyLinkButton … />
+    <TourButton />
+  </PageActions>
+  <div className={styles.header}>
+    <h1 className="gc-page-title">…</h1>
+    <p className={styles.subtitle}>…</p>
+  </div>
+```
+
+- At rest the group floats to the right of the title and the heading text wraps
+  around it. Once the page scrolls it stays pinned just below the top of the
+  pane and gains a pill surface (`--gc-bg`, `--gc-border`, PatternFly shadow),
+  so it reads over the content beneath it in both color schemes.
+- It must be a direct child of a container that spans the page. Sticky
+  positioning is limited to the parent's box, so putting it inside the header
+  row makes it scroll away with that row.
+- The container needs at least 13px of top padding, or `--page-actions-inset-x`
+  and `--page-actions-inset-y` set on it when it has none (see GPU explorer).
+  Less than that clips the group at rest and it reads as pinned.
+- Content that used to sit beside the actions, such as source badges, floats
+  with `clear: right` so it stacks beneath them. A float cannot rise above an
+  earlier block, so put such content before the title in the DOM.
+- While pinned, `TourButton` shrinks to an icon with a tooltip. Save, deploy and
+  copy keep their labels: they are the controls someone scrolls back for.
+- Below 768px the group is static and wraps; a pinned bar would cost too much
+  of a small screen.
+- It sits at PatternFly's `--md` z-index, below modals, popovers and tooltips.
+
 ### Card Structure
 ```tsx
 <div className={styles.card}>
@@ -770,6 +809,28 @@ states from the global tokens), and keep the box square:
   (white) glyph. Set removal apart from the neutral `control` actions beside it
   with extra inline space, so a destructive control never reads as one more
   information or deployment action.
+
+### Deploy and download controls
+One action vocabulary covers every page that can turn a result into something
+runnable (Recommend sizing, Predict performance, Saved results, and any page that
+offers a ready-made manifest):
+
+| Where | Control | What it does |
+|---|---|---|
+| Framed, and the dashboard allows a deployment | **Deploy** | Reviews, then creates the serving resource as the signed-in user. The dialog also offers **Download files**. |
+| Otherwise, when the deployment can render | **Download** | Saves the manifest or bundle. A framed page the dashboard does not allow to deploy shows this too. |
+| Neither | nothing | The control is absent. |
+
+- The visible label stays one word. The accessible name and the tooltip carry the
+  rest and always contain the visible text: `Download manifest`, or
+  `Download manifest for <result>` where a page shows several results.
+- A control that cannot act in this deployment is absent, never disabled. A
+  control that is unavailable for this result (a calculation in flight, stale
+  inputs) is disabled with its reason, following *Icon-only actions* above.
+- Availability is a capability read from `/api/capabilities` (`deploy`) or the
+  dashboard's reply, never a preference and never inferred from where the page
+  is running. There is no setting that turns these controls on.
+- Framed and standalone controls never render together.
 
 ### Color Usage
 - **Blue (#0066cc)**: Primary actions, links, selected states, tour highlights

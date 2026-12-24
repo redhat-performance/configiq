@@ -21,7 +21,6 @@
 
 .subtitle {
   margin: 0;
-  max-width: 720px;
   font: 400 14px/1.5 var(--sans);
   color: var(--t2);
 }
@@ -236,6 +235,14 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--blue);
+}
+
+.memoryStatus {
+  display: block;
+  font: 400 11.5px var(--mono);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--t2);
 }
 
 /* Direction only: no success/danger colour, because "higher" is not "better". */

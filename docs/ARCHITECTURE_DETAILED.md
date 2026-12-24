@@ -97,12 +97,12 @@ flowchart LR
 | Plugin entries | `plugin/src/tools.ts`, `plugin/extensions.ts` | One navigation entry and one route per site path |
 | Parent adapter | `plugin/src/adapter.ts` | Frame and origin checks, capability reply, navigation offer, operation dispatch |
 | Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
-| Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
+| Deploy UI | `components/deploy/` | Review dialog and standalone manifest download |
 
 The site imports nothing from `plugin/` in shipped code; its embed tests import
 the adapter on purpose, to prove the seam without a dashboard. The plugin
 imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
-pinned capability reply, not the standalone Deployment artifacts setting. The
+pinned capability reply, not whether the deployment can render a download. The
 object to create is rendered by `POST /deploy` in AISimulators, reviewed through
 the dashboard proxy, and submitted unchanged. See
 [embedded-deployment.md](./embedded-deployment.md) for the message contract and
@@ -139,6 +139,20 @@ the dashboard proxy, and submitted unchanged. See
 3. The page renders the size one rank (one GPU) holds, labels the result with
    the simulator that answered, and never accepts a response that names a
    different simulator than the request.
+
+### Saved candidate memory
+
+1. A Pareto row is saved with no memory, because a sweep reports none. The
+   entry keeps the engine section the row was evaluated with.
+2. When the saved results page opens, `lib/comparison/memory-backfill.ts` sends
+   each unsized candidate's section, role, simulator, and workload to
+   `/api/memory/engine`, once per role of the deployment.
+3. `lib/api/engine-memory.ts` forwards them to AISimulators `/memory`, which
+   reads the limits from the section, and refuses an answer that names another
+   simulator or role.
+4. The page fills only the figures still missing from the stored set, matched by
+   entry id, and shows "Estimating…" or "Not estimated" with the reason in the
+   meantime. Decision: [2026-12-23-saved-candidate-memory.md](decisions/2026-12-23-saved-candidate-memory.md).
 
 ### Recommend sizing
 
@@ -293,6 +307,7 @@ the dashboard proxy, and submitted unchanged. See
 | `/api/predict` | POST | AISimulators `/predict` |
 | `/api/estimate` | POST | Compatibility alias for predict |
 | `/api/memory` | POST | AISimulators `/memory` |
+| `/api/memory/engine` | POST | AISimulators `/memory` sized from one role of a saved engine section |
 | `/api/catalog` | GET | Combined simulator list with each simulator's systems, models, backends, fabrics, and objectives |
 | `/api/validation/benchmark` | GET | Resolved benchmark filters, repairs, options, and source-specific aggregated measurements from Red Hat and InferenceX measured datasets |
 | `/api/tested-models` | GET | Host-mounted tested-model registry (schema v1/v2, gate, statuses) |
@@ -321,16 +336,27 @@ services/
   configiq-py/       Shared Python library: catalog, OpenTelemetry, MCP
   aisimulators/      FastAPI wrapper around the aisim SDK
   aicostings/        FastAPI pricing service with scheduled scrapers and Valkey
+  aimanifests/       Read-only FastAPI service: matches published recipes to approved
+                     hardware and returns the manifest to review
 ```
 
 The aisimulators wrapper does not reimplement GPU math. The SDK is installed as
 an external wheel in the service container. The aicostings service uses the
 shared `configiq` package for GPU system identity and display names.
 
+The aimanifests service is different in kind. It is cluster-local, has no write
+access and is reached through the dashboard's service proxy as the signed-in user,
+never through the site's anonymous Route. It reports what it can do as
+capabilities, each available or unavailable with a reason, and it imports the
+hardware adapter in one module. See its
+[README](../services/aimanifests/README.md) and the
+[decision](decisions/2026-12-22-aimanifests-service.md).
+
 ## Design constraints
 
 - Keep sizing and performance formulas in AISimulators.
 - Keep pricing collection and normalization in aicostings.
+- Keep recipe matching and manifest review in aimanifests, and never give it write access.
 - Keep browser calls same-origin; resolve gateway URLs on the server.
 - Define request and response interfaces in `lib/api/` rather than using `any`.
 - Use server components by default and add client components only for browser

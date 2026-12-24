@@ -37,9 +37,10 @@ describe('app config loading', () => {
     }))
 
     const { loadAppConfig } = await import('./app-config')
+    // `deploymentEnabled` belonged to a retired experimental setting. A
+    // deployed config that still names it must keep working, so it is read past.
     expect((await loadAppConfig()).embeddedDefaults).toEqual({
       simulator: 'blis',
-      deploymentEnabled: true,
       deploymentTarget: 'llminferenceservice',
     })
   })
@@ -50,7 +51,6 @@ describe('app config loading', () => {
       json: async () => ({
         embeddedDefaults: {
           simulator: '   ',
-          deploymentEnabled: 'yes',
           deploymentTarget: 7,
         },
       }),
@@ -61,7 +61,6 @@ describe('app config loading', () => {
     // catalogue's own answer apply, rather than inventing one here.
     expect((await loadAppConfig()).embeddedDefaults).toEqual({
       simulator: undefined,
-      deploymentEnabled: undefined,
       deploymentTarget: undefined,
     })
   })

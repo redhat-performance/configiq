@@ -28,10 +28,10 @@ import TimesIcon from '@patternfly/react-icons/dist/esm/icons/times-icon';
 import TrashIcon from '@patternfly/react-icons/dist/esm/icons/trash-icon';
 import Link from 'next/link';
 
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { useEmbed } from '@/contexts/EmbedContext';
-import { useSettings } from '@/contexts/SettingsContext';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
 import {
@@ -42,6 +42,14 @@ import {
   recomputeLegacyCosts,
   type ComparisonCostSources,
 } from '@/lib/comparison/backfill';
+import {
+  mergeMemoryFigures,
+  missingMemory,
+  resolveCandidateMemory,
+  memoryInputsKey,
+  type MemoryFigures,
+  type MemoryOutcome,
+} from '@/lib/comparison/memory-backfill';
 import {
   COMPARISON_SECTIONS,
   formatMetric,
@@ -60,6 +68,7 @@ import {
 } from '@/lib/comparison/storage';
 import {
   emptyComparisonDocument,
+  type ComparisonCandidateEntry,
   type ComparisonDocument,
   type ComparisonEntry,
 } from '@/lib/comparison/types';
@@ -78,6 +87,18 @@ interface CompareResultsProps {
    * or null when no catalogue has loaded yet.
    */
   costSources?: ComparisonCostSources | null;
+  /** Overrides for tests; the page asks the memory endpoint. */
+  resolveMemory?: (entry: ComparisonCandidateEntry) => Promise<MemoryOutcome>;
+}
+
+type MemoryStatus = { kind: 'pending' } | { kind: 'unavailable'; reason: string };
+
+/**
+ * One attempt per saved id and the inputs it was sized from, so an import that
+ * reuses an id for a different configuration is asked about afresh.
+ */
+function memoryAttemptKey(entry: ComparisonCandidateEntry): string {
+  return `${entry.id}\u0000${memoryInputsKey(entry)}`;
 }
 
 function timestamp(date: string): string {
@@ -141,8 +162,8 @@ interface EntryColumnProps {
   onBaseline: (id: string) => void;
   onDetails: (entry: ComparisonEntry) => void;
   onRemove: (entry: ComparisonEntry) => void;
-  /** Whether deployment artifacts are enabled in Settings. */
-  deploymentEnabled: boolean;
+  /** Whether this deployment can render an artifact to download. */
+  downloadAvailable: boolean;
   /** Why the deploy action is unavailable for this entry, or null. */
   deployDisabledReason: string | null;
 }
@@ -153,7 +174,7 @@ function EntryColumn({
   onBaseline,
   onDetails,
   onRemove,
-  deploymentEnabled,
+  downloadAvailable,
   deployDisabledReason,
 }: EntryColumnProps) {
   const { canDeploy } = useEmbed();
@@ -203,7 +224,7 @@ function EntryColumn({
                 modelConfigData={entry.deployment?.modelConfigData ?? null}
                 disabledReason={deployDisabledReason}
               />
-              : deploymentEnabled && <DeployArtifactButton
+              : downloadAvailable && <DownloadManifestButton
                 iconOnly
                 accessibleName={entry.name}
                 engine={entry.deployment?.engine ?? null}
@@ -232,8 +253,12 @@ function EntryColumn({
   );
 }
 
-export function CompareResults({ load = loadComparison, costSources = null }: CompareResultsProps) {
-  const { deploymentEnabled } = useSettings();
+export function CompareResults({
+  load = loadComparison,
+  costSources = null,
+  resolveMemory = resolveCandidateMemory,
+}: CompareResultsProps) {
+  const capabilities = useCapabilities();
   const [document, setDocument] = React.useState<ComparisonDocument>(emptyComparisonDocument);
   const [loaded, setLoaded] = React.useState(false);
   const [baselineId, setBaselineId] = React.useState<string | null>(null);
@@ -241,6 +266,19 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
   const [detailsId, setDetailsId] = React.useState<string | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
+  const [memoryStatus, setMemoryStatus] = React.useState<Record<string, MemoryStatus>>({});
+  const memoryAttempted = React.useRef(new Set<string>());
+  // Figures that were estimated but could not be written. They stay on screen
+  // for the visit: a later reload of the stored set must not drop them.
+  const memoryUnsaved = React.useRef(new Map<string, { entry: ComparisonCandidateEntry; figures: MemoryFigures }>());
+  const mounted = React.useRef(true);
+
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     const loadedSet = load();
@@ -250,6 +288,15 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
       setNotice({ kind: 'danger', message: loadedSet.problem });
     }
   }, [load]);
+
+  const applyUnsavedMemory = React.useCallback(
+    (stored: ComparisonDocument) =>
+      Array.from(memoryUnsaved.current.values()).reduce(
+        (merged, kept) => mergeMemoryFigures(merged, kept.entry, kept.figures),
+        stored,
+      ),
+    [],
+  );
 
   // A saved result keeps the cost figures its page could see. Completing a
   // missing one here means an old or costings-off snapshot still shows a price,
@@ -274,7 +321,7 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
     }
 
     const merged = mergeCostFigures(current.document, backfilled.document);
-    setDocument(merged);
+    setDocument(applyUnsavedMemory(merged));
     const written = writeComparison(merged);
     if (!written.ok) {
       setNotice({
@@ -282,7 +329,65 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
         message: `Cost figures are shown but could not be saved: ${written.problem}`,
       });
     }
-  }, [loaded, costSources, document, load]);
+  }, [loaded, costSources, document, load, applyUnsavedMemory]);
+
+  // A sweep candidate is saved with no memory because the sweep reports none.
+  // Each is sized now from the engine limits it kept, once per visit, and the
+  // answer is written back to the set the way completed costs are. A refusal
+  // leaves the figures unavailable and says why.
+  React.useEffect(() => {
+    if (!loaded) return;
+    const wanted = document.entries.filter(
+      (entry): entry is ComparisonCandidateEntry =>
+        missingMemory(entry) && !memoryAttempted.current.has(memoryAttemptKey(entry)),
+    );
+    if (wanted.length === 0) return;
+    for (const entry of wanted) memoryAttempted.current.add(memoryAttemptKey(entry));
+    setMemoryStatus(previous => ({
+      ...previous,
+      ...Object.fromEntries(wanted.map(entry => [memoryAttemptKey(entry), { kind: 'pending' } as const])),
+    }));
+
+    const finish = (key: string, status: MemoryStatus | null) => {
+      setMemoryStatus(previous => {
+        const { [key]: _removed, ...rest } = previous;
+        return status == null ? rest : { ...rest, [key]: status };
+      });
+    };
+
+    void (async () => {
+      for (const entry of wanted) {
+        const outcome = await resolveMemory(entry);
+        if (!mounted.current) return;
+        if (!outcome.ok) {
+          finish(memoryAttemptKey(entry), { kind: 'unavailable', reason: outcome.reason });
+          continue;
+        }
+        const current = load();
+        if (current.problem != null) {
+          memoryUnsaved.current.set(memoryAttemptKey(entry), { entry, figures: outcome.figures });
+          setDocument(previous => applyUnsavedMemory(previous));
+          setNotice({
+            kind: 'danger',
+            message: `Memory figures are shown but could not be saved: ${current.problem}`,
+          });
+          finish(memoryAttemptKey(entry), null);
+          continue;
+        }
+        const merged = mergeMemoryFigures(current.document, entry, outcome.figures);
+        const written = writeComparison(merged);
+        if (!written.ok) {
+          memoryUnsaved.current.set(memoryAttemptKey(entry), { entry, figures: outcome.figures });
+          setNotice({
+            kind: 'danger',
+            message: `Memory figures are shown but could not be saved: ${written.problem}`,
+          });
+        }
+        setDocument(applyUnsavedMemory(merged));
+        finish(memoryAttemptKey(entry), null);
+      }
+    })();
+  }, [loaded, document, load, resolveMemory, applyUnsavedMemory]);
 
   const entries = document.entries;
   const legacyCount = entries.filter(isLegacyCost).length;
@@ -509,8 +614,9 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
         <div>
           <h1 className="gc-page-title">Saved results</h1>
           <p className={styles.subtitle}>
-            Results you saved from a result page, side by side. The set lives in this
-            browser only and is never sent to a ConfigIQ service.
+            Results you saved from a result page, side by side.
+            <br />
+            The set lives in this browser only and is never stored by a ConfigIQ service.
           </p>
         </div>
       </div>
@@ -577,7 +683,7 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
                       onBaseline={setBaselineId}
                       onDetails={entry => setDetailsId(entry.id)}
                       onRemove={handleRemove}
-                      deploymentEnabled={deploymentEnabled}
+                      downloadAvailable={capabilities.deploy.available}
                       deployDisabledReason={comparisonDeployDisabledReason(entry)}
                     />
                   ))}
@@ -592,13 +698,34 @@ export function CompareResults({ load = loadComparison, costSources = null }: Co
                     {/* The baseline sits above the column it belongs to, once
                         per section, so it does not add a line to every metric
                         row. Empty cells keep the section band full width. */}
-                    {entries.map(entry => (
-                      <td key={entry.id}>
-                        {entry.id === baselineId ? (
-                          <span className={styles.baselineTag}>baseline</span>
-                        ) : null}
-                      </td>
-                    ))}
+                    {entries.map(entry => {
+                      const status = section.id === 'memory' && entry.kind === 'candidate'
+                        ? memoryStatus[memoryAttemptKey(entry)]
+                        : undefined;
+                      return (
+                        <td key={entry.id}>
+                          {entry.id === baselineId ? (
+                            <span className={styles.baselineTag}>baseline</span>
+                          ) : null}
+                          {status?.kind === 'pending' && (
+                            <span className={styles.memoryStatus} role="status">
+                              Estimating…
+                            </span>
+                          )}
+                          {status?.kind === 'unavailable' && (
+                            <Tooltip content={status.reason}>
+                              <span
+                                className={styles.memoryStatus}
+                                tabIndex={0}
+                                aria-label={`Memory not estimated for ${entry.name}. ${status.reason}`}
+                              >
+                                Not estimated
+                              </span>
+                            </Tooltip>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   {metricsFor(section.id).map(metric => (
                     <tr key={metric.id}>

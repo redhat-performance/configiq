@@ -14,6 +14,51 @@
 # one the frame sends.
 siteUrl: ""
 
+# The optional recipes service: the aimanifests image. It matches published
+# recipes to the hardware an operator approved and returns manifests to review.
+# It is read-only and holds no write access to any cluster. The dashboard reaches
+# it through its own service proxy as the signed-in user, so it has no Route and
+# no Ingress.
+recipes:
+  enabled: false
+  image:
+    repository: ghcr.io/redhat-performance/aimanifests
+    # There is no default tag. A moving tag would change what this console offers
+    # to deploy without a change to the install, so the install names a release
+    # tag or a digest. A digest wins when both are set.
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  # An operator-owned ConfigMap in this release's namespace. Key
+  # `capabilities.yaml` is the approved-hardware export. Key `catalog.json.gz`
+  # replaces the catalog built into the image when catalogFromInputs is true.
+  inputs: ""
+  catalogFromInputs: false
+  # Leave all three empty for matching without live review. Live review needs a
+  # dedicated, existing, read-only reviewer account in this release namespace, the
+  # namespace that holds the shared inventory, and the default project. The chart
+  # grants no RBAC and mounts a token only for live review.
+  reviewerServiceAccount: ""
+  inventoryNamespace: ""
+  targetProject: ""
+  additionalProjects: []
+  # The service is for the dashboard's service proxy only. Calling the Service
+  # directly skips the proxy and the user's authorization check, so ingress is
+  # limited to the cluster's host-network peers: the API server and the kubelet's
+  # probes. These are the OpenShift selectors. Replace them on another network
+  # plugin; an empty list is refused because it would admit every pod.
+  networkPolicy:
+    ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            policy-group.network.openshift.io/host-network: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
 image:
   repository: ghcr.io/redhat-performance/configiq-plugin
   # Defaults to .Chart.AppVersion when empty.

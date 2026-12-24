@@ -1,0 +1,1430 @@
+{
+  "components": {
+    "schemas": {
+      "AdapterInfo": {
+        "properties": {
+          "snapshotApiVersion": {
+            "description": "The only hardware snapshot format this service reads.",
+            "title": "Snapshotapiversion",
+            "type": "string"
+          },
+          "version": {
+            "description": "The pinned hardware adapter release.",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "snapshotApiVersion"
+        ],
+        "title": "AdapterInfo",
+        "type": "object"
+      },
+      "Availability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not, when unavailable. Null when available.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "Availability",
+        "type": "object"
+      },
+      "Benchmark": {
+        "properties": {
+          "attribution": {
+            "description": "Where the run came from and whether its configuration was proven the same.",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "completeness": {
+            "title": "Completeness",
+            "type": "string"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          },
+          "hardware": {
+            "title": "Hardware",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "itl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Itl"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "sweep": {
+            "items": {
+              "$ref": "#/components/schemas/SweepPoint"
+            },
+            "title": "Sweep",
+            "type": "array"
+          },
+          "tested": {
+            "description": "The platform the run was measured on, which may differ from the cluster's.",
+            "title": "Tested",
+            "type": "string"
+          },
+          "throughput": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throughput"
+          },
+          "ttft": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttft"
+          }
+        },
+        "required": [
+          "profile",
+          "harness",
+          "completeness",
+          "tested",
+          "path",
+          "sweep",
+          "run",
+          "hardware",
+          "attribution",
+          "throughput",
+          "ttft",
+          "itl",
+          "concurrency"
+        ],
+        "title": "Benchmark",
+        "type": "object"
+      },
+      "Capabilities": {
+        "properties": {
+          "adapter": {
+            "$ref": "#/components/schemas/AdapterInfo"
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "Browsing the published catalog without a cluster."
+          },
+          "deployableTargets": {
+            "description": "Platform releases a recipe can be reviewed for. Others are shown but never offered as deployable.",
+            "items": {
+              "$ref": "#/components/schemas/DeployableTarget"
+            },
+            "title": "Deployabletargets",
+            "type": "array"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/Inputs"
+          },
+          "liveReview": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "Reviewing a deployment against live cluster state."
+          },
+          "match": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "Matching recipes to approved hardware. Needs a catalog and a snapshot."
+          },
+          "service": {
+            "$ref": "#/components/schemas/ServiceInfo"
+          }
+        },
+        "required": [
+          "service",
+          "adapter",
+          "inputs",
+          "catalog",
+          "match",
+          "liveReview",
+          "deployableTargets"
+        ],
+        "title": "Capabilities",
+        "type": "object"
+      },
+      "CatalogInput": {
+        "properties": {
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dirty"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Playbooks source revision the catalog was built from.",
+            "title": "Revision"
+          },
+          "schemaVersion": {
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "dirty",
+          "schemaVersion",
+          "entries"
+        ],
+        "title": "CatalogInput",
+        "type": "object"
+      },
+      "CatalogProvenance": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "revision",
+          "digest"
+        ],
+        "title": "CatalogProvenance",
+        "type": "object"
+      },
+      "Check": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "detail"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
+      "DeployableTarget": {
+        "properties": {
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "version"
+        ],
+        "title": "DeployableTarget",
+        "type": "object"
+      },
+      "DeploymentFields": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "uri",
+          "displayName",
+          "description"
+        ],
+        "title": "DeploymentFields",
+        "type": "object"
+      },
+      "Edits": {
+        "additionalProperties": false,
+        "description": "The only fields a reviewer may change.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "uri",
+          "displayName",
+          "description"
+        ],
+        "title": "Edits",
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "code": {
+            "description": "Stable. Clients act on this, never on the message.",
+            "enum": [
+              "invalid_request",
+              "invalid_deployment_fields",
+              "snapshot_changed",
+              "review_changed",
+              "project_mismatch",
+              "not_deployable",
+              "blocked",
+              "live_review_unavailable"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present for `blocked`: `reasons`, a list of messages.",
+            "title": "Details"
+          },
+          "message": {
+            "description": "For a person. Not a contract.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Error",
+        "type": "object"
+      },
+      "Fact": {
+        "properties": {
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "severity": {
+            "description": "`attention`: the reviewer must do or check something.",
+            "enum": [
+              "info",
+              "attention"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "value",
+          "severity",
+          "explanation"
+        ],
+        "title": "Fact",
+        "type": "object"
+      },
+      "HardwareClass": {
+        "properties": {
+          "gpus": {
+            "description": "GPUs per node.",
+            "title": "Gpus",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The approved hardware class, as `nodeType`.",
+            "title": "Name",
+            "type": "string"
+          },
+          "nodes": {
+            "title": "Nodes",
+            "type": "integer"
+          },
+          "product": {
+            "title": "Product",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "product",
+          "gpus",
+          "nodes"
+        ],
+        "title": "HardwareClass",
+        "type": "object"
+      },
+      "Inputs": {
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SnapshotInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "catalog",
+          "snapshot"
+        ],
+        "title": "Inputs",
+        "type": "object"
+      },
+      "ModelCard": {
+        "properties": {
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "hardware": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hardware",
+            "type": "array"
+          },
+          "hub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hugging Face repository, when the catalog records one.",
+            "title": "Hub"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "precision": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Precision",
+            "type": "array"
+          },
+          "recipes": {
+            "title": "Recipes",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "family",
+          "hub",
+          "recipes",
+          "runs",
+          "precision",
+          "hardware"
+        ],
+        "title": "ModelCard",
+        "type": "object"
+      },
+      "Options": {
+        "properties": {
+          "capturedAt": {
+            "title": "Capturedat",
+            "type": "string"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/HardwareClass"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "labels": {
+            "description": "Node labels the snapshot captured, usable in placement constraints.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "liveReview": {
+            "title": "Livereview",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The default project, when live review is configured.",
+            "title": "Project"
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "revision": {
+            "description": "Names the catalog, snapshot and projects. Send it back with every selection.",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cards",
+          "revision",
+          "capturedAt",
+          "platform",
+          "liveReview",
+          "project",
+          "projects",
+          "labels",
+          "models",
+          "classes"
+        ],
+        "title": "Options",
+        "type": "object"
+      },
+      "Provenance": {
+        "properties": {
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/CatalogProvenance"
+          },
+          "evaluatedRevision": {
+            "description": "The hardware approval the adapter evaluated.",
+            "title": "Evaluatedrevision",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/SnapshotProvenance"
+          }
+        },
+        "required": [
+          "catalog",
+          "snapshot",
+          "adapter",
+          "evaluatedRevision",
+          "revision"
+        ],
+        "title": "Provenance",
+        "type": "object"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "code",
+          "message"
+        ],
+        "title": "Reason",
+        "type": "object"
+      },
+      "Recipe": {
+        "properties": {
+          "benchmarks": {
+            "items": {
+              "$ref": "#/components/schemas/Benchmark"
+            },
+            "title": "Benchmarks",
+            "type": "array"
+          },
+          "checkpoint": {
+            "title": "Checkpoint",
+            "type": "string"
+          },
+          "configuration": {
+            "title": "Configuration",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "compatible",
+              "compatible_with_warnings",
+              "unsupported",
+              "incompatible",
+              "indeterminate"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deployable": {
+            "description": "Offered for review: suggested, on a deployable target, with live review on.",
+            "title": "Deployable",
+            "type": "boolean"
+          },
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "maturity": {
+            "title": "Maturity",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "newer": {
+            "description": "The recipe targets a newer release than the cluster's.",
+            "title": "Newer",
+            "type": "boolean"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "servingArgs": {
+            "title": "Servingargs",
+            "type": "string"
+          },
+          "sourceManifest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The verified manifest as published, before any adaptation. Null when it cannot be verified or names a private pre-release image.",
+            "title": "Sourcemanifest"
+          },
+          "sourceSha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcesha"
+          },
+          "suggested": {
+            "description": "The adapter ranks this recipe as a fit for the class.",
+            "title": "Suggested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entryId",
+          "newer",
+          "sourceSha",
+          "path",
+          "precision",
+          "model",
+          "recipe",
+          "checkpoint",
+          "platform",
+          "maturity",
+          "scope",
+          "decision",
+          "suggested",
+          "deployable",
+          "reasons",
+          "configuration",
+          "servingArgs",
+          "sourceManifest",
+          "defaults",
+          "notes",
+          "benchmarks"
+        ],
+        "title": "Recipe",
+        "type": "object"
+      },
+      "Review": {
+        "properties": {
+          "changes": {
+            "title": "Changes",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "digest": {
+            "description": "Of the manifest.",
+            "title": "Digest",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "description": "The manifest to apply, exactly as the adapter produced it.",
+            "title": "Manifest",
+            "type": "object"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Provenance"
+          },
+          "reviewDigest": {
+            "description": "Of everything the reviewer sees. Send it back as `expectedReviewDigest` to be refused with `review_changed` if any of it changed.",
+            "title": "Reviewdigest",
+            "type": "string"
+          },
+          "source": {
+            "const": "recipe",
+            "title": "Source",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "yaml": {
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "manifest",
+          "yaml",
+          "digest",
+          "reviewDigest",
+          "facts",
+          "checks",
+          "warnings",
+          "changes",
+          "provenance"
+        ],
+        "title": "Review",
+        "type": "object"
+      },
+      "ReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Edits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entryId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Entryid",
+            "type": "string"
+          },
+          "expectedReviewDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedreviewdigest"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "nodeType": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Nodetype",
+            "type": "string"
+          },
+          "placement": {
+            "maxLength": 16384,
+            "title": "Placement",
+            "type": "string"
+          },
+          "project": {
+            "maxLength": 63,
+            "title": "Project",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "project",
+          "nodeType",
+          "placement",
+          "revision",
+          "entryId"
+        ],
+        "title": "ReviewRequest",
+        "type": "object"
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "description": "A model, approved hardware and a project, pinned to the revision the page read.",
+        "properties": {
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "nodeType": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Nodetype",
+            "type": "string"
+          },
+          "placement": {
+            "maxLength": 16384,
+            "title": "Placement",
+            "type": "string"
+          },
+          "project": {
+            "maxLength": 63,
+            "title": "Project",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "project",
+          "nodeType",
+          "placement",
+          "revision"
+        ],
+        "title": "Selection",
+        "type": "object"
+      },
+      "ServiceInfo": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "ServiceInfo",
+        "type": "object"
+      },
+      "SnapshotInput": {
+        "properties": {
+          "capturedAt": {
+            "title": "Capturedat",
+            "type": "string"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The platform release the snapshot reports.",
+            "title": "Platform"
+          },
+          "revision": {
+            "description": "The snapshot's own digest.",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "capturedAt",
+          "platform"
+        ],
+        "title": "SnapshotInput",
+        "type": "object"
+      },
+      "SnapshotProvenance": {
+        "properties": {
+          "capturedAt": {
+            "title": "Capturedat",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "capturedAt"
+        ],
+        "title": "SnapshotProvenance",
+        "type": "object"
+      },
+      "SweepPoint": {
+        "properties": {
+          "concurrency": {
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          },
+          "itl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Itl"
+          },
+          "throughput": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throughput"
+          },
+          "ttft": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttft"
+          }
+        },
+        "required": [
+          "concurrency",
+          "throughput",
+          "ttft",
+          "itl",
+          "failed"
+        ],
+        "title": "SweepPoint",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Read-only. Matches published recipes to approved hardware and returns manifests to review. It has no write access to any cluster.",
+    "title": "aimanifests",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/capabilities": {
+      "get": {
+        "description": "Each capability is available or unavailable with a reason. A route for an unavailable capability is not registered, so a client reads this first rather than trying and failing.",
+        "operationId": "capabilities_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What this instance can do, and why not when it cannot"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Liveness. Answers whatever the capabilities are."
+      }
+    },
+    "/recipes/match": {
+      "post": {
+        "description": "Requires `match`. Suggested recipes lead. A recipe is `deployable` only when it is suggested, targets a release in `deployableTargets`, and live review is on.",
+        "operationId": "match_recipes_match_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "older",
+                  "newer"
+                ],
+                "type": "string"
+              },
+              "title": "Include",
+              "type": "array"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Recipe"
+                  },
+                  "title": "Response Match Recipes Match Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`snapshot_changed` or `project_mismatch`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "Recipes for one model on one approved hardware class"
+      }
+    },
+    "/recipes/options": {
+      "get": {
+        "description": "Requires `match`. `include` adds recipes for releases older or newer than the cluster's.",
+        "operationId": "options_recipes_options_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "older",
+                  "newer"
+                ],
+                "type": "string"
+              },
+              "title": "Include",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Options"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "Models, approved hardware and projects to choose from"
+      }
+    },
+    "/recipes/review": {
+      "post": {
+        "description": "Requires `liveReview`. Returns the adapted manifest, the facts, the checks that ran and the provenance of every input. Nothing is created: the caller applies it as the signed-in user. Pass the `reviewDigest` the reviewer saw as `expectedReviewDigest` to be refused if anything shown has changed.",
+        "operationId": "review_recipes_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`snapshot_changed`, `review_changed`, `project_mismatch`, `not_deployable`, `blocked` or `live_review_unavailable`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request` or `invalid_deployment_fields`"
+          }
+        },
+        "summary": "The manifest to review for one recipe, with what a reviewer must see"
+      }
+    }
+  }
+}

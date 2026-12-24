@@ -524,6 +524,22 @@ describe('upsertComparisonEntry', () => {
     expect(saved[0].id).toBe('first')
   })
 
+  it('keeps the memory a candidate was completed with when the same row is saved again', () => {
+    const sized = candidateEntry({ id: 'first' })
+    sized.figures = { ...sized.figures, weightMemoryGb: 40, kvCachePerRequestMb: 500 }
+    upsertComparisonEntry(sized)
+
+    const again = candidateEntry({ id: 'second' })
+    again.figures = { ...again.figures, weightMemoryGb: null, kvCachePerRequestMb: null }
+    upsertComparisonEntry(again)
+
+    const saved = loadComparison().document.entries
+    expect(saved).toHaveLength(1)
+    expect(saved[0].id).toBe('first')
+    expect(saved[0].figures.weightMemoryGb).toBe(40)
+    expect(saved[0].figures.kvCachePerRequestMb).toBe(500)
+  })
+
   it('keeps two candidates from one sweep as separate entries', () => {
     upsertComparisonEntry(candidateEntry({ id: 'a' }))
     upsertComparisonEntry(candidateEntry({ id: 'b', candidateId: 'candidate-000002' }))
@@ -540,6 +556,21 @@ describe('snapshotKey', () => {
     expect(snapshotKey(entry({ simulator: 'blis' }))).not.toBe(base)
     expect(snapshotKey(entry({ engineVersion: '0.15.0' }))).not.toBe(base)
     expect(snapshotKey(entry({ figures: { ...entry().figures, ttftMs: 1 } }))).not.toBe(base)
+  })
+
+  it('leaves a candidate\'s memory out of its identity, as it is completed after saving', () => {
+    const sized = candidateEntry()
+    sized.figures = { ...sized.figures, weightMemoryGb: 1, kvCachePerRequestMb: 2 }
+    const unsized = candidateEntry()
+    unsized.figures = { ...unsized.figures, weightMemoryGb: null, kvCachePerRequestMb: null }
+
+    expect(snapshotKey(sized)).toBe(snapshotKey(unsized))
+  })
+
+  it('still separates results by their memory', () => {
+    const other = entry({ figures: { ...entry().figures, weightMemoryGb: 1 } })
+
+    expect(snapshotKey(other)).not.toBe(snapshotKey(entry()))
   })
 
   it('separates candidates measured through one link by their identifier', () => {

@@ -42,6 +42,12 @@ title, the navigation and the Kubernetes proxy.
 | Deploy | A **Deploy** control after a pinned capability reply: review, dry run, create, status |
 | Download | **Download files** inside the same dialog for a reader who will apply the bundle themselves |
 
+The chart can also install an optional read-only recipes service,
+[aimanifests](../services/aimanifests/README.md), beside the bundle. It is the
+back end for recipe matching and review, reached through the dashboard's service
+proxy. The bundle does not call it in this release, and it gains no token: see
+[the chart](chart/README.md#recipes).
+
 The full map — site, plugin, charts, protocol and troubleshooting — is
 [`docs/community-plugin.md`](../docs/community-plugin.md).
 
@@ -52,7 +58,8 @@ The full map — site, plugin, charts, protocol and troubleshooting — is
 | `src/tools.ts` | The tool list: one label and site path per console entry |
 | `extensions.ts` | Registers the app area, the nested `Community plugins → ConfigIQ` section, one entry per tool and its route |
 | `ConfigIQPage.tsx` | Frames the site at the mounted entry's path and mounts the adapter |
-| `src/site-url.ts` | Reads the framed site from `site.json` beside the bundle and validates it |
+| `src/recipes.ts` | The relay to the recipes service: calls it through the Dashboard's proxy as the user, validates the answers, checks a review is for the project and name that were asked for, and decides what to offer the site |
+| `src/site-url.ts` | Reads the framed site, and the recipes service when there is one, from `site.json` beside the bundle and validates them |
 | `src/adapter.ts` | Parent side of the channel: probe, pin, capability reply, operation dispatch, navigation |
 | `src/operations.ts` | `/api/k8s` calls: discovery, projects, access reviews, review dry run, create, status |
 | `webpack.config.js` | Remote name, exposed module, dependency resolution |

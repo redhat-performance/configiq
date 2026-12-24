@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyUpstreamStatus } from '../upstream-errors'
+import { classifyUpstreamStatus, errorStatusFor } from '../upstream-errors'
 
 describe('classifyUpstreamStatus', () => {
   it.each([
@@ -35,5 +35,28 @@ describe('classifyUpstreamStatus', () => {
   it('still reports a genuine fault as a service failure', () => {
     expect(classifyUpstreamStatus(500, 'internal error', { code: 'INSUFFICIENT_MEMORY' }))
       .toBe('AISIM_UNAVAILABLE')
+  })
+})
+
+describe('errorStatusFor', () => {
+  it.each([
+    ['INVALID_REQUEST', 400],
+    ['AISIM_NOT_CONFIGURED', 503],
+    ['AISIM_UNAVAILABLE', 502],
+    ['AISIM_TIMEOUT', 504],
+    ['AISIM_INVALID_RESPONSE', 502],
+    ['AISIM_NO_CONFIGURATION', 422],
+    ['AISIM_BUSY', 429],
+    ['AISIM_UNSUPPORTED', 422],
+    ['OOM_MODEL', 422],
+    ['OOM_KV_CACHE', 422],
+    ['SIMULATOR_MISMATCH', 502],
+  ])('answers %s with %i', (code, status) => {
+    expect(errorStatusFor(code)).toBe(status)
+  })
+
+  it('treats a code no client emits, or an inherited property name, as a fault in this app', () => {
+    expect(errorStatusFor('SOMETHING_NEW')).toBe(500)
+    expect(errorStatusFor('constructor')).toBe(500)
   })
 })

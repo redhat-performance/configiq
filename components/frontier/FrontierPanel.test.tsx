@@ -2,6 +2,9 @@
 import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const charts = vi.hoisted(() => ({
@@ -138,6 +141,7 @@ function readyWithFront(
 function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFrontReport {
   return {
     available: true,
+    reason_code: null,
     reason: null,
     epsilon: 0.05,
     points: [
@@ -196,6 +200,7 @@ async function render(
   state: FrontierState,
   props: {
     deployEnabled?: boolean;
+    deployAction?: 'deploy' | 'download';
     onDeploy?: (candidate: Candidate) => void;
     buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
     deployBlockedReason?: string | null;
@@ -220,6 +225,14 @@ function deployButtons(): HTMLButtonElement[] {
     .filter(candidate =>
       candidate.getAttribute('aria-label')?.startsWith('Deploy ') === true
       || candidate.closest('[aria-label^="Deploy unavailable"]') != null,
+    );
+}
+
+function downloadButtons(): HTMLButtonElement[] {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    .filter(candidate =>
+      candidate.getAttribute('aria-label')?.startsWith('Download manifest for ') === true
+      || candidate.closest('[aria-label^="Download manifest unavailable"]') != null,
     );
 }
 
@@ -427,6 +440,79 @@ describe('FrontierPanel per-row deploy', () => {
   });
 });
 
+describe('FrontierPanel row action follows the page action', () => {
+  const iconPath = (node: Element | null) => node?.querySelector('svg path')?.getAttribute('d');
+  const iconOf = (icon: React.ReactElement) =>
+    /d="([^"]+)"/.exec(renderToStaticMarkup(icon))?.[1];
+
+  async function tooltipFor(target: Element) {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        target.dispatchEvent(new MouseEvent('mouseenter'));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      return document.querySelector('[role="tooltip"]')?.textContent ?? null;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  const header = () => Array.from(host.querySelectorAll('th'))
+    .map(cell => cell.textContent)
+    .filter(text => text === 'Deploy' || text === 'Download');
+
+  it('keeps the dashboard look when nothing says otherwise', async () => {
+    await render(ready([candidate({ engine: ENGINE })]), { deployEnabled: true, onDeploy: vi.fn() });
+
+    expect(header()).toEqual(['Deploy']);
+    const [button] = deployButtons();
+    expect(button.getAttribute('aria-label')).toMatch(/^Deploy /);
+    expect(iconPath(button)).toBe(iconOf(<CubesIcon />));
+    expect(await tooltipFor(button)).toBe("Deploy from this candidate's evaluated limits.");
+  });
+
+  it('is a Download column with the header control\'s icon, name and wording when asked', async () => {
+    const onDeploy = vi.fn();
+    const row = candidate({ engine: ENGINE });
+    await render(ready([row]), { deployEnabled: true, deployAction: 'download', onDeploy });
+
+    expect(header()).toEqual(['Download']);
+    const [button] = downloadButtons();
+    expect(button.getAttribute('aria-label')).toMatch(/^Download manifest for /);
+    expect(iconPath(button)).toBe(iconOf(<DownloadIcon />));
+    expect(await tooltipFor(button)).toBe(
+      "Download this candidate's manifest, rendered from its evaluated limits.",
+    );
+    expect(host.textContent).not.toMatch(/Deploy/);
+
+    await act(async () => button.click());
+    expect(onDeploy).toHaveBeenCalledWith(row);
+  });
+
+  it('names the download in an unavailable row, with the same icon and the reason', async () => {
+    await render(ready([candidate()]), { deployEnabled: true, deployAction: 'download', onDeploy: vi.fn() });
+
+    const labelled = host.querySelector('[aria-label^="Download manifest unavailable for "]');
+    expect(labelled?.getAttribute('aria-label')).toContain('did not report the engine limits');
+    expect(iconPath(labelled)).toBe(iconOf(<DownloadIcon />));
+    expect(host.querySelector('[aria-label^="Deploy"]')).toBeNull();
+  });
+
+  it('applies to the failed-attempts table as well', async () => {
+    await render(
+      ready([candidate({ status: 'timed_out', engine: ENGINE })]),
+      { deployEnabled: true, deployAction: 'download', onDeploy: vi.fn() },
+    );
+    const disclosure = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('Show failed attempts'));
+    await act(async () => disclosure?.click());
+
+    expect(header()).toEqual(['Download']);
+    expect(host.querySelector('[aria-label^="Download manifest unavailable for "]')).not.toBeNull();
+  });
+});
+
 describe('FrontierPanel decision-stage prediction', () => {
   it('renders the predicted front beside the measured one, with its scores', async () => {
     await render(readyWithFront(
@@ -468,18 +554,84 @@ describe('FrontierPanel decision-stage prediction', () => {
     expect(host.textContent).toContain('simulator’s own prediction');
   });
 
-  it('names the reason a prediction is unavailable instead of showing a substitute', async () => {
+  it('shows a case the stage does not cover as a compact neutral note, not a card', async () => {
+    const reason = 'The predicted frontier does not cover this model on this GPU.';
     await render(readyWithFront([candidate()], decisionFront({
       available: false,
-      reason: 'The chip is not in the artifact’s case context.',
+      reason_code: 'case_not_covered',
+      reason,
       points: [],
       certification: null,
       artifact: null,
     })));
 
-    expect(host.textContent).toContain('Predicted frontier unavailable');
-    expect(host.textContent).toContain('The chip is not in the artifact’s case context.');
+    const note = host.querySelector('[data-reason-code="case_not_covered"]');
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain(reason);
+    // The measured frontier stays the headline: no second card or warning.
+    expect(host.querySelector('#decision-front-heading')).toBeNull();
+    expect(host.textContent).not.toContain('Predicted frontier unavailable');
+    expect(host.textContent).not.toContain('Decision stage');
+    expect(note?.className).not.toContain('Warn');
     expect(host.textContent).not.toContain('Certification');
+    expect(host.textContent).toContain('Pareto frontier');
+  });
+
+  it('explains an uncovered case in a help popover rather than in the line itself', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      available: false,
+      reason_code: 'case_not_covered',
+      reason: 'The predicted frontier does not cover this model on this GPU.',
+      points: [],
+      certification: null,
+      artifact: null,
+    })));
+
+    const trigger = host.querySelector('[data-reason-code="case_not_covered"] button');
+    expect(trigger?.getAttribute('aria-label')).toBe('Help for predicted frontier coverage');
+    expect(document.body.textContent).not.toContain('fitted on a fixed set of models');
+
+    await act(async () => {
+      (trigger as HTMLButtonElement).click();
+    });
+
+    expect(document.body.textContent).toContain('fitted on a fixed set of models');
+    expect(document.body.textContent).not.toContain('--context');
+  });
+
+  it.each(['timeout', 'failed', 'out_of_budget', 'no_candidates'] as const)(
+    'keeps a compact, warning-toned message for the %s reason',
+    async code => {
+      await render(readyWithFront([candidate()], decisionFront({
+        available: false,
+        reason_code: code,
+        reason: 'The predicted frontier could not be computed for this sweep.',
+        points: [],
+        certification: null,
+        artifact: null,
+      })));
+
+      const note = host.querySelector(`[data-reason-code="${code}"]`);
+      expect(note?.textContent).toContain('Predicted frontier unavailable.');
+      expect(note?.textContent).toContain('could not be computed for this sweep');
+      expect(note?.className).toContain('Warn');
+      expect(host.querySelector('#decision-front-heading')).toBeNull();
+      expect(host.textContent).not.toContain('Certification');
+    },
+  );
+
+  it('shows a service that sent no reason code as a generic unavailable message', async () => {
+    await render(readyWithFront([candidate()], decisionFront({
+      available: false,
+      reason_code: null,
+      reason: 'No prediction.',
+      points: [],
+      certification: null,
+      artifact: null,
+    })));
+
+    expect(host.textContent).toContain('Predicted frontier unavailable.');
+    expect(host.textContent).toContain('No prediction.');
   });
 
   it('reports the certification coverage the artifact states', async () => {
@@ -538,5 +690,82 @@ describe('FrontierPanel selection reporting', () => {
     await act(async () => row?.click());
 
     expect(onSelectionChange).toHaveBeenLastCalledWith('candidate-000002');
+  });
+});
+
+describe('FrontierPanel table rows', () => {
+  const id = (index: number) => `candidate-${String(index).padStart(6, '0')}`;
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      candidate({
+        candidate_id: id(index + 1),
+        used_gpus: index + 1,
+        objectives: { throughput_per_user: 100 - index, throughput_per_gpu: 10 + index },
+      }),
+    );
+  const tableRows = () => host.querySelectorAll('tbody tr').length;
+  const views: CandidateViews = {
+    pareto_front: [id(3), id(17), id(30)],
+    top_n: [id(5)],
+  };
+  const disclosure = (label: string) =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith(label));
+
+  it('opens a long table on the frontier and the best rows, and says how many it leaves out', async () => {
+    await render(ready(many(40), views));
+
+    expect(tableRows()).toBe(4);
+    expect(host.textContent).toContain('4 of 40 feasible');
+    expect(disclosure('Show 36 other evaluated candidates')).toBeDefined();
+  });
+
+  it('shows every feasible row on request and collapses again', async () => {
+    await render(ready(many(40), views));
+
+    await act(async () => disclosure('Show 36 other evaluated candidates')?.click());
+
+    expect(tableRows()).toBe(40);
+    const hide = disclosure('Show only the frontier');
+    expect(hide?.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => hide?.click());
+
+    expect(tableRows()).toBe(4);
+  });
+
+  it('keeps a row the reader selected in the collapsed table', async () => {
+    await render(ready(many(40), views));
+    await act(async () => disclosure('Show 36 other evaluated candidates')?.click());
+    const row = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('candidate-025'));
+    await act(async () => row?.click());
+
+    await act(async () => disclosure('Show only the frontier')?.click());
+
+    expect(tableRows()).toBe(5);
+    expect(host.textContent).toContain('candidate-025');
+  });
+
+  it('shows a short table whole, with no disclosure', async () => {
+    await render(ready(many(8), views));
+
+    expect(tableRows()).toBe(8);
+    expect(disclosure('Show ')).toBeUndefined();
+    expect(host.textContent).not.toContain('feasible. Select');
+  });
+
+  it('keeps failed attempts behind their own disclosure', async () => {
+    const failed = candidate({
+      candidate_id: id(99),
+      status: 'infeasible',
+      reason_category: 'latency_sla',
+      objectives: null,
+    });
+
+    await render(ready([...many(40), failed], views));
+
+    expect(disclosure('Show failed attempts (1)')).toBeDefined();
+    expect(disclosure('Show 36 other evaluated candidates')).toBeDefined();
   });
 });

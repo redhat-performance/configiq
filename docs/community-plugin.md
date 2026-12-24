@@ -3,8 +3,8 @@
 ConfigIQ runs in two shapes from one codebase:
 
 - **Standalone.** The Next.js site at its own URL. It is anonymous, sizes
-  models, and offers a downloadable deployment bundle when the experimental
-  Deployment artifacts setting is on.
+  models, and offers a downloadable deployment bundle whenever the deployment
+  has a service that renders one.
 - **Embedded.** The same site inside an OpenShift AI dashboard's community
   plugin page. The dashboard owns the navigation and, after a pinned handshake,
   ConfigIQ creates the serving resource through the dashboard's Kubernetes
@@ -23,6 +23,7 @@ This page is the map. Each audience has a closer guide:
 | Install the site and its AISimulators service | [Installing ConfigIQ on Kubernetes](kubernetes-install.md) |
 | Check what the cluster needs before a deployment will succeed | [Kubernetes prerequisites](kubernetes-prerequisites.md) |
 | Prove the seam in a real browser | [e2e/embedded/README.md](../e2e/embedded/README.md) |
+| See what is planned, how it is qualified and what is still open | [Roadmap](community-plugin/README.md) |
 
 ## How it fits together
 
@@ -40,6 +41,7 @@ flowchart LR
 
   subgraph relns["ConfigIQ release namespace"]
     plugin["configiq-plugin<br/>static bundle :8080"]
+    rec["configiq-recipes<br/>aimanifests :8080<br/>optional, cluster-local"]
     site["configiq-site<br/>Next.js :3000"]
     aisi["configiq-aisimulators<br/>:7860"]
     aic["configiq-aicostings<br/>:8080"]
@@ -51,6 +53,7 @@ flowchart LR
   console --> dash
   cm -. "registration entry" .-> dash
   dash -- "/_mf/configiq" --> plugin
+  dash -. "service proxy<br/>signed-in user" .-> rec
   console -- "renders" --> frame
   frame -- "HTTPS Route" --> site
   site -- "same-origin /api/*" --> aisi
@@ -75,21 +78,32 @@ Three boundaries matter:
    tests import the plugin adapter on purpose, to prove the seam without a
    dashboard.) That is why the channel lives outside both.
 
+The optional **recipes service** is a second, read-only workload that the plugin
+chart can install beside the bundle. It matches published deployment recipes to
+the hardware an operator approved and returns a manifest to review; it creates
+nothing and holds no write access. It is reached only through the dashboard's
+service proxy, as the signed-in user, never through the site's anonymous Route,
+and a NetworkPolicy limits who can call it. The plugin itself stays a tokenless
+static bundle. See [the service](../services/aimanifests/README.md) and
+[the chart](../plugin/chart/README.md#recipes); the site experience and the
+plugin relay that connect them are separate changes, tracked in the
+[roadmap](community-plugin/README.md).
+
 ## What the dashboard adds
 
 | Capability | Standalone | Embedded | Where it is decided |
 | --- | --- | --- | --- |
 | Console navigation | The site's own masthead and sidebar | Eleven entries under **Community plugins → ConfigIQ**; the console supplies title and routes | `plugin/src/tools.ts`, `plugin/extensions.ts` |
 | Page chrome | Full site chrome | Hidden before first paint; restored if the console offers no entries | `components/embed/FramedNavigation.tsx`, root layout |
-| Deployment | A **Deploy artifact** bundle download when the setting is on | A **Deploy** control that reviews and creates the serving resource | `app/recommend/Sizing.tsx`, `components/deploy/` |
+| Deployment | A **Download** of the rendered bundle when the deployment can render one | A **Deploy** control that reviews and creates the serving resource | `app/recommend/Sizing.tsx`, `components/deploy/` |
 | Download instead of create | The bundle itself | **Download files** inside the review dialog | `components/deploy/ClusterDeployButton.tsx` |
 | Cross-tool links | Normal site navigation | A link the console has an entry for moves the console; everything else stays in the frame | `plugin/src/adapter.ts`, `lib/embed/framed.ts` |
 | Starting values | Site defaults | `embeddedDefaults` in `public/config.json`, until the reader saves a preference | `contexts/SettingsContext.tsx` |
 | Theme | Site masthead toggle, stored per browser | The site's stored or OS scheme; the dashboard supplies the surrounding chrome | `lib/theme/`, [theme decision](decisions/2026-12-16-light-dark-theme.md) |
 
-The deploy gate is one value in the page: `canDeploy || deploymentEnabled`.
-`canDeploy` is true only after a validated capability reply. The standalone
-artifact switch therefore does not disable a framed deployment, and a plain
+The deploy gate is one value in the page: `canDeploy || capabilities.deploy.available`.
+`canDeploy` is true only after a validated capability reply. Whether the
+deployment can render a download therefore does not disable a framed deployment, and a plain
 iframe with no handshake gets no cluster control at all — not a disabled
 placeholder.
 
@@ -149,6 +163,7 @@ sequenceDiagram
 | `components/embed/` | Site, browser | Chrome hiding and restoration, navigation handset |
 | `components/deploy/` | Site, browser | The review dialog and the standalone artifact button |
 | `deploy/chart/` | Cluster | The site, its Service and Route, and the AISimulators service |
+| `services/aimanifests/` | Cluster | Optional read-only recipe matching and manifest review, installed by the plugin chart |
 
 ```mermaid
 flowchart LR

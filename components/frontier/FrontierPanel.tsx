@@ -23,12 +23,16 @@ import {
 } from '@patternfly/react-charts/victory';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { isFeasibleCandidate } from '@/lib/pareto/candidate';
 import { candidateDeployBlock } from '@/lib/pareto/deploy-target';
 import { displayedFrontier } from '@/lib/pareto/frontier';
+import { defaultTableRows } from '@/lib/pareto/table-rows';
 import { displayCandidateName } from '@/lib/pareto/format';
 import { candidateSaveBlock } from '@/lib/pareto/save-target';
 import { RECOMMENDED_CANDIDATE_ID, isSizingProjection, resolveSelection, sweepCandidates } from '@/lib/pareto/recommendation';
@@ -55,12 +59,19 @@ interface FrontierPanelProps {
   /** Gateway timeout the sweep must finish inside, when known. */
   timeoutSeconds?: number | null;
   /**
-   * Show the per-row deploy action. The page decides: framed by a dashboard
-   * whose capability reply allows a deployment, or standalone with the
-   * experimental setting on. False means no column at all.
+   * Show the per-row action. The page decides: framed by a dashboard whose
+   * capability reply allows a deployment, or standalone where the deployment can
+   * render a manifest. False means no column at all.
    */
   deployEnabled?: boolean;
-  /** Open the deployment action for a row. */
+  /**
+   * What the row action does. `deploy` creates the serving resource in a
+   * dashboard; `download` offers the rendered manifest where there is no cluster
+   * to create into. The page passes the same choice its header control follows,
+   * so a row and the header never name different actions.
+   */
+  deployAction?: DeployAction;
+  /** Open the row's action for a candidate. */
   onDeploy?: (candidate: Candidate) => void;
   /**
    * Build the comparison snapshot for a row. The save control lives here so a
@@ -361,14 +372,37 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
   );
 }
 
+export type DeployAction = 'deploy' | 'download';
+
+const ROW_ACTION = {
+  deploy: {
+    column: 'Deploy',
+    icon: <CubesIcon />,
+    label: (name: string) => `Deploy ${name}`,
+    unavailable: (name: string, reason: string) => `Deploy unavailable for ${name}. ${reason}`,
+    tooltip: "Deploy from this candidate's evaluated limits.",
+    noHandler: 'Deployment is unavailable here.',
+  },
+  download: {
+    column: 'Download',
+    icon: <DownloadIcon />,
+    // The header control's accessible name, so one action has one name.
+    label: (name: string) => `Download manifest for ${name}`,
+    unavailable: (name: string, reason: string) => `Download manifest unavailable for ${name}. ${reason}`,
+    tooltip: "Download this candidate's manifest, rendered from its evaluated limits.",
+    noHandler: 'Download is unavailable here.',
+  },
+} as const;
+
 interface CandidateTableProps {
   candidates: Candidate[];
   frontierIds: Set<string>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   caption: string;
-  /** Show the deploy column when the page offers a deployment action here. */
+  /** Show the action column when the page offers a deployment action here. */
   deployEnabled?: boolean;
+  deployAction?: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   /** Build a comparison snapshot for a row; the control decides when it saves. */
   buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
@@ -382,17 +416,20 @@ interface CandidateTableProps {
 
 function DeployControl({
   candidate,
+  action,
   onDeploy,
   blockedReason,
 }: {
   candidate: Candidate;
+  action: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   blockedReason?: string | null;
 }) {
   const name = displayCandidateName(candidate);
+  const words = ROW_ACTION[action];
   const reason = blockedReason
     ?? candidateDeployBlock(candidate)
-    ?? (onDeploy == null ? 'Deployment is unavailable here.' : null);
+    ?? (onDeploy == null ? words.noHandler : null);
 
   if (reason != null) {
     return (
@@ -400,21 +437,21 @@ function DeployControl({
         <span
           className={styles.actionUnavailable}
           tabIndex={0}
-          aria-label={`Deploy unavailable for ${name}. ${reason}`}
+          aria-label={words.unavailable(name, reason)}
         >
-          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={<CubesIcon />} />
+          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={words.icon} />
         </span>
       </Tooltip>
     );
   }
 
   return (
-    <Tooltip content="Deploy from this candidate's evaluated limits.">
+    <Tooltip content={words.tooltip}>
       <Button
         variant="plain"
         size="sm"
-        aria-label={`Deploy ${name}`}
-        icon={<CubesIcon />}
+        aria-label={words.label(name)}
+        icon={words.icon}
         onClick={event => {
           event.stopPropagation();
           onDeploy?.(candidate);
@@ -463,6 +500,7 @@ function CandidateTable({
   onSelect,
   caption,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason,
@@ -497,7 +535,7 @@ function CandidateTable({
             <th scope="col" className={styles.numeric}>TPOT</th>
             <th scope="col">Topology</th>
             {buildEntryFor != null && <th scope="col">Save</th>}
-            {deployEnabled && <th scope="col">Deploy</th>}
+            {deployEnabled && <th scope="col">{ROW_ACTION[deployAction].column}</th>}
           </tr>
         </thead>
         <tbody>
@@ -553,6 +591,7 @@ function CandidateTable({
                   <td className={styles.actionCell}>
                     <DeployControl
                       candidate={candidate}
+                      action={deployAction}
                       onDeploy={onDeploy}
                       blockedReason={deployBlockedReason}
                     />
@@ -669,6 +708,54 @@ function DecisionFrontCell({ membership }: { membership: DecisionFrontMembership
   )
 }
 
+const DEFAULT_NOT_COVERED_NOTE = 'The predicted frontier does not cover this model on this GPU.';
+
+/**
+ * A prediction that is unavailable is a quiet line under the measured frontier,
+ * not a card: the measured frontier is the answer and nothing here changes it.
+ * A case the stage does not cover is neutral and explained in a popover; any
+ * other reason keeps a warning tone because something could have been shown.
+ */
+function DecisionFrontUnavailable({ front }: { front: DecisionFrontReport }) {
+  if (front.reason_code === 'case_not_covered') {
+    return (
+      <p className={styles.decisionUnavailable} data-reason-code="case_not_covered">
+        <InfoCircleIcon className={styles.decisionUnavailableIcon} aria-hidden="true" />
+        <span>{front.reason ?? DEFAULT_NOT_COVERED_NOTE}</span>
+        <FieldHelp
+          label="predicted frontier coverage"
+          title="Predicted frontier coverage"
+          body={(
+            <>
+              <p>
+                The predicted frontier comes from a stage that was fitted on a fixed set of models and GPUs. This
+                model or GPU is outside that set, and the stage does not estimate figures for cases it was not
+                fitted on.
+              </p>
+              <p>
+                The measured frontier above is not affected: it comes from the simulated sweep of this
+                configuration.
+              </p>
+            </>
+          )}
+        />
+      </p>
+    );
+  }
+  return (
+    <p
+      className={`${styles.decisionUnavailable} ${styles.decisionUnavailableWarn}`}
+      data-reason-code={front.reason_code ?? 'failed'}
+    >
+      <ExclamationTriangleIcon className={styles.decisionUnavailableWarnIcon} aria-hidden="true" />
+      <span>
+        <strong>Predicted frontier unavailable.</strong>{' '}
+        {front.reason ?? 'The service reported no reason for the missing prediction.'}
+      </span>
+    </p>
+  );
+}
+
 function DecisionFrontSection({
   front,
   candidates,
@@ -678,6 +765,7 @@ function DecisionFrontSection({
   candidates: Candidate[]
   gpuLabel: string
 }) {
+  if (!front.available) return <DecisionFrontUnavailable front={front} />
   const nameFor = (point: DecisionFrontPoint): string => {
     const candidate = candidates.find(row => row.candidate_id === point.name)
     return candidate == null ? point.name : displayCandidateName(candidate)
@@ -710,14 +798,14 @@ function DecisionFrontSection({
           never certified.
         </p>
 
-        {front.available && front.front_basis === 'simulator' && (
+        {front.front_basis === 'simulator' && (
           <p className={styles.decisionNote}>
             These fronts are the simulator’s own prediction from the objectives it models, because the points
             differ only along dimensions its upstream code carries.
           </p>
         )}
 
-        {front.available && front.extrapolated && (
+        {front.extrapolated && (
           <p className={styles.decisionNote}>
             <strong>Extrapolated placement.</strong>{' '}
             {untrained.length > 0
@@ -727,17 +815,7 @@ function DecisionFrontSection({
           </p>
         )}
 
-        {!front.available ? (
-          <div className={styles.notice}>
-            <ExclamationTriangleIcon className={styles.noticeIcon} />
-            <div>
-              <div className={styles.noticeTitle}>Predicted frontier unavailable</div>
-              <div className={styles.noticeBody}>
-                {front.reason ?? 'The service reported no reason for the missing prediction.'}
-              </div>
-            </div>
-          </div>
-        ) : front.points.length === 0 ? (
+        {front.points.length === 0 ? (
           <EmptyState>
             <EmptyStateBody>The decision stage reported no points for this sweep.</EmptyStateBody>
           </EmptyState>
@@ -817,6 +895,7 @@ export function FrontierPanel({
   elapsed = 0,
   timeoutSeconds = null,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason = null,
@@ -827,6 +906,7 @@ export function FrontierPanel({
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [selectionExplicit, setSelectionExplicit] = React.useState(false);
   const [showFailures, setShowFailures] = React.useState(false);
+  const [showAllRows, setShowAllRows] = React.useState(false);
 
   const selectCandidate = React.useCallback((id: string) => {
     setSelectionExplicit(true);
@@ -882,6 +962,19 @@ export function FrontierPanel({
 
   const selected = candidates.find(candidate => candidate.candidate_id === selectedId) ?? null;
 
+  // A sweep returns every point it measured and most are dominated, so the table
+  // opens on the frontier, the best-N, the recommendation, and the selected row.
+  // The chart still plots every feasible point and the rest are one click away.
+  const tableRows = React.useMemo(
+    () => defaultTableRows(feasible, {
+      frontierIds,
+      topIds: views?.top_n ?? null,
+      selectedId,
+    }),
+    [feasible, frontierIds, views, selectedId],
+  );
+  const collapsed = tableRows.hidden > 0 && !showAllRows;
+
   const statusSummary = React.useMemo(
     // `sweep.evaluated` counts tries, so the added sizing row must not inflate
     // the feasible count; a matched row is an evaluated try and stays.
@@ -909,6 +1002,7 @@ export function FrontierPanel({
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
           deployEnabled={deployEnabled}
+          deployAction={deployAction}
           onDeploy={onDeploy}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -1042,17 +1136,36 @@ export function FrontierPanel({
               </div>
 
               <CandidateTable
-                candidates={feasible}
+                candidates={collapsed ? tableRows.shown : feasible}
                 frontierIds={frontierIds}
                 selectedId={selectedId}
                 onSelect={selectCandidate}
-                caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
+                caption={
+                  collapsed
+                    ? `Frontier, best and recommended candidates for ${gpuLabel}: ${tableRows.shown.length} of ${feasible.length} feasible. Select a row to inspect it on the chart.`
+                    : `Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`
+                }
                 deployEnabled={deployEnabled}
+                deployAction={deployAction}
                 onDeploy={onDeploy}
                 buildEntryFor={buildEntryFor}
                 deployBlockedReason={deployBlockedReason}
                 saveBlockedReason={saveBlockedReason}
               />
+              {tableRows.hidden > 0 && (
+                <div className={styles.failuresBlock}>
+                  <Button
+                    variant="link"
+                    isInline
+                    onClick={() => setShowAllRows(visible => !visible)}
+                    aria-expanded={showAllRows}
+                  >
+                    {showAllRows
+                      ? 'Show only the frontier, best and recommended candidates'
+                      : `Show ${tableRows.hidden} other evaluated ${tableRows.hidden === 1 ? 'candidate' : 'candidates'}`}
+                  </Button>
+                </div>
+              )}
 
               {failuresDisclosure}
             </>

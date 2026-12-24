@@ -360,6 +360,35 @@
   margin-top: 18px;
 }
 
+.decisionUnavailable {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.decisionUnavailableIcon {
+  color: var(--t3);
+  flex-shrink: 0;
+}
+
+.decisionUnavailableWarn {
+  align-items: flex-start;
+  padding: 8px 12px;
+  border-left: 4px solid var(--gc-warn);
+  border-radius: 4px;
+  background: var(--bg2);
+}
+
+.decisionUnavailableWarnIcon {
+  color: var(--gc-warn-text);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
 .decisionNote {
   margin: 0 0 4px;
   font-size: 13px;

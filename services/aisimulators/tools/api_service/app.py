@@ -24,6 +24,7 @@ import time
 import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -54,6 +55,8 @@ from .blis.errors import BlisCatalogError, BlisUnsupportedRequest
 from .blis.memory import PoolMemory as BlisPoolMemory
 from .blis.runner import BlisExecutionError, BlisTimeoutError
 from .blis.runtime import blis_commit, blis_release, resolve_runtime
+from .blis.scenario import api_kv_cache_dtype as blis_api_kv_cache_dtype
+from .blis.scenario import api_weight_quantization as blis_api_weight_quantization
 from .blis.service import EstimateInput as BlisEstimateInput
 from .blis.service import MemoryInput as BlisMemoryInput
 from .blis.service import RecommendInput as BlisRecommendInput
@@ -83,6 +86,9 @@ from .deploy import (
 from .deploy import (
     render_llmisvc as render_llmisvc_artifact,
 )
+from .engine_memory import EngineMemoryError
+from .engine_memory import read_role as read_engine_role
+from .engine_memory import resolve_role as resolve_engine_role
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
@@ -877,10 +883,16 @@ class DecisionFrontReport(BaseModel):
     This is separate from the measured frontier in ``views.pareto_front``. It
     predicts placement from a fitted artifact; its scores are uncalibrated and
     its pairs are certified only where the artifact's bound is exceeded. When
-    the build or the artifact cannot answer, ``available`` is false and
-    ``reason`` says why.
+    the build or the artifact cannot answer, ``available`` is false,
+    ``reason_code`` classifies why and ``reason`` says so in plain language.
     """
     available: bool
+    #: Machine-readable classification of an unavailable report; None when
+    #: available. ``case_not_covered`` means the stage holds no figures for this
+    #: model or chip, so it declines rather than invent them.
+    reason_code: Literal[
+        "case_not_covered", "no_candidates", "out_of_budget", "timeout", "failed"
+    ] | None = None
     reason: str | None = None
     epsilon: float | None = None
     points: list[DecisionFrontPoint] = Field(default_factory=list)
@@ -1007,6 +1019,22 @@ class SweepMeta(BaseModel):
     #: prefill/decode, so `chosen_mode` alone does not say what was explored.
     #: None when the simulator reported no search (for example a single point).
     modes_searched: list[Literal["agg", "disagg"]] | None = None
+    #: A sweep that plans its points rather than sampling them reports what the
+    #: grid it chose from held and why points were left out. `max_trials` is the
+    #: full grid, `evaluated` what ran, and these account for the rest:
+    #: `skipped_exact` points that could not change the frontier (more workers
+    #: than requests in flight, or above a load that already missed a latency
+    #: bound), `skipped_screened` points of topologies another topology beat at
+    #: every anchor load (a heuristic), and `skipped_unrun` points the plan
+    #: meant to run but the run cap or time budget stopped. None for a sampled
+    #: sweep.
+    skipped_exact: int | None = None
+    skipped_screened: int | None = None
+    skipped_unrun: int | None = None
+    #: The loads every topology was screened at, and how many simulator runs
+    #: went at once. None when the sweep reports neither.
+    anchor_concurrency: list[int] | None = None
+    parallelism: int | None = None
 
 
 class RecommendConfig(BaseModel):
@@ -1253,8 +1281,77 @@ class MemoryRequest(BaseModel):
         default="aisim",
         description="Simulator to use. Only simulators that report a memory capability accept this endpoint.",
     )
+    engine: EngineSection | None = Field(
+        default=None,
+        description=(
+            "An engine section a previous run reported (`include=engine`). The pool is sized "
+            "from the limits of one role of that section, so a caller forwards what it saved "
+            "instead of translating limits into the sizing fields above. The sizing fields "
+            "(parallelism, quantization, batch and token limits, memory fraction, backend and "
+            "its version, and the tolerance margin) come from the section and are refused beside "
+            "it; `model_path` must "
+            "name the section's model. A limit the section does not state is never guessed: "
+            "`tensor_parallel_size` and `max_num_seqs` are required, and the served context "
+            "falls back only to `isl + osl`."
+        ),
+    )
+    role: Literal["agg", "prefill", "decode"] | None = Field(
+        default=None,
+        description=(
+            "Which role of `engine` to size. Optional for an aggregated section; a "
+            "disaggregated one is sized one role per request. Refused without `engine`."
+        ),
+    )
+    isl: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Input length of the workload the pool serves. With `osl`, the response reports "
+            "the KV cache one request of that length holds as `kv_per_request_bytes`."
+        ),
+    )
+    osl: int | None = Field(default=None, gt=0, description="Output length; see `isl`.")
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _check_engine_fields(self) -> "MemoryRequest":
+        if (self.isl is None) != (self.osl is None):
+            raise ValueError("isl and osl describe one workload; send both or neither")
+        if self.engine is None:
+            if self.role is not None:
+                raise ValueError("role names a role of an engine section; send `engine` with it")
+            return self
+        supplied = sorted(self.model_fields_set & _ENGINE_SUPPLIED_MEMORY_FIELDS)
+        if supplied:
+            raise ValueError(
+                "engine supplies " + ", ".join(supplied)
+                + "; send them only when sizing without an engine section"
+            )
+        return self
+
+
+#: Request fields an engine section decides. Naming one beside `engine` would
+#: describe a mix of two configurations, so the request is refused instead.
+_ENGINE_SUPPLIED_MEMORY_FIELDS = frozenset({
+    "backend",
+    "backend_version",
+    "max_num_tokens",
+    "max_batch_size",
+    "memory_fraction_kind",
+    "memory_fraction_value",
+    "tp_size",
+    "pp_size",
+    "attention_dp_size",
+    "moe_tp_size",
+    "moe_ep_size",
+    "gemm_quant_mode",
+    "moe_quant_mode",
+    "kvcache_quant_mode",
+    "fmha_quant_mode",
+    "comm_quant_mode",
+    "tolerance_fraction",
+})
 
 
 class MemoryResponse(BaseModel):
@@ -1268,6 +1365,13 @@ class MemoryResponse(BaseModel):
     simulator: str = "aisim"
     #: The pool's own memory record, when the simulator reports one.
     pools: list[MemoryPool] = Field(default_factory=list)
+    #: The role of the request's `engine` section this answer sized; null when
+    #: the request described the pool with the sizing fields directly.
+    role: Literal["agg", "prefill", "decode"] | None = None
+    #: The KV cache one request of the stated `isl + osl` holds on one GPU
+    #: (`kv_size_per_token_bytes` times that length). Null when the request
+    #: stated no workload.
+    kv_per_request_bytes: int | None = None
     #: Things the caller must know about the answer, such as an input that was
     #: not applied. Empty when there is nothing to report.
     warnings: list[str] = Field(default_factory=list)
@@ -1787,11 +1891,41 @@ def _is_no_viable_config(error: Exception) -> bool:
     )
 
 
+#: Trials in one Pareto sweep that has no latency bound. A trial takes about 6 s
+#: and eight run at once, so forty is five waves, about 30 s, and at most 40 s
+#: when every trial reaches its candidate timeout. Every trial of such a sweep
+#: is a feasible point, and the frontier keeps growing with the sample (about 8
+#: points at 20 trials, about 11 at 40 on the same case).
+_PARETO_DEFAULT_TRIALS = 40
+
+#: Trials in one Pareto sweep that enforces a latency bound. Its load is drawn
+#: on a log scale (see `_PARETO_SLA_LOAD`), which puts most trials where the
+#: bound can hold, so the frontier saturates sooner: about 4 points at 20
+#: trials, 5 to 6 at 30 and no more at 40 on the same cases. Thirty is about
+#: four waves of eight trials, or 24 s.
+_PARETO_SLA_TRIALS = 30
+
+#: Load of a Pareto sweep with no latency bound, as a fraction of the candidate's
+#: KV capacity, drawn uniformly. Every point is feasible, so a spread across
+#: the whole range is what widens the frontier.
+_PARETO_LOAD: dict[str, Any] = {"range": {"min": 0.1, "max": 0.9}}
+
+#: Load of a Pareto sweep that enforces a latency bound. A candidate meets a
+#: TTFT/TPOT bound only at a small fraction of its KV capacity (concurrency in
+#: the tens, where the uniform range puts it in the hundreds to thousands), so a
+#: uniform draw over 0.1-0.9 made about 5% of 40 trials feasible and none at a
+#: tight bound. A log scale down to 0.002 makes about half of them feasible and
+#: reaches the tight bound; a one-request floor in the SDK keeps the lowest
+#: loads valid.
+_PARETO_SLA_LOAD: dict[str, Any] = {"range": {"min": 0.002, "max": 0.9, "scale": "log"}}
+
+
 def _recommendation_trial_budget(
     objective: str,
     window_max_gpus: int,
     *,
     replay_factor: float = 1.0,
+    sla_enforced: bool = False,
 ) -> tuple[int, int, int]:
     """Return `(max_trials, parallelism, candidate_timeout_seconds)`.
 
@@ -1805,7 +1939,12 @@ def _recommendation_trial_budget(
         # A one-GPU window has no room for P/D, so the full sweep budget would
         # only repeat equivalent aggregate trials.
         return (
-            1 if narrow_window else _positive_int_env("PARETO_MAX_TRIALS", 20),
+            1
+            if narrow_window
+            else _positive_int_env(
+                "PARETO_MAX_TRIALS",
+                _PARETO_SLA_TRIALS if sla_enforced else _PARETO_DEFAULT_TRIALS,
+            ),
             1 if narrow_window else _positive_int_env("PARETO_PARALLELISM", 8),
             _positive_int_env("PARETO_CANDIDATE_TIMEOUT_S", 8),
         )
@@ -1901,6 +2040,12 @@ def _reported_search_modes(reported: Any) -> list[Literal["agg", "disagg"]] | No
     return modes or None
 
 
+def _count_or_none(*counts: Any) -> int | None:
+    """The sum of the counts a summary reported, or None when it reported none."""
+    reported = [count for count in counts if isinstance(count, int) and not isinstance(count, bool)]
+    return sum(reported) if reported else None
+
+
 def _reported_evaluated_gpus(reported: Any) -> list[int] | None:
     """Normalise a simulator's own evaluated-GPU report into ascending sizes.
 
@@ -1980,6 +2125,7 @@ def _aisimulate_recommendation_config(
     max_trials, parallelism, candidate_timeout_seconds = _recommendation_trial_budget(
         req.objective,
         window_max_gpus,
+        sla_enforced=req.sla_mode == "enforce",
     )
     # A demand ladder shares one wall-clock budget across several windows and
     # shrinks each window's trial budget to fit the time that remains.
@@ -1997,7 +2143,10 @@ def _aisimulate_recommendation_config(
     concurrency = _configured_concurrency(req)
     has_rate = req.target_request_rate is not None
     if is_pareto:
-        load: dict[str, Any] = {"type": "kv_capacity_fraction", "fraction": {"range": {"min": 0.1, "max": 0.9}}}
+        load: dict[str, Any] = {
+            "type": "kv_capacity_fraction",
+            "fraction": deepcopy(_PARETO_SLA_LOAD if req.sla_mode == "enforce" else _PARETO_LOAD),
+        }
         stop: dict[str, Any] = {"requests_per_load_unit": _demand_requests_per_load_unit()}
     elif has_rate:
         # Open-loop traffic: the request count must scale with the offered
@@ -2885,6 +3034,7 @@ def _sweep_meta(result: Any, req: RecommendRequest, *, window: tuple[int, int]) 
     max_trials, _, _ = _recommendation_trial_budget(
         req.objective,
         window_max_gpus,
+        sla_enforced=req.sla_mode == "enforce",
     )
     return SweepMeta(
         run_id=getattr(provenance, "run_id", None),
@@ -6221,7 +6371,9 @@ def post_recommend(
                 # Reporting that as a sweep keeps `sweep` present for both
                 # simulators without inventing a sampler identity.
                 sweep = SweepMeta(
-                    algorithm="enumerate",
+                    # Only the Pareto sweep plans which points to run. The sizing
+                    # goals' searches still enumerate their candidates in order.
+                    algorithm="screened_enumeration" if req.objective == "pareto" else "enumerate",
                     max_trials=summary.get("candidate_configurations"),
                     evaluated=summary.get("evaluated_configurations"),
                     budget_exhausted=bool(summary.get("budget_exhausted")),
@@ -6238,6 +6390,13 @@ def post_recommend(
                     # search summary; mirror it into the shared sweep facts so a
                     # client reads one field for both simulators.
                     modes_searched=_reported_search_modes(summary.get("modes_searched")),
+                    skipped_exact=_count_or_none(
+                        summary.get("skipped_idle_workers"), summary.get("skipped_sla_ladder")
+                    ),
+                    skipped_screened=_count_or_none(summary.get("skipped_screened")),
+                    skipped_unrun=_count_or_none(summary.get("skipped_unrun")),
+                    anchor_concurrency=summary.get("anchor_concurrency"),
+                    parallelism=summary.get("parallelism"),
                 )
                 if req.objective == "pareto":
                     candidates = [
@@ -7090,6 +7249,9 @@ def post_memory(
             detail=f"The {simulator!r} simulator does not provide a KV-cache memory breakdown.",
         )
     includes = _parse_include(include)
+    role: Literal["agg", "prefill", "decode"] | None = None
+    if req.engine is not None:
+        req, role = _memory_request_from_engine(req, simulator)
     recorder = (
         _new_recorder(req, endpoint="/memory", simulator=simulator)
         if "debug" in includes
@@ -7143,6 +7305,8 @@ def post_memory(
             memory_breakdown=_blis_pool_breakdown(pool),
             pools=[pool],
             simulator="blis",
+            role=role,
+            kv_per_request_bytes=_kv_per_request_bytes(pool.kv.per_token_bytes, req),
             warnings=list(outcome.warnings),
             debug=_replay_record(recorder),
         )
@@ -7202,8 +7366,91 @@ def post_memory(
         ),
         tolerance_adjusted=raw.get("tolerance_adjusted"),
         simulator=simulator,
+        role=role,
+        kv_per_request_bytes=_kv_per_request_bytes(raw["kv_size_per_token_bytes"], req),
         debug=_replay_record(recorder),
     )
+
+
+def _kv_per_request_bytes(per_token_bytes: float, req: MemoryRequest) -> int | None:
+    """The KV cache one request of the stated workload holds on one GPU."""
+    if req.isl is None or req.osl is None:
+        return None
+    return int(per_token_bytes) * (req.isl + req.osl)
+
+
+def _memory_request_from_engine(
+    req: MemoryRequest, simulator: str
+) -> tuple[MemoryRequest, Literal["agg", "prefill", "decode"]]:
+    """The sizing request one role of the request's engine section describes.
+
+    The limits are read from the section, not re-derived: a caller that saved a
+    sweep row's engine asks about exactly the configuration that was evaluated.
+    A limit the section cannot state refuses the request with a 422 that names
+    it, rather than being filled in.
+    """
+    engine = req.engine
+    assert engine is not None
+    if req.model_path != engine.model:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"model_path {req.model_path!r} is not the engine section's model "
+                f"{engine.model!r}; the section describes one model."
+            ),
+        )
+    try:
+        inputs = read_engine_role(engine, resolve_engine_role(engine, req.role))
+    except EngineMemoryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    max_num_tokens = inputs.max_model_len
+    if max_num_tokens is None and req.isl is not None and req.osl is not None:
+        max_num_tokens = req.isl + req.osl
+    if max_num_tokens is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The {inputs.role} role states no max_model_len and the request states no "
+                "isl and osl, so the served context is unknown."
+            ),
+        )
+
+    if simulator == "blis":
+        # BLIS keeps its engine's own fraction unless one is stated, and sizes
+        # only from the device's total memory.
+        fraction_kind = "of_total"
+        fraction_value = inputs.memory_fraction
+        # The section states the engine's own names for these, and the request
+        # takes the API's.
+        gemm_quant_mode = blis_api_weight_quantization(inputs.gemm_quant_mode)
+        kvcache_quant_mode = blis_api_kv_cache_dtype(inputs.kvcache_quant_mode)
+    else:
+        fraction_kind = _backend_memory_fraction_kind(inputs.backend)
+        fraction_value = inputs.memory_fraction or _backend_memory_fraction(
+            inputs.backend, inputs.backend_version
+        )
+        gemm_quant_mode = inputs.gemm_quant_mode
+        kvcache_quant_mode = inputs.kvcache_quant_mode
+
+    resolved = req.model_copy(update={
+        "backend": inputs.backend,
+        "backend_version": inputs.backend_version,
+        "max_num_tokens": max_num_tokens,
+        "max_batch_size": inputs.max_num_seqs,
+        "memory_fraction_kind": fraction_kind,
+        "memory_fraction_value": fraction_value,
+        "tp_size": inputs.tp_size,
+        "pp_size": inputs.pp_size,
+        "attention_dp_size": inputs.attention_dp_size,
+        "moe_tp_size": inputs.moe_tp_size,
+        "moe_ep_size": inputs.moe_ep_size,
+        "gemm_quant_mode": gemm_quant_mode,
+        "kvcache_quant_mode": kvcache_quant_mode,
+        "engine": None,
+        "role": None,
+    })
+    return resolved, inputs.role
 
 
 def _model_specs(model_id: str) -> dict:

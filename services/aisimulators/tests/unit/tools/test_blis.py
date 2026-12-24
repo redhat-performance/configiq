@@ -2882,8 +2882,9 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
         strict_sla=True,
     ))
 
-    assert calls == [(1, 1), (2, 1), (1, 8), (2, 8)]
-    assert result.search_summary["strategy"] == "enumerated_topology_and_concurrency_grid"
+    # The runs go to worker threads, so their order is not the ledger's order.
+    assert sorted(calls) == [(1, 1), (1, 8), (2, 1), (2, 8)]
+    assert result.search_summary["strategy"] == "anchored_screening"
     assert result.search_summary["candidate_configurations"] == 4
     assert result.search_summary["evaluated_configurations"] == 4
     assert result.search_summary["modes_searched"] == ["agg"]
