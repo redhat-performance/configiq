@@ -1490,6 +1490,35 @@ class TestParetoAutoWindow:
         # evaluated aggregate candidates.
         assert sweep.modes_searched == ["agg"]
 
+    def test_a_latency_bounded_sweep_draws_its_load_on_a_log_scale(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        request = app_module.RecommendRequest.model_validate(
+            {**VALID_PARETO_BODY, "sla_mode": "enforce", "ttft": 1000, "tpot": 30}
+        )
+        config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
+
+        fraction = config.traffic.load.fraction.range
+        assert (fraction.min, fraction.max, fraction.scale) == (0.002, 0.9, "log")
+        assert config.optimizer.max_trials == 30
+
+    def test_a_sweep_with_no_bound_draws_its_load_uniformly(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        request = app_module.RecommendRequest.model_validate(VALID_PARETO_BODY)
+        config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
+
+        fraction = config.traffic.load.fraction.range
+        assert (fraction.min, fraction.max, fraction.scale) == (0.1, 0.9, "linear")
+        assert config.optimizer.max_trials == 40
+
+    def test_the_load_ranges_are_not_shared_between_requests(self):
+        enforced = app_module.RecommendRequest.model_validate(
+            {**VALID_PARETO_BODY, "sla_mode": "enforce", "ttft": 1000, "tpot": 30}
+        )
+        app_module._aisimulate_recommendation_config(enforced, window=(4, 16))
+
+        assert app_module._PARETO_SLA_LOAD == {"range": {"min": 0.002, "max": 0.9, "scale": "log"}}
+        assert app_module._PARETO_LOAD == {"range": {"min": 0.1, "max": 0.9}}
+
     def test_window_searches_both_deployment_modes(self):
         request = app_module.RecommendRequest.model_validate(VALID_PARETO_BODY)
         config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
@@ -2256,6 +2285,19 @@ class TestParetoTrialBudget:
         monkeypatch.delenv("PARETO_CANDIDATE_TIMEOUT_S", raising=False)
 
         assert app_module._recommendation_trial_budget("pareto", 16) == (40, 8, 8)
+
+    def test_a_latency_bounded_sweep_needs_fewer_trials(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        monkeypatch.delenv("PARETO_PARALLELISM", raising=False)
+        monkeypatch.delenv("PARETO_CANDIDATE_TIMEOUT_S", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 16, sla_enforced=True) == (30, 8, 8)
+
+    def test_the_env_budget_applies_whether_or_not_a_bound_is_enforced(self, monkeypatch):
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "80")
+
+        for enforced in (True, False):
+            assert app_module._recommendation_trial_budget("pareto", 16, sla_enforced=enforced)[0] == 80
 
     def test_the_budget_is_env_configurable(self, monkeypatch):
         monkeypatch.setenv("PARETO_MAX_TRIALS", "80")

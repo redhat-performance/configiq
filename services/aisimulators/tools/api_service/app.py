@@ -24,6 +24,7 @@ import time
 import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -1890,11 +1891,33 @@ def _is_no_viable_config(error: Exception) -> bool:
     )
 
 
-#: Trials in one Pareto sweep. A trial takes about 6 s and eight run at once, so
-#: forty is five waves, about 30 s, and at most 40 s when every trial reaches its
-#: candidate timeout. Twenty finished in under 20 s and left a latency-bounded
-#: frontier with two points, because most trials of such a sweep miss the bound.
+#: Trials in one Pareto sweep that has no latency bound. A trial takes about 6 s
+#: and eight run at once, so forty is five waves, about 30 s, and at most 40 s
+#: when every trial reaches its candidate timeout. Every trial of such a sweep
+#: is a feasible point, and the frontier keeps growing with the sample (about 8
+#: points at 20 trials, about 11 at 40 on the same case).
 _PARETO_DEFAULT_TRIALS = 40
+
+#: Trials in one Pareto sweep that enforces a latency bound. Its load is drawn
+#: on a log scale (see `_PARETO_SLA_LOAD`), which puts most trials where the
+#: bound can hold, so the frontier saturates sooner: about 4 points at 20
+#: trials, 5 to 6 at 30 and no more at 40 on the same cases. Thirty is about
+#: four waves of eight trials, or 24 s.
+_PARETO_SLA_TRIALS = 30
+
+#: Load of a Pareto sweep with no latency bound, as a fraction of the candidate's
+#: KV capacity, drawn uniformly. Every point is feasible, so a spread across
+#: the whole range is what widens the frontier.
+_PARETO_LOAD: dict[str, Any] = {"range": {"min": 0.1, "max": 0.9}}
+
+#: Load of a Pareto sweep that enforces a latency bound. A candidate meets a
+#: TTFT/TPOT bound only at a small fraction of its KV capacity (concurrency in
+#: the tens, where the uniform range puts it in the hundreds to thousands), so a
+#: uniform draw over 0.1-0.9 made about 5% of 40 trials feasible and none at a
+#: tight bound. A log scale down to 0.002 makes about half of them feasible and
+#: reaches the tight bound; a one-request floor in the SDK keeps the lowest
+#: loads valid.
+_PARETO_SLA_LOAD: dict[str, Any] = {"range": {"min": 0.002, "max": 0.9, "scale": "log"}}
 
 
 def _recommendation_trial_budget(
@@ -1902,6 +1925,7 @@ def _recommendation_trial_budget(
     window_max_gpus: int,
     *,
     replay_factor: float = 1.0,
+    sla_enforced: bool = False,
 ) -> tuple[int, int, int]:
     """Return `(max_trials, parallelism, candidate_timeout_seconds)`.
 
@@ -1915,7 +1939,12 @@ def _recommendation_trial_budget(
         # A one-GPU window has no room for P/D, so the full sweep budget would
         # only repeat equivalent aggregate trials.
         return (
-            1 if narrow_window else _positive_int_env("PARETO_MAX_TRIALS", _PARETO_DEFAULT_TRIALS),
+            1
+            if narrow_window
+            else _positive_int_env(
+                "PARETO_MAX_TRIALS",
+                _PARETO_SLA_TRIALS if sla_enforced else _PARETO_DEFAULT_TRIALS,
+            ),
             1 if narrow_window else _positive_int_env("PARETO_PARALLELISM", 8),
             _positive_int_env("PARETO_CANDIDATE_TIMEOUT_S", 8),
         )
@@ -2096,6 +2125,7 @@ def _aisimulate_recommendation_config(
     max_trials, parallelism, candidate_timeout_seconds = _recommendation_trial_budget(
         req.objective,
         window_max_gpus,
+        sla_enforced=req.sla_mode == "enforce",
     )
     # A demand ladder shares one wall-clock budget across several windows and
     # shrinks each window's trial budget to fit the time that remains.
@@ -2113,7 +2143,10 @@ def _aisimulate_recommendation_config(
     concurrency = _configured_concurrency(req)
     has_rate = req.target_request_rate is not None
     if is_pareto:
-        load: dict[str, Any] = {"type": "kv_capacity_fraction", "fraction": {"range": {"min": 0.1, "max": 0.9}}}
+        load: dict[str, Any] = {
+            "type": "kv_capacity_fraction",
+            "fraction": deepcopy(_PARETO_SLA_LOAD if req.sla_mode == "enforce" else _PARETO_LOAD),
+        }
         stop: dict[str, Any] = {"requests_per_load_unit": _demand_requests_per_load_unit()}
     elif has_rate:
         # Open-loop traffic: the request count must scale with the offered
@@ -3001,6 +3034,7 @@ def _sweep_meta(result: Any, req: RecommendRequest, *, window: tuple[int, int]) 
     max_trials, _, _ = _recommendation_trial_budget(
         req.objective,
         window_max_gpus,
+        sla_enforced=req.sla_mode == "enforce",
     )
     return SweepMeta(
         run_id=getattr(provenance, "run_id", None),
