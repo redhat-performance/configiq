@@ -11,6 +11,10 @@
 # file and never with `--reuse-values`: a release stores the values it was
 # installed with, and a key the chart has added since then would silently stay
 # unset.
+#
+# Two things are opt-in, because each needs a permission the install grants on
+# purpose: restarting the Dashboard after the plugin moves (RESTART_DASHBOARD),
+# and upgrading this updater's own release last (SELF_UPGRADE).
 set -euo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -20,6 +24,7 @@ fail() { log "ERROR: $*" >&2; exit 1; }
 # updater calls, without needing a cluster.
 if [ "${1:-}" = "--version" ]; then
   helm version --short
+  kubectl version --client
   skopeo --version
   git --version
   jq --version
@@ -44,12 +49,22 @@ plugin_image="${PLUGIN_IMAGE_REPOSITORY:-ghcr.io/redhat-performance/configiq-plu
 plugin_chart_ref="${PLUGIN_CHART_REF:-}"
 plugin_chart_version="${PLUGIN_CHART_VERSION:-}"
 dashboard_namespace="${PLUGIN_DASHBOARD_NAMESPACE:-redhat-ods-applications}"
+dashboard_deployment="rhods-dashboard"
+restart_dashboard="${RESTART_DASHBOARD:-false}"
+
+self_upgrade="${SELF_UPGRADE:-false}"
+fleet_release="${FLEET_RELEASE_NAME:-}"
+fleet_image_repository="${FLEET_IMAGE_REPOSITORY:-ghcr.io/redhat-performance/configiq-fleet}"
 
 [ -n "$namespace" ] || fail "POD_NAMESPACE is unset"
 [ -r "$site_values" ] || fail "no values file at $site_values; create the ConfigMap the chart names"
 [ -z "$plugin_values" ] || [ -r "$plugin_values" ] \
   || fail "plugin.valuesConfigMap names $plugin_values, which is not readable"
 command -v helm >/dev/null || fail "helm is not in this image"
+[ "$restart_dashboard" != true ] || command -v kubectl >/dev/null \
+  || fail "RESTART_DASHBOARD is set but kubectl is not in this image"
+[ "$self_upgrade" != true ] || [ -n "$fleet_release" ] \
+  || fail "SELF_UPGRADE is set but FLEET_RELEASE_NAME is not"
 
 export HOME="${HOME:-/tmp}"
 export HELM_CACHE_HOME="${HELM_CACHE_HOME:-/tmp/helm/cache}"
@@ -188,9 +203,81 @@ inspect_image() {  # $1 image; prints "digest revision"
 
 # The bundle is only the entry point: the Dashboard caches its remote at start
 # up, so a new bundle is served after its own restart, not this upgrade's.
+plugin_changed=false
+
 notice_dashboard_restart() {
   log "the plugin bundle changed; restart the Dashboard so it serves the new one:"
-  log "  oc -n $dashboard_namespace rollout restart deploy/rhods-dashboard"
+  log "  oc -n $dashboard_namespace rollout restart deploy/$dashboard_deployment"
+}
+
+dashboard_json() {  # prints the Deployment; returns 2 when there is none
+  local out
+  if out="$(kubectl --namespace "$dashboard_namespace" get deployment "$dashboard_deployment" \
+    --output json 2>&1)"; then
+    printf '%s' "$out"
+    return 0
+  fi
+  case "$out" in
+    *NotFound* | *"not found"*) return 2 ;;
+  esac
+  fail "cannot read $dashboard_namespace/$dashboard_deployment: $out"
+}
+
+# The Dashboard has to be restarted whenever the plugin release changes, and
+# a restart that fails must be tried again by the next run. So the state lives
+# on the Dashboard, not in this run: the pod template carries the plugin
+# release's Helm revision it was last restarted for, and a run compares the two.
+# Changing that annotation is what starts the rolling restart, the same thing
+# `kubectl rollout restart` does with another annotation.
+dashboard_ready() {  # $1 Deployment JSON
+  printf '%s' "$1" | jq -e '
+    (.status.observedGeneration // 0) >= .metadata.generation
+    and (.status.replicas // 0) == .spec.replicas
+    and (.status.updatedReplicas // 0) == .spec.replicas
+    and (.status.availableReplicas // 0) == .spec.replicas' >/dev/null
+}
+
+sync_dashboard() {
+  local revision json have end rc=0
+  revision="$(helm status "$plugin_release" --namespace "$namespace" --output json \
+    | jq -r '.version')" || fail "cannot read the revision of $plugin_release"
+  json="$(dashboard_json)" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    log "no $dashboard_deployment in $dashboard_namespace; nothing to restart"
+    return 0
+  fi
+  have="$(printf '%s' "$json" \
+    | jq -r '.spec.template.metadata.annotations["configiq.io/plugin-revision"] // empty')"
+  if [ "$have" = "$revision" ]; then
+    if dashboard_ready "$json"; then
+      log "the Dashboard already serves plugin revision $revision"
+      return 0
+    fi
+    log "the Dashboard is still rolling out for plugin revision $revision"
+  else
+    log "restarting $dashboard_namespace/$dashboard_deployment for plugin revision $revision"
+    kubectl --namespace "$dashboard_namespace" patch deployment "$dashboard_deployment" \
+      --type merge --patch "$(jq -nc --arg revision "$revision" \
+        '{spec: {template: {metadata: {annotations: {"configiq.io/plugin-revision": $revision}}}}}')" \
+      >/dev/null || fail "cannot restart $dashboard_namespace/$dashboard_deployment"
+  fi
+  end=$((SECONDS + ${DASHBOARD_ROLLOUT_SECONDS:-300}))
+  while [ "$SECONDS" -lt "$end" ]; do
+    json="$(dashboard_json)" || fail "the Dashboard disappeared during its restart"
+    if dashboard_ready "$json"; then
+      if [ "$have" = "$revision" ]; then
+        log "the Dashboard finished rolling out and serves plugin revision $revision"
+      else
+        log "the Dashboard restarted and serves plugin revision $revision"
+      fi
+      return 0
+    fi
+    sleep 5
+  done
+  if [ "$have" = "$revision" ]; then
+    fail "the Dashboard did not finish rolling out for plugin revision $revision; it keeps rolling out, and the next run checks again"
+  fi
+  fail "the Dashboard did not finish restarting; it keeps rolling out, and the next run checks again"
 }
 
 # The updater holds a Role in this namespace only. A plugin chart that renders
@@ -287,7 +374,7 @@ upgrade_plugin_dev() {  # $1 chart, $2 commit
     --set "image.digest=$digest" \
     --set image.tag=dev \
     --set image.pullPolicy=Always
-  notice_dashboard_restart
+  plugin_changed=true
 }
 
 upgrade_plugin_release() {
@@ -309,11 +396,11 @@ upgrade_plugin_release() {
   check_plugin_scope "$rendered"
   upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
     --set "fleet.release=$latest"
-  notice_dashboard_restart
+  plugin_changed=true
 }
 
 upgrade_plugin_manual() {
-  local chart="$plugin_chart_ref"
+  local chart="$plugin_chart_ref" state
   # An air-gapped cluster mirrors the charts it applies. If the plugin's is not
   # among them, say so and leave that release alone: refusing here would block
   # the site behind a chart the operator did not bring.
@@ -323,6 +410,12 @@ upgrade_plugin_manual() {
   fi
   if [[ "$chart" == oci://* ]]; then
     [ -n "$plugin_chart_version" ] || fail "an OCI plugin chartRef needs plugin.chartVersion"
+    state="$(fleet_state "$plugin_release")"
+    if [ "$(marker "$state" '.release // empty')" = "$plugin_chart_version" ] \
+      && same_values "$state" "$plugin_values_digest"; then
+      log "plugin already at $plugin_chart_version"
+      return 0
+    fi
     upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
       --version "$plugin_chart_version" --set "fleet.release=$plugin_chart_version"
   else
@@ -330,7 +423,7 @@ upgrade_plugin_manual() {
     upgrade_installed "$plugin_release" "$plugin_values" "$plugin_values_digest" "$chart" \
       --set "fleet.release=${plugin_chart_version:-manual}"
   fi
-  notice_dashboard_restart
+  plugin_changed=true
 }
 
 # Read once, before a channel starts moving anything: whether this cluster has
@@ -379,5 +472,57 @@ case "$channel" in
     fail "unknown CHANNEL '$channel' (expected dev, release or manual)"
     ;;
 esac
+
+# This updater is a Helm release of its own, and its chart carries the script
+# and the permissions it runs with. It upgrades itself last, after the releases
+# it exists to move, so a failure here never holds those back. Only the release
+# channel does it: that is the one where the tag is the answer, and a cluster that
+# follows main or an operator's chart upgrades the updater the way it upgrades the
+# rest. The Role names this release's own objects and nothing else, so a version
+# that adds a permission is refused by Kubernetes rather than granted; that one
+# upgrade is then done by hand, and the run keeps logging why.
+upgrade_self() {
+  local latest want meta have ref
+  [ "$self_upgrade" = true ] || return 0
+  if [ "$channel" != release ]; then
+    log "the updater upgrades itself on the release channel only; leaving $fleet_release where it is"
+    return 0
+  fi
+  latest="$(newest_tag '')" || fail "no vX.Y.Z tags found in $repo"
+  want="${latest#v}"
+  meta="$(helm get metadata "$fleet_release" --namespace "$namespace" --output json)" \
+    || fail "cannot read the release $fleet_release"
+  have="$(printf '%s' "$meta" | jq -r '.appVersion')"
+  if [ "$(printf '%s\n%s\n' "$want" "$have" | sort -V | tail -n 1)" = "$have" ]; then
+    log "the updater is already at $have"
+    return 0
+  fi
+  # Never move the CronJob to an image that is not there: the next run would
+  # fail to start, and nothing would be left to repair it.
+  inspect_image "$fleet_image_repository:$want" >/dev/null \
+    || fail "the updater image $fleet_image_repository:$want is not published; staying at $have"
+  ref="$workdir/fleet"
+  clone_at "$latest" "$ref" >/dev/null
+  log "upgrading the updater $fleet_release from $have to $want"
+  helm upgrade "$fleet_release" "$ref/deploy/fleet" \
+    --namespace "$namespace" \
+    --reset-then-reuse-values \
+    --set-string "image.repository=$fleet_image_repository" \
+    --set-string "image.tag=$want" \
+    --set-string "image.digest=" \
+    --history-max 10 \
+    --atomic --timeout "$timeout" \
+    || fail "cannot upgrade the updater to $want; it stays at $have"
+  log "the updater is now at $want"
+}
+
+if [ "$manage_plugin" = true ] && [ "$plugin_changed" = true ] && [ "$restart_dashboard" != true ]; then
+  notice_dashboard_restart
+fi
+if [ "$manage_plugin" = true ] && [ "$restart_dashboard" = true ]; then
+  sync_dashboard
+fi
+
+upgrade_self
 
 log "done"

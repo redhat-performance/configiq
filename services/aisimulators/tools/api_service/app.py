@@ -11,7 +11,6 @@ See docs/api/openapi.yaml for the full spec.
 import argparse
 import concurrent.futures
 import hashlib
-import io
 import json
 import logging
 import math
@@ -21,7 +20,6 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from copy import deepcopy
@@ -32,8 +30,9 @@ from urllib.parse import unquote
 
 import pandas as pd
 import uvicorn
+from configiq.model_facts import ModelFactsError, resolve_model_facts
 from configiq.systems import load_device_names_from_perf_data, supported_systems
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
@@ -65,31 +64,12 @@ from .blis.service import memory as blis_memory
 from .blis.service import recommend as run_blis_recommend
 from .blis.service import supported_model_ids
 from .demand_metrics import ConcurrencyBasis, DemandReplayMetrics, demand_replay_metrics
-from .deploy import (
-    TARGETS as DEPLOY_TARGETS,
-)
-from .deploy import (
-    DeployArtifact,
-    DeployModelFactsError,
-    DeployRenderError,
-    DeployRequest,
-    DeployTarget,
-    DeployTargetInfo,
-    DeployTargetsResponse,
-    DeployUnsupportedRequest,
-    ModelInfo,
-    resolve_model_facts,
-)
-from .deploy import (
-    render_artifact as render_deploy_artifact,
-)
-from .deploy import (
-    render_llmisvc as render_llmisvc_artifact,
-)
 from .engine_memory import EngineMemoryError
 from .engine_memory import read_role as read_engine_role
 from .engine_memory import resolve_role as resolve_engine_role
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
+from .model_info import ModelInfo
+from .pareto_ids import CandidateIdAssigner
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
 
@@ -790,11 +770,13 @@ class SimulatorProvenance(BaseModel):
 class CandidateResponse(BaseModel):
     """One candidate from a Pareto sweep.
 
-    AISim copies the SDK candidate record verbatim. BLIS candidates are
-    built by the service from its own measured run and use the same shape. In
-    both cases nothing is synthesized: unsupported detail stays unavailable.
-    `topology` follows the shared keys (`deployment_mode`, `tp`, `pp`,
-    `attention_dp`, `replicas`, and the prefill/decode equivalents).
+    AISim copies the SDK candidate record verbatim; BLIS candidates are built
+    by the service from its own measured run. Both use the same shape, and both
+    name rows with the shared candidate-id grammar (see `pareto_ids`): the
+    deployment a row measured, then the load it ran at. In both cases nothing
+    is synthesized: unsupported detail stays unavailable. `topology` follows
+    the shared keys (`deployment_mode`, `tp`, `pp`, `attention_dp`,
+    `replicas`, and the prefill/decode equivalents).
     """
     candidate_id: str
     status: Literal["feasible", "infeasible", "unsupported", "timed_out", "failed", "resource_limited"]
@@ -2748,12 +2730,31 @@ def _demand_config_from_record(
     return config
 
 
+def _sampled_concurrency(record: Any) -> int | None:
+    """The in-flight requests one sweep trial was run at.
+
+    The resolved configuration the SDK keeps on the record names the load the
+    trial replayed. A record that never got that far (a failed or
+    resource-limited trial) has none, and no value may be invented for it.
+    """
+    config = getattr(record, "prediction_config", None)
+    if not isinstance(config, dict):
+        return None
+    load = ((config.get("traffic") or {}).get("load")) or {}
+    value = load.get("concurrency")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = int(value)
+    return number if number >= 1 else None
+
+
 def _candidate_record_to_response(
     record: Any,
     *,
     transfer_delay_modeled: bool,
     include: set[str] | None = None,
     model: str | None = None,
+    display_id: str | None = None,
 ) -> CandidateResponse:
     topology = dict(record.provenance.topology) if record.provenance and record.provenance.topology else {}
     mode = topology.get("deployment_mode", "agg")
@@ -2765,7 +2766,7 @@ def _candidate_record_to_response(
         str(entry.get("source", "")) for entry in perf_data if entry.get("source")
     ))
     return CandidateResponse(
-        candidate_id=record.candidate_id,
+        candidate_id=display_id or record.candidate_id,
         status=str(record.status.value) if hasattr(record.status, "value") else str(record.status),
         reason_category=str(record.reason_category.value) if record.reason_category and hasattr(record.reason_category, "value") else (str(record.reason_category) if record.reason_category else None),
         mode=mode,
@@ -5856,7 +5857,7 @@ def _model_info_from_path(model: str, path: str, source: str) -> ModelInfo:
         return _unavailable_model_info(model, str(exc))
     try:
         facts = resolve_model_facts(model, model_info=config)
-    except DeployModelFactsError as exc:
+    except ModelFactsError as exc:
         return _unavailable_model_info(model, str(exc))
     except Exception as exc:  # pragma: no cover - reported as an explicit answer
         logger.exception("model-info resolution failed for %s", model)
@@ -6729,8 +6730,16 @@ def post_recommend(
         pareto_views: CandidateViews | None = None
         if req.objective == "pareto":
             transfer_modeled = req.kv_transfer_bandwidth_gb_per_second is not None
+            # Rows are named by what they measured, in ledger order, so the
+            # naming is deterministic and ids stay unique. The SDK's own
+            # ledger ids order the run internally; every id the response
+            # carries (rows, views, row replay commands) goes through this map.
+            assigner = CandidateIdAssigner()
+            display_ids: dict[str, str] = {}
             for record in result.candidates:
                 topology = dict(record.provenance.topology) if record.provenance else {}
+                display_id = assigner.assign(topology, _sampled_concurrency(record))
+                display_ids[record.candidate_id] = display_id
                 is_disagg = topology.get("deployment_mode") == "disagg"
                 # Failed/timed-out records keep a disagg topology but have no replay
                 # metrics, so transfer delay was not actually modeled for them.
@@ -6740,6 +6749,7 @@ def post_recommend(
                         transfer_delay_modeled=is_disagg and transfer_modeled and bool(record.metrics),
                         include=includes,
                         model=req.model_path,
+                        display_id=display_id,
                     )
                 )
                 # Each row can copy the command that reproduces that candidate.
@@ -6749,17 +6759,17 @@ def post_recommend(
                 if recorder is not None and document:
                     recorder.prediction(
                         document,
-                        label=f"Candidate {record.candidate_id}",
+                        label=f"Candidate {display_id}",
                         group="Candidates",
-                        candidate_id=record.candidate_id,
+                        candidate_id=display_id,
                         include_memory_detail="memory" in includes,
                     )
             # ResultViews.pareto_front / top_n are plain candidate-ID string lists.
             # Guard a missing view object: an SDK build may return no views.
             if result.views is not None:
                 pareto_views = CandidateViews(
-                    pareto_front=list(result.views.pareto_front),
-                    top_n=list(result.views.top_n),
+                    pareto_front=[display_ids.get(i, i) for i in result.views.pareto_front],
+                    top_n=[display_ids.get(i, i) for i in result.views.top_n],
                 )
         if req.objective == "throughput_demand":
             _record_selection(
@@ -7721,137 +7731,6 @@ def get_metrics(request: Request):
             detail="Metrics unavailable (install with: pip install '.[otel]')",
         )
     return observability.metrics_response(request.headers.get("accept", "text/plain"))
-
-
-# ─── Deployment artifacts ───────────────────────────────────────────────────
-
-def _deploy_target(target_id: str) -> DeployTarget:
-    """The requested target, or an explicit refusal that says what is available."""
-    target = DEPLOY_TARGETS.get(target_id)
-    if target is None:
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"unknown deployment target {target_id!r}; "
-                f"choose one of {', '.join(sorted(DEPLOY_TARGETS))}"
-            ),
-        )
-    reason = target.unavailable_reason()
-    if reason is not None:
-        raise HTTPException(
-            status_code=503,
-            detail=f"deployment target {target_id!r} is unavailable in this deployment: {reason}",
-        )
-    return target
-
-
-@app.get("/deploy/targets")
-def get_deploy_targets():
-    """List the deployment targets this service can render, with their pins.
-
-    Availability is reported per target so a client can disable one instead of
-    discovering the gap after a render request. A target is unavailable when the
-    inputs its render gate needs (the pinned source tree, or kustomize itself)
-    are absent from this deployment.
-    """
-    return DeployTargetsResponse(
-        targets=[DeployTargetInfo(**target.as_dict()) for target in DEPLOY_TARGETS.values()]
-    )
-
-
-def _deploy_zip(artifact: DeployArtifact, target: DeployTarget) -> Response:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in artifact.files:
-            info = zipfile.ZipInfo(item.path)
-            # Preserve the executable bit so the bundled scripts run after an
-            # unzip without a chmod.
-            info.external_attr = (item.mode & 0xFFFF) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, item.contents)
-    filename = f"configiq-{target.id}-{artifact.engine.mode}.zip"
-    return Response(
-        content=buffer.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.post("/deploy", response_model=None)
-def post_deploy(
-    req: DeployRequest,
-    format: Literal["json", "zip"] = Query(
-        default="json",
-        description=(
-            "`json` returns the bundle as a file list; `zip` returns the same files "
-            "as an archive with executable modes preserved."
-        ),
-    ),
-):
-    """Render a deployable artifact from an already-evaluated engine section.
-
-    The service does not size anything here. The caller passes the `engine`
-    section a prediction or recommendation returned with `include=engine`, and
-    the artifact is rendered from exactly those limits. A target that cannot
-    reproduce a limit the run evaluated is refused rather than defaulted, so a
-    render either matches the measured configuration or fails explicitly.
-    """
-    target = _deploy_target(req.target)
-    unused = [
-        name
-        for name, value in (
-            ("model", req.model),
-            ("startup_probe_seconds", req.startup_probe_seconds),
-            ("node_selector", req.node_selector),
-            ("cpu_cores", req.cpu_cores),
-            ("memory_gib", req.memory_gib),
-        )
-        if value is not None
-    ]
-    if target.kind != "llminferenceservice" and unused:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"target {target.id!r} renders its own pod template, so it does not "
-                f"accept {', '.join(unused)}. Send those fields to a target that "
-                "renders the serving resource, or apply your own placement to the "
-                "artifact's output."
-            ),
-        )
-    try:
-        manifest = None
-        if target.kind == "llminferenceservice":
-            files, checks, warnings, manifest = render_llmisvc_artifact(req, target)
-        else:
-            files, checks, warnings = render_deploy_artifact(req, target)
-    except DeployUnsupportedRequest as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except DeployRenderError as exc:
-        logger.exception("deploy render gate failed for target %s", target.id)
-        raise HTTPException(
-            status_code=500,
-            detail=f"the render gate rejected the artifact for {target.id!r}: {exc}",
-        ) from exc
-    except Exception as exc:
-        # An evaluated candidate the generator refuses (an unaligned token
-        # budget, an unsupported topology) is the caller's to fix, not a crash.
-        if type(exc).__name__ in {"SweeperCandidateError", "GeneratorRequestError"}:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        raise
-
-    artifact = DeployArtifact(
-        target=target.id,
-        artifact_schema_version=target.as_dict()["artifact_schema_version"],
-        engine=req.engine,
-        pins=dict(target.pins),
-        checks=checks,
-        warnings=warnings,
-        files=files,
-        manifest=manifest,
-    )
-    if format == "zip":
-        return _deploy_zip(artifact, target)
-    return artifact
 
 
 # ─── MCP ─────────────────────────────────────────────────────────────────────

@@ -32,6 +32,30 @@ AISIMULATORS_GATEWAY_URL is unset. Sizing requests report AISIM_NOT_CONFIGURED
 until one of them is set.
 {{- end }}
 
+{{- if .Values.aimanifests.enabled }}
+
+Deployment service: {{ include "configiq.aimanifestsName" . }} on port
+{{ .Values.aimanifests.service.port }}.
+{{- if .Values.site.aimanifestsUrl }}
+The site calls site.aimanifestsUrl ({{ .Values.site.aimanifestsUrl }}) instead of
+this Service, so the rendered Service is unused.
+{{- else }}
+The site calls it as AIMANIFESTS_GATEWAY_URL to render the artifact behind
+Download and Deploy, and to list the published recipes on the Recipes page. It
+is read-only: it holds no token and applies nothing.
+{{- end }}
+{{- else if .Values.site.aimanifestsUrl }}
+
+This release rendered no deployment service, so the site calls
+site.aimanifestsUrl ({{ .Values.site.aimanifestsUrl }}).
+{{- else }}
+
+This release rendered no deployment service and site.aimanifestsUrl is empty, so
+AIMANIFESTS_GATEWAY_URL is not set by this release. It can still come from the
+site.existingSecret Secret; with no source at all the site offers no deployment
+artifact.
+{{- end }}
+
 {{- if .Values.aicostings.enabled }}
 
 Pricing service: {{ include "configiq.aicostingsName" . }} on port

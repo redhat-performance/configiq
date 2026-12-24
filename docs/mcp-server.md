@@ -205,6 +205,13 @@ gateway operation IDs. Full request parameters are in the
 Pricing tools read the aicostings service. Pricing is cost data, not sizing
 data: it never changes a GPU count.
 
+`deploy` and `deploy_targets` read the aimanifests service, which renders a
+deployment artifact from the `engine` section a sizing tool returned with
+`include=engine`. The tool names and bodies are the ones they always had. The
+gateway reads the service's address from `AIMANIFESTS_GATEWAY_URL`, which has no
+default: a gateway without it answers both tools with a 503 that names the
+variable, and never asks the sizing service, which no longer has those routes.
+
 ## Deployment notes
 
 - The retired top-level API hosts (`aisimulators.dev`, `aicostings.dev`, and
@@ -214,7 +221,7 @@ data: it never changes a GPU count.
   HTTP redirects, so configure the canonical URL instead of relying on the
   redirect. Their REST endpoints remain owned by the original services.
 - The gateway container listens on port 8090. The sizing service container
-  listens on port 7860.
+  listens on port 7860 and the deployment service container on port 8080.
 
 ## Related
 

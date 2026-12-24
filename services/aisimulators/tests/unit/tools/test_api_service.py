@@ -117,6 +117,7 @@ MOCK_SYSTEM_SPEC = {
 
 @dataclass
 class MockCandidate:
+    candidate_id: str = "candidate-000001"
     used_gpus: int = 2
     metrics: dict = field(default_factory=lambda: {
         "ttft_ms": 471.378,
@@ -1541,6 +1542,118 @@ class MockParetoResult:
     views: object = field(
         default_factory=lambda: types.SimpleNamespace(pareto_front=[], top_n=[])
     )
+
+
+@dataclass
+class LedgerRecord:
+    """One SDK candidate record: what the sweep boundary renames."""
+
+    candidate_id: str
+    topology: dict
+    prediction_config: dict | None = None
+    status: str = "feasible"
+    used_gpus: int = 4
+    metrics: dict = field(default_factory=lambda: {"ttft_ms": 100.0, "tpot_ms": 20.0})
+    objectives: dict = field(default_factory=lambda: {"throughput_per_gpu": 1.0, "throughput_per_user": 2.0})
+    reason_category: object = None
+    provenance: object = None
+
+    def __post_init__(self):
+        self.provenance = types.SimpleNamespace(topology=self.topology, performance_data=[])
+
+
+def _ledger_result(records: list[LedgerRecord], *, views: tuple[list[str], list[str]]):
+    return types.SimpleNamespace(
+        candidates=records,
+        selected_candidates=records[:1],
+        counts=types.SimpleNamespace(
+            evaluated=len(records), feasible=len(records), timed_out=0
+        ),
+        provenance=types.SimpleNamespace(run_id="run-1"),
+        views=types.SimpleNamespace(pareto_front=views[0], top_n=views[1]),
+    )
+
+
+class TestParetoCandidateIds:
+    """Rows are named by what they measured; every id in the response follows."""
+
+    def _post(self, records, views=([], [])):
+        with (
+            patch("tools.api_service.app._run_pareto_recommendation") as mock_run,
+            patch("tools.api_service.app._aisimulate_candidate_config") as mock_config,
+        ):
+            mock_run.return_value = (_ledger_result(records, views=views), (1, 16))
+            mock_config.return_value = app_module.RecommendConfig(total_gpus_needed=4)
+            return client.post("/recommend", json=VALID_PARETO_BODY).json()
+
+    def test_rows_are_named_by_shape_and_load(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "replicas": 8, "strategy": "step"},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 268}}},
+            ),
+            LedgerRecord(
+                "candidate-000002",
+                {"deployment_mode": "disagg", "prefill_tp": 2, "prefill_replicas": 1,
+                 "decode_tp": 4, "decode_replicas": 1},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 16}}},
+            ),
+        ]
+
+        body = self._post(records, views=(["candidate-000001"], ["candidate-000002"]))
+
+        ids = [row["candidate_id"] for row in body["candidates"]]
+        assert ids == ["agg-tp2-r8-sstep-c268", "pd-p2x1-d4x1-c16"]
+        # The views the SDK computed against its ledger ids follow the rows.
+        assert body["views"]["pareto_front"] == ["agg-tp2-r8-sstep-c268"]
+        assert body["views"]["top_n"] == ["pd-p2x1-d4x1-c16"]
+
+    def test_a_repeated_shape_gets_a_suffix_in_ledger_order(self):
+        shape = {"deployment_mode": "agg", "tp": 1, "replicas": 1}
+        load = {"traffic": {"load": {"type": "concurrency", "concurrency": 4}}}
+        records = [LedgerRecord(f"candidate-{i:06d}", shape, load) for i in (1, 2, 3)]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == [
+            "agg-tp1-r1-c4",
+            "agg-tp1-r1-c4-2",
+            "agg-tp1-r1-c4-3",
+        ]
+
+    def test_a_row_without_a_recorded_load_omits_the_load_segment(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "replicas": 1},
+                # A failed trial: the SDK kept no resolved configuration.
+                None,
+                status="failed",
+                metrics={},
+                objectives=None,
+            ),
+        ]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == ["agg-tp2-r1"]
+
+    def test_non_default_widths_are_named_and_defaults_are_not(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "pp": 2, "attention_dp": 2,
+                 "moe_tp": 1, "moe_ep": 4, "replicas": 2},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 32}}},
+            ),
+        ]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == [
+            "agg-tp2-pp2-dp2-mep4-r2-c32"
+        ]
 
 
 class TestParetoEndpointWindow:

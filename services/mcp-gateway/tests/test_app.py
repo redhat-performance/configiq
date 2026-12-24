@@ -137,7 +137,7 @@ def test_mcp_http_lists_curated_tools():
 
 
 def test_deploy_targets_is_forwarded_to_the_deployment_catalog():
-    app = create_app(transport=httpx.MockTransport(_transport))
+    app = create_app(aimanifests_url="http://manifests.test", transport=httpx.MockTransport(_transport))
     captured_requests.clear()
 
     with TestClient(app) as client:
@@ -146,10 +146,11 @@ def test_deploy_targets_is_forwarded_to_the_deployment_catalog():
     assert response.status_code == 200
     assert response.json()["targets"][0]["id"] == "llm-d"
     assert captured_requests[-1].url.path == "/deploy/targets"
+    assert captured_requests[-1].url.host == "manifests.test"
 
 
 def test_deploy_forwards_the_engine_section_and_asks_for_json():
-    app = create_app(transport=httpx.MockTransport(_transport))
+    app = create_app(aimanifests_url="http://manifests.test", transport=httpx.MockTransport(_transport))
     captured_requests.clear()
     engine = {"model": "Qwen/Qwen3-32B", "backend": "vllm", "mode": "agg"}
 
@@ -169,6 +170,7 @@ def test_deploy_forwards_the_engine_section_and_asks_for_json():
     assert response.status_code == 200
     request = captured_requests[-1]
     assert request.url.path == "/deploy"
+    assert request.url.host == "manifests.test"
     # A tool result is JSON; the binary zip form is not exposed over MCP.
     assert request.url.params["format"] == "json"
     body = json.loads(request.content)
@@ -244,3 +246,32 @@ def test_memory_with_an_engine_section_still_forwards_a_limit_the_caller_chose()
 
     # The service decides whether a limit may sit beside a section.
     assert json.loads(captured_requests[-1].content)["tp_size"] == 4
+
+
+def test_the_render_service_is_read_from_its_own_variable(monkeypatch):
+    monkeypatch.setenv("AIMANIFESTS_GATEWAY_URL", "http://from-env.test/")
+    monkeypatch.setenv("AISIMULATORS_GATEWAY_URL", "http://simulators.test")
+    app = create_app(transport=httpx.MockTransport(_transport))
+    captured_requests.clear()
+
+    with TestClient(app) as client:
+        client.get("/deploy/targets")
+
+    assert captured_requests[-1].url.host == "from-env.test"
+
+
+def test_deployment_tools_say_so_when_no_render_service_is_configured(monkeypatch):
+    monkeypatch.delenv("AIMANIFESTS_GATEWAY_URL", raising=False)
+    monkeypatch.setenv("AISIMULATORS_GATEWAY_URL", "http://simulators.test")
+    app = create_app(transport=httpx.MockTransport(_transport))
+    captured_requests.clear()
+    body = {"target": "llm-d", "engine": {}, "system": "h200_sxm", "isl": 1, "osl": 1}
+
+    with TestClient(app) as client:
+        targets = client.get("/deploy/targets")
+        deploy = client.post("/deploy", json=body)
+
+    assert targets.status_code == deploy.status_code == 503
+    assert "AIMANIFESTS_GATEWAY_URL" in deploy.json()["detail"]
+    # It never asks the simulator service, which no longer has these routes.
+    assert captured_requests == []

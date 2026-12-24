@@ -271,6 +271,22 @@ describe('tested-only filter', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('uses the controlled filter value for a shared view', async () => {
+    const onTestedOnlyChange = vi.fn();
+    const props = { supportedModels: ['Qwen/Qwen3-8B'], onTestedOnlyChange };
+    const toggle = () => container.querySelector<HTMLInputElement>('#mb-validated-only')!;
+    await mount({ ...props, testedOnly: true, value: 'Qwen/Qwen3-8B' });
+    expect(toggle().checked).toBe(true);
+    await open();
+    expect(optionLabels()).toEqual(['Qwen/Qwen3-8B']);
+    await act(async () => toggle().click());
+    expect(onTestedOnlyChange).toHaveBeenCalledWith(false);
+    expect(toggle().checked).toBe(true);
+
+    await mount({ ...props, testedOnly: false, value: 'Qwen/Qwen3-8B' });
+    expect(toggle().checked).toBe(false);
+  });
+
   it('stays inert while the whole control is disabled', async () => {
     const { onChange } = await mount({
       value: 'Qwen/Qwen3-32B',

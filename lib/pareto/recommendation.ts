@@ -4,7 +4,8 @@ import type { Candidate, CandidateTopology } from '../types/pareto'
 /**
  * Identifier of the row built from a sizing recommendation when the sweep
  * evaluated no equivalent candidate. Service identifiers are shaped like
- * `candidate-000001` or `agg-tp1-c1`, so this marker cannot collide with one.
+ * `candidate-000001` (a saved snapshot from before rows were named by shape) or
+ * `agg-tp1-r1-c1`, so this marker cannot collide with one.
  */
 export const RECOMMENDED_CANDIDATE_ID = 'sizing-recommendation'
 

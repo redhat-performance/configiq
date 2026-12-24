@@ -15,7 +15,8 @@ import hashlib
 import json
 import shlex
 
-from ..engine_models import EngineRole, EngineSection
+from configiq.engine import EngineRole, EngineSection
+
 from .catalog import (
     ARTIFACT_SCHEMA_VERSION,
     DYNAMO_ENGINE_VERSION,
@@ -160,7 +161,7 @@ def _provenance(
     passthrough_table = _passthrough_table(engine)
     return f"""# Provenance
 
-This artifact was rendered by ConfigIQ's AISimulators service. Every value in
+This artifact was rendered by ConfigIQ's aimanifests service. Every value in
 "Evaluated configuration" is either a release pin or a limit the simulator
 evaluated. Nothing there was re-derived at render time: the model server is
 started with exactly the limits the reported prediction depended on.

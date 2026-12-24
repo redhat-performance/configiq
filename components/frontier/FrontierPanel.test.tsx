@@ -199,6 +199,8 @@ function decisionFront(overrides: Partial<DecisionFrontReport> = {}): DecisionFr
 async function render(
   state: FrontierState,
   props: {
+    onRetry?: () => void;
+    retryDisabledReason?: string | null;
     deployEnabled?: boolean;
     deployAction?: 'deploy' | 'download';
     onDeploy?: (candidate: Candidate) => void;
@@ -269,6 +271,131 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+});
+
+describe('FrontierPanel table sorting', () => {
+  const rows = (): Candidate[] => [
+    candidate({ candidate_id: 'agg-tp2-r1-c32', used_gpus: 4, objectives: { throughput_per_user: 10, throughput_per_gpu: 300 } }),
+    candidate({ candidate_id: 'agg-tp1-r1-c8', used_gpus: 2, objectives: { throughput_per_user: 20, throughput_per_gpu: 100 } }),
+    candidate({ candidate_id: 'agg-tp1-r1-c64', used_gpus: 2, objectives: { throughput_per_user: 5, throughput_per_gpu: 500 } }),
+  ];
+
+  const firstColumn = (): string[] =>
+    Array.from(host.querySelectorAll('tbody tr td:first-child button'))
+      .map(cell => cell.textContent?.replace(/frontier|recommended/g, ''));
+
+  const sortHeader = (label: string): HTMLButtonElement | undefined =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('thead th button'))
+      .find(entry => entry.textContent?.startsWith(label));
+
+  it('orders feasible rows by GPUs until a header is clicked', async () => {
+    await render(ready(rows()));
+
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp1-r1-c64', 'agg-tp2-r1-c32']);
+  });
+
+  it('sorts by a numeric column in both directions, then returns to the default order', async () => {
+    await render(ready(rows()));
+
+    const header = sortHeader('tok/s/GPU');
+    expect(header).toBeDefined();
+
+    await act(async () => header!.click());
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp2-r1-c32', 'agg-tp1-r1-c64']);
+
+    await act(async () => header!.click());
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c64', 'agg-tp2-r1-c32', 'agg-tp1-r1-c8']);
+
+    await act(async () => header!.click());
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp1-r1-c64', 'agg-tp2-r1-c32']);
+  });
+
+  it('leaves the name and status columns as plain headers', async () => {
+    await render(ready(rows()));
+
+    // Only the comparison columns sort; the row's name and its status are not
+    // axes a reader ranks by.
+    const sortable = Array.from(host.querySelectorAll('thead th'))
+      // The Candidate header keeps its help popover trigger, which is a
+      // button; only the sort controls count here.
+      .filter(th => th.querySelector('button[class*="sortButton"]') != null)
+      .map(th => th.textContent);
+    expect(sortable).toEqual([
+      'GPUs\u2195', 'tok/s/user\u2195', 'tok/s/GPU\u2195', 'TTFT\u2195', 'TPOT\u2195', 'Topology\u2195',
+    ]);
+  });
+
+  it('marks the active header for assistive technology', async () => {
+    await render(ready(rows()));
+
+    await act(async () => sortHeader('TTFT')!.click());
+
+    const active = host.querySelector('th[aria-sort="ascending"]');
+    expect(active?.textContent).toContain('TTFT');
+  });
+
+  it('places rows without a value for the sort column after every valued row', async () => {
+    const withMissing = [
+      ...rows(),
+      candidate({ candidate_id: 'agg-tp4-r1-c1', used_gpus: 8, objectives: { throughput_per_user: 1, throughput_per_gpu: null } as unknown as Candidate['objectives'] }),
+    ];
+
+    await render(ready(withMissing));
+    await act(async () => sortHeader('tok/s/GPU')!.click());
+
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c8', 'agg-tp2-r1-c32', 'agg-tp1-r1-c64', 'agg-tp4-r1-c1']);
+  });
+
+  it('expands a collapsed table before sorting it, and re-collapsing restores the default order', async () => {
+    const many = Array.from({ length: 14 }, (_, index) =>
+      candidate({
+        candidate_id: `agg-tp1-r1-c${index + 1}`,
+        used_gpus: index + 1,
+        objectives: { throughput_per_user: index + 1, throughput_per_gpu: (index + 1) * 10 },
+      }),
+    );
+    const state = ready(many, {
+      pareto_front: ['agg-tp1-r1-c1'],
+      top_n: ['agg-tp1-r1-c2'],
+    });
+
+    await render(state);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+
+    await act(async () => sortHeader('tok/s/user')!.click());
+    // Sorting ranks every evaluated row, not the collapsed subset.
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(14);
+    expect(firstColumn()).toEqual(many.map(row => row.candidate_id));
+
+    const collapse = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(entry => entry.textContent?.startsWith('Show only the frontier'));
+    expect(collapse).toBeDefined();
+    await act(async () => collapse!.click());
+
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(firstColumn()).toEqual(['agg-tp1-r1-c1', 'agg-tp1-r1-c2']);
+  });
+});
+
+describe('FrontierPanel retry', () => {
+  it.each([
+    { status: 'error', message: 'Sweep failed' } satisfies FrontierState,
+    ready([candidate({ status: 'infeasible' })]),
+  ])('shows the reason and blocks retry in the $status state', async state => {
+    const onRetry = vi.fn();
+    const retry = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry Pareto sweep')!;
+    const retryDisabledReason = 'Choose an available GPU system to run a Pareto sweep.';
+    await render(state, { onRetry, retryDisabledReason });
+    expect(retry().disabled).toBe(true);
+    expect(host.textContent).toContain(retryDisabledReason);
+    await act(async () => retry().click());
+    expect(onRetry).not.toHaveBeenCalled();
+
+    await render(state, { onRetry });
+    expect(retry().disabled).toBe(false);
+    await act(async () => retry().click());
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
 });
 
 describe('FrontierPanel chart hover labels', () => {

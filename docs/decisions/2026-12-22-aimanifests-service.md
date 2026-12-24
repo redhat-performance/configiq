@@ -38,10 +38,11 @@ available or unavailable, with a reason:
   result. It is cluster-local (see below), and `liveReview` is a further
   capability inside it.
 - `render` turns an evaluated configuration into a deployment artifact. It
-  already exists in AISimulators and moves here under a separate decision
+  existed in AISimulators and moved here under a separate decision
   ([the deployment renderer](2026-12-23-deployment-render-in-aimanifests.md)).
 
-The service starts with `catalog` and `match`.
+The service started with `catalog` and `match`, and gained `render` when the
+renderer moved.
 
 **Both sources return one review object** (see the appendix), so the site has one
 review screen. It carries the exact manifest, its digest, the checks and
@@ -214,7 +215,7 @@ when the service lands.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match` and `liveReview` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
+| `GET /capabilities` | Service and adapter versions, the provenance of the inputs, `catalog`, `match`, `liveReview` and `render` each as `{available, reason}`, and the platform versions a recipe may be deployed to. |
 | `GET /recipes/catalog` | Published models and recipes, filtered by model, GPU model, platform and whether older or newer versions are included. Each carries its maturity, scope, evidence and source link, with no compatibility verdict. |
 | `GET /recipes/manifest` | The verified source manifest of one recipe as YAML, for download. Refused when its image is a private placeholder. |
 | `GET /recipes/options` | Approved hardware classes, the projects the operator configured, and model cards, for the platform versions the caller chose to include, and the current `revision`. The project list is the same for every caller. The plugin's `projects` operation narrows it to the projects the user may create in. |
@@ -255,6 +256,28 @@ never has to guess from message text for anything in the recipes flow.
 The existing deployment operations are unchanged and keep their plain error
 strings, such as an expired or already-submitted review. The site treats any
 refusal of `submit` as "review again" and does not interpret the text.
+
+### What the catalog routes turned out to be
+
+Recorded when `catalog` was built, because it differs from the proposal above in
+three ways.
+
+- **No older or newer filter.** Those are relative to the release a cluster runs,
+  and a catalog reader has no cluster. `GET /recipes/catalog` narrows by `gpu` and
+  `platform` (`stack version`) instead, and always returns every GPU model and
+  platform release so a reader can switch. A recipe is never marked newer or older.
+- **One route for both the list and a model's recipes.** Naming a `model` adds its
+  `recipes`; without one `recipes` is null, so "not asked" is not read as "none".
+  The recipes carry no manifest text, only whether one can be downloaded and why
+  not, so a model with many recipes is not a large answer. The manifest is read
+  from `GET /recipes/manifest`, which is also the download.
+- **A manifest is served only as verified.** One that fails its recorded digest,
+  one for a stack that publishes none, and one with a private pre-release
+  placeholder image are refused with `manifest_unavailable`, and the listing says
+  the same reason beforehand, so no control is shown that cannot work.
+
+A recipe is described by the same code on both paths, and a test holds the fields
+they share identical, so a card on a public site and one in a cluster cannot drift.
 
 ### Detecting a stale review
 

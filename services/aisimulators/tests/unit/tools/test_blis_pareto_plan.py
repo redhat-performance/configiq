@@ -386,7 +386,7 @@ class TestBounds:
         result = _sweep()
 
         assert result.search_summary["budget_exhausted"] is True
-        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-c4")
+        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-r1-c4")
         assert row["status"] == "timed_out"
 
     def test_a_run_that_reaches_its_own_limit_is_not_a_budget_stop(self, node, monkeypatch):
@@ -404,7 +404,7 @@ class TestBounds:
         result = _sweep()
 
         assert result.search_summary["budget_exhausted"] is False
-        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-c4")
+        row = next(row for row in result.candidates if row["candidate_id"] == "agg-tp1-r1-c4")
         assert row["status"] == "timed_out"
 
     def test_the_time_budget_stops_new_runs_and_says_so(self, node, monkeypatch):
@@ -495,11 +495,11 @@ class TestReplayArtifacts:
         result = _sweep()
 
         by_id = {row["candidate_id"]: row["status"] for row in result.candidates}
-        assert by_id["agg-tp1-c4"] == "failed"
-        assert by_id["agg-tp2-c4"] == "timed_out"
+        assert by_id["agg-tp1-r1-c4"] == "failed"
+        assert by_id["agg-tp2-r1-c4"] == "timed_out"
         # A debug request keeps the command of the runs that need diagnosing.
-        assert "agg-tp1-c4" in recorded
-        assert "agg-tp2-c4" in recorded
+        assert "agg-tp1-r1-c4" in recorded
+        assert "agg-tp2-r1-c4" in recorded
         assert recorded == [row["candidate_id"] for row in result.candidates]
 
     def test_nothing_is_collected_when_nothing_is_recording(self, node, monkeypatch):

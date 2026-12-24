@@ -5,12 +5,18 @@ the benchmark results measured for it. **Recipes** matches them to the hardware
 your cluster's administrator has approved, shows the evidence behind each, and,
 where your account allows it, creates the deployment.
 
-The page appears in a dashboard whose administrator has installed the recipes
-service. Everywhere else it is absent, not disabled: there is nothing to show
-without that service, and the navigation does not offer a link that goes nowhere.
-If the dashboard lists **Recipes** but the page says recipes are not available,
-the service is not installed for this console, or your account may not use it.
-Ask your administrator.
+The page appears where there is a recipes service to read: in a dashboard whose
+administrator has installed it, and on a ConfigIQ site that has one configured.
+Everywhere else it is absent, not disabled: there is nothing to show without that
+service, and the navigation does not offer a link that goes nowhere. If the
+dashboard lists **Recipes** but the page says recipes are not available, the
+service is not installed for this console, or your account may not use it. Ask
+your administrator.
+
+The page does what its service can do. In a dashboard that offers matching it
+matches recipes to your cluster's approved hardware, as the next sections
+describe. Without matching, it lists the recipes as published, as
+[browsing without a cluster](#browsing-without-a-cluster) describes.
 
 ## Finding a recipe
 
@@ -79,6 +85,28 @@ turn them on in [Settings](settings.md#recipes), for this browser only.
 **Customize sizing** opens [Recommend sizing](user-scenarios.md) on the recipe's
 checkpoint, so you can size it for your own workload. Nothing else crosses to the
 sizing page: no project, hardware name or credential.
+
+## Browsing without a cluster
+
+On a site with no cluster to match to, **Recipes** lists what has been published.
+There is no approved hardware, no project and no verdict, so nothing here says a
+recipe is compatible, recommended or deployable. It says what each recipe is and
+what it was written for, and shows the evidence behind it.
+
+1. **Choose a model**, or search by name, repository or family.
+2. Narrow by **GPU model** and **Platform release** if you want to. Each list is
+   everything the catalog holds, so you can switch to another. A recipe for another
+   accelerator is hidden while one is chosen, not because it would not run
+   somewhere, but because you asked to see one.
+3. Read each recipe's configuration, serving arguments, notes and benchmark
+   results. The evidence is labelled as it is when matching.
+
+**Download manifest** saves the manifest as the recipe published it, after the
+service has checked it against the digest the catalog records. It is not adapted
+to your hardware, so read it, and change the model location, before you apply it.
+A recipe whose manifest is withheld, because its image is a private pre-release
+placeholder or because it could not be verified, says why and has no download.
+**Source manifest · as published** shows the same text without saving it.
 
 ## What this page does not do
 

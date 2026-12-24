@@ -321,10 +321,6 @@ jobs:
   aisimulators:
     name: aisimulators API — lint and test
     runs-on: ubuntu-latest
-    env:
-      # The deployment render gate builds the pinned llm-d overlay, so the job
-      # needs both the vendored tree and kustomize. The same pin the image uses.
-      AISIMULATORS_LLM_D_VENDOR_DIR: ${{ github.workspace }}/.vendor/llm-d
 
     steps:
       - uses: actions/checkout@v4
@@ -334,22 +330,6 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.12"
-
-      - name: Install kustomize
-        run: |
-          # kustomize publishes one tarball per platform, named by GOARCH, and
-          # this job runs on whatever architecture the runner is.
-          case "$(uname -m)" in
-            x86_64) arch=amd64 ;;
-            aarch64|arm64) arch=arm64 ;;
-            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
-          esac
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin kustomize
-          kustomize version
-
-      - name: Vendor the pinned llm-d tree
-        run: services/aisimulators/scripts/fetch-llm-d-vendor.sh
 
       - name: Sync dependencies
         working-directory: services/aisimulators
@@ -459,25 +439,8 @@ jobs:
           docker exec smoke-aisimulators-arm64 /usr/local/bin/blis catalog list --json \
             | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
                 'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
-          docker exec smoke-aisimulators-arm64 /usr/local/bin/kustomize version
           docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
             'import aisim, aisim_core; print("SDK modules import")'
-
-      # The deployment gate renders by shelling out to the image's own kustomize
-      # over the tree it vendors at build time. `kustomize version` proves the
-      # binary runs; this proves the pair the gate really uses renders both
-      # pinned layouts, through the service's own constants and command builder.
-      # This is the only job that starts the image, so it is the only place the
-      # image's gate can be checked.
-      - name: Render the pinned overlays with the image's gate
-        run: |
-          set -euo pipefail
-          docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
-            smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
-          # The script is not in the image, so its own directory is on `sys.path`
-          # and not the image's `/app`, where the service package lives.
-          docker exec --env PYTHONPATH=/app smoke-aisimulators-arm64 \
-            /opt/venv/bin/python /tmp/smoke_deploy_gate.py
 
       - name: Container logs
         if: always()
@@ -526,6 +489,10 @@ jobs:
   aimanifests:
     name: aimanifests API — lint and test
     runs-on: ubuntu-latest
+    env:
+      # The deployment render gate builds the pinned llm-d overlay, so the job
+      # needs both the vendored tree and kustomize. The same pin the image uses.
+      LLM_D_VENDOR_DIR: ${{ github.workspace }}/.vendor/llm-d
 
     steps:
       - uses: actions/checkout@v4
@@ -535,6 +502,27 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.12"
+
+      - name: Install kustomize
+        run: |
+          # kustomize publishes one tarball per platform, named by GOARCH, and
+          # this job runs on whatever architecture the runner is.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kustomize
+          kustomize version
+
+      - name: Vendor the pinned llm-d tree
+        run: services/aimanifests/scripts/fetch-llm-d-vendor.sh
+
+      # Three services install the SDK, and a service on another build would
+      # evaluate, render and cost with different code than the others.
+      - name: Check the services pin the same aisim wheels
+        run: python3 services/scripts/check-aisim-pins.py
 
       - name: Sync dependencies
         working-directory: services/aimanifests
@@ -633,6 +621,7 @@ jobs:
           # No inventory is configured here, so live review must say why it is off.
           assert capabilities["liveReview"]["available"] is False and capabilities["liveReview"]["reason"]
           assert capabilities["deployableTargets"], capabilities
+          assert capabilities["render"] == {"available": True, "reason": None}, capabilities["render"]
           print("the image reports catalog", catalog["revision"][:12], "with", catalog["entries"], "entries and matching on")
           '
           curl --fail --silent --show-error http://127.0.0.1:8080/recipes/options | python3 -c '
@@ -640,6 +629,13 @@ jobs:
           options = json.load(sys.stdin)
           assert options["classes"] and options["models"], options
           '
+
+      # /health proves the process started, not that it can render. This posts one
+      # evaluated engine section per deployment target to the running image, so the
+      # SDK, its offline model configs, the vendored llm-d tree and kustomize are
+      # shown to work together on the architecture the image was built for.
+      - name: Render every deployment target with the image
+        run: python3 services/aimanifests/scripts/smoke_render.py http://127.0.0.1:8080
 
       # Live review reads the shared inventory by running `oc`, and every review
       # refuses without it while /capabilities still says live review is available.

@@ -21,21 +21,22 @@ from typing import Any, ClassVar
 
 import pytest
 import yaml
+from configiq.engine import EngineSection
 from fastapi.testclient import TestClient
 
 # The `render` submodule, not a re-export: the tests patch its catalog binding
 # and call its entry point directly.
 import tools.api_service.deploy.bundle as bundle_module
 import tools.api_service.deploy.render as render_module
-from tools.api_service import app as app_module
-from tools.api_service.deploy import catalog
+from tools.api_service.app import State, create_app
+from tools.api_service.deploy import DeployRequest, catalog
 from tools.api_service.deploy.engine import (
     DeployUnsupportedRequest,
     candidate_config,
 )
-from tools.api_service.engine_models import EngineSection
+from tools.api_service.settings import Settings
 
-client = TestClient(app_module.app)
+client = TestClient(create_app(State(settings=Settings()), observe=False))
 
 
 def _field(value: Any, source: str = "evaluated") -> dict[str, Any]:
@@ -967,7 +968,7 @@ class TestEngineLowering:
 
         with pytest.raises(DeployUnsupportedRequest, match="does not render 'disagg'"):
             render_module.render(
-                app_module.DeployRequest.model_validate(
+                DeployRequest.model_validate(
                     _body("dynamo-dgd", _engine("disagg", "0.24.0"))
                 ),
                 target,
@@ -1139,7 +1140,7 @@ class TestPassthroughGate:
 
 class TestKustomizeCommand:
     def test_an_override_binary_gets_the_build_subcommand(self, monkeypatch):
-        monkeypatch.setenv("AISIMULATORS_KUSTOMIZE_BIN", "/opt/kustomize")
+        monkeypatch.setenv("KUSTOMIZE_BIN", "/opt/kustomize")
         monkeypatch.setattr(
             catalog.shutil,
             "which",
@@ -1149,7 +1150,7 @@ class TestKustomizeCommand:
         assert catalog.kustomize_command() == ["/opt/kustomize", "build"]
 
     def test_a_missing_override_binary_is_unavailable(self, monkeypatch):
-        monkeypatch.setenv("AISIMULATORS_KUSTOMIZE_BIN", "/opt/absent")
+        monkeypatch.setenv("KUSTOMIZE_BIN", "/opt/absent")
         monkeypatch.setattr(catalog.shutil, "which", lambda name: None)
 
         assert catalog.kustomize_command() is None
@@ -1157,7 +1158,7 @@ class TestKustomizeCommand:
 
 class TestVendorPins:
     def test_the_fetch_script_matches_the_catalog_pins(self):
-        service_root = Path(__file__).resolve().parents[3]
+        service_root = Path(__file__).resolve().parents[2]
         text = (service_root / "scripts" / "fetch-llm-d-vendor.sh").read_text()
 
         assert catalog.LLM_D_REVISION in text

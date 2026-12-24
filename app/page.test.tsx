@@ -12,6 +12,7 @@ vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => ({ recipes: embed.re
 
 const capabilities = vi.hoisted(() => ({
   costings: { available: true, reason: null as string | null },
+  recipes: { available: false, reason: null as string | null },
 }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
@@ -19,7 +20,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
 }));
 
 vi.mock('@/lib/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ costings: capabilities.costings }),
+  useCapabilities: () => ({ costings: capabilities.costings, recipes: capabilities.recipes }),
 }));
 
 import HomePage from './page';
@@ -34,6 +35,7 @@ beforeEach(() => {
   embed.recipes = null;
   // The default mirrors the unknown answer: every service counts as available.
   capabilities.costings = { available: true, reason: null };
+  capabilities.recipes = { available: false, reason: null };
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -79,6 +81,14 @@ describe('home page tools', () => {
       'Hybrid savings',
       'GPU explorer',
     ]);
+    expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
+  });
+
+  it('adds Recipes when this deployment has a recipes service to browse, framed or not', async () => {
+    capabilities.recipes = { available: true, reason: null };
+    await render();
+
+    expect(cardTitles().slice(0, 2)).toEqual(['Recommend sizing', 'Recipes']);
     expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
   });
 

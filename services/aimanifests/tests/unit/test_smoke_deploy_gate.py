@@ -10,7 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-SERVICE_ROOT = Path(__file__).resolve().parents[3]
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
 GATE_PATH = SERVICE_ROOT / "scripts" / "smoke_deploy_gate.py"
 
 

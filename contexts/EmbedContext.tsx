@@ -22,6 +22,8 @@ const EmbedContext = createContext<{
   paths: readonly string[];
   pluginVersion: string | null;
   answered: boolean;
+  /** Whether a dashboard replied. A page that is not framed has no console to wait for. */
+  framed: boolean;
   recipes: RecipesCapabilities | null;
   request: (operation: DeploymentOperation) => Promise<unknown>;
   requestRecipes: (operation: RecipesOperation) => Promise<unknown>;
@@ -31,6 +33,7 @@ const EmbedContext = createContext<{
   paths: [],
   pluginVersion: null,
   answered: false,
+  framed: false,
   recipes: null,
   request: async () => { throw new Error('Dashboard adapter is unavailable.'); },
   requestRecipes: async () => { throw new Error('Dashboard adapter is unavailable.'); },
@@ -94,6 +97,7 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
     // was announced", which is not the same as the site's version.
     pluginVersion: session?.capabilities.pluginVersion ?? null,
     answered: state.answered,
+    framed: session !== null,
     recipes: session?.capabilities.recipes ?? null,
     request: async (operation: DeploymentOperation) => {
       if (!session || !session.capabilities.deploy) {

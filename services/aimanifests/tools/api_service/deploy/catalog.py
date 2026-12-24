@@ -126,13 +126,13 @@ MODEL_SOURCES: tuple[dict[str, object], ...] = (
 
 
 def _service_root() -> Path:
-    # deploy/catalog.py -> deploy -> api_service -> tools -> aisimulators
+    # deploy/catalog.py -> deploy -> api_service -> tools -> aimanifests
     return Path(__file__).resolve().parents[3]
 
 
 def llm_d_vendor_dir() -> Path:
     """Where the pinned llm-d subtrees were vendored at image build time."""
-    override = os.environ.get("AISIMULATORS_LLM_D_VENDOR_DIR", "").strip()
+    override = os.environ.get("LLM_D_VENDOR_DIR", "").strip()
     base = Path(override) if override else _service_root() / "vendor" / "llm-d"
     return base / LLM_D_REVISION
 
@@ -145,7 +145,7 @@ def kustomize_command() -> list[str] | None:
     than shipping unverified manifests, so callers must treat None as
     unavailable.
     """
-    override = os.environ.get("AISIMULATORS_KUSTOMIZE_BIN", "").strip()
+    override = os.environ.get("KUSTOMIZE_BIN", "").strip()
     if override:
         # The variable names the kustomize binary; `build` is the subcommand the
         # gate needs. `kubectl` keeps its own subcommand below.

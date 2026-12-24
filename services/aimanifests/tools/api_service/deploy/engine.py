@@ -13,7 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..engine_models import EngineField, EngineRole, EngineSection
+from configiq.engine import EngineField, EngineRole, EngineSection
+
 from .catalog import DeployTarget
 
 

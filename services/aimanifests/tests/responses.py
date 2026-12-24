@@ -38,6 +38,10 @@ def responses() -> dict[str, object]:
         "review": http.post("/recipes/review", json={**selection, "entryId": entry_id}).json(),
         "review-edited": http.post("/recipes/review", json={**selection, "entryId": entry_id, "edits": edits}).json(),
         "error-blocked": _blocked(selection, entry_id),
+        "deploy": http.post("/deploy", json=b.deploy_request()).json(),
+        "catalog-index": http.get("/recipes/catalog").json(),
+        "catalog": http.get("/recipes/catalog", params={"model": "chat"}).json(),
+        "error-manifest-unavailable": _withheld(),
     }
 
 
@@ -52,6 +56,17 @@ def _blocked(selection: dict[str, str], entry_id: str) -> object:
     http = TestClient(create_app(State(settings=Settings(), catalog=catalog, recipes=recipes), observe=False))
     selection = {**selection, "revision": recipes.revision}
     return http.post("/recipes/review", json={**selection, "entryId": entry_id}).json()
+
+
+def _withheld() -> object:
+    from tools.api_service.app import State, create_app
+    from tools.api_service.catalog import PRIVATE_IMAGE_MARKER
+    from tools.api_service.settings import Settings
+
+    entry = b.entry("chat-private", body=b.MANIFEST + f"\n# image: registry.{PRIVATE_IMAGE_MARKER}/m:rc\n".encode())
+    catalog = b.make_catalog(entry)
+    http = TestClient(create_app(State(settings=Settings(), catalog=catalog), observe=False))
+    return http.get("/recipes/manifest", params={"entryId": entry["id"]}).json()
 
 
 def render() -> dict[str, str]:

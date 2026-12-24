@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from tools.api_service import catalog as catalog_shape
 from tools.api_service import hardware
 from tools.api_service.app import CATALOG_SCHEMA_VERSION
 
@@ -85,6 +86,15 @@ def validate(raw: bytes, provenance_raw: bytes, expect_revision: str | None = No
     entries = catalog.get("entries")
     if not isinstance(entries, list) or not entries:
         raise CatalogRejected("The catalog has no entries.")
+
+    # The same construction the service performs, so a catalog the browse code
+    # cannot read stops the build instead of turning the capability off at run
+    # time. Runs for blocked entries too: they are listed, and their withheld
+    # artifacts are read but not verified here.
+    try:
+        catalog_shape.Catalog(catalog)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+        raise CatalogRejected(f"The catalog has an entry the service cannot read: {exc}.") from exc
 
     if not all(isinstance(entry, dict) for entry in entries):
         raise CatalogRejected("Every catalog entry must be an object.")

@@ -19,12 +19,14 @@ flowchart LR
   route["Route<br/>optional"]
   site["Deployment configiq-site<br/>:3000"]
   aisi["Deployment configiq-aisimulators<br/>:7860"]
+  aim["Deployment configiq-aimanifests<br/>:8080"]
   aic["Deployment configiq-aicostings<br/>:8080"]
   vk["Deployment configiq-valkey<br/>:6379"]
   dash["Dashboard<br/>optional"]
 
   user --> route --> site
   site -- "AISIMULATORS_GATEWAY_URL" --> aisi
+  site -- "AIMANIFESTS_GATEWAY_URL" --> aim
   site -- "AICOSTINGS_GATEWAY_URL" --> aic
   aic -- "VALKEY_URL" --> vk
   dash -- "iframe + postMessage" --> route
@@ -38,6 +40,8 @@ flowchart LR
 | Route | `route.enabled=true` | Edge TLS by default; set `route.host` so the plugin and dashboard use the final URL |
 | Deployment `configiq-aisimulators` | `aisimulators.enabled=true` | CPU only; the simulator needs no GPU |
 | Service `configiq-aisimulators` | `aisimulators.enabled=true` | Port 7860; used as the site's gateway URL |
+| Deployment `configiq-aimanifests` | `aimanifests.enabled=true` | Renders the deployment artifact behind Download and Deploy, and serves the published recipe catalog behind the Recipes page, which needs no cluster. CPU only, read-only root filesystem, no token and no RBAC |
+| Service `configiq-aimanifests` | `aimanifests.enabled=true` | Port 8080; used as the site's `AIMANIFESTS_GATEWAY_URL` |
 | Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; what it collects on a schedule follows `aicostings.scrapers` |
 | Service `configiq-aicostings` | `aicostings.enabled=true` | Port 8080; used as the site's pricing URL |
 | Deployment `configiq-valkey` | `valkey.enabled=true`, `aicostings.enabled=true` and no `aicostings.valkeyUrl` | In-memory cache, no volume; refilled from providers (`all`) or the image (`curated`) after a restart, and empty in `none` |
@@ -49,7 +53,10 @@ does not exist. Sizing then reports the service as unconfigured. Pricing follows
 the same rule with one difference: `aicostings.enabled=false` with no
 `site.costingsUrl` omits the variable instead, so `site.existingSecret` can
 still supply `AICOSTINGS_GATEWAY_URL`; with neither, pricing reports itself
-unconfigured.
+unconfigured. The deployment service follows the pricing rule: `aimanifests.enabled=false`
+with no `site.aimanifestsUrl` omits `AIMANIFESTS_GATEWAY_URL`, so `site.existingSecret`
+can still supply it; with no source at all the site offers no deployment artifact. It
+never asks the sizing service instead.
 
 ## Install
 
@@ -84,10 +91,15 @@ referrer, a query string or `window.parent`.
 | `site.hfBaseUrl` | empty | `HF_BASE_URL`; only images built after v0.5.2 read it |
 | `site.existingSecret` | empty | Secret keys imported as environment variables; it may carry `AICOSTINGS_GATEWAY_URL` while `aicostings.enabled=false` |
 | `site.extraEnv` | `[]` | Additional `{name, value}` entries |
+| `site.aimanifestsUrl` | the release's own Service | Shared deployment service instead of the release's; unset with `aimanifests.enabled=false` the variable is omitted, so `site.existingSecret` may supply it, and without that the site offers no deployment artifact |
 | `aisimulators.enabled` | `true` | Render the sizing workload |
 | `aisimulators.image.*` | `ghcr.io/redhat-performance/aisimulators` | Sizing image, tag and digest |
 | `aisimulators.service.port` | `7860` | Sizing Service port |
 | `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates |
+| `aimanifests.enabled` | `true` | Render the deployment-artifact workload |
+| `aimanifests.image.*` | `ghcr.io/redhat-performance/aimanifests` | Deployment-artifact image, tag and digest |
+| `aimanifests.service.port` | `8080` | Deployment-artifact Service port |
+| `aimanifests.resources` | request `128Mi`, limit `512Mi` memory | Idle about 90 MiB; rendering every target peaked at 124 MiB |
 | `aicostings.enabled` | `true` | Render the pricing workload and, by default, its store |
 | `aicostings.image.*` | `ghcr.io/redhat-performance/aicostings` | Pricing image, tag and digest |
 | `aicostings.service.port` | `8080` | Pricing Service port |

@@ -293,6 +293,13 @@ approved and returns the manifest to review. It is read-only and holds no write
 access to any cluster. The plugin itself stays a tokenless static bundle; this is
 a separate Deployment, Service and NetworkPolicy beside it.
 
+The image is the same one the site chart runs to render deployment artifacts, so
+it also carries the aisim SDK, `kustomize` and the pinned llm-d tree, and is about
+2.2 GB. The plugin never forwards `/deploy`: its relay is an allow-list of the
+three recipe operations, so that capability is present in the container but not
+reachable through the dashboard. The pod's limits are unchanged, because the
+service holds about 90 MiB idle.
+
 The recipes experience belongs on the ConfigIQ site, not in this bundle, and this
 service is its back end. The plugin relays: it reads the service's namespace and
 name from `site.json`, forwards the framed site's recipe requests through the

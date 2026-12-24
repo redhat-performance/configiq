@@ -195,6 +195,10 @@
             "$ref": "#/components/schemas/Availability",
             "description": "Matching recipes to approved hardware. Needs a catalog and a snapshot."
           },
+          "render": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "Rendering a deployment artifact from an evaluated engine section: `GET /deploy/targets` and `POST /deploy`. Individual targets can still be unavailable; `/deploy/targets` says which."
+          },
           "service": {
             "$ref": "#/components/schemas/ServiceInfo"
           }
@@ -206,9 +210,74 @@
           "catalog",
           "match",
           "liveReview",
+          "render",
           "deployableTargets"
         ],
         "title": "Capabilities",
+        "type": "object"
+      },
+      "CatalogBrowse": {
+        "properties": {
+          "cards": {
+            "description": "Models that have a recipe after `gpu` and `platform` are applied.",
+            "items": {
+              "$ref": "#/components/schemas/ModelCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "gpus": {
+            "description": "Every accelerator model in the catalog, so a reader can switch to another.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "platforms": {
+            "description": "Every platform release in the catalog, as `stack version`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "recipes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CatalogRecipe"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The named model's recipes after `gpu` and `platform` are applied. Null when no model was named.",
+            "title": "Recipes"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Playbooks source revision the catalog was built from.",
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "revision",
+          "cards",
+          "gpus",
+          "platforms",
+          "recipes"
+        ],
+        "title": "CatalogBrowse",
         "type": "object"
       },
       "CatalogInput": {
@@ -279,6 +348,126 @@
         "title": "CatalogProvenance",
         "type": "object"
       },
+      "CatalogRecipe": {
+        "description": "A recipe as published. No compatibility claim: there is no hardware to be compatible with.",
+        "properties": {
+          "benchmarks": {
+            "items": {
+              "$ref": "#/components/schemas/Benchmark"
+            },
+            "title": "Benchmarks",
+            "type": "array"
+          },
+          "checkpoint": {
+            "title": "Checkpoint",
+            "type": "string"
+          },
+          "configuration": {
+            "title": "Configuration",
+            "type": "string"
+          },
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The accelerator model the recipe was written for.",
+            "title": "Gpu"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ManifestAvailability"
+          },
+          "maturity": {
+            "title": "Maturity",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "servingArgs": {
+            "title": "Servingargs",
+            "type": "string"
+          },
+          "sourceSha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcesha"
+          }
+        },
+        "required": [
+          "entryId",
+          "sourceSha",
+          "path",
+          "precision",
+          "model",
+          "recipe",
+          "checkpoint",
+          "platform",
+          "gpu",
+          "maturity",
+          "scope",
+          "configuration",
+          "servingArgs",
+          "notes",
+          "benchmarks",
+          "manifest"
+        ],
+        "title": "CatalogRecipe",
+        "type": "object"
+      },
       "Check": {
         "properties": {
           "detail": {
@@ -304,6 +493,474 @@
           "detail"
         ],
         "title": "Check",
+        "type": "object"
+      },
+      "DeployArtifact": {
+        "properties": {
+          "artifact_schema_version": {
+            "title": "Artifact Schema Version",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DeployCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineSection"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DeployFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The single Kubernetes object the artifact creates, when the target renders one. A client applies this value; it never parses a file to reconstruct the object, so the two cannot drift.",
+            "title": "Manifest"
+          },
+          "pins": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Pins",
+            "type": "object"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatedReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The review object for `manifest`, with what a reviewer must see before applying it. Null when the target renders no single object to review."
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target",
+          "artifact_schema_version",
+          "engine",
+          "pins",
+          "checks",
+          "files"
+        ],
+        "title": "DeployArtifact",
+        "type": "object"
+      },
+      "DeployCheck": {
+        "description": "One assertion the render gate ran against the assembled artifact.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "skipped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "detail"
+        ],
+        "title": "DeployCheck",
+        "type": "object"
+      },
+      "DeployFile": {
+        "properties": {
+          "contents": {
+            "title": "Contents",
+            "type": "string"
+          },
+          "mode": {
+            "default": 420,
+            "title": "Mode",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "contents"
+        ],
+        "title": "DeployFile",
+        "type": "object"
+      },
+      "DeployRequest": {
+        "description": "One deployment, rendered from limits the simulator already evaluated.\n\nThe request carries no sizing intent: the caller passes the ``engine``\nsection a prediction returned with ``include=engine``, and the service\nrenders exactly those values. Anything the target must render but the\nengine section cannot state is refused instead of defaulted.\n\n``image`` and ``allow_engine_version_mismatch`` are the only ways to depart\nfrom the catalog's pinned image. A mismatch is recorded in the artifact\nprovenance and printed by ``preflight.sh``, so a deployment that runs a\ndifferent engine release than the one that was predicted is visible rather\nthan silent.",
+        "properties": {
+          "allow_engine_version_mismatch": {
+            "default": false,
+            "description": "Render even when the target's pinned image runs a different engine release than the evaluated one. The mismatch is recorded in the artifact provenance and checked by preflight.sh.",
+            "title": "Allow Engine Version Mismatch",
+            "type": "boolean"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Serving concurrency the run targeted.",
+            "title": "Concurrency"
+          },
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 512.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CPU cores requested and limited for each model-server replica, in cores. A deployment assumption, not a simulator estimate.",
+            "title": "Cpu Cores"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineSection"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model-server image override. Defaults to the target's pinned image.",
+            "title": "Image"
+          },
+          "isl": {
+            "description": "Input tokens per request the evaluation used; the generator states it in the artifact.",
+            "minimum": 1.0,
+            "title": "Isl",
+            "type": "integer"
+          },
+          "memory_gib": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Host memory in GiB requested and limited for each model-server replica. This is not GPU memory.",
+            "title": "Memory Gib"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the deployed service reads the model. Required by targets that create a serving resource from a model location; refused by targets that resolve the model from the evaluated engine section."
+          },
+          "model_config_data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's config.json, when the model is not resolvable from this deployment. The same value the prediction was given.",
+            "title": "Model Config Data"
+          },
+          "name_prefix": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Prefix"
+          },
+          "namespace": {
+            "default": "configiq",
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "title": "Namespace",
+            "type": "string"
+          },
+          "node_selector": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Node labels every model-server pod must match. Rendered verbatim on each pool: it is a deployment assumption, so pinning the GPU model the run was evaluated on is the caller's statement, not something this service derives.",
+            "title": "Node Selector"
+          },
+          "osl": {
+            "description": "Output tokens per request the evaluation used.",
+            "minimum": 1.0,
+            "title": "Osl",
+            "type": "integer"
+          },
+          "served_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name the OpenAI-compatible endpoint serves. Defaults to the model path.",
+            "title": "Served Model Name"
+          },
+          "startup_probe_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Caller-supplied startup budget. Overrides the target's derived budget and is recorded in the artifact provenance as caller-supplied.",
+            "title": "Startup Probe Seconds"
+          },
+          "system": {
+            "description": "Hardware SKU the evaluated run used, e.g. h200_sxm.",
+            "title": "System",
+            "type": "string"
+          },
+          "target": {
+            "description": "Deployment target id from GET /deploy/targets.",
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "engine",
+          "system",
+          "isl",
+          "osl"
+        ],
+        "title": "DeployRequest",
+        "type": "object"
+      },
+      "DeployTargetInfo": {
+        "description": "One entry in the target catalog.",
+        "properties": {
+          "artifact_schema_version": {
+            "title": "Artifact Schema Version",
+            "type": "string"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "backends": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Backends",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "engine_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Engine Versions",
+            "type": "array"
+          },
+          "experimental": {
+            "default": true,
+            "title": "Experimental",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "description": "True for the target a client uses when it has no saved choice. Clients must read this flag instead of inferring a default from catalog order. A default the deployment reports `available: false` is not usable, so a client falls back to the first available target.",
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_sources": {
+            "description": "Model-source schemes the target accepts, with the acquisition class and whether a cluster-side preflight can confirm the source.",
+            "items": {
+              "$ref": "#/components/schemas/ModelSourceInfo"
+            },
+            "title": "Model Sources",
+            "type": "array"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modes",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pins": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Pins",
+            "type": "object"
+          },
+          "requires": {
+            "description": "APIs the target needs in the deploy cluster. A client checks each by discovery; an unresolvable one makes the target unavailable there.",
+            "items": {
+              "$ref": "#/components/schemas/DeployTargetRequirement"
+            },
+            "title": "Requires",
+            "type": "array"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "kind",
+          "modes",
+          "backends",
+          "engine_versions",
+          "pins",
+          "available",
+          "artifact_schema_version"
+        ],
+        "title": "DeployTargetInfo",
+        "type": "object"
+      },
+      "DeployTargetRequirement": {
+        "description": "One API a target needs present in the cluster it deploys to.\n\nThe client checks these by discovery rather than by product identity: a\ngroup, version, and resource either resolve for the current user or they do\nnot. Nothing here names a distribution or a release.",
+        "properties": {
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group",
+          "version",
+          "resource",
+          "purpose"
+        ],
+        "title": "DeployTargetRequirement",
+        "type": "object"
+      },
+      "DeployTargetsResponse": {
+        "properties": {
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DeployTargetInfo"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "DeployTargetsResponse",
         "type": "object"
       },
       "DeployableTarget": {
@@ -382,6 +1039,219 @@
         "title": "Edits",
         "type": "object"
       },
+      "EngineField": {
+        "description": "One resolved engine limit, and how the service knows it.\n\nA deployable artifact has to state every limit it renders. ``source`` says\nwhether the value came from the run the simulator evaluated, from the\ncaller without being evaluated, from the pinned backend's documented\ndefault, or whether no value can be stated at all:\n\n- ``evaluated``: the simulator's evaluated configuration holds this value,\n  so the reported metrics depend on it.\n- ``requested``: the caller stated it and it is carried into an artifact,\n  but the simulator's configuration does not hold it, so the metrics do not\n  reflect it.\n- ``backend-default``: nothing stated it; the pinned backend version applies\n  its documented default. ``value`` is the default when it is known, or\n  null when the artifact should leave the setting unset so the pinned\n  engine resolves it at startup.\n- ``not-modeled``: the simulator reports no value and no pinned default\n  exists. An artifact that must render this field cannot be produced.",
+        "properties": {
+          "source": {
+            "enum": [
+              "evaluated",
+              "requested",
+              "backend-default",
+              "not-modeled"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "EngineField",
+        "type": "object"
+      },
+      "EngineRole": {
+        "description": "Resolved engine limits for one worker role.\n\nFields are reported even when they are unset, so a reader can tell \"the\nsimulator used 1\" from \"the simulator has no pipeline axis\".",
+        "properties": {
+          "block_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "context_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "data_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "decode_context_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "enable_chunked_prefill": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "enable_prefix_caching": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment variables set verbatim on the role's model-server container, after the target's own, so they take precedence. The simulator did not evaluate them.",
+            "title": "Env",
+            "type": "object"
+          },
+          "extra_args": {
+            "description": "Model-server arguments a validated recipe needs beyond the limits above, appended verbatim to the role's argv. The simulator did not evaluate them. A flag the limits or the target already render is refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra Args",
+            "type": "array"
+          },
+          "gpu_memory_utilization": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "kv_cache_dtype": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "max_model_len": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "max_num_batched_tokens": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "max_num_seqs": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "moe_expert_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "moe_tensor_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "pipeline_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "quantization": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "replicas": {
+            "$ref": "#/components/schemas/EngineField"
+          },
+          "tensor_parallel_size": {
+            "$ref": "#/components/schemas/EngineField"
+          }
+        },
+        "required": [
+          "replicas",
+          "tensor_parallel_size",
+          "pipeline_parallel_size",
+          "data_parallel_size",
+          "context_parallel_size",
+          "decode_context_parallel_size",
+          "moe_tensor_parallel_size",
+          "moe_expert_parallel_size",
+          "max_model_len",
+          "max_num_seqs",
+          "max_num_batched_tokens",
+          "block_size",
+          "gpu_memory_utilization",
+          "enable_prefix_caching",
+          "enable_chunked_prefill",
+          "kv_cache_dtype",
+          "quantization"
+        ],
+        "title": "EngineRole",
+        "type": "object"
+      },
+      "EngineSection": {
+        "description": "The exact engine limits the simulator evaluated (``include=engine``).\n\nThis is the deploy contract: a deployment artifact renders these values\nverbatim instead of re-deriving them, and a field marked ``not-modeled``\nblocks a target that has to render it.",
+        "properties": {
+          "agg": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "backend_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend Version"
+          },
+          "decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "default": "agg",
+            "enum": [
+              "agg",
+              "disagg"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prefill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "router": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouterInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The router configuration the run routed with. Null when the simulator does not report one, which is a capability it either lacks or does not model."
+          }
+        },
+        "required": [
+          "model",
+          "backend"
+        ],
+        "title": "EngineSection",
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "code": {
@@ -394,7 +1264,8 @@
               "project_mismatch",
               "not_deployable",
               "blocked",
-              "live_review_unavailable"
+              "live_review_unavailable",
+              "manifest_unavailable"
             ],
             "title": "Code",
             "type": "string"
@@ -423,6 +1294,111 @@
           "message"
         ],
         "title": "Error",
+        "type": "object"
+      },
+      "EvaluatedProvenance": {
+        "properties": {
+          "artifactSchemaVersion": {
+            "title": "Artifactschemaversion",
+            "type": "string"
+          },
+          "pins": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The pinned inputs the artifact was rendered and checked against.",
+            "title": "Pins",
+            "type": "object"
+          },
+          "renderer": {
+            "$ref": "#/components/schemas/RendererInfo"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "renderer",
+          "target",
+          "artifactSchemaVersion",
+          "pins"
+        ],
+        "title": "EvaluatedProvenance",
+        "type": "object"
+      },
+      "EvaluatedReview": {
+        "description": "What a reviewer sees before applying a manifest rendered from an evaluated engine section.\n\nThe same fields as a recipe review, so one screen shows either. `source` says which it is.",
+        "properties": {
+          "changes": {
+            "description": "Empty: nothing was adapted from a published recipe.",
+            "title": "Changes",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "digest": {
+            "description": "Of the manifest.",
+            "title": "Digest",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "description": "The manifest to apply. Identical to `DeployArtifact.manifest`.",
+            "title": "Manifest",
+            "type": "object"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/EvaluatedProvenance"
+          },
+          "reviewDigest": {
+            "description": "Of everything the reviewer sees: the manifest, facts, checks, warnings and changes.",
+            "title": "Reviewdigest",
+            "type": "string"
+          },
+          "source": {
+            "const": "evaluated",
+            "title": "Source",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "yaml": {
+            "description": "The `manifest.yaml` the artifact carries, byte for byte.",
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "manifest",
+          "yaml",
+          "digest",
+          "reviewDigest",
+          "facts",
+          "checks",
+          "warnings",
+          "changes",
+          "provenance"
+        ],
+        "title": "EvaluatedReview",
         "type": "object"
       },
       "Fact": {
@@ -530,6 +1506,33 @@
         "title": "Inputs",
         "type": "object"
       },
+      "ManifestAvailability": {
+        "properties": {
+          "available": {
+            "description": "The catalog holds a verified manifest for this recipe that can be downloaded.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not, when it cannot be. Null when available.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ManifestAvailability",
+        "type": "object"
+      },
       "ModelCard": {
         "properties": {
           "family": {
@@ -590,6 +1593,74 @@
           "hardware"
         ],
         "title": "ModelCard",
+        "type": "object"
+      },
+      "ModelSourceInfo": {
+        "description": "One model-source scheme a target accepts, and how it is acquired.\n\n``acquisition`` is what the runtime does with the uri, not a preference:\n``mount`` means the storage is attached and read in place, ``copy`` means\nthe object is copied into the pod's model directory at startup. It decides\nwhether a startup can be bounded by the weight size and whether the source\nhas to be reachable from the cluster at pod start.\n\n``verifiable`` answers one narrower question: can a cluster-side preflight\nconfirm the source resolves? It is true only for a claim, whose existence\nthe API can read. It never means the contents were checked. A source that\ncannot be confirmed is reported as declared or unknown, never as present.",
+        "properties": {
+          "acquisition": {
+            "enum": [
+              "mount",
+              "copy"
+            ],
+            "title": "Acquisition",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "pvc",
+              "oci",
+              "s3",
+              "hf"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "verifiable": {
+            "title": "Verifiable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "acquisition",
+          "verifiable",
+          "description"
+        ],
+        "title": "ModelSourceInfo",
+        "type": "object"
+      },
+      "ModelSpec": {
+        "description": "Where the deployed service reads its model from, and how large it is.\n\nThe uri is a deployment input, not a sizing input: the evaluated engine\nsection already states the model, and this states the location that serves\nit. ``weight_bytes`` comes from the memory estimate the caller already has;\nit is used only to bound startup, never to size the deployment.",
+        "properties": {
+          "uri": {
+            "description": "Model location the runtime resolves: `pvc://<claim>/<path>`, `oci://<image>`, `s3://<bucket>/<prefix>`, or `hf://<org>/<model>`. The scheme must be one the target reports in `model_sources`.",
+            "pattern": "^(?:pvc|oci|s3|hf)://[^\\s'\\\"]+$",
+            "title": "Uri",
+            "type": "string"
+          },
+          "weight_bytes": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model weight size from the memory estimate. It bounds the startup probe; when it is omitted the target renders no startup probe and reports that the startup is unbounded instead of inventing a budget.",
+            "title": "Weight Bytes"
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "title": "ModelSpec",
         "type": "object"
       },
       "Options": {
@@ -901,6 +1972,24 @@
         "title": "Recipe",
         "type": "object"
       },
+      "RendererInfo": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "RendererInfo",
+        "type": "object"
+      },
       "Review": {
         "properties": {
           "changes": {
@@ -1040,6 +2129,45 @@
           "entryId"
         ],
         "title": "ReviewRequest",
+        "type": "object"
+      },
+      "RouterInput": {
+        "description": "The router configuration the evaluated run routed with.\n\nA scenario that names no router configuration runs the router's built-in\ndefault, and a recipe that needs a policy of its own names a reference file.\n``sha256`` is the digest of that file's text as the simulator read it, so a\ndeployment can assert that the file it installs is the one the prediction\ndepended on instead of comparing policy names.",
+        "properties": {
+          "path": {
+            "description": "The configuration file inside the simulator's pinned router build, relative to that build's reference-configs root.",
+            "title": "Path",
+            "type": "string"
+          },
+          "policy": {
+            "description": "The reference policy the simulator selected, as its router build names it. It identifies the file for a reader; the digest is what a deployment verifies.",
+            "title": "Policy",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The digest of the configuration text the run evaluated. An artifact whose own router values carry different text deploys a different router.",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The router module version the simulator build embeds, when it reports one.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "policy",
+          "path",
+          "sha256"
+        ],
+        "title": "RouterInput",
         "type": "object"
       },
       "Selection": {
@@ -1216,7 +2344,7 @@
     }
   },
   "info": {
-    "description": "Read-only. Matches published recipes to approved hardware and returns manifests to review. It has no write access to any cluster.",
+    "description": "Read-only. Matches published recipes to approved hardware and renders deployment artifacts from evaluated engine sections. Both return manifests to review. It has no write access to any cluster.",
     "title": "aimanifests",
     "version": "0.1.0"
   },
@@ -1241,6 +2369,82 @@
         "summary": "What this instance can do, and why not when it cannot"
       }
     },
+    "/deploy": {
+      "post": {
+        "description": "Requires `render`. The service does not size anything here. The caller passes the `engine` section a prediction or recommendation returned with `include=engine`, and the artifact is rendered from exactly those limits. A target that cannot reproduce a limit the run evaluated is refused rather than defaulted, so a render either matches the measured configuration or fails explicitly. When the target renders a single object, `review` carries what a reviewer must see before applying it.",
+        "operationId": "post_deploy_deploy_post",
+        "parameters": [
+          {
+            "description": "`json` returns the bundle as a file list; `zip` returns the same files as an archive with executable modes preserved.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "`json` returns the bundle as a file list; `zip` returns the same files as an archive with executable modes preserved.",
+              "enum": [
+                "json",
+                "zip"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployArtifact"
+                }
+              },
+              "application/zip": {}
+            },
+            "description": "The bundle as JSON, or as a zip with `format=zip`."
+          },
+          "404": {
+            "description": "Unknown target."
+          },
+          "422": {
+            "description": "The request cannot be rendered as stated, or the target refuses a limit the run evaluated."
+          },
+          "503": {
+            "description": "The target is unavailable in this deployment."
+          }
+        },
+        "summary": "Render a deployable artifact from an already-evaluated engine section"
+      }
+    },
+    "/deploy/targets": {
+      "get": {
+        "description": "Requires `render`. Availability is reported per target so a client can disable one instead of discovering the gap after a render request. A target is unavailable when the inputs its render gate needs (the pinned source tree, or kustomize itself) are absent from this deployment.",
+        "operationId": "get_deploy_targets_deploy_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployTargetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Deployment targets this service can render, with their pins"
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",
@@ -1255,6 +2459,140 @@
           }
         },
         "summary": "Liveness. Answers whatever the capabilities are."
+      }
+    },
+    "/recipes/catalog": {
+      "get": {
+        "description": "Requires `catalog`. Narrow by `gpu` (an accelerator model) and `platform` (`stack version`). Name a `model` to get its recipes as well. Nothing here is a compatibility claim: a recipe is shown as published, with its evidence, and is never offered as deployable.",
+        "operationId": "browse_catalog_recipes_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gpu",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Gpu"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBrowse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "Published models and recipes, with no cluster"
+      }
+    },
+    "/recipes/manifest": {
+      "get": {
+        "description": "Requires `catalog`. The manifest as published, whose digest the catalog records. It is not adapted to any hardware. Refused with `manifest_unavailable` when the recipe's image is a private pre-release placeholder, or when the manifest cannot be verified.",
+        "operationId": "source_manifest_recipes_manifest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Entryid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The manifest."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`manifest_unavailable`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`invalid_request`"
+          }
+        },
+        "summary": "One recipe's verified source manifest, for download"
       }
     },
     "/recipes/match": {

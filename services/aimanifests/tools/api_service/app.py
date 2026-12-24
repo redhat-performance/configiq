@@ -23,15 +23,18 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import VERSION, hardware
+from .catalog import Catalog
+from .deploy import routes as deploy_routes
 from .errors import ManifestsError
 from .limits import BodyLimit
 from .recipes import Recipes
-from .schemas import Capabilities, Error, Options, Recipe, Review
+from .schemas import Capabilities, CatalogBrowse, Error, Options, Recipe, Review
 from .settings import Settings
 
 try:  # Optional observability from the shared package (configiq[otel]).
@@ -102,6 +105,7 @@ class State:
     recipes: Recipes | None = None
     match_reason: str | None = None
     live_reason: str | None = None
+    render_reason: str | None = None
 
 
 def load_catalog(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -127,7 +131,7 @@ def load_catalog(path: Path) -> tuple[dict[str, Any] | None, str | None]:
 
 
 def build_state(settings: Settings) -> State:
-    state = State(settings=settings)
+    state = State(settings=settings, render_reason=deploy_routes.unavailable_reason())
     state.catalog, state.catalog_reason = load_catalog(settings.catalog_path)
     if settings.problems:
         state.match_reason = " ".join(settings.problems)
@@ -181,13 +185,13 @@ def capabilities_payload(state: State) -> dict[str, Any]:
                 "platform": (recipes.snapshot.get("rhoai") or {}).get("version"),
             },
         },
-        # Browsing the catalog without a cluster is not part of this release.
-        "catalog": _availability(False, "Catalog browsing is not available in this release."),
+        "catalog": _availability(catalog is not None, state.catalog_reason),
         "match": _availability(recipes is not None, state.match_reason),
         "liveReview": _availability(
             recipes is not None and recipes.live_review,
             state.match_reason if recipes is None else state.live_reason,
         ),
+        "render": _availability(state.render_reason is None, state.render_reason),
         "deployableTargets": [{"platform": p, "version": v} for p, v in hardware.DEPLOYABLE_TARGETS],
     }
 
@@ -201,8 +205,8 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
         title="aimanifests",
         version=_version(),
         description=(
-            "Read-only. Matches published recipes to approved hardware and returns manifests to review. "
-            "It has no write access to any cluster."
+            "Read-only. Matches published recipes to approved hardware and renders deployment artifacts from "
+            "evaluated engine sections. Both return manifests to review. It has no write access to any cluster."
         ),
     )
     app.state.manifests = state
@@ -212,14 +216,19 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
         except Exception:
             logger.warning("observability could not be enabled", exc_info=True)
 
-    app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
+    app.add_middleware(
+        BodyLimit, max_bytes=MAX_BODY_BYTES, overrides={"/deploy": deploy_routes.MAX_DEPLOY_BODY_BYTES}
+    )
 
     @app.exception_handler(ManifestsError)
     async def _manifests_error(_: Request, exc: ManifestsError):
         return JSONResponse(exc.body(), status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
-    async def _invalid(_: Request, exc: RequestValidationError):
+    async def _invalid(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/deploy"):
+            # The render routes keep the error body they had in AISimulators.
+            return await request_validation_exception_handler(request, exc)
         where = ".".join(str(part) for part in exc.errors()[0]["loc"][1:]) if exc.errors() else ""
         return JSONResponse(
             {"code": "invalid_request", "message": f"Check the request{': ' + where if where else ''}."},
@@ -239,6 +248,64 @@ def create_app(state: State | None = None, *, observe: bool = True) -> FastAPI:
     )
     def capabilities():
         return capabilities_payload(state)
+
+    if state.render_reason is None:
+        deploy_routes.register(app)
+
+    published = None
+    if state.catalog is not None:
+        # A catalog that loads but cannot be used (an entry missing its id, for
+        # example) turns the capability off with the reason, the way a snapshot
+        # that cannot be screened does. It must not take the service down: /health
+        # answers whatever the catalog is, and rendering has nothing to do with it.
+        try:
+            published = Catalog(state.catalog)
+        except (KeyError, IndexError, TypeError, ValueError, ManifestsError) as exc:
+            state.catalog = None
+            state.catalog_reason = f"The recipe catalog could not be used: {exc}"
+            logger.error(state.catalog_reason)
+
+    if published is not None:
+
+        @app.get(
+            "/recipes/catalog",
+            summary="Published models and recipes, with no cluster",
+            description="Requires `catalog`. Narrow by `gpu` (an accelerator model) and `platform` (`stack version`). "
+            "Name a `model` to get its recipes as well. Nothing here is a compatibility claim: a recipe is shown as "
+            "published, with its evidence, and is never offered as deployable.",
+            response_model=CatalogBrowse,
+            responses={422: {"model": Error, "description": "`invalid_request`"}},
+        )
+        def browse_catalog(
+            model: Annotated[str | None, Query(max_length=200)] = None,
+            gpu: Annotated[str | None, Query(max_length=64)] = None,
+            platform: Annotated[str | None, Query(max_length=64)] = None,
+        ):
+            return published.browse(model, gpu, platform)
+
+        @app.get(
+            "/recipes/manifest",
+            summary="One recipe's verified source manifest, for download",
+            description="Requires `catalog`. The manifest as published, whose digest the catalog records. It is not "
+            "adapted to any hardware. Refused with `manifest_unavailable` when the recipe's image is a private "
+            "pre-release placeholder, or when the manifest cannot be verified.",
+            response_class=Response,
+            responses={
+                200: {"content": {"application/yaml": {"schema": {"type": "string"}}}, "description": "The manifest."},
+                409: {"model": Error, "description": "`manifest_unavailable`"},
+                422: {"model": Error, "description": "`invalid_request`"},
+            },
+        )
+        def source_manifest(entryId: Annotated[str, Query(min_length=1, max_length=512)]):
+            name, text = published.manifest(entryId)
+            return Response(
+                content=text,
+                media_type="application/yaml",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{name}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
 
     recipes = state.recipes
     if recipes is not None:

@@ -81,6 +81,34 @@ def test_a_review_declares_every_field_returned(recipes):
     assert set(review["provenance"]["snapshot"]) == fields(schemas.SnapshotProvenance)
 
 
+def test_a_catalog_answer_declares_every_field_returned():
+    from tools.api_service.catalog import Catalog
+
+    catalog = b.make_catalog(b.entry("chat-h200-tp8"))
+    answer = Catalog(catalog).browse("chat")
+
+    assert set(answer) == fields(schemas.CatalogBrowse)
+    assert all(set(card) == fields(schemas.ModelCard) for card in answer["cards"])
+    (recipe,) = answer["recipes"]
+    assert set(recipe) == fields(schemas.CatalogRecipe)
+    assert set(recipe["manifest"]) == fields(schemas.ManifestAvailability)
+
+
+def test_an_evaluated_review_declares_every_field_returned():
+    from fastapi.testclient import TestClient
+
+    from tests.openapi_app import full_app
+    from tools.api_service.deploy import models
+
+    review = TestClient(full_app()).post("/deploy", json=b.deploy_request()).json()["review"]
+
+    assert set(review) == fields(models.EvaluatedReview)
+    assert all(set(fact) == fields(schemas.Fact) for fact in review["facts"])
+    assert all(set(check) == fields(schemas.Check) for check in review["checks"])
+    assert set(review["provenance"]) == fields(models.EvaluatedProvenance)
+    assert set(review["provenance"]["renderer"]) == fields(models.RendererInfo)
+
+
 def test_capabilities_declare_every_field_returned(recipes):
     catalog = b.make_catalog()
     payload = capabilities_payload(State(settings=Settings(), catalog=catalog, recipes=recipes))
@@ -96,8 +124,16 @@ def test_the_spec_describes_each_route_and_its_refusals():
     spec = json.loads(SPEC.read_text())
     paths = spec["paths"]
 
-    assert set(paths) == {"/health", "/capabilities", "/recipes/options", "/recipes/match", "/recipes/review"}
+    assert set(paths) == {
+        "/health", "/capabilities", "/recipes/options", "/recipes/match", "/recipes/review",
+        "/recipes/catalog", "/recipes/manifest", "/deploy", "/deploy/targets",
+    }
     for path, methods in paths.items():
         for operation in methods.values():
             assert operation["summary"], path
     assert {"409", "422"} <= set(paths["/recipes/review"]["post"]["responses"])
+    assert {"409", "422"} <= set(paths["/recipes/manifest"]["get"]["responses"])
+    assert "application/yaml" in paths["/recipes/manifest"]["get"]["responses"]["200"]["content"]
+    assert "422" in paths["/recipes/catalog"]["get"]["responses"]
+    assert {"404", "422", "503"} <= set(paths["/deploy"]["post"]["responses"])
+    assert "application/zip" in paths["/deploy"]["post"]["responses"]["200"]["content"]
