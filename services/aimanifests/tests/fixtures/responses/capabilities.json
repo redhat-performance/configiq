@@ -4,8 +4,8 @@
     "version": "0.1.0a5"
   },
   "catalog": {
-    "available": false,
-    "reason": "Catalog browsing is not available in this release."
+    "available": true,
+    "reason": null
   },
   "deployableTargets": [
     {

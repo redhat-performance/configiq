@@ -95,6 +95,7 @@ export const recipesErrorCodeSchema = z.enum([
   'not_deployable',
   'blocked',
   'live_review_unavailable',
+  'manifest_unavailable',
   // The relay's own:
   'recipes_unavailable', // no service is configured, or it did not answer
   'denied', // the signed-in user may not call the service

@@ -1,0 +1,26 @@
+{
+  "cards": [
+    {
+      "family": "Chat",
+      "hardware": [
+        "H200"
+      ],
+      "hub": "org/chat",
+      "id": "chat",
+      "name": "Chat",
+      "precision": [
+        "fp8"
+      ],
+      "recipes": 1,
+      "runs": 0
+    }
+  ],
+  "gpus": [
+    "H200"
+  ],
+  "platforms": [
+    "rhoai 3.6"
+  ],
+  "recipes": null,
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

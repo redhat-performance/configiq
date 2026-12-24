@@ -37,7 +37,7 @@ class TestCapabilities:
 
         assert body["match"] == {"available": False, "reason": "No hardware snapshot is configured (HARDWARE_SNAPSHOT_PATH is unset)."}
         assert body["liveReview"]["available"] is False and body["liveReview"]["reason"]
-        assert body["catalog"]["available"] is False and "not available in this release" in body["catalog"]["reason"]
+        assert body["catalog"] == {"available": True, "reason": None}
 
     def test_names_the_adapter_and_the_inputs_it_was_given(self):
         body = client().get("/capabilities").json()

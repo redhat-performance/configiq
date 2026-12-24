@@ -41,7 +41,8 @@ The site calls site.aimanifestsUrl ({{ .Values.site.aimanifestsUrl }}) instead o
 this Service, so the rendered Service is unused.
 {{- else }}
 The site calls it as AIMANIFESTS_GATEWAY_URL to render the artifact behind
-Download and Deploy. It is read-only: it holds no token and applies nothing.
+Download and Deploy, and to list the published recipes on the Recipes page. It
+is read-only: it holds no token and applies nothing.
 {{- end }}
 {{- else if .Values.site.aimanifestsUrl }}
 

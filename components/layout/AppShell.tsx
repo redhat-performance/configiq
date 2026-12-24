@@ -193,9 +193,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               href="/recommend"
               isActive={pathname === "/recommend"}
             />
-            {/* Only a console that offered recipes has a page to go to, so
-                a reader anywhere else is not shown a link that leads nowhere. */}
-            {recipes && (
+            {/* Only a deployment that can show recipes has a page to go to: a console
+                that offered matching, or one with a recipes service to browse. A
+                reader anywhere else is not shown a link that leads nowhere. */}
+            {(recipes || capabilities.recipes.available) && (
               <NavItemWithIcon
                 icon={BookOpenIcon}
                 label="Recipes"

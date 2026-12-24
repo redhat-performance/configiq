@@ -174,6 +174,42 @@ class Recipe(BaseModel):
     benchmarks: list[Benchmark]
 
 
+class ManifestAvailability(BaseModel):
+    available: bool = Field(description="The catalog holds a verified manifest for this recipe that can be downloaded.")
+    reason: str | None = Field(description="Why not, when it cannot be. Null when available.")
+
+
+class CatalogRecipe(BaseModel):
+    """A recipe as published. No compatibility claim: there is no hardware to be compatible with."""
+
+    entryId: str
+    sourceSha: str | None
+    path: str | None
+    precision: str | None
+    model: str
+    recipe: str
+    checkpoint: str
+    platform: str
+    gpu: str | None = Field(description="The accelerator model the recipe was written for.")
+    maturity: str
+    scope: str
+    configuration: str
+    servingArgs: str
+    notes: str
+    benchmarks: list[Benchmark]
+    manifest: ManifestAvailability
+
+
+class CatalogBrowse(BaseModel):
+    revision: str | None = Field(description="The Playbooks source revision the catalog was built from.")
+    cards: list[ModelCard] = Field(description="Models that have a recipe after `gpu` and `platform` are applied.")
+    gpus: list[str] = Field(description="Every accelerator model in the catalog, so a reader can switch to another.")
+    platforms: list[str] = Field(description="Every platform release in the catalog, as `stack version`.")
+    recipes: list[CatalogRecipe] | None = Field(
+        description="The named model's recipes after `gpu` and `platform` are applied. Null when no model was named."
+    )
+
+
 class Fact(BaseModel):
     id: str
     label: str

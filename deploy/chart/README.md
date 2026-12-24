@@ -40,7 +40,7 @@ flowchart LR
 | Route | `route.enabled=true` | Edge TLS by default; set `route.host` so the plugin and dashboard use the final URL |
 | Deployment `configiq-aisimulators` | `aisimulators.enabled=true` | CPU only; the simulator needs no GPU |
 | Service `configiq-aisimulators` | `aisimulators.enabled=true` | Port 7860; used as the site's gateway URL |
-| Deployment `configiq-aimanifests` | `aimanifests.enabled=true` | Renders the deployment artifact behind Download and Deploy. CPU only, read-only root filesystem, no token and no RBAC |
+| Deployment `configiq-aimanifests` | `aimanifests.enabled=true` | Renders the deployment artifact behind Download and Deploy, and serves the published recipe catalog behind the Recipes page, which needs no cluster. CPU only, read-only root filesystem, no token and no RBAC |
 | Service `configiq-aimanifests` | `aimanifests.enabled=true` | Port 8080; used as the site's `AIMANIFESTS_GATEWAY_URL` |
 | Deployment `configiq-aicostings` | `aicostings.enabled=true` | CPU only; what it collects on a schedule follows `aicostings.scrapers` |
 | Service `configiq-aicostings` | `aicostings.enabled=true` | Port 8080; used as the site's pricing URL |

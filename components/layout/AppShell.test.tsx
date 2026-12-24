@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => ({
   costings: { available: true, reason: null as string | null },
+  recipes: { available: false, reason: null as string | null },
 }));
 
 const settings = vi.hoisted(() => ({ costingsEnabled: false }));
@@ -61,7 +62,7 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
 }));
 
 vi.mock('@/lib/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ costings: capabilities.costings }),
+  useCapabilities: () => ({ costings: capabilities.costings, recipes: capabilities.recipes }),
 }));
 
 vi.mock('@/lib/version', () => ({
@@ -96,6 +97,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   capabilities.costings = { available: true, reason: null };
+  capabilities.recipes = { available: false, reason: null };
   settings.costingsEnabled = false;
   embed.paths = [];
   embed.pluginVersion = null;
@@ -153,6 +155,15 @@ describe('Recipes in the sidebar', () => {
     const labels = navLabels();
     expect(labels).toContain('Recipes');
     expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+  });
+
+  it('is offered when this deployment has a recipes service to browse, with no console at all', async () => {
+    capabilities.recipes = { available: true, reason: null };
+    await render();
+
+    const labels = navLabels();
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+    expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
   });
 
   it('is not a link to nowhere anywhere else', async () => {

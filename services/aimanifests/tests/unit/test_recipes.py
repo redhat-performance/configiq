@@ -4,8 +4,9 @@ import pytest
 
 from tests import builders as b
 from tools.api_service import hardware
+from tools.api_service.catalog import PRIVATE_IMAGE_MARKER
 from tools.api_service.errors import ManifestsError
-from tools.api_service.recipes import PRIVATE_IMAGE_MARKER, Recipes, parse_placement
+from tools.api_service.recipes import Recipes, parse_placement
 
 PROJECT = "team"
 

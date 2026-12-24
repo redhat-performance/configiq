@@ -20,7 +20,7 @@ failing. Nothing is faked to make an unavailable capability look present.
 
 | Capability | Needs | Routes |
 | --- | --- | --- |
-| `catalog` | The published catalog | None yet. Reported unavailable with a reason; browsing the catalog without a cluster comes later |
+| `catalog` | The published catalog. Needs no cluster, snapshot or token | `GET /recipes/catalog`, `GET /recipes/manifest`. See [Browsing the catalog](#browsing-the-catalog) |
 | `match` | A catalog and a hardware snapshot | `GET /recipes/options`, `POST /recipes/match` |
 | `liveReview` | `match`, plus a reviewer account that can read the shared inventory | `POST /recipes/review` |
 | `render` | The aisim SDK, and at least one deployment target. Needs no catalog or snapshot | `GET /deploy/targets`, `POST /deploy`. See [Deployment artifacts](#deployment-artifacts) |
@@ -28,6 +28,38 @@ failing. Nothing is faked to make an unavailable capability look present.
 `GET /health` always answers, whatever the capabilities are. An instance with a
 missing or unusable input stays up and says why, so a misconfiguration is visible
 in `/capabilities` and not a crash loop.
+
+### Browsing the catalog
+
+The `catalog` capability is what a public site uses, because it needs nothing from a
+cluster. It describes a recipe as published, with its evidence, and makes **no
+compatibility claim**: there is no hardware to be compatible with, so nothing is
+suggested, no decision is given and nothing is offered as deployable. A card for a
+recipe says the same thing here as it does when matching, because both are built by
+the same code (`tools/api_service/catalog.py`), and a test holds the fields they
+share identical.
+
+`GET /recipes/catalog` returns the models that have a recipe, and the accelerator
+models (`gpus`) and platform releases (`platforms`, as `stack version`) the catalog
+holds, so a reader can always switch to another. Narrow it with `gpu` and `platform`.
+Name a `model` to get its `recipes` as well; without one, `recipes` is null rather
+than an empty list, so "not asked" is not read as "none". A filter that matches
+nothing is an empty answer. An unknown model is `invalid_request`.
+
+| Field of a recipe | Says |
+| --- | --- |
+| `recipe`, `model`, `checkpoint`, `platform`, `gpu`, `precision`, `maturity`, `scope` | What it is and what it was written for |
+| `configuration`, `servingArgs`, `notes` | The published serving configuration, as text |
+| `benchmarks` | The runs published for it, each with what qualifies its numbers |
+| `manifest` | `{available, reason}`: whether a verified manifest can be downloaded, and why not |
+
+`GET /recipes/manifest?entryId=` returns that manifest as `application/yaml`, as an
+attachment. It is the manifest as published, whose digest the catalog records. It is
+not adapted to any hardware, and it is never served unverified: one that fails its
+digest, one for a stack that publishes none, and one whose image is a private
+pre-release placeholder are all refused with `manifest_unavailable`. There is no
+`older` or `newer` filter, because those are relative to a cluster's release and
+this has no cluster: filter by `platform` instead.
 
 ### The review object
 
@@ -66,6 +98,7 @@ Every refusal carries a stable `code`. Clients act on the code and show the mess
 | `not_deployable` | 409 | The recipe cannot be deployed to that project on that hardware |
 | `blocked` | 409 | Live review refused it. `details.reasons` lists why |
 | `live_review_unavailable` | 409 | The shared inventory could not be read, or the approval changed |
+| `manifest_unavailable` | 409 | A recipe's source manifest is withheld: its image is a private pre-release placeholder, or it could not be verified against the digest the catalog records. The message says which |
 
 ### What is deployable
 
