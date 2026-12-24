@@ -337,11 +337,30 @@ fleet_args=(
   && fleet_args+=(--set selfUpgrade.enabled=true)
 # Helm 4 applies server-side and refuses a field somebody else edited by hand.
 # This script is what owns the updater's release, so it takes those fields back.
-if grep -q -- '--force-conflicts' <<<"$(helm upgrade --help 2>&1)"; then
-  fleet_args+=(--force-conflicts)
-fi
-mutate helm upgrade --install "$fleet_release" "$workdir/site/deploy/fleet" "${fleet_args[@]}" \
-  --history-max 10 --wait
+# A release that was first installed client-side cannot be forced, and says so;
+# it has no server-side field owners to conflict with, so it goes without.
+install_updater() {
+  local out
+  if [ "$dry_run" = true ]; then
+    printf '+ helm upgrade --install %s %s/deploy/fleet %s --history-max 10 --wait\n' \
+      "$fleet_release" "$workdir/site" "${fleet_args[*]}"
+    return 0
+  fi
+  if grep -q -- '--force-conflicts' <<<"$(helm upgrade --help 2>&1)"; then
+    if out="$(helm upgrade --install "$fleet_release" "$workdir/site/deploy/fleet" "${fleet_args[@]}" \
+      --history-max 10 --wait --force-conflicts 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    case "$out" in
+      *"serverSideApply disabled"*) ;;
+      *) printf '%s\n' "$out" >&2; fail "cannot install the updater" ;;
+    esac
+  fi
+  helm upgrade --install "$fleet_release" "$workdir/site/deploy/fleet" "${fleet_args[@]}" \
+    --history-max 10 --wait
+}
+install_updater
 
 run_updater() {  # one run of the CronJob now, and its log
   local job
