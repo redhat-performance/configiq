@@ -269,8 +269,15 @@ and roll back.
 plugin chart must leave `registration.manage=false`: the registration ConfigMap
 lives in the Dashboard's namespace, which the updater's Role does not cover, so
 it refuses a chart that renders one. A new bundle is served after the Dashboard
-restarts; the run prints the command, because that is outside its namespace
-too.
+restarts. By default the run prints the command, because that is outside its
+namespace; `plugin.restartDashboard=true` lets it do the restart itself, through
+one `patch` permission on the Dashboard Deployment, and `selfUpgrade.enabled=true`
+lets it keep its own release current on the `release` channel.
+
+`deploy/fleet/bootstrap.sh` sets a cluster up this way in one step — Dashboard,
+registration, the updater, the site and the plugin — and can be run again to
+change only what differs. See
+[Bootstrapping a cluster](../deploy/fleet/README.md#bootstrapping-a-cluster).
 
 [deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
 permissions and the air-gapped workflow. Upgrading the site chart by hand is

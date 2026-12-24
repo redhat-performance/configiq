@@ -120,7 +120,7 @@ it is upgraded, and that Role cannot create the service's NetworkPolicy. Set
 been upgraded to a version that has the rule, or the updater's plugin upgrade
 fails and rolls back.
 
-Two things stay outside what the updater may do:
+Two things stay outside what the updater may do by default:
 
 - The chart's `registration.manage=true` writes `community-plugins-config` in
   the Dashboard's namespace, which this release's Role does not cover. The run
@@ -129,14 +129,117 @@ Two things stay outside what the updater may do:
   Dashboard's owner applies the entry, as
   [the plugin chart describes](../../plugin/chart/README.md#registration).
 - The Dashboard samples that ConfigMap at start-up and caches its proxy, so a
-  new bundle is served after it restarts. The run logs the command it cannot
-  perform:
+  new bundle is served after it restarts. Unless the restart is allowed (below),
+  the run logs the command it cannot perform:
 
   ```bash
   oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
   ```
 
   Set `plugin.dashboardNamespace` if the Dashboard runs elsewhere.
+
+### Restarting the Dashboard
+
+`plugin.restartDashboard=true` lets the updater do that restart itself. It needs
+one permission outside the updater's namespace: `get` and `patch` on the single
+Deployment `rhods-dashboard`, granted by a Role that
+[`bootstrap.sh`](#bootstrapping-a-cluster) applies once. This chart does not
+render it: a release that writes another namespace could no longer be upgraded
+by the updater itself.
+
+The state lives on the Dashboard, not in the run. The pod template carries
+`configiq.io/plugin-revision`, the Helm revision of the plugin release the
+Dashboard last restarted for. Every run compares that with the plugin release's
+current revision; a difference is a rolling restart, and the run waits until it
+has finished. A restart that fails or times out is therefore tried again by the
+next run. A plugin upgrade, a rollback and a change of `siteUrl` each restart the
+Dashboard once, and a Dashboard that is not deployed is skipped.
+
+### Upgrading the updater itself
+
+`selfUpgrade.enabled=true` (release channel only) makes the last step of every run
+upgrade this release to the newest `vX.Y.Z` tag with `--reset-then-reuse-values`,
+so the script, the image and the chart move with the site they update. It runs
+after the site and the plugin, so a failure there never holds them back, and it
+refuses a tag whose `configiq-fleet` image is not published, and never moves to
+an older version.
+
+Its Role names this release's CronJob, ServiceAccount, Role and RoleBinding and
+grants only `get`, `update` and `patch` on them. Kubernetes does not let a Role
+be edited to hold more than its holder already has, and there is no `escalate`
+here, so **a release that needs a new permission is refused** instead of
+granted. The run then fails with `cannot upgrade the updater to X; it stays at
+Y`, and that one upgrade is done by hand with `bootstrap.sh`. Release notes say
+when that is needed.
+
+A failed upgrade is rolled back by `--atomic`. A release whose new script is
+itself broken cannot repair itself, because the broken script is what runs next:
+roll it back by hand with `helm rollback configiq-fleet -n configiq`.
+
+## Bootstrapping a cluster
+
+`bootstrap.sh` does the one-time work the updater is not allowed to do, and does
+it the same way every time. Run it from a checkout, as a cluster administrator:
+
+```bash
+deploy/fleet/bootstrap.sh \
+  --site-values clusters/example/site-values.yaml \
+  --site-url https://configiq.apps.example.com \
+  --enable-dashboard --dry-run
+```
+
+Drop `--dry-run` to apply it. It is safe to run again: it changes only what
+differs, and running it after a release is also how an updater that cannot
+upgrade itself catches up. In order, it:
+
+1. checks that OpenShift AI is installed and that the Dashboard is deployed, or,
+   with `--enable-dashboard`, sets `components.dashboard.standard` to `Managed` in
+   the DataScienceCluster and waits for it;
+2. creates `redhat-ods-community-plugins` and merges the `configiq` key into
+   `community-plugins-config` without touching other plugins' keys. An existing,
+   different `configiq` key is left alone with a warning;
+3. adds a NetworkPolicy letting the Dashboard reach the plugin on 8080, only where
+   the Dashboard's egress is already restricted by another policy;
+4. creates `configiq-values` and `configiq-plugin-values` from your files, grants
+   the updater its one Dashboard permission (`--no-restart-rbac` to skip it), and
+   installs the updater;
+5. runs the updater once so it installs the site, installs the plugin once, runs
+   the updater again so it takes the plugin over, restarts the Dashboard if
+   nothing else has, and prints what `/api/version` and `/api/integration` say.
+
+Nothing in the script names a cluster. Keep each cluster's two values files
+somewhere private and versioned; they hold its host names. The plugin values
+default to the site URL and `registration.manage: false`, which is required.
+A rerun without `--plugin-values` keeps the existing `configiq-plugin-values`
+ConfigMap, or seeds it from a hand-installed plugin release's values; it does not
+reset plugin settings to the default.
+
+## A shared login for trying it out
+
+The standalone site is anonymous, so trying the sizing pages needs no login. The
+Dashboard-embedded version, whose **Deploy** control acts as the signed-in user,
+does. `tryout-access.sh` gives a cluster one shared, limited account for that,
+from a password hash you create with `htpasswd -nB configiq > configiq.htpasswd`.
+The command prompts for the password, so the password itself is never in a file,
+in the shell history, or in a repository:
+
+```bash
+deploy/fleet/tryout-access.sh --htpasswd-file ./configiq.htpasswd --dry-run
+```
+
+It adds a second HTPasswd identity provider (`configiq-tryout`, so an existing
+provider keeps working), a `configiq-users` group, a `configiq-sandbox` project
+where the group may edit, and a `ClusterResourceQuota` keyed on who requested a
+project. OpenShift lets any signed-in user create projects, so a quota on the
+sandbox alone would not hold: this one follows the account into every project it
+has and allows no NVIDIA GPUs (`nvidia.com/gpu`) or DRA resource claims, and a
+small CPU and memory budget. A shared login on a cluster whose GPUs other people
+need would otherwise be a way to take them. A cluster exposing another
+accelerator (such as MIG slices) needs its resource names added to the quota.
+Running it again with a new hash changes the password; the identity provider
+restarts the login service briefly the first time it is added. Existing objects
+must carry the script's `configiq.io/tryout-access=true` label or the run refuses
+to change them.
 
 ## Why not `--reuse-values`
 
@@ -170,7 +273,9 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 | `plugin.valuesConfigMap`, `plugin.valuesKey` | empty, `values.yaml` | the plugin chart's values, mounted at `/plugin-config`; empty reads them from the release |
 | `plugin.imageRepository` | `ghcr.io/redhat-performance/configiq-plugin` | the bundle whose `dev` tag `dev` inspects |
 | `plugin.chartRef`, `plugin.chartVersion` | empty | `manual` only: the plugin chart, as a path or an `oci://` reference |
-| `plugin.dashboardNamespace` | `redhat-ods-applications` | where the printed Dashboard restart command points |
+| `plugin.dashboardNamespace` | `redhat-ods-applications` | where the Dashboard runs: the restart command is printed, or run, there |
+| `plugin.restartDashboard` | `false` | restart the Dashboard when the plugin release changes; needs the Role `bootstrap.sh` applies there |
+| `selfUpgrade.enabled` | `false` | release channel only: upgrade this release last, to the newest tag |
 | `image.repository`, `image.tag`, `image.digest` | `ghcr.io/redhat-performance/configiq-fleet` | the updater's own image |
 | `rbac.create` | `true` | render the Role and RoleBinding |
 | `serviceAccount.create`, `serviceAccount.name` | `true`, the release's full name | the identity the Job runs as |
@@ -178,15 +283,22 @@ default, and a value you did set is yours. `deploy/chart/README.md` lists them.
 ## Permissions
 
 The Role covers this namespace only: Helm's release Secrets, the kinds the two
-charts render — Deployments, Services, Routes and ConfigMaps — read access to
-the pods and replica sets Helm's readiness check lists while `--wait` runs.
-Whether the plugin release exists is only known at run time, so its ConfigMap
-rule is rendered unconditionally. A
-resource kind added to either chart needs a rule here too, or the upgrade fails
-part way through and is rolled back. Nothing outside this namespace is in
-scope: that is why a plugin chart which writes the registration ConfigMap is
-refused rather than attempted. The updater never gets cluster-wide access and
-never holds a cluster credential beyond the pod's own ServiceAccount token.
+charts render — Deployments, Services, Routes, ConfigMaps and the plugin's
+NetworkPolicy — and read access to the pods and replica sets Helm's readiness
+check lists while `--wait` runs. Whether the plugin release exists is only known
+at run time, so its ConfigMap rule is rendered unconditionally. A resource kind
+added to either chart needs a rule here too, or the upgrade fails part way
+through and is rolled back.
+
+Two grants are added only when asked for. `selfUpgrade.enabled` adds `get`,
+`update` and `patch` on this release's own CronJob, ServiceAccount, Role and
+RoleBinding, by name. `plugin.restartDashboard` needs `get` and `patch` on the
+`rhods-dashboard` Deployment in the Dashboard's namespace, which
+`bootstrap.sh` applies once and this chart does not render. Nothing else
+outside this namespace is in scope: that is why a plugin chart which writes the
+registration ConfigMap is refused rather than attempted. The updater never gets
+cluster-wide access and never holds a cluster credential beyond the pod's own
+ServiceAccount token.
 
 ## Air-gapped clusters
 

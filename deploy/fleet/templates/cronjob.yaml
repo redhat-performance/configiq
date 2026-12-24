@@ -5,6 +5,9 @@
 {{- if and (eq .Values.channel "manual") .Values.schedule -}}
 {{- fail "the manual channel is suspended; it is started with `kubectl create job --from=cronjob/...`, so schedule cannot be set" -}}
 {{- end -}}
+{{- if and .Values.selfUpgrade.enabled (ne .Values.channel "release") -}}
+{{- fail "selfUpgrade.enabled needs channel=release: only a release tag says which updater version to move to" -}}
+{{- end -}}
 {{- if not .Values.dev.images -}}
 {{- fail "dev.images must name at least one image: the dev channel waits for each image's revision label and pins its digest" -}}
 {{- end -}}
@@ -79,6 +82,18 @@ spec:
                   value: {{ .Values.plugin.imageRepository | quote }}
                 - name: PLUGIN_DASHBOARD_NAMESPACE
                   value: {{ .Values.plugin.dashboardNamespace | quote }}
+                {{- if .Values.plugin.restartDashboard }}
+                - name: RESTART_DASHBOARD
+                  value: "true"
+                {{- end }}
+                {{- if .Values.selfUpgrade.enabled }}
+                - name: SELF_UPGRADE
+                  value: "true"
+                - name: FLEET_RELEASE_NAME
+                  value: {{ .Release.Name | quote }}
+                - name: FLEET_IMAGE_REPOSITORY
+                  value: {{ .Values.image.repository | quote }}
+                {{- end }}
                 {{- if .Values.plugin.chartRef }}
                 - name: PLUGIN_CHART_REF
                   value: {{ .Values.plugin.chartRef | quote }}
