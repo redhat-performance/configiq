@@ -90,6 +90,7 @@ from .engine_memory import EngineMemoryError
 from .engine_memory import read_role as read_engine_role
 from .engine_memory import resolve_role as resolve_engine_role
 from .engine_models import EngineField, EngineRole, EngineSection, EngineSource
+from .pareto_ids import CandidateIdAssigner
 from .replay import ReplayRecorder, capture_into
 from .replay.capture import active_recorder
 
@@ -790,11 +791,13 @@ class SimulatorProvenance(BaseModel):
 class CandidateResponse(BaseModel):
     """One candidate from a Pareto sweep.
 
-    AISim copies the SDK candidate record verbatim. BLIS candidates are
-    built by the service from its own measured run and use the same shape. In
-    both cases nothing is synthesized: unsupported detail stays unavailable.
-    `topology` follows the shared keys (`deployment_mode`, `tp`, `pp`,
-    `attention_dp`, `replicas`, and the prefill/decode equivalents).
+    AISim copies the SDK candidate record verbatim; BLIS candidates are built
+    by the service from its own measured run. Both use the same shape, and both
+    name rows with the shared candidate-id grammar (see `pareto_ids`): the
+    deployment a row measured, then the load it ran at. In both cases nothing
+    is synthesized: unsupported detail stays unavailable. `topology` follows
+    the shared keys (`deployment_mode`, `tp`, `pp`, `attention_dp`,
+    `replicas`, and the prefill/decode equivalents).
     """
     candidate_id: str
     status: Literal["feasible", "infeasible", "unsupported", "timed_out", "failed", "resource_limited"]
@@ -2748,12 +2751,31 @@ def _demand_config_from_record(
     return config
 
 
+def _sampled_concurrency(record: Any) -> int | None:
+    """The in-flight requests one sweep trial was run at.
+
+    The resolved configuration the SDK keeps on the record names the load the
+    trial replayed. A record that never got that far (a failed or
+    resource-limited trial) has none, and no value may be invented for it.
+    """
+    config = getattr(record, "prediction_config", None)
+    if not isinstance(config, dict):
+        return None
+    load = ((config.get("traffic") or {}).get("load")) or {}
+    value = load.get("concurrency")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = int(value)
+    return number if number >= 1 else None
+
+
 def _candidate_record_to_response(
     record: Any,
     *,
     transfer_delay_modeled: bool,
     include: set[str] | None = None,
     model: str | None = None,
+    display_id: str | None = None,
 ) -> CandidateResponse:
     topology = dict(record.provenance.topology) if record.provenance and record.provenance.topology else {}
     mode = topology.get("deployment_mode", "agg")
@@ -2765,7 +2787,7 @@ def _candidate_record_to_response(
         str(entry.get("source", "")) for entry in perf_data if entry.get("source")
     ))
     return CandidateResponse(
-        candidate_id=record.candidate_id,
+        candidate_id=display_id or record.candidate_id,
         status=str(record.status.value) if hasattr(record.status, "value") else str(record.status),
         reason_category=str(record.reason_category.value) if record.reason_category and hasattr(record.reason_category, "value") else (str(record.reason_category) if record.reason_category else None),
         mode=mode,
@@ -6729,8 +6751,16 @@ def post_recommend(
         pareto_views: CandidateViews | None = None
         if req.objective == "pareto":
             transfer_modeled = req.kv_transfer_bandwidth_gb_per_second is not None
+            # Rows are named by what they measured, in ledger order, so the
+            # naming is deterministic and ids stay unique. The SDK's own
+            # ledger ids order the run internally; every id the response
+            # carries (rows, views, row replay commands) goes through this map.
+            assigner = CandidateIdAssigner()
+            display_ids: dict[str, str] = {}
             for record in result.candidates:
                 topology = dict(record.provenance.topology) if record.provenance else {}
+                display_id = assigner.assign(topology, _sampled_concurrency(record))
+                display_ids[record.candidate_id] = display_id
                 is_disagg = topology.get("deployment_mode") == "disagg"
                 # Failed/timed-out records keep a disagg topology but have no replay
                 # metrics, so transfer delay was not actually modeled for them.
@@ -6740,6 +6770,7 @@ def post_recommend(
                         transfer_delay_modeled=is_disagg and transfer_modeled and bool(record.metrics),
                         include=includes,
                         model=req.model_path,
+                        display_id=display_id,
                     )
                 )
                 # Each row can copy the command that reproduces that candidate.
@@ -6749,17 +6780,17 @@ def post_recommend(
                 if recorder is not None and document:
                     recorder.prediction(
                         document,
-                        label=f"Candidate {record.candidate_id}",
+                        label=f"Candidate {display_id}",
                         group="Candidates",
-                        candidate_id=record.candidate_id,
+                        candidate_id=display_id,
                         include_memory_detail="memory" in includes,
                     )
             # ResultViews.pareto_front / top_n are plain candidate-ID string lists.
             # Guard a missing view object: an SDK build may return no views.
             if result.views is not None:
                 pareto_views = CandidateViews(
-                    pareto_front=list(result.views.pareto_front),
-                    top_n=list(result.views.top_n),
+                    pareto_front=[display_ids.get(i, i) for i in result.views.pareto_front],
+                    top_n=[display_ids.get(i, i) for i in result.views.top_n],
                 )
         if req.objective == "throughput_demand":
             _record_selection(

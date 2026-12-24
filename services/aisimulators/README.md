@@ -268,6 +268,16 @@ answer, not the ones that did not. A GPU window the search skipped because the
 model did not fit is dropped the same way, so `run.sh` never stops before the
 window that answered.
 
+Candidate ids name what a row measured, not the order the simulator recorded it
+in: the deployment shape and the load it ran at. An aggregate row reads
+`agg-tp2-r8-sstep-c268` (tensor shards, then the widths that differ from their
+default — pipeline, attention data parallel, expert widths — replicas, strategy,
+concurrent requests); a prefill/decode row reads `pd-p2x1-d4x1-c16` (each pool's
+tensor shards and replica count, then the load). Both simulators use the same
+grammar; a dimension a simulator does not model is absent rather than defaulted,
+a row that never ran far enough to record a load omits the load segment, and a
+repeated shape gets a short numeric suffix in ledger order.
+
 
 ## Engine limits (`include=engine`)
 

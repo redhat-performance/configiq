@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { displayCandidateName, formatCandidateId } from './format'
+import { describeCandidateId, displayCandidateName, formatCandidateId } from './format'
 import type { Candidate } from '../types/pareto'
 
 function candidate(id: string): Candidate {
@@ -42,5 +42,41 @@ describe('displayCandidateName', () => {
 
   it('names the projected row after where it came from', () => {
     expect(displayCandidateName(candidate('sizing-recommendation'))).toBe('Sizing recommendation')
+  })
+})
+
+describe('describeCandidateId', () => {
+  it('reads an aggregate id with every segment', () => {
+    expect(describeCandidateId('agg-tp2-pp2-dp2-mep4-r8-sstep-c268')).toBe(
+      'Aggregate deployment, 2-way tensor-parallel shards, 2-way pipeline stages, '
+      + '2-way attention data-parallel width, 4-way expert parallel width, '
+      + '8 replicas, step strategy, run at 268 concurrent requests',
+    )
+  })
+
+  it('reads a prefill/decode id, naming each pool', () => {
+    expect(describeCandidateId('pd-p2x1-d4x2-c16')).toBe(
+      'Prefill/decode deployment, prefill: 2-way tensor parallel × 1 replica, '
+      + 'decode: 4-way tensor parallel × 2 replicas, run at 16 concurrent requests',
+    )
+  })
+
+  it('names the copy suffix of a repeated shape', () => {
+    expect(describeCandidateId('agg-tp1-r1-c4-2')).toBe(
+      'Aggregate deployment, 1-way tensor-parallel shards, 1 replica, run at 4 concurrent requests, duplicate shape, copy 2',
+    )
+  })
+
+  it('says a row without a load segment never recorded one', () => {
+    expect(describeCandidateId('pd-p1x1-d1x1')).toBe(
+      'Prefill/decode deployment, prefill: 1-way tensor parallel × 1 replica, '
+      + 'decode: 1-way tensor parallel × 1 replica, no recorded load',
+    )
+  })
+
+  it('returns null for ids the sweep grammar did not produce', () => {
+    expect(describeCandidateId('candidate-000001')).toBeNull()
+    expect(describeCandidateId('sizing-recommendation')).toBeNull()
+    expect(describeCandidateId('agg-what-c1')).toBeNull()
   })
 })

@@ -17,6 +17,7 @@ from aisim_core.sdk.perf_database import load_system_spec
 
 from ..demand_metrics import ConcurrencyBasis, demand_replay_metrics
 from ..host_limits import bounded_parallelism, positive_int_env, run_slots
+from ..pareto_ids import candidate_id
 from ..replay.capture import active_recorder, capture_blis_run
 from .catalog import (
     BlisCatalog,
@@ -2024,13 +2025,17 @@ def _pareto_concurrency_levels() -> list[int]:
     return list(_PARETO_CONCURRENCY_LEVELS)
 
 
-def _pareto_candidate_id(candidate: _RecommendCandidate, concurrency: int) -> str:
-    if candidate.mode == "agg":
-        return f"agg-tp{candidate.tp or 1}-c{concurrency}"
-    return (
-        f"pd-p{candidate.prefill_tp or 1}x{candidate.prefill_workers}"
-        f"-d{candidate.decode_tp or 1}x{candidate.decode_workers}-c{concurrency}"
-    )
+def _pareto_candidate_id(
+    candidate: _RecommendCandidate,
+    topology: dict[str, Any],
+    concurrency: int,
+) -> str:
+    """Name a row with the shared grammar, from its own topology.
+
+    Uniqueness needs no assigner here: the grid enumerates each shape once per
+    load, so the segments cannot repeat within one sweep.
+    """
+    return candidate_id(topology, concurrency)
 
 
 def _pareto_topology(candidate: _RecommendCandidate, fabric: str | None) -> dict[str, Any]:
@@ -2448,8 +2453,8 @@ def _recommend_pareto(request: RecommendInput) -> BlisRecommendation:
         nonlocal budget_stopped
         candidate = candidates[index]
         concurrency = levels[level_index]
-        candidate_id = _pareto_candidate_id(candidate, concurrency)
         topology = _pareto_topology(candidate, fabric)
+        candidate_id = _pareto_candidate_id(candidate, topology, concurrency)
         captured: list[dict[str, Any]] = []
         with slots:
             # A slot can be a long wait behind another sweep.
