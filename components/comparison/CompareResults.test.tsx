@@ -469,8 +469,22 @@ describe('CompareResults', () => {
       await render(costSources({ rentedOffers: [], purchasedServers: [] }));
 
       expect(cellsFor('Rented GPU cost / month')).toEqual(['—']);
-      expect(cellsFor('Rented basis')).toEqual(['—']);
+      expect(cellsFor('Rented basis')[0]).toMatch(/^Unavailable:/);
+      expect(cellsFor('Purchased basis')[0]).toMatch(/^Unavailable:/);
+      const stored = loadComparison().document.entries[0];
+      expect(stored.figures.cloudMonthlyUsd).toBeNull();
+      expect(stored.costBasis).not.toBeNull();
+    });
+
+    it('still prices a result whose reason was recorded once an offer appears', async () => {
+      writeComparison(doc([uncosted()]));
+      await render(costSources({ rentedOffers: [], purchasedServers: [] }));
       expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBeNull();
+
+      await render(costSources());
+
+      expect(cellsFor('Rented GPU cost / month')).toEqual(['$29.2K']);
+      expect(loadComparison().document.entries[0].figures.cloudMonthlyUsd).toBe(29_200);
     });
 
     it('updates the open details view with a filled figure', async () => {
@@ -734,6 +748,38 @@ describe('CompareResults', () => {
       });
 
       expect(cellsFor('Weight memory (GB)')).toEqual(['40.0', '50.0']);
+    });
+
+    it('keeps an estimate that could not be saved when the reader recomputes legacy costs', async () => {
+      const base = sizable({ id: 'legacy-candidate', candidateId: 'candidate-000009' });
+      const legacyCandidate = { ...base, figures: { ...base.figures, cloudMonthlyUsd: 14_600, cloudFiveYearUsd: 876_000, selfHostedMonthlyUsd: 4_000, selfHostedFiveYearUsd: 240_000 } };
+      writeComparison(doc([legacyCandidate]));
+      let writes = 0;
+      const store = localStorage;
+      vi.stubGlobal('localStorage', {
+        ...store,
+        getItem: (key: string) => store.getItem(key),
+        setItem: (key: string, value: string) => {
+          writes += 1;
+          if (writes === 1) throw new Error('quota');
+          store.setItem(key, value);
+        },
+      });
+
+      await act(async () => {
+        root.render(
+          <CompareResults
+            costSources={costSources()}
+            resolveMemory={async () => ({ ok: true, figures: { weightMemoryGb: 40, kvCachePerRequestMb: null } })}
+          />,
+        );
+      });
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
+
+      await act(async () => buttonByText('Recompute with current prices')?.click());
+
+      expect(host.textContent).toContain('Repriced 1 saved result');
+      expect(cellsFor('Weight memory (GB)')).toEqual(['40.0']);
     });
 
     it('shows the figures but refuses to write when storage cannot be re-read', async () => {

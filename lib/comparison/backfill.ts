@@ -36,6 +36,11 @@ export interface ComparisonBackfill {
   document: ComparisonDocument
   /** Entries that gained a cost; zero when nothing was missing. */
   filled: number
+  /**
+   * Entries that gained only the reason they have no cost: no offer qualified,
+   * so the figures stay null and the basis says why.
+   */
+  recorded: number
 }
 
 export interface ComparisonRecompute {
@@ -87,23 +92,34 @@ function gained(before: ComparisonEntry, after: ComparisonEntry): boolean {
 /**
  * Price entries that carry no money figure.
  *
- * The returned document is a new object only when an entry gained a price, so
- * a caller can persist it without writing on every render. An entry whose
- * system has no offer stays unpriced rather than being given a zero.
+ * The returned document is a new object only when an entry gained a price or a
+ * reason, so a caller can persist it without writing on every render. An entry
+ * whose system has no offer stays unpriced rather than being given a zero, and
+ * records why once; it is still priced later if an offer appears, because
+ * completion reads the figures, not the basis.
  */
 export function backfillComparisonCosts(
   document: ComparisonDocument,
   sources: ComparisonCostSources,
 ): ComparisonBackfill {
   let filled = 0
+  let recorded = 0
   const entries = document.entries.map(entry => {
     if (!missingCost(entry)) return entry
     const next = priced(entry, sources)
-    if (!next || !gained(entry, next)) return entry
-    filled += 1
-    return next
+    if (!next) return entry
+    if (gained(entry, next)) {
+      filled += 1
+      return next
+    }
+    // Nothing qualified. Keep the figures null and remember the reason, once.
+    if (entry.costBasis == null && next.costBasis != null) {
+      recorded += 1
+      return { ...entry, costBasis: next.costBasis }
+    }
+    return entry
   })
-  return { document: filled === 0 ? document : { ...document, entries }, filled }
+  return { document: filled + recorded === 0 ? document : { ...document, entries }, filled, recorded }
 }
 
 /**
@@ -148,7 +164,13 @@ export function mergeCostFigures(
 
   const entries = current.entries.map(entry => {
     const source = completed.get(entry.id)
-    if (source == null || !missingCost(entry) || !hasAnyCost(source)) return entry
+    if (source == null || !missingCost(entry)) return entry
+    if (!hasAnyCost(source)) {
+      // Only the reason is new, and only where storage has none yet.
+      if (source.costBasis == null || entry.costBasis != null) return entry
+      changed = true
+      return { ...entry, costBasis: source.costBasis }
+    }
     changed = true
     return { ...entry, figures: { ...entry.figures, ...pickCost(source) }, costBasis: source.costBasis ?? null }
   })

@@ -23,7 +23,11 @@ export default function SavedResultsPage() {
   const { assumptions, hydrated: assumptionsHydrated } = useCostAssumptions();
   const { gpuOptions, isLoading: catalogLoading } = useCatalog();
 
-  const ready = assumptionsHydrated && !catalogLoading && !offers.isLoading &&
+  // A catalogue that failed to load has no systems, and an empty power map would
+  // record every purchased path as unavailable for lack of a board power, which a
+  // later recovery could not complete. A catalogue with systems, loaded now or
+  // cached, is the only usable one; one whose power is genuinely unknown is fine.
+  const ready = assumptionsHydrated && !catalogLoading && gpuOptions.length > 0 && !offers.isLoading &&
     (offers.rented.length > 0 || offers.purchased.length > 0);
   const costSources = React.useMemo<ComparisonCostSources | null>(() => {
     if (!ready) return null;

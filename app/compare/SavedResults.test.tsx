@@ -89,10 +89,18 @@ describe('SavedResultsPage', () => {
     expect(shown.costSources?.tdpBySystem.get('unstated')).toBeNull()
   })
 
+  it('still prices from a cached catalogue after a failed refresh', async () => {
+    useCatalog.mockReturnValue({ isLoading: false, error: 'Catalog fetch failed (503)', gpuOptions: [{ systemId: 'h200_sxm', tdpWatts: 700 }] })
+    await render()
+
+    expect(shown.costSources?.tdpBySystem.get('h200_sxm')).toBe(700)
+  })
+
   it.each([
     ['offers are still loading', () => useInfrastructureOffers.mockReturnValue({ ...offers, isLoading: true })],
     ['the assumptions have not hydrated', () => useCostAssumptions.mockReturnValue({ assumptions: DEFAULT_COST_ASSUMPTIONS, hydrated: false })],
     ['the catalogue is loading', () => useCatalog.mockReturnValue({ isLoading: true, gpuOptions: [] })],
+    ['the catalogue failed to load and has no systems', () => useCatalog.mockReturnValue({ isLoading: false, error: 'Catalog fetch failed (503)', gpuOptions: [] })],
     ['no offer has been published', () => useInfrastructureOffers.mockReturnValue({ ...offers, rented: [], purchased: [] })],
   ])('prices nothing while %s', async (_name, arrange) => {
     arrange()

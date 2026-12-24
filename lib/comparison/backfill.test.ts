@@ -114,11 +114,29 @@ describe('backfillComparisonCosts', () => {
     expect(result.document.entries[0]).toEqual(legacy())
   })
 
-  it('leaves a path unpriced when the system has no offer, never zero', () => {
+  it('leaves a path unpriced when the system has no offer, never zero, and records why', () => {
     const result = backfillComparisonCosts(doc([entry()]), costSources({ rentedOffers: [], purchasedServers: [] }))
+    const stored = result.document.entries[0]
     expect(result.filled).toBe(0)
-    expect(result.document.entries[0].figures.cloudMonthlyUsd).toBeNull()
-    expect(result.document.entries[0].figures.selfHostedMonthlyUsd).toBeNull()
+    expect(result.recorded).toBe(1)
+    expect(stored.figures.cloudMonthlyUsd).toBeNull()
+    expect(stored.figures.selfHostedMonthlyUsd).toBeNull()
+    expect(stored.costBasis?.rented).toMatchObject({ status: 'unavailable', reason: 'no-offer' })
+    expect(stored.costBasis?.owned).toMatchObject({ status: 'unavailable', reason: 'no-offer' })
+  })
+
+  it('records the reason once: a recorded entry is returned as it is and stays eligible for pricing', () => {
+    const none = costSources({ rentedOffers: [], purchasedServers: [] })
+    const first = backfillComparisonCosts(doc([entry()]), none)
+    const again = backfillComparisonCosts(first.document, none)
+    expect(again.document).toBe(first.document)
+    expect(again.recorded).toBe(0)
+    expect(missingCost(first.document.entries[0])).toBe(true)
+
+    const later = backfillComparisonCosts(first.document, costSources())
+    expect(later.filled).toBe(1)
+    expect(later.document.entries[0].figures.cloudMonthlyUsd).toBe(40 * 730)
+    expect(later.document.entries[0].costBasis?.rented).toMatchObject({ status: 'priced' })
   })
 
   it('prices one path when only that path has an offer', () => {
@@ -189,6 +207,14 @@ describe('merging into the set in storage', () => {
     expect(merged.entries[0].costBasis).not.toBeNull()
     expect(merged.entries[1]).toEqual(legacy('b'))
     expect(merged.entries[2].figures.cloudMonthlyUsd).toBeNull()
+  })
+
+  it('copies only the reason onto an unpriced entry that has none, and leaves a recorded one alone', () => {
+    const none = backfillComparisonCosts(doc([entry()]), costSources({ rentedOffers: [], purchasedServers: [] }))
+    const merged = mergeCostFigures(doc([entry()]), none.document)
+    expect(merged.entries[0].figures.cloudMonthlyUsd).toBeNull()
+    expect(merged.entries[0].costBasis).toEqual(none.document.entries[0].costBasis)
+    expect(mergeCostFigures(merged, none.document)).toBe(merged)
   })
 
   it('does not restore an entry another tab removed', () => {

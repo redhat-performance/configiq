@@ -304,7 +304,7 @@ export function CompareResults({
   React.useEffect(() => {
     if (!loaded || costSources == null) return;
     const backfilled = backfillComparisonCosts(document, costSources);
-    if (backfilled.filled === 0) return;
+    if (backfilled.document === document) return;
 
     // Another tab may have saved or removed a result since this page loaded.
     // Read the set that is in storage now and copy only the completed figures
@@ -422,7 +422,7 @@ export function CompareResults({
       setNotice({ kind: 'danger', message: `Costs were recomputed but could not be saved: ${written.problem}` });
       return;
     }
-    setDocument(merged);
+    setDocument(applyUnsavedMemory(merged));
     setNotice({
       kind: 'success',
       message: `Repriced ${recomputed.recomputed} saved result${recomputed.recomputed === 1 ? '' : 's'} with whole-instance and whole-server prices.`,
