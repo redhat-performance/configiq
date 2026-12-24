@@ -182,7 +182,7 @@ async def test_only_reviewed_profiles_with_a_simulated_system_are_collected(cata
     fake = catalog()
     records = await scrape_ibmcloud(MagicMock(), MAPPING)
     assert not any("gaudi" in path for path in fake.calls)
-    assert {r["system_id"] for r in records} == {"l4", "l40s", "a100_pcie", "h100_sxm", "h200_sxm"}
+    assert {r["system_id"] for r in records} == {"l40s", "h100_sxm", "h200_sxm"}
     assert {r["instance_name"] for r in records} == set(IBMCLOUD_PROFILES)
     with pytest.raises(ValueError, match="no GPU system mapping"):
         await scrape_ibmcloud(MagicMock(), {})
@@ -273,8 +273,6 @@ async def test_offers_carry_the_provider_label_and_no_curated_fallback_exists(ca
     assert result.sources["ibmcloud"].state == "fresh"
     assert {offer.source.label for offer in offers} == {"IBM Cloud public instance price"}
     assert {offer.rate_kind for offer in offers} == {"on_demand", "spot"}
-    # A100 has no spot meter, so none is invented.
-    assert {o.rate_kind for o in offers if o.system_id == "a100_pcie"} == {"on_demand"}
 
 
 def test_ibmcloud_needs_no_credential_and_is_unavailable_until_collected(monkeypatch):

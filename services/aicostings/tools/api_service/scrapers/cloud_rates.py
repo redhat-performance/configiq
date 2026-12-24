@@ -513,13 +513,8 @@ async def scrape_scaleway(session: aiohttp.ClientSession, mapping: dict[str, str
 
 IBMCLOUD_CATALOG_URL = "https://globalcatalog.cloud.ibm.com/api/v1"
 IBMCLOUD_PROFILES = {  # profile: (catalogue gpu_model, GPUs per instance)
-    "gx3-16x80x1l4": ("L4", 1),
-    "gx3-32x160x2l4": ("L4", 2),
-    "gx3-64x320x4l4": ("L4", 4),
     "gx3-24x120x1l40s": ("L40S", 1),
     "gx3-48x240x2l40s": ("L40S", 2),
-    "gx3d-24x120x1a100p": ("A100", 1),
-    "gx3d-48x240x2a100p": ("A100", 2),
     "gx3d-160x1792x8h100": ("H100", 8),
     "gx3d-160x1792x8h200": ("H200", 8),
 }

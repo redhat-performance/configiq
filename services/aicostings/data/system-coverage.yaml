@@ -9,21 +9,16 @@
 # both directions and to each simulator's system list
 # (tests/fixtures/simulator-systems.json): a system a simulator can size must be
 # declared here, and a declaration that no longer matches the offers fails, so
-# adding prices for a system means flipping its line in the same change.
+# adding prices for a system means flipping its line in the same change. A
+# system the snapshot no longer reports is removed here in the same change.
 #
 # Collectors can publish more offers at run time than this bundled catalogue
 # holds; the file describes only what an install with no egress serves.
 schema_version: 1
 systems:
-  a100_pcie:
-    rented: {status: unavailable, reason: no-curated-offer}
-    purchased: {status: unavailable, reason: no-curated-offer}
   a100_sxm:
     rented: {status: priced}
     purchased: {status: priced}
-  a30:
-    rented: {status: unavailable, reason: no-curated-offer}
-    purchased: {status: unavailable, reason: no-curated-offer}
   b200_sxm:
     rented: {status: priced}
     purchased: {status: priced}
@@ -39,17 +34,11 @@ systems:
   gb300:
     rented: {status: unavailable, reason: no-curated-offer}
     purchased: {status: unavailable, reason: no-curated-offer}
-  h100_pcie:
-    rented: {status: unavailable, reason: no-curated-offer}
-    purchased: {status: unavailable, reason: no-curated-offer}
   h100_sxm:
     rented: {status: priced}
     purchased: {status: priced}
   h200_sxm:
     rented: {status: priced}
-    purchased: {status: priced}
-  l4:
-    rented: {status: unavailable, reason: no-curated-offer}
     purchased: {status: priced}
   l40s:
     rented: {status: priced}
