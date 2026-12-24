@@ -1,3 +1,14 @@
+import {
+  finiteNonNegative,
+  ownedCapitalCharges,
+  ownedEnergyMonthly,
+  ownedMaintenanceMonthly,
+  ownedServerLayout,
+  positive,
+  powerIsUnknown,
+  rentedInstanceLayout,
+  type RentedLayout,
+} from '@/lib/deployment-cost/primitives'
 import { firstWinningVolume, TransitionSearchLimitError, unitsAtVolume, type CostCurve } from './transition-search'
 import {
   costPerMillionOutputTokens as outputUnitCost,
@@ -184,15 +195,6 @@ const MILLION = 1_000_000
 const SECONDS_PER_HOUR = 3_600
 export const HYBRID_PLANNING_HORIZON_TOKENS = 1_000_000_000_000
 const DEFAULT_SEARCH_MAXIMUM = HYBRID_PLANNING_HORIZON_TOKENS
-const MAX_REPLACEMENT_CYCLES = 100
-
-function finiteNonNegative(value: number): number {
-  return Number.isFinite(value) ? Math.max(value, 0) : 0
-}
-
-function positive(value: number, fallback = 1): number {
-  return Number.isFinite(value) && value > 0 ? value : fallback
-}
 
 function optionCosts(
   breakdown: CostBreakdownItem[],
@@ -390,42 +392,12 @@ function deploymentForVolume(
   }
 }
 
-function rentedInstanceLayout(
-  candidate: InfrastructureCandidate,
-  replicas: number,
-): {
-  billedInstances: number
-  billedGpuCount: number
-  replicasPerInstance: number
-  instancesPerReplica: number
-} | null {
-  const instanceGpuCount = Math.max(
-    Math.ceil(positive(candidate.cloudGpusPerInstance ?? 1)),
-    1,
-  )
-  const gpusPerReplica = Math.max(Math.ceil(positive(candidate.gpusPerReplica)), 1)
-
-  if (gpusPerReplica <= instanceGpuCount) {
-    const replicasPerInstance = Math.max(Math.floor(instanceGpuCount / gpusPerReplica), 1)
-    const billedInstances = replicas > 0 ? Math.ceil(replicas / replicasPerInstance) : 0
-    return {
-      billedInstances,
-      billedGpuCount: billedInstances * instanceGpuCount,
-      replicasPerInstance,
-      instancesPerReplica: 1,
-    }
-  }
-
-  const instancesPerReplica = Math.ceil(gpusPerReplica / instanceGpuCount)
-  const supportedMaximum = candidate.cloudMaxInstancesPerReplica ?? 1
-  if (instancesPerReplica > supportedMaximum) return null
-  const billedInstances = replicas * instancesPerReplica
-  return {
-    billedInstances,
-    billedGpuCount: billedInstances * instanceGpuCount,
-    replicasPerInstance: 1,
-    instancesPerReplica,
-  }
+function candidateRentedLayout(candidate: InfrastructureCandidate, replicas: number): RentedLayout | null {
+  return rentedInstanceLayout({
+    instanceGpus: candidate.cloudGpusPerInstance ?? 1,
+    gpusPerReplica: candidate.gpusPerReplica,
+    maxInstancesPerReplica: candidate.cloudMaxInstancesPerReplica ?? null,
+  }, replicas)
 }
 
 export function rentedCostForCandidate(
@@ -458,7 +430,7 @@ export function rentedCostForCandidate(
   const layoutReplicas = frozen
     ? Math.max(Math.ceil(frozen.availableReplicaSlots), 0)
     : deployment.replicas
-  const layout = rentedInstanceLayout(candidate, layoutReplicas)
+  const layout = candidateRentedLayout(candidate, layoutReplicas)
   if (!layout) return null
   let billableInstanceHours = 0
   const effectiveBillingMode: CloudBillingMode = candidate.cloudRateKind === 'capacity_block'
@@ -468,7 +440,7 @@ export function rentedCostForCandidate(
   if (effectiveBillingMode === 'scale-to-zero') {
     // Zero demand bills nothing under scale-to-zero, frozen deployment or not.
     if (safeVolume > 0) {
-      const baseline = rentedInstanceLayout(candidate, deployment.minimumReplicas)
+      const baseline = candidateRentedLayout(candidate, deployment.minimumReplicas)
       if (!baseline) return null
       // All reference instances must be up while serving. For sparse traffic
       // credit one busy replica, not perfect batching across the whole fleet.
@@ -561,10 +533,9 @@ export function ownedCostForCandidate(
   if (candidate.purchasePricePerReplica == null || candidate.purchasePricePerReplica <= 0) {
     return null
   }
-  // Unknown GPU power is not zero power. Do not rank an incomplete energy
-  // estimate as cheaper when electricity is part of the user's cost basis.
-  if (assumptions.electricityPerKwh > 0 &&
-      (candidate.tdpWattsPerGpu == null || !Number.isFinite(candidate.tdpWattsPerGpu) || candidate.tdpWattsPerGpu <= 0)) return null
+  // Do not rank an incomplete energy estimate as cheaper when electricity is
+  // part of the user's cost basis.
+  if (powerIsUnknown(candidate.tdpWattsPerGpu, assumptions)) return null
   if (candidateCapacityTokens(workload, candidate, assumptions.planningCapacityUsePct) <= 0) {
     return null
   }
@@ -575,77 +546,26 @@ export function ownedCostForCandidate(
     Math.ceil(positive(candidate.purchaseGpusPerServer ?? deployment.gpusPerReplica)),
     1,
   )
-  if (deployment.gpusPerReplica > purchaseGpusPerServer) return null
-  const replicasPerServer = Math.max(
-    Math.floor(purchaseGpusPerServer / deployment.gpusPerReplica),
-    1,
-  )
   // Frozen exploration keeps the captured whole servers; the workload
   // forecast derives the layout from demand.
   const layoutReplicas = frozen
     ? Math.max(Math.ceil(frozen.availableReplicaSlots), 0)
     : deployment.replicas
-  const serverCount = layoutReplicas > 0
-    ? Math.ceil(layoutReplicas / replicasPerServer)
-    : 0
-  const billedGpuCount = serverCount * purchaseGpusPerServer
+  const layout = ownedServerLayout({
+    gpusPerReplica: deployment.gpusPerReplica,
+    gpusPerServer: purchaseGpusPerServer,
+  }, layoutReplicas)
+  if (!layout) return null
+  const { replicasPerServer, serverCount, billedGpuCount } = layout
   const acquisition = serverCount * candidate.purchasePricePerReplica
-  const lifeMonths = positive(assumptions.hardwareLifeYears, 4) * 12
-  const analysisMonths = positive(assumptions.analysisMonths, 36)
   const installationPerServer =
     finiteNonNegative(candidate.purchaseInstallationPerReplica ?? 0) +
     finiteNonNegative(assumptions.ownedInstallationPerServer)
-  const installationAcquisition = serverCount * installationPerServer
-  const residualValue = acquisition * Math.min(finiteNonNegative(assumptions.hardwareResidualPct), 100) / 100
-  const annualCostOfCapital = finiteNonNegative(assumptions.annualCostOfCapitalPct) / 100
-
-  // Match the standalone estimator's lifecycle treatment. This matters when
-  // the analysis period is shorter than the useful life and when replacement
-  // purchases are needed during a longer analysis.
-  const completedCycles = Math.min(
-    Math.max(Math.ceil(analysisMonths / lifeMonths) - 1, 0),
-    MAX_REPLACEMENT_CYCLES,
+  const { amortization, installation, capitalCharge } = ownedCapitalCharges(
+    acquisition, serverCount * installationPerServer, assumptions,
   )
-  const elapsedMonths = completedCycles * lifeMonths
-  let depreciationConsumed = completedCycles * (acquisition - residualValue)
-  let installationConsumed = completedCycles * installationAcquisition
-  let capitalChargeTotal = completedCycles *
-    ((acquisition + installationAcquisition + residualValue) / 2) *
-    annualCostOfCapital *
-    (lifeMonths / 12)
-
-  if (elapsedMonths < analysisMonths) {
-    const heldMonths = Math.min(lifeMonths, analysisMonths - elapsedMonths)
-    const heldFraction = heldMonths / lifeMonths
-    const endingHardwareBookValue = acquisition - (acquisition - residualValue) * heldFraction
-    const endingInstallationBookValue = installationAcquisition * (1 - heldFraction)
-    const openingBookValue = acquisition + installationAcquisition
-    const endingBookValue = endingHardwareBookValue + endingInstallationBookValue
-
-    depreciationConsumed += acquisition - endingHardwareBookValue
-    installationConsumed += installationAcquisition - endingInstallationBookValue
-    capitalChargeTotal +=
-      ((openingBookValue + endingBookValue) / 2) *
-      annualCostOfCapital *
-      (heldMonths / 12)
-  }
-
-  const amortization = depreciationConsumed / analysisMonths
-  const installation = installationConsumed / analysisMonths
-  const capitalCharge = capitalChargeTotal / analysisMonths
-  const maintenance =
-    acquisition * finiteNonNegative(assumptions.annualMaintenancePct) / 100 / 12
-  const energy =
-    (serverCount * finiteNonNegative(assumptions.ownedBaseSystemPowerWattsPerServer) +
-      // The acquisition price and capacity represent the complete installed
-      // server. Charge every installed GPU consistently instead of assigning
-      // zero power to spare GPUs that are still part of that server. TDP is a
-      // planning proxy; a production case should replace it with metered draw.
-      billedGpuCount * finiteNonNegative(candidate.tdpWattsPerGpu ?? 0)) /
-    1_000 *
-    positive(assumptions.hoursPerMonth, 730) *
-    positive(assumptions.pue, 1) *
-    finiteNonNegative(assumptions.electricityPerKwh)
+  const maintenance = ownedMaintenanceMonthly(acquisition, assumptions)
+  const energy = ownedEnergyMonthly(serverCount, billedGpuCount, candidate.tdpWattsPerGpu, assumptions)
   const facilities =
     serverCount * finiteNonNegative(assumptions.ownedFacilityMonthlyPerServer) +
     finiteNonNegative(assumptions.ownedDirectInfrastructureMonthly)
@@ -789,7 +709,7 @@ function candidateCurves(
 
     const rentedAtZero = rentedCostForCandidate(workload, candidate, assumptions, 0)
     if (rentedAtZero) {
-      const layout = rentedInstanceLayout(candidate, Math.ceil(candidate.replicasNeeded))
+      const layout = candidateRentedLayout(candidate, Math.ceil(candidate.replicasNeeded))
       if (layout) {
         const billingMode = candidate.cloudRateKind === 'capacity_block'
           ? 'always-on' : assumptions.cloudBillingMode

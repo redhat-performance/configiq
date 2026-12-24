@@ -54,6 +54,7 @@ const renderCapability = vi.hoisted(() => ({ available: false }));
 
 const settings = vi.hoisted(() => ({
   simulator: 'aisim',
+  costingsEnabled: false,
   applyViewForSession: vi.fn((view: { simulator?: string }) => {
     // Model the production replacement: an override without a simulator falls
     // back to the saved profile.
@@ -70,7 +71,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     inferenceBackend: 'vllm',
     backendVersion: '0.9.0',
     simulator: settings.simulator,
-    costingsEnabled: false,
+    costingsEnabled: settings.costingsEnabled,
     pricingSource: 'merged',
     preferredCloudProvider: null,
     setDefaultSystem: vi.fn(),
@@ -120,8 +121,8 @@ vi.mock('@/lib/hooks/useCatalog', () => {
   const catalog = {
     modelOptions: ['Qwen/Qwen2.5-7B-Instruct'],
     gpuOptions: [
-      { systemId: 'h200_sxm', label: 'NVIDIA H200', vendor: 'nvidia', vramGb: 141 },
-      { systemId: 'h100_sxm', label: 'NVIDIA H100', vendor: 'nvidia', vramGb: 80 },
+      { systemId: 'h200_sxm', label: 'NVIDIA H200', vendor: 'nvidia', vramGb: 141, tdpWatts: 700 },
+      { systemId: 'h100_sxm', label: 'NVIDIA H100', vendor: 'nvidia', vramGb: 80, tdpWatts: 700 },
     ],
     modelSpecs: new Map(),
     networkOptions: ['ib-400g'],
@@ -190,15 +191,23 @@ vi.mock('@/lib/hooks/useTestedClassifier', () => ({
   useTestedClassifier: () => ({ prediction: null, isLoading: false }),
 }));
 
-vi.mock('@/lib/hooks/useCostings', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/hooks/useCostings')>();
+vi.mock('@/contexts/CostAssumptionsContext', async () => {
+  const { DEFAULT_COST_ASSUMPTIONS } = await import('@/lib/costing-assumptions');
   return {
-    ...actual,
-    useCostings: () => ({
-      models: [],
-      gpuCloudRates: new Map(),
-      gpuHardwareCosts: new Map(),
-      isLoading: false,
+    useCostAssumptions: () => ({
+      assumptions: DEFAULT_COST_ASSUMPTIONS, overrides: {}, hydrated: true, storageError: false,
+      updateAssumption: () => undefined, resetAssumptions: () => undefined,
+    }),
+  };
+});
+
+vi.mock('@/lib/hooks/useInfrastructureOffers', async () => {
+  const { rentalOffer, serverOffer } = await import('@/lib/hybrid-savings/__fixtures__/offers');
+  return {
+    useInfrastructureOffers: () => ({
+      rented: [rentalOffer({ id: 'aws-h200-8', systemId: 'h200_sxm', instanceName: 'p5e.48xlarge', gpuCount: 8, hourlyCost: 40 })],
+      purchased: [serverOffer({ id: 'h200_sxm:server:8', systemId: 'h200_sxm', gpuCount: 8, purchasePrice: 370_000, installationCost: 18_900 })],
+      sources: {}, rejectedRecords: 0, isLoading: false, error: null, stale: false,
     }),
   };
 });
@@ -383,6 +392,7 @@ beforeEach(() => {
   aisimFabric.defaultNetwork = null;
   capacityCapability.disaggregated = false;
   settings.simulator = 'aisim';
+  settings.costingsEnabled = false;
   settings.applyViewForSession.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: true,
@@ -837,6 +847,37 @@ describe('recommend sizing shared views', () => {
 
     expect(saveControl.buildEntry?.()?.link).toContain('servingMode=disagg');
   })
+
+  it('prices the sized deployment in whole units when costings are on', async () => {
+    settings.costingsEnabled = true;
+    const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm';
+    await mountAt(view);
+    const sent = await calculate();
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = resultFixture();
+    await mountAt(view);
+
+    expect(container.textContent).toContain('Rented GPU cost');
+    expect(container.textContent).toContain('$29,200/mo');
+    expect(container.textContent).toContain('1 instance · p5e.48xlarge · AWS · 8 GPUs billed');
+    expect(container.textContent).toContain('Purchased hardware cost');
+    expect(container.textContent).toContain('1 server · 8-GPU · 8 GPUs installed');
+    expect(container.textContent).toContain('Hardware only. People, implementation and shared platform costs are not included');
+  });
+
+  it('shows no cost tiles while costings are off', async () => {
+    const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm';
+    await mountAt(view);
+    const sent = await calculate();
+    recommendState.runMode = 'sizing';
+    recommendState.params = sent as unknown as Record<string, unknown>;
+    recommendState.result = resultFixture();
+    await mountAt(view);
+
+    expect(container.textContent).not.toContain('Rented GPU cost');
+    expect(container.textContent).not.toContain('Purchased hardware cost');
+  });
 
   it('labels the sizing estimate, full replay throughput and estimated concurrency', async () => {
     const view = '?v=1&model=Qwen%2FQwen2.5-7B-Instruct&system=h200_sxm&goal=demand';

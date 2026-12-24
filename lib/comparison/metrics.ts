@@ -126,6 +126,26 @@ export function modeLabel(entry: ComparisonEntry): string {
   return entry.mode
 }
 
+/**
+ * How a saved cost figure was priced, in a few words. An entry with figures but
+ * no record is the older per-GPU estimate, and says so; an entry with no figure
+ * says why its path had no price when it recorded one.
+ */
+export function costBasisLabel(entry: ComparisonEntry, path: 'rented' | 'owned'): string | null {
+  const basis = entry.costBasis
+  if (basis == null) {
+    const hasFigure = path === 'rented' ? entry.figures.cloudMonthlyUsd != null : entry.figures.selfHostedMonthlyUsd != null
+    return hasFigure ? 'Legacy per-GPU estimate' : null
+  }
+  const priced = path === 'rented' ? basis.rented : basis.owned
+  if (priced.status === 'unavailable') return `Unavailable: ${priced.detail}`
+  if ('instances' in priced) {
+    const instances = `${priced.instances} × ${priced.instanceName}`
+    return `${instances} · ${priced.provider.toUpperCase()} · ${priced.billedGpus} GPUs billed${priced.source.stale ? ' · stale price' : ''}`
+  }
+  return `${priced.servers} × ${priced.gpusPerServer}-GPU server · ${priced.billedGpus} GPUs installed${priced.indicative ? ' · indicative price' : ''}${priced.source.stale ? ' · stale price' : ''}`
+}
+
 export function simulatorLabel(entry: ComparisonEntry): string {
   return normalizeSimulatorLabel(entry.simulator, entry.simulator)
 }
@@ -180,10 +200,12 @@ export const COMPARISON_METRICS: readonly ComparisonMetric[] = [
   { id: 'kv-request', section: 'memory', label: 'KV cache / request (MB)', kind: 'number', digits: 1, value: entry => entry.figures.kvCachePerRequestMb },
   { id: 'kv-used', section: 'memory', label: 'KV cache used (GB)', kind: 'number', digits: 1, value: entry => entry.figures.kvCacheUsedGb },
   { id: 'vram', section: 'memory', label: 'Total VRAM (GB)', kind: 'number', digits: 1, value: entry => entry.figures.totalVramGb },
-  { id: 'cloud-monthly', section: 'cost', label: 'Cloud cost / month', kind: 'number', formatter: formatUsd, value: entry => entry.figures.cloudMonthlyUsd },
-  { id: 'cloud-five-year', section: 'cost', label: 'Cloud cost / 5 years', kind: 'number', formatter: formatUsd, value: entry => entry.figures.cloudFiveYearUsd },
-  { id: 'self-hosted-monthly', section: 'cost', label: 'On-prem cost / month', kind: 'number', formatter: formatUsd, value: entry => entry.figures.selfHostedMonthlyUsd },
-  { id: 'self-hosted-five-year', section: 'cost', label: 'On-prem cost / 5 years', kind: 'number', formatter: formatUsd, value: entry => entry.figures.selfHostedFiveYearUsd },
+  { id: 'rented-monthly', section: 'cost', label: 'Rented GPU cost / month', kind: 'number', formatter: formatUsd, value: entry => entry.figures.cloudMonthlyUsd },
+  { id: 'rented-five-year', section: 'cost', label: 'Rented GPU cost / 5 years', kind: 'number', formatter: formatUsd, value: entry => entry.figures.cloudFiveYearUsd },
+  { id: 'owned-monthly', section: 'cost', label: 'Purchased hardware cost / month', kind: 'number', formatter: formatUsd, value: entry => entry.figures.selfHostedMonthlyUsd },
+  { id: 'owned-five-year', section: 'cost', label: 'Purchased hardware cost / 5 years', kind: 'number', formatter: formatUsd, value: entry => entry.figures.selfHostedFiveYearUsd },
+  { id: 'rented-basis', section: 'cost', label: 'Rented basis', kind: 'text', value: entry => costBasisLabel(entry, 'rented') },
+  { id: 'owned-basis', section: 'cost', label: 'Purchased basis', kind: 'text', value: entry => costBasisLabel(entry, 'owned') },
 ]
 
 export const COMPARISON_SECTIONS: readonly { id: ComparisonSection; label: string }[] = [

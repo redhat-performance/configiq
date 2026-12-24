@@ -1,5 +1,6 @@
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
+import type { ComparisonCostBasis } from '../deployment-cost/basis'
 
 /**
  * The comparison set: result snapshots a reader chose to keep.
@@ -135,6 +136,12 @@ export interface ComparisonEntryBase {
    * none; the comparison offers a deploy action only for entries that carry it.
    */
   deployment?: ComparisonDeployment | null
+  /**
+   * How the cost figures were priced: the offer, whole units, source and
+   * assumptions. Absent on an entry saved before it existed, which is read as a
+   * legacy per-GPU estimate and never presented as a whole-unit price.
+   */
+  costBasis?: ComparisonCostBasis | null
 }
 
 /** A snapshot of a sizing recommendation or a standalone prediction. */

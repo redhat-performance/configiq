@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   Alert,
+  AlertActionLink,
   Button,
   EmptyState,
   EmptyStateActions,
@@ -35,7 +36,10 @@ import { comparisonCsv } from '@/lib/comparison/csv';
 import { comparisonDeployDisabledReason } from '@/lib/comparison/deployment';
 import {
   backfillComparisonCosts,
+  isLegacyCost,
   mergeCostFigures,
+  mergeRecomputedCosts,
+  recomputeLegacyCosts,
   type ComparisonCostSources,
 } from '@/lib/comparison/backfill';
 import {
@@ -300,7 +304,7 @@ export function CompareResults({
   React.useEffect(() => {
     if (!loaded || costSources == null) return;
     const backfilled = backfillComparisonCosts(document, costSources);
-    if (backfilled.filled === 0) return;
+    if (backfilled.document === document) return;
 
     // Another tab may have saved or removed a result since this page loaded.
     // Read the set that is in storage now and copy only the completed figures
@@ -386,6 +390,7 @@ export function CompareResults({
   }, [loaded, document, load, resolveMemory, applyUnsavedMemory]);
 
   const entries = document.entries;
+  const legacyCount = entries.filter(isLegacyCost).length;
   const baseline = entries.find(entry => entry.id === baselineId) ?? null;
   // The modal reads the same document as the table, so a figure completed
   // while it is open updates there too.
@@ -395,6 +400,42 @@ export function CompareResults({
     setDocument(next);
     if (!next.entries.some(entry => entry.id === baselineId)) setBaselineId(null);
     if (!next.entries.some(entry => entry.id === detailsId)) setDetailsId(null);
+  };
+
+  // Legacy figures were priced per GPU. Repricing replaces them, so it happens
+  // only when the reader asks, on the set that is in storage now.
+  const handleRecomputeLegacy = () => {
+    if (costSources == null) return;
+    const current = load();
+    if (current.problem != null) {
+      setNotice({ kind: 'danger', message: `Costs could not be recomputed: ${current.problem}` });
+      return;
+    }
+    const recomputed = recomputeLegacyCosts(current.document, costSources);
+    if (recomputed.recomputed === 0) {
+      // Another tab may have repriced the saved set meanwhile; show that set
+      // while keeping memory estimates displayed but not yet saved.
+      setDocument(applyUnsavedMemory(current.document));
+      const remaining = current.document.entries.filter(isLegacyCost).length;
+      setNotice(remaining === 0
+        ? { kind: 'info', message: 'Every saved result already uses current prices.' }
+        : {
+          kind: 'info',
+          message: `${remaining} saved result${remaining === 1 ? '' : 's'} ${remaining === 1 ? 'lacks' : 'lack'} deployment information and cannot be repriced.`,
+        });
+      return;
+    }
+    const merged = mergeRecomputedCosts(current.document, recomputed.document);
+    const written = writeComparison(merged);
+    if (!written.ok) {
+      setNotice({ kind: 'danger', message: `Costs were recomputed but could not be saved: ${written.problem}` });
+      return;
+    }
+    setDocument(applyUnsavedMemory(merged));
+    setNotice({
+      kind: 'success',
+      message: `Repriced ${recomputed.recomputed} saved result${recomputed.recomputed === 1 ? '' : 's'} with whole-instance and whole-server prices.`,
+    });
   };
 
   const handleExportCsv = () => {
@@ -597,6 +638,19 @@ export function CompareResults({
           isInline
           actionClose={<Button variant="plain" aria-label="Dismiss" onClick={() => setNotice(null)} icon={<TimesIcon />} />}
         />
+      )}
+
+      {legacyCount > 0 && costSources != null && (
+        <Alert
+          className={styles.notice}
+          variant="info"
+          isInline
+          title={`${legacyCount} saved result${legacyCount === 1 ? ' uses' : 's use'} the older per-GPU cost estimate`}
+          actionLinks={<AlertActionLink onClick={handleRecomputeLegacy}>Recompute with current prices</AlertActionLink>}
+        >
+          Those figures multiplied one GPU price by the GPU count. Recomputing prices whole rented instances
+          and whole purchased servers, the same way the result pages now do.
+        </Alert>
       )}
 
       {entries.length === 0 ? (

@@ -33,7 +33,8 @@ import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-mod
 import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
-import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useDeploymentPricer } from '@/lib/hooks/useDeploymentPricer';
+import { describeDeploymentCost, HARDWARE_SCOPE_NOTE } from '@/lib/deployment-cost/presentation';
 import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
@@ -59,7 +60,7 @@ import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
 import { useEmbed } from '@/contexts/EmbedContext';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
-import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
+import { buildCandidateEntry, candidateDeploymentShape } from '@/lib/comparison/candidate-entry';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { TourButton } from '@/components/help/TourButton';
 import { PageActions } from '@/components/layout/PageActions';
@@ -72,7 +73,7 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { Term } from '@/app/predict/performanceHelpers';
 import { FieldHelp } from '@/components/ui/FieldHelp';
-import { AMORT_MONTHS_5YR, HOURS_PER_MONTH, formatLatencyBound } from '@/lib/utils/format';
+import { formatLatencyBound } from '@/lib/utils/format';
 
 /** Offered rate a demand run starts from; the UI labels it as the default. */
 const DEFAULT_DEMAND_RATE = 10;
@@ -241,11 +242,10 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Sizing() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
-  const costings = useCostings(costingsEnabled, pricingSource);
   const capabilities = useCapabilities();
   // A framed deployment follows the dashboard's capability reply; a standalone
   // one follows whether this deployment can render artifacts. Every deployment
@@ -1135,18 +1135,20 @@ export default function Sizing() {
     ? demandConcurrencySummary
     : measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured';
 
-  const hwCost = costings.gpuHardwareCosts.get(resultSystemId)?.new_usd ?? null;
-  const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(resultSystemId), preferredCloudProvider);
-  const pricePerHour = resolvedCloudRate?.rate ?? amortizedHwPerHour ?? null;
-  const rateBasis = resolvedCloudRate
-    ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
-    : amortizedHwPerHour != null ? 'amortized hardware (5-year)'
-    : '';
-  // Cost is for the whole deployment, so use the aggregate GPU total
-  // (replicas × gpus/replica), not per-replica/per-worker.
-  const numGpus = result?.recommendation.gpusNeeded ?? 0;
-  const monthlyCost = pricePerHour != null ? numGpus * pricePerHour * HOURS_PER_MONTH : null;
+  // Cost is for the whole deployment: whole replicas billed as whole rented
+  // instances or bought as whole servers, from the same offers Hybrid savings uses.
+  const costingAvailable = costingsEnabled && capabilities.costings.available;
+  const pricer = useDeploymentPricer(costingAvailable);
+  const costShape = result
+    ? {
+      systemId: resultSystemId,
+      gpusPerReplica: result.recommendation.gpusPerReplica,
+      replicas: result.recommendation.replicasNeeded,
+    }
+    : null;
+  const costTdp = allCatalogGpus.find(option => option.systemId === resultSystemId)?.tdpWatts ?? null;
+  const deploymentCost = costShape ? pricer.price(costShape, costTdp) : null;
+  const costTiles = deploymentCost ? describeDeploymentCost(deploymentCost) : null;
   const demandOutputTokPerSecond = isDemand ? demandRate * osl : 0;
   // Capacity reserves the peak context a resident sequence can reach. Prefix
   // caching does not shrink that, so it is not subtracted.
@@ -1220,15 +1222,11 @@ export default function Sizing() {
     });
   };
 
-  const pricingFor = (systemId: string) => ({
-    cloudRate: resolveCloudRate(costings.gpuCloudRates.get(systemId), preferredCloudProvider)?.rate ?? null,
-    hardwareCostUsd: costings.gpuHardwareCosts.get(systemId)?.new_usd ?? null,
-  });
+  const systemTdp = (systemId: string) => allCatalogGpus.find(option => option.systemId === systemId)?.tdpWatts ?? null;
 
   const buildResultEntry = (): ComparisonEntry | null => {
     if (result == null || params == null || isLoading || inputsDirty) return null;
     const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     return buildRecommendEntry({
       link: savedRunLink(result.simulator),
       model: params.model_path,
@@ -1237,8 +1235,11 @@ export default function Sizing() {
       backend: params.backend ?? inferenceBackend,
       backendVersion: params.backend_version ?? null,
       goal: sizingGoalFrom(params),
-      cloudRatePerHour: cloudRate,
-      hardwareCostUsd,
+      costing: pricer.costing({
+        systemId: params.system,
+        gpusPerReplica: result.recommendation.gpusPerReplica,
+        replicas: result.recommendation.replicasNeeded,
+      }, systemTdp(params.system)),
       result,
       modelInfo: result.modelInfo ?? null,
       deploymentModelConfigData: params.model_config ?? null,
@@ -1251,7 +1252,6 @@ export default function Sizing() {
     const gpus = candidate.used_gpus;
     if (gpus == null) return null;
     const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     const runBackend = candidate.engine?.backend ?? params.backend ?? inferenceBackend;
     return buildCandidateEntry({
       link: savedRunLink(candidate.simulator, runBackend),
@@ -1262,8 +1262,7 @@ export default function Sizing() {
       backendVersion: params.backend_version ?? null,
       workload: { isl: params.isl, osl: params.osl },
       gpus,
-      cloudRatePerHour: cloudRate,
-      hardwareCostUsd,
+      costing: pricer.costing(candidateDeploymentShape(candidate, params.system, gpus), systemTdp(params.system)),
       candidate,
       modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
       deploymentModelConfigData: params.model_config ?? null,
@@ -2315,34 +2314,39 @@ export default function Sizing() {
               }
             />}
 
-            {/* Est. monthly cost — only when costings is enabled, the deployment
-                has a pricing service, and a rate is available */}
-            {costingsEnabled && capabilities.costings.available && monthlyCost != null && pricePerHour != null && (
-              <FlipTile
-                front={
-                  <>
-                    <span className={styles.tileLabel}><DollarSignIcon /> Est. monthly cost</span>
-                    <span className={styles.tileValue}>
-                      ${Math.round(monthlyCost).toLocaleString()}<span className={styles.tileUnit}>/mo</span>
-                    </span>
-                    <span className={styles.tileSub}>
-                      {numGpus} × ${pricePerHour.toFixed(2)}/hr{rateBasis && ` · ${rateBasis}`}
-                    </span>
-                  </>
-                }
-                back={
-                  <>
-                    <div className={styles.backTitle}>Monthly cost</div>
-                    <div className={styles.formula}>
-                      GPUs: <span className={styles.em}>{numGpus}</span><br />
-                      rate: <span className={styles.em}>${pricePerHour.toFixed(2)}/GPU-hr</span><br />
-                      hours/mo: <span className={styles.em}>{HOURS_PER_MONTH}</span><br />
-                      total = <span className={styles.em}>${Math.round(monthlyCost).toLocaleString()}/mo</span>
-                    </div>
-                  </>
-                }
-              />
-            )}
+            {/* Hardware cost — only when costings is enabled and the deployment has
+                a pricing service. Each path is a whole-unit price from the offer
+                catalogue; a path with no price says why below the tiles. */}
+            {costTiles && (['rented', 'owned'] as const).map(path => {
+              const tile = costTiles[path];
+              if (tile.status !== 'priced' || tile.monthlyUsd == null) return null;
+              const label = path === 'rented' ? 'Rented GPU cost' : 'Purchased hardware cost';
+              return (
+                <FlipTile
+                  key={path}
+                  front={
+                    <>
+                      <span className={styles.tileLabel}><DollarSignIcon /> {label}</span>
+                      <span className={styles.tileValue}>
+                        ${Math.round(tile.monthlyUsd).toLocaleString()}<span className={styles.tileUnit}>/mo</span>
+                      </span>
+                      <span className={styles.tileSub}>{tile.basis}</span>
+                    </>
+                  }
+                  back={
+                    <>
+                      <div className={styles.backTitle}>{label}</div>
+                      <div className={styles.formula}>
+                        {tile.detail.map(line => <React.Fragment key={line}>{line}<br /></React.Fragment>)}
+                        {tile.fiveYearUsd != null && <>5-year total: <span className={styles.em}>${Math.round(tile.fiveYearUsd).toLocaleString()}</span><br /></>}
+                        {tile.priceNotes.map(note => <React.Fragment key={note}>{note}<br /></React.Fragment>)}
+                        <br />{HARDWARE_SCOPE_NOTE}
+                      </div>
+                    </>
+                  }
+                />
+              );
+            })}
           </div>
 
           {result.mode === 'disagg' && (result.phases.prefill || result.phases.decode || result.phases.encode) && (
@@ -2367,11 +2371,23 @@ export default function Sizing() {
             </div>
           )}
 
-          {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-3)' }}>
-              <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
-              pick a provider on the Cost sources page, or choose a GPU with published rates
-              and recalculate to see the estimated monthly cost.
+          {costingAvailable && pricer.isLoading && (
+            <div className={styles.card} role="status" style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Loading hardware prices…
+            </div>
+          )}
+
+          {costingAvailable && !pricer.isLoading && pricer.error != null && !pricer.ready && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Hardware prices could not be loaded: {pricer.error}
+            </div>
+          )}
+
+          {costTiles && (costTiles.rented.status === 'unavailable' || costTiles.owned.status === 'unavailable') && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon />{' '}
+              {costTiles.rented.status === 'unavailable' && <>Rented GPU cost unavailable: {costTiles.rented.unavailableReason} </>}
+              {costTiles.owned.status === 'unavailable' && <>Purchased hardware cost unavailable: {costTiles.owned.unavailableReason}</>}
             </div>
           )}
 
