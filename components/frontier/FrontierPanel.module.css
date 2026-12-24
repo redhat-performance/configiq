@@ -245,7 +245,8 @@
 /* ---------- candidate table ---------- */
 .tableScroll {
   margin-top: 18px;
-  overflow-x: auto;
+  overflow: auto;
+  max-height: min(70vh, 640px);
 }
 
 .table {
@@ -441,4 +442,50 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--t);
+}
+
+/* The candidate table scrolls inside its own box so the header row can stay
+   pinned to it while the rows scroll. The pinned PageActions pill floats at
+   the very top of the pane above this panel and overlays whatever is beneath
+   it, exactly as it does for page content; the header never pins to the page,
+   so the two never compete for the same edge. `border-collapse: collapse`
+   would scroll the header's border away with the rows, so the separator is an
+   inset shadow instead. */
+.tableScroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--gc-bg, #ffffff);
+  border-bottom: none;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+.sortButton {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-family: var(--mono);
+  color: inherit;
+  cursor: pointer;
+}
+
+.sortButton:hover {
+  color: var(--gc-link);
+}
+
+.sortButton:focus-visible {
+  outline: 2px solid var(--gc-link);
+  outline-offset: 2px;
+}
+
+.sortArrow {
+  font-size: 11.5px;
+}
+
+.candidateHeader {
+  margin-right: 4px;
 }
