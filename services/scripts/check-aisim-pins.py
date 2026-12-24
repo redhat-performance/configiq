@@ -32,11 +32,15 @@ def normalize(requirement: str) -> str:
     return re.sub(r"\s*([@;])\s*", r"\1", requirement.strip())
 
 
+# The SDK by name, so `aisim==0.15`, `aisim[extra] @ url` and `aisim @ url` are all
+# found, and `aisimulate` or `aisim-tools` are not.
+SDK = re.compile(r"^aisim(?![A-Za-z0-9_.-])", re.IGNORECASE)
+URL_PIN = re.compile(r"^aisim@https?://", re.IGNORECASE)
+
+
 def pins(pyproject: Path) -> frozenset[str]:
     dependencies = tomllib.loads(pyproject.read_text())["project"].get("dependencies", [])
-    return frozenset(
-        normalize(item) for item in dependencies if item.replace(" ", "").lower().startswith("aisim@")
-    )
+    return frozenset(normalize(item) for item in dependencies if SDK.match(item.strip()))
 
 
 def collect(services: Path) -> dict[str, frozenset[str]]:
@@ -53,6 +57,13 @@ def problems(found: dict[str, frozenset[str]]) -> list[str]:
         return [f"found {len(found)} service(s) that pin the aisim SDK; there is nothing to compare"]
     reference_name, reference = next(iter(found.items()))
     messages = []
+    for name, service_pins in found.items():
+        for item in sorted(service_pins):
+            if not URL_PIN.match(item):
+                messages.append(
+                    f"{name} pins the SDK as {item!r}, which this check cannot compare. "
+                    "Pin each architecture's wheel by its download URL, as the other services do.\n"
+                )
     for name, service_pins in found.items():
         if service_pins != reference:
             only_here = sorted(service_pins - reference)

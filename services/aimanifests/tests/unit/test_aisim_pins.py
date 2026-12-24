@@ -78,3 +78,24 @@ def test_a_different_wheel_or_marker_is_still_a_difference_whatever_the_spacing(
         )
 
     assert len(check.problems(check.collect(tmp_path))) == 2
+
+
+def test_a_service_that_pins_the_sdk_by_version_is_reported_not_skipped(tmp_path):
+    for name in ("a", "b"):
+        service(tmp_path, name, "https://example/aisim-1-x86_64.whl")
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / "pyproject.toml").write_text('[project]\nname = "c"\ndependencies = ["aisim==0.15.0", "fastapi"]\n')
+
+    messages = check.problems(check.collect(tmp_path))
+
+    assert any(message.startswith("c pins the SDK as 'aisim==0.15.0'") for message in messages)
+    assert check.main(["check", str(tmp_path)]) == 1
+
+
+def test_only_the_sdk_is_taken_for_the_sdk(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "pyproject.toml").write_text(
+        '[project]\nname = "a"\ndependencies = ["aisimulate==1", "aisim-tools>=2", "aisim[extra] @ https://example/x.whl"]\n'
+    )
+
+    assert check.collect(tmp_path) == {"a": frozenset({"aisim[extra]@https://example/x.whl"})}
