@@ -18,6 +18,7 @@ Next.js App Router
   |-- same-origin /api route handlers
   |     |-- AISimulators proxy and response adapters
   |     |-- aicostings proxies
+  |     |-- deployment artifact proxies
   |     |-- model config lookup (configured model source)
   |     `-- application metrics, capabilities, and health
   |
@@ -26,6 +27,10 @@ Next.js App Router
 
 Next.js server routes --> aicostings REST service
                           `-- cloud GPU, hardware, and hosted-model pricing
+
+Next.js server routes --> aimanifests REST service
+                          `-- deployment artifacts rendered from an evaluated
+                              engine section
 ```
 
 In production, deployment is managed outside this repository for the public
@@ -73,6 +78,7 @@ flowchart LR
   plugin["configiq-plugin<br/>static bundle"]
   site["configiq-site<br/>Next.js"]
   aisi["configiq-aisimulators"]
+  aim["configiq-aimanifests"]
   aic["configiq-aicostings"]
   vk["configiq-valkey"]
   k8s["Kubernetes API"]
@@ -83,6 +89,7 @@ flowchart LR
   console -- "renders" --> frame
   frame --> site
   site --> aisi
+  site --> aim
   site --> aic
   aic --> vk
   frame -. "capabilities, navigation, deploy" .-> console
@@ -103,7 +110,7 @@ The site imports nothing from `plugin/` in shipped code; its embed tests import
 the adapter on purpose, to prove the seam without a dashboard. The plugin
 imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
 pinned capability reply, not whether the deployment can render a download. The
-object to create is rendered by `POST /deploy` in AISimulators, reviewed through
+object to create is rendered by `POST /deploy` in the aimanifests service, reviewed through
 the dashboard proxy, and submitted unchanged. See
 [embedded-deployment.md](./embedded-deployment.md) for the message contract and
 [community-plugin.md](./community-plugin.md) for install and operations.
@@ -314,6 +321,8 @@ the dashboard proxy, and submitted unchanged. See
 | `/api/tested-models/classify` | POST | Gate-aware envelope classification; no verdict for non-validated pairs or a backend the pair was not measured on |
 | `/api/tested-models/dashboard/[pairId]` | GET | Sanitized measured graph data for one model/system pair |
 | `/api/gpus` | GET | AISimulators systems transformed to the legacy GPU shape |
+| `/api/deploy` | POST | aimanifests `/deploy`, as JSON or `?format=zip`; 503 `AIMANIFESTS_NOT_CONFIGURED` when the deployment has no render service |
+| `/api/deploy/targets` | GET | aimanifests `/deploy/targets` |
 | `/api/hf-config` | GET | Model configuration lookup against the configured model source; reports `unconfigured` when the deployment has none |
 | `/api/costings/models` | GET | aicostings hosted-model pricing |
 | `/api/costings/systems` | GET | aicostings GPU cloud and hardware pricing |
@@ -337,11 +346,15 @@ services/
   aisimulators/      FastAPI wrapper around the aisim SDK
   aicostings/        FastAPI pricing service with scheduled scrapers and Valkey
   aimanifests/       Read-only FastAPI service: matches published recipes to approved
-                     hardware and returns the manifest to review
+                     hardware, renders deployment artifacts from an evaluated engine
+                     section, and returns the manifest to review
 ```
 
 The aisimulators wrapper does not reimplement GPU math. The SDK is installed as
-an external wheel in the service container. The aicostings service uses the
+an external wheel in the service container, and the same wheels are pinned by
+aicostings and aimanifests (CI checks they are identical). aimanifests uses the SDK
+only for the generator and model facts its deployment renderer calls, never to
+size. The aicostings service uses the
 shared `configiq` package for GPU system identity and display names.
 
 The aimanifests service is different in kind. It is cluster-local, has no write

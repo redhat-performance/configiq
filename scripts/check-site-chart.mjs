@@ -60,11 +60,11 @@ function envValue(text, name) {
 const defaults = render()
 assert.deepEqual(
   names(defaults, 'Deployment').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
 )
 assert.deepEqual(
   names(defaults, 'Service').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
 )
 
 // The default images are released tags, not moving ones, except for the
@@ -75,6 +75,8 @@ assert.match(defaults, new RegExp(
   `image: ghcr\\.io/redhat-performance/aisimulators:${appVersion.replaceAll('.', '\\.')}$`, 'm'))
 assert.match(defaults, new RegExp(
   `image: ghcr\\.io/redhat-performance/aicostings:${appVersion.replaceAll('.', '\\.')}$`, 'm'))
+assert.match(defaults, new RegExp(
+  `image: ghcr\\.io/redhat-performance/aimanifests:${appVersion.replaceAll('.', '\\.')}$`, 'm'))
 assert.match(defaults, /image: registry\.redhat\.io\/rhel9\/valkey-8:8$/m)
 
 // The health handler budgets five seconds for AISimulators before it answers,
@@ -84,6 +86,7 @@ assert.equal(defaults.match(/timeoutSeconds: 10/g)?.length, 2)
 
 assert.equal(envValue(defaults, 'AISIMULATORS_GATEWAY_URL'), '"http://configiq-aisimulators:7860"')
 assert.equal(envValue(defaults, 'AICOSTINGS_GATEWAY_URL'), '"http://configiq-aicostings:8080"')
+assert.equal(envValue(defaults, 'AIMANIFESTS_GATEWAY_URL'), '"http://configiq-aimanifests:8080"')
 
 // aicostings connects to its store at start-up, so the default must point at
 // the Service this release renders.
@@ -107,10 +110,10 @@ assert.throws(
 const long = render(['--set', `fullnameOverride=${'a'.repeat(63)}`])
 for (const kind of ['Deployment', 'Service']) {
   const rendered = names(long, kind)
-  assert.equal(rendered.length, 4, `${kind} names: ${rendered.join(', ')}`)
-  assert.equal(new Set(rendered).size, 4, `${kind} names collide: ${rendered.join(', ')}`)
+  assert.equal(rendered.length, 5, `${kind} names: ${rendered.join(', ')}`)
+  assert.equal(new Set(rendered).size, 5, `${kind} names collide: ${rendered.join(', ')}`)
   assert.ok(rendered.every(name => name.length <= 63), rendered.join(', '))
-  for (const suffix of ['-site', '-aisimulators', '-aicostings', '-valkey']) {
+  for (const suffix of ['-site', '-aisimulators', '-aimanifests', '-aicostings', '-valkey']) {
     assert.equal(
       rendered.filter(name => name.endsWith(suffix)).length,
       1,
@@ -121,7 +124,11 @@ for (const kind of ['Deployment', 'Service']) {
 
 // Without a rendered service and without an explicit URL, the site must not be
 // pointed at a Service name that does not exist.
-const absent = render(['--set', 'aisimulators.enabled=false', '--set', 'aicostings.enabled=false'])
+const absent = render([
+  '--set', 'aisimulators.enabled=false',
+  '--set', 'aicostings.enabled=false',
+  '--set', 'aimanifests.enabled=false',
+])
 assert.deepEqual(names(absent, 'Deployment'), ['configiq-site'])
 assert.equal(envValue(absent, 'AISIMULATORS_GATEWAY_URL'), '""')
 
@@ -129,6 +136,7 @@ const shared = render([
   '--set', 'aisimulators.enabled=false',
   '--set', 'site.aisimulatorsUrl=https://sizing.example',
   '--set', 'aicostings.enabled=false',
+  '--set', 'aimanifests.enabled=false',
 ])
 assert.deepEqual(names(shared, 'Deployment'), ['configiq-site'])
 assert.equal(envValue(shared, 'AISIMULATORS_GATEWAY_URL'), '"https://sizing.example"')
@@ -137,13 +145,15 @@ assert.equal(envValue(shared, 'AISIMULATORS_GATEWAY_URL'), '"https://sizing.exam
 const overridden = render([
   '--set', 'site.aisimulatorsUrl=https://shared.example',
   '--set', 'site.costingsUrl=https://prices.example',
+  '--set', 'site.aimanifestsUrl=https://manifests.example',
 ])
 assert.deepEqual(
   names(overridden, 'Deployment').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site', 'configiq-valkey'],
 )
 assert.equal(envValue(overridden, 'AISIMULATORS_GATEWAY_URL'), '"https://shared.example"')
 assert.equal(envValue(overridden, 'AICOSTINGS_GATEWAY_URL'), '"https://prices.example"')
+assert.equal(envValue(overridden, 'AIMANIFESTS_GATEWAY_URL'), '"https://manifests.example"')
 
 // The store moves with its only client: a shared pricing service runs neither,
 // an external URL replaces the bundled Service even while valkey.enabled is
@@ -154,7 +164,7 @@ const externalStore = render([
 ])
 assert.deepEqual(
   names(externalStore, 'Deployment').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site'],
 )
 assert.equal(envValue(externalStore, 'VALKEY_URL'), '"valkey://cache.example:6379/0"')
 assert.throws(
@@ -167,7 +177,7 @@ const urlReplacesStore = render([
 ])
 assert.deepEqual(
   names(urlReplacesStore, 'Deployment').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site'],
 )
 
 // A credential-bearing URL belongs in a Secret. It is referenced by key, not
@@ -178,7 +188,7 @@ const secretStore = render([
 ])
 assert.deepEqual(
   names(secretStore, 'Deployment').sort(),
-  ['configiq-aicostings', 'configiq-aisimulators', 'configiq-site'],
+  ['configiq-aicostings', 'configiq-aimanifests', 'configiq-aisimulators', 'configiq-site'],
 )
 assert.match(secretStore, /name: VALKEY_URL\n[\s\S]*?secretKeyRef:\n\s+name: store-url\n\s+key: VALKEY_URL/)
 assert.doesNotMatch(secretStore, /initContainers:/)
@@ -197,6 +207,35 @@ assert.doesNotMatch(absent, /- name: AICOSTINGS_GATEWAY_URL/)
 assert.doesNotMatch(
   render(['--set', 'aicostings.enabled=false', '--set', 'site.existingSecret=site-keys']),
   /- name: AICOSTINGS_GATEWAY_URL/,
+)
+
+// The render service is read-only. It holds no token, the chart creates no
+// RBAC for it, and its root filesystem is read-only with only /tmp writable, so
+// a compromise of the renderer cannot reach a cluster or change its own image.
+const manifests = objects(defaults, 'Deployment')
+  .find(part => /app\.kubernetes\.io\/component: aimanifests/.test(part))
+assert.ok(manifests, 'the chart must render the deployment service')
+assert.match(manifests, /automountServiceAccountToken: false/)
+assert.match(manifests, /readOnlyRootFilesystem: true/)
+assert.match(manifests, /path: \/health/)
+for (const kind of ['ServiceAccount', 'Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding']) {
+  assert.deepEqual(names(defaults, kind), [], `the chart must create no ${kind}`)
+}
+
+// Without a render service and without a URL the site reports none, and an
+// install is never pointed at the simulator service instead.
+assert.doesNotMatch(absent, /- name: AIMANIFESTS_GATEWAY_URL/)
+assert.doesNotMatch(
+  render(['--set', 'aimanifests.enabled=false', '--set', 'site.existingSecret=site-keys']),
+  /- name: AIMANIFESTS_GATEWAY_URL/,
+)
+assert.doesNotMatch(defaults, /AISIMULATORS_GATEWAY_URL[\s\S]{0,80}aimanifests/)
+
+// A release created before the deployment service existed has no aimanifests
+// block, and --reuse-values does not adopt new defaults. Say what works.
+assert.throws(
+  () => render(['--set', 'aimanifests=null']),
+  /--reset-then-reuse-values/,
 )
 
 // The store's entrypoint execs the arguments it is given, so the first one must

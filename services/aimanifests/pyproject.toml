@@ -1,7 +1,7 @@
 [project]
 name = "aimanifests"
 version = "0.1.0"
-description = "Read-only manifests API: matches published recipes to approved hardware and returns manifests to review"
+description = "Read-only manifests API: matches published recipes to approved hardware and renders deployment artifacts, and returns manifests to review"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"
 dependencies = [
@@ -9,6 +9,12 @@ dependencies = [
     "uvicorn[standard]>=0.34",
     "pydantic>=2.0",
     "pyyaml>=6.0",
+    # The aisim SDK, which the deployment renderer calls for model facts and the
+    # generator. One unified wheel per Linux architecture, exactly as the other
+    # services pin it; `scripts/check-aisim-pins.py` fails CI if they differ. The
+    # markers skip the SDK elsewhere, since the wheels are manylinux.
+    "aisim @ https://github.com/redhat-performance/aisim/releases/download/deploy-api-v0.16.0%2Bd095c7f9/aisim-0.16.0-cp311-abi3-manylinux_2_28_x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'",
+    "aisim @ https://github.com/redhat-performance/aisim/releases/download/deploy-api-v0.16.0%2Bd095c7f9/aisim-0.16.0-cp311-abi3-manylinux_2_28_aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'",
     # Shared ConfigIQ utilities (observability). Installed from the source tree.
     "configiq",
     # The hardware adapter does the matching and the adaptation of a manifest to

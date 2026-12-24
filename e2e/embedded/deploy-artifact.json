@@ -216,5 +216,194 @@
         }
       }
     }
+  },
+  "review": {
+    "source": "evaluated",
+    "manifest": {
+      "apiVersion": "serving.kserve.io/v1alpha2",
+      "kind": "LLMInferenceService",
+      "metadata": {
+        "name": "qwen3-06b-qwen3-0-6b-agg",
+        "namespace": "configiq",
+        "labels": {
+          "app.kubernetes.io/managed-by": "configiq"
+        }
+      },
+      "spec": {
+        "model": {
+          "name": "Qwen/Qwen3-0.6B",
+          "uri": "pvc://models/Qwen3-0.6B"
+        },
+        "parallelism": {
+          "tensor": 1
+        },
+        "replicas": 1,
+        "router": {
+          "gateway": {},
+          "route": {}
+        },
+        "storageInitializer": {
+          "enabled": true
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "main",
+              "resources": {
+                "limits": {
+                  "nvidia.com/gpu": "1",
+                  "cpu": "8",
+                  "memory": "32Gi"
+                },
+                "requests": {
+                  "nvidia.com/gpu": "1",
+                  "cpu": "8",
+                  "memory": "32Gi"
+                }
+              },
+              "volumeMounts": [
+                {
+                  "name": "dshm",
+                  "mountPath": "/dev/shm"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 8000,
+                  "scheme": "HTTPS"
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 7
+              },
+              "env": [
+                {
+                  "name": "VLLM_ADDITIONAL_ARGS",
+                  "value": "--max-model-len 40960 --max-num-seqs 256 --max-num-batched-tokens 8192 --block-size 16 --gpu-memory-utilization 0.9 --enable-prefix-caching --no-enable-chunked-prefill --kv-cache-dtype auto"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "dshm",
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "4Gi"
+              }
+            }
+          ],
+          "nodeSelector": {
+            "nvidia.com/gpu.product": "NVIDIA-H200"
+          }
+        }
+      }
+    },
+    "yaml": "apiVersion: serving.kserve.io/v1alpha2\nkind: LLMInferenceService\nmetadata:\n  name: qwen3-06b-qwen3-0-6b-agg\n  namespace: configiq\n  labels:\n    app.kubernetes.io/managed-by: configiq\nspec:\n  model:\n    name: Qwen/Qwen3-0.6B\n    uri: pvc://models/Qwen3-0.6B\n  parallelism:\n    tensor: 1\n  replicas: 1\n  router:\n    gateway: {}\n    route: {}\n  storageInitializer:\n    enabled: true\n  template:\n    containers:\n    - name: main\n      resources:\n        limits:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n        requests:\n          nvidia.com/gpu: '1'\n          cpu: '8'\n          memory: 32Gi\n      volumeMounts:\n      - name: dshm\n        mountPath: /dev/shm\n      startupProbe:\n        httpGet:\n          path: /health\n          port: 8000\n          scheme: HTTPS\n        periodSeconds: 10\n        timeoutSeconds: 1\n        failureThreshold: 7\n      env:\n      - name: VLLM_ADDITIONAL_ARGS\n        value: --max-model-len 40960 --max-num-seqs 256 --max-num-batched-tokens 8192\n          --block-size 16 --gpu-memory-utilization 0.9 --enable-prefix-caching --no-enable-chunked-prefill\n          --kv-cache-dtype auto\n    volumes:\n    - name: dshm\n      emptyDir:\n        medium: Memory\n        sizeLimit: 4Gi\n    nodeSelector:\n      nvidia.com/gpu.product: NVIDIA-H200\n",
+    "digest": "sha256:1a116d823ad169996cf8fffa0ab7b259565eba0a49f44abe0aeb7c3dfa8c92a3",
+    "reviewDigest": "sha256:6014f7ee02207df90f323afeec739e1de8736b41cad05a4b056e36f44bdfcf15",
+    "facts": [
+      {
+        "id": "topology",
+        "label": "Replicas and parallelism",
+        "value": "serving: 1 replica(s), tensor parallel 1",
+        "severity": "info",
+        "explanation": null
+      },
+      {
+        "id": "image",
+        "label": "Model-server image",
+        "value": "Platform default",
+        "severity": "attention",
+        "explanation": "The platform's serving template picks the image, and its engine release is not checked against the vllm 0.31.0 the run evaluated. Read the release from the running pod if it matters."
+      },
+      {
+        "id": "evaluated-release",
+        "label": "Engine release the run evaluated",
+        "value": "vllm 0.31.0",
+        "severity": "info",
+        "explanation": null
+      },
+      {
+        "id": "model-source",
+        "label": "Model source",
+        "value": "pvc://models/Qwen3-0.6B",
+        "severity": "info",
+        "explanation": "pvc:// is mounted and read in place."
+      },
+      {
+        "id": "startup",
+        "label": "Startup budget",
+        "value": "60 s",
+        "severity": "info",
+        "explanation": "60 s = 2 x 1610612736 bytes read at 100 MiB/s, floored at 60 s and capped at 3600 s"
+      },
+      {
+        "id": "placement",
+        "label": "Placement, CPU and host memory",
+        "value": "node selector nvidia.com/gpu.product=NVIDIA-H200, 8 CPU cores per replica, 32 GiB host memory per replica",
+        "severity": "info",
+        "explanation": "Stated by the caller. The evaluator did not estimate them."
+      },
+      {
+        "id": "workload",
+        "label": "Workload the limits were evaluated for",
+        "value": "1024 input and 128 output tokens at concurrency 1",
+        "severity": "info",
+        "explanation": null
+      }
+    ],
+    "checks": [
+      {
+        "id": "engine-limits",
+        "status": "passed",
+        "detail": "rendered agg: tensor 1, 8 flags"
+      },
+      {
+        "id": "accelerator-resources",
+        "status": "passed",
+        "detail": "requests 1 nvidia.com/gpu per replica set, one per tensor-parallel rank"
+      },
+      {
+        "id": "platform-assumptions",
+        "status": "passed",
+        "detail": "rendered node selector, 8 CPU cores per replica, 32 GiB host memory per replica as stated by the caller"
+      },
+      {
+        "id": "model-source",
+        "status": "passed",
+        "detail": "pvc:// is a mount source; a preflight can confirm the claim exists"
+      },
+      {
+        "id": "startup-probe",
+        "status": "passed",
+        "detail": "failureThreshold 7 at 10 s (60 s budget): 60 s = 2 x 1610612736 bytes read at 100 MiB/s, floored at 60 s and capped at 3600 s"
+      },
+      {
+        "id": "image",
+        "status": "passed",
+        "detail": "left unset so the platform serving template applies"
+      }
+    ],
+    "warnings": [
+      "The model-server image is the platform default. Its engine release is not checked against the vllm 0.31.0 at render time; read it from the running pod if the exact release matters.",
+      "Pod placement, CPU and host memory are deployment assumptions rendered as you stated them. The evaluator did not estimate them, so a capacity plan that ignores them is incomplete."
+    ],
+    "changes": "",
+    "provenance": {
+      "renderer": {
+        "name": "aimanifests",
+        "version": "0.1.0"
+      },
+      "target": "llminferenceservice",
+      "artifactSchemaVersion": "1",
+      "pins": {
+        "deployment_target": "llminferenceservice",
+        "api": "serving.kserve.io/v1alpha2",
+        "engine": "platform default (not pinned by this target)",
+        "accelerator_resource": "nvidia.com/gpu"
+      }
+    }
   }
 }

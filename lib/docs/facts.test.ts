@@ -185,7 +185,7 @@ describe('documented hosts', () => {
     // canonical host to point it at, but commented out. A sample that sets one
     // hands every reader a default they never chose, and an install with no
     // such service must report that rather than call a public host.
-    for (const gateway of ['AICOSTINGS_GATEWAY_URL', 'HF_BASE_URL']) {
+    for (const gateway of ['AICOSTINGS_GATEWAY_URL', 'AIMANIFESTS_GATEWAY_URL', 'HF_BASE_URL']) {
       const line = env.split('\n').find((entry) => entry.startsWith(`# ${gateway}=`));
       expect(line, `.env.example documents no optional ${gateway}`).toBeDefined();
     }

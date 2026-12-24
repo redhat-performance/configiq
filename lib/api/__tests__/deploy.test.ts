@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { EngineSection } from '../engine'
@@ -325,6 +328,22 @@ describe('renderDeployArtifact', () => {
     expect(artifact.warnings).toEqual(['engine release differs from the target pin'])
     expect(artifact.files.map(file => file.path)).toEqual(['install.sh', 'kustomization.yaml'])
     expect(artifact.files[0].mode).toBe(0o755)
+  })
+
+  it('reads what the render service really answers, including the review it adds', async () => {
+    // The service commits its own answer; the site is held to it.
+    const real = JSON.parse(readFileSync(
+      join(process.cwd(), 'services/aimanifests/tests/fixtures/responses/deploy.json'),
+      'utf8',
+    )) as Record<string, unknown>
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(real)))
+
+    const artifact = await renderDeployArtifact(input())
+
+    expect(artifact.target).toBe('llminferenceservice')
+    expect(artifact.manifest).toEqual(real.manifest)
+    expect(artifact.files.map(file => file.path)).toContain('manifest.yaml')
+    expect(artifact.checks.length).toBeGreaterThan(0)
   })
 
   it('defaults a missing file mode to a non-executable one', async () => {

@@ -32,8 +32,8 @@ the browser ignores TLS errors in this suite.
 
 The site's `/api/*` endpoints are fulfilled by Playwright, exactly as
 `e2e/smoke.spec.ts` does. `deploy-artifact.json` is a **captured** response: it
-was produced by calling the service's own `render_llmisvc` with the request this
-suite's dialog sends, not written by hand, and
+was produced by posting the request this suite's dialog sends to the render
+service's own app, not written by hand, and
 `capture-deploy-artifact.py` regenerates it. The renderer is Python and this
 suite is JavaScript, so its output is captured and replayed rather than
 re-rendered in the test.

@@ -43,3 +43,15 @@ def test_the_adapter_is_pinned_to_one_release_asset_with_its_hash():
 def test_the_service_version_matches_the_project():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert VERSION == project["version"]
+
+
+def test_the_renderer_does_not_depend_on_the_simulator_service():
+    offenders = []
+    for path in sorted((ROOT / "tools").rglob("*.py")):
+        text = path.read_text()
+        modules = imports(path)
+        if "engine_models" in text or modules & {"aisimulators", "api_service"}:
+            offenders.append(str(path.relative_to(ROOT)))
+    assert offenders == [], (
+        "the engine contract is `configiq.engine`; nothing here imports the simulator service: " + ", ".join(offenders)
+    )

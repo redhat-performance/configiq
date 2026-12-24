@@ -2,15 +2,14 @@
 
 The service is Python and the suite is JavaScript, so the embedded suite stubs
 `/api/deploy` with a captured response rather than a hand-written object: this
-script calls the service's own functions, with the request the dialog sends, and
-writes exactly the JSON the endpoint would answer with.
+script posts the request the dialog sends to the render service's own app and
+writes exactly the JSON the endpoint answers with, including its `review`.
 
-Run it with an interpreter that can import the deploy modules, from the
-repository root:
+Run it with an interpreter that can import the service, from the repository
+root:
 
-    cd services/aisimulators
-    PYTHONPATH=.:../configiq-py <venv>/bin/python \\
-        ../../e2e/embedded/capture-deploy-artifact.py \\
+    cd services/aimanifests
+    PYTHONPATH=. uv run python ../../e2e/embedded/capture-deploy-artifact.py \\
         ../../e2e/embedded/deploy-artifact.json
 
 The engine section below, the request fields and the fixture in
@@ -24,11 +23,12 @@ import json
 import sys
 from typing import Any
 
-from tools.api_service.deploy.catalog import TARGETS
-from tools.api_service.deploy.llmisvc import render_llmisvc
-from tools.api_service.deploy.models import DeployArtifact, DeployRequest
+from fastapi.testclient import TestClient
 
-TARGET = TARGETS["llminferenceservice"]
+from tools.api_service.app import State, create_app
+from tools.api_service.settings import Settings
+
+TARGET = "llminferenceservice"
 
 
 def field(value: Any, source: str = "evaluated") -> dict[str, Any]:
@@ -75,35 +75,27 @@ def engine() -> dict[str, Any]:
 
 
 def main(destination: str) -> int:
-    request = DeployRequest(
-        target=TARGET.id,
-        engine=engine(),
-        system="h200_sxm",
-        isl=1024,
-        osl=128,
-        concurrency=1,
-        namespace="configiq",
-        name_prefix="qwen3-06b",
-        model={"uri": "pvc://models/Qwen3-0.6B", "weight_bytes": 1_610_612_736},
-        node_selector={"nvidia.com/gpu.product": "NVIDIA-H200"},
-        cpu_cores=8,
-        memory_gib=32,
-    )
-    files, checks, warnings, manifest = render_llmisvc(request, TARGET)
-    artifact = DeployArtifact(
-        target=TARGET.id,
-        artifact_schema_version=TARGET.as_dict()["artifact_schema_version"],
-        engine=request.engine,
-        pins=dict(TARGET.pins),
-        checks=checks,
-        warnings=warnings,
-        files=files,
-        manifest=manifest,
-    )
+    request = {
+        "target": TARGET,
+        "engine": engine(),
+        "system": "h200_sxm",
+        "isl": 1024,
+        "osl": 128,
+        "concurrency": 1,
+        "namespace": "configiq",
+        "name_prefix": "qwen3-06b",
+        "model": {"uri": "pvc://models/Qwen3-0.6B", "weight_bytes": 1_610_612_736},
+        "node_selector": {"nvidia.com/gpu.product": "NVIDIA-H200"},
+        "cpu_cores": 8,
+        "memory_gib": 32,
+    }
+    response = TestClient(create_app(State(settings=Settings()), observe=False)).post("/deploy", json=request)
+    response.raise_for_status()
+    artifact = response.json()
     with open(destination, "w", encoding="utf-8") as handle:
-        json.dump(artifact.model_dump(mode="json"), handle, indent=2)
+        json.dump(artifact, handle, indent=2)
         handle.write("\n")
-    print(f"{destination}: {len(warnings)} warning(s), kind {manifest['kind']}")
+    print(f"{destination}: {len(artifact['warnings'])} warning(s), kind {artifact['manifest']['kind']}")
     return 0
 
 

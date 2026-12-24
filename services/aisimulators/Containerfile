@@ -34,40 +34,6 @@ ARG BLIS_IMAGE=ghcr.io/inference-sim/blis:v0.26.0
 ARG BLIS_IMAGE_DIGEST=sha256:45240527b297b838d31973d84750bbc06f8c195dd9c84c31751a4b9c0f1d4135
 FROM ${BLIS_IMAGE}@${BLIS_IMAGE_DIGEST} AS blis
 
-# --- llm-d deployment target ------------------------------------------------------
-# The llm-d overlay the deployment service renders references files in the llm-d
-# repository by relative path, so the bundle has to carry them. Vendor exactly
-# the pinned revision through the same script CI uses, which keeps the path list
-# and the revision in one place instead of duplicating them here.
-FROM docker.io/alpine/git:2.47.2 AS llm_d
-ARG LLM_D_REVISION=378b42d18dabe0b9c4ced4e6f3670d93b52db08e
-RUN apk add --no-cache bash
-COPY services/aisimulators/scripts/fetch-llm-d-vendor.sh /tmp/fetch-llm-d-vendor.sh
-RUN AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d bash /tmp/fetch-llm-d-vendor.sh "${LLM_D_REVISION}"
-
-# The deployment render gate builds the overlay before the service returns it,
-# so the image needs kustomize itself, not only the tree. Pin the release: the
-# gate's verdict must not depend on whichever kustomize a base image happens to
-# carry.
-#
-# kustomize publishes one tarball per platform, named by Go's GOARCH. Ask this
-# stage's own base image which platform it is (`apk --print-arch`) instead of
-# relying on an injected `TARGETARCH`: the value the engine supplies is not
-# reliable here — a buildx run targeting linux/arm64 still resolved `TARGETARCH`
-# to the declared amd64 default and baked an x86_64 binary into the arm64 image,
-# which only surfaced as `kustomize: line 1: syntax error: unexpected "("` when
-# the gate ran. The base image cannot disagree with the architecture the binary
-# is copied into. ppc64le and s390x already match kustomize's names.
-FROM docker.io/library/alpine:3.22 AS kustomize
-ARG KUSTOMIZE_VERSION=5.7.1
-RUN apk add --no-cache curl tar \
-    && arch="$(apk --print-arch)" \
-    && case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac \
-    && echo "kustomize ${KUSTOMIZE_VERSION} for linux/${arch}" \
-    && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${arch}.tar.gz" \
-       | tar -xz -C /usr/local/bin kustomize \
-    && /usr/local/bin/kustomize version
-
 FROM docker.io/library/python:3.12-slim
 
 LABEL org.opencontainers.image.source=https://github.com/redhat-performance/configiq
@@ -91,8 +57,6 @@ WORKDIR /app
 # The release image carries its static binary at /usr/local/bin/blis; copy it
 # into this image's layout, which runs as its own non-root user.
 COPY --from=blis /usr/local/bin/blis /usr/local/bin/blis
-COPY --from=llm_d /opt/llm-d /opt/llm-d
-COPY --from=kustomize /usr/local/bin/kustomize /usr/local/bin/kustomize
 
 # The build commit is reported as part of a replay record, so a recorded command
 # names the exact build it was run against. It is identity, not configuration:
@@ -101,7 +65,6 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     BLIS_VERSION=${BLIS_VERSION} \
     BLIS_COMMIT=${BLIS_COMMIT} \
-    AISIMULATORS_LLM_D_VENDOR_DIR=/opt/llm-d \
     PATH=/opt/venv/bin:${PATH}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

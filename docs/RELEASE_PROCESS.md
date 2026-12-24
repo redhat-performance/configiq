@@ -185,13 +185,14 @@ the adapter's snapshot format changed. Details are in the
 
 ## Bumping the simulation SDK
 
-The `aisimulators` and `aicostings` services install the **aisim** SDK from the
+The `aisimulators`, `aicostings` and `aimanifests` services install the **aisim** SDK from the
 Red Hat `redhat-performance/aisim` fork's GitHub Release assets — not PyPI. (The
 fork was named `redhat-performance/aisimulate` until upstream renamed the
 project; GitHub redirects the old name, which older release tags still pin.)
 The distribution is named `aisim`, and the services import its canonical
 `aisim` / `aisim_core` packages (`aisim_core` directly for sizing; `aicostings`
-indirectly via `configiq.systems` for the GPU catalog). Upstream keeps
+indirectly via `configiq.systems` for the GPU catalog; `aimanifests` for the
+generator and model facts its deployment renderer uses). Upstream keeps
 `aisimulate` / `aisimulate_core` only as compatibility aliases, and some
 submodules no longer exist under them, so do not import through the aliases.
 Each service lists one requirement per
@@ -211,19 +212,23 @@ skip the SDK, and musl-based Linux (Alpine) matches the marker but cannot
 install a manylinux wheel; all of those must use the container.
 
 To move to a new SDK build, update both `aisim @ …` wheel URLs — keep them
-**identical in both files** — in `[project.dependencies]`, then regenerate each
+**identical in all three files** — in `[project.dependencies]`, then regenerate each
 `uv.lock` (`uv lock`):
 
 1. `services/aisimulators/pyproject.toml`
 2. `services/aicostings/pyproject.toml`
+3. `services/aimanifests/pyproject.toml`
+
+`services/scripts/check-aisim-pins.py` runs in CI and fails when the services pin
+different wheels, naming the one that differs, so a partial bump cannot merge.
 
 The URLs point at specific `deploy-api-v<version>+<hash>` release assets (the
 `+` in the tag is URL-encoded as `%2B`); never the rolling `deploy-api-latest`,
 so rebuilds are reproducible. The wheels are produced by the fork's
 `deploy-api-wheels.yml` workflow on its `deploy/api` branch, which builds
 `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64` and refuses to publish
-unless both are present. Bump the two URLs in the same commit whenever the
-release changes, so the architectures never drift.
+unless both are present. Bump every URL in the same commit whenever the
+release changes, so the services and the architectures never drift.
 
 `deploy/api` is deleted and recreated for each SDK bump rather than merged
 forward: start from the upstream `main`, then merge the open upstream pull
@@ -241,10 +246,12 @@ memory-estimation tests that pass on the pinned range.
 > 0.16 those are optional extras upstream, so the locks no longer carry them and
 > both service images shrink accordingly. Nothing in the services imports them.
 
-After bumping the SDK, rebuild the `aisimulators` image before assuming the new
-model configs are live. BLIS does not read the wheel's model configs: it prices
-only models in the pinned blis-catalog, so an SDK model absent from the catalog
-is an explicit unsupported response rather than a build-time import.
+After bumping the SDK, rebuild the `aisimulators` and `aimanifests` images before
+assuming the new model configs are live. Each fetches its own copy of the configs
+the SDK reads. BLIS does not read the wheel's model configs: it prices only models
+in the pinned blis-catalog, so an SDK model absent from the catalog is an
+explicit unsupported response rather than a build-time import. BLIS is carried
+by `aisimulators` only.
 
 ## Bumping BLIS
 

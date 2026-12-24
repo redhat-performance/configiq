@@ -36,7 +36,7 @@ export function costingsGatewayUrl(): string | null {
 
 /** The service that renders deployment artifacts, or null when unset. */
 export function deployGatewayUrl(): string | null {
-  return configuredBaseUrl('AISIMULATORS_GATEWAY_URL');
+  return configuredBaseUrl('AIMANIFESTS_GATEWAY_URL');
 }
 
 export function hfHubBaseUrl(): string | null {
@@ -59,7 +59,7 @@ export function deployAvailability(): ServiceAvailability {
     available: false,
     reason:
       'This deployment has no service that renders deployment artifacts configured '
-      + '(AISIMULATORS_GATEWAY_URL is unset), so a manifest cannot be generated here.',
+      + '(AIMANIFESTS_GATEWAY_URL is unset), so a manifest cannot be generated here.',
   };
 }
 

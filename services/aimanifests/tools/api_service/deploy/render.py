@@ -25,8 +25,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from configiq.engine import EngineRole, EngineSection
+from configiq.model_facts import resolve_model_facts
 
-from ..engine_models import EngineRole, EngineSection
 from . import bundle
 from . import engine as engine_lowering
 from .catalog import (
@@ -68,10 +69,6 @@ _NEGATED_FLAGS = (("--no-enable-prefix-caching", "enable_prefix_caching"),)
 
 class DeployRenderError(ValueError):
     """The artifact could not be rendered and verified."""
-
-
-class DeployModelFactsError(ValueError):
-    """The deployment service could not establish a model's architecture facts."""
 
 
 def _as_dicts(text: str) -> list[dict[str, Any]]:
@@ -630,60 +627,6 @@ def _post_process_kustomization(contents: str, namespace: str, mode: str) -> str
     return yaml.safe_dump(kustomization, sort_keys=False)
 
 
-def resolve_model_facts(model_path: str, *, model_info: dict | None = None) -> Any:
-    """Resolve the architecture facts the deployment renderer already uses.
-
-    This is the single classification path: the same normalized model config
-    and MoE check build the generator's facts and answer a caller that only
-    needs to know whether expert-parallel limits apply. It never guesses from a
-    model name or from a missing expert count.
-
-    ``model_info`` is an already-resolved config from the run being described.
-    A caller that captured one must pass it so the facts are classified from
-    the config the run evaluated, not from a second lookup that could return a
-    different checkpoint.
-
-    The SDK's ``check_is_moe`` verdict is authoritative. This only adds the
-    failures the SDK reports as errors (an unresolvable config or architecture)
-    and a missing architecture, which would otherwise be passed through as an
-    unlabeled fact.
-    """
-    try:
-        from aisim.generator.request import ModelFacts
-        from aisim_core.sdk.models import check_is_moe
-    except Exception as exc:  # pragma: no cover - the image always ships the SDK
-        raise DeployModelFactsError(
-            f"the installed model SDK cannot resolve architecture facts: {exc}"
-        ) from exc
-
-    if model_info is None:
-        try:
-            from aisim_core.sdk.utils import get_model_config_from_model_path
-        except Exception as exc:  # pragma: no cover - the image always ships the SDK
-            raise DeployModelFactsError(
-                f"the installed model SDK cannot resolve architecture facts: {exc}"
-            ) from exc
-        try:
-            info = get_model_config_from_model_path(model_path)
-        except Exception as exc:
-            raise DeployModelFactsError(str(exc)) from exc
-    else:
-        info = model_info
-    if not isinstance(info, dict):
-        raise DeployModelFactsError("the resolved model config is not an object")
-    architecture = info.get("architecture")
-    if not isinstance(architecture, str) or not architecture:
-        raise DeployModelFactsError(
-            "the resolved model config states no architecture, so expert-parallel "
-            "applicability cannot be established"
-        )
-    try:
-        is_moe = bool(check_is_moe(model_path, model_info=info))
-    except Exception as exc:
-        raise DeployModelFactsError(str(exc)) from exc
-    return ModelFacts(is_moe=is_moe, architecture=architecture)
-
-
 def _model_facts(model_path: str) -> Any | None:
     """The generator's model facts, or None when they cannot be established.
 
@@ -693,7 +636,7 @@ def _model_facts(model_path: str) -> Any | None:
     """
     try:
         return resolve_model_facts(model_path)
-    except Exception:  # fall back to resolving the model id
+    except Exception:  # noqa: BLE001 - fall back to resolving the model id
         return None
 
 
