@@ -116,7 +116,7 @@ const predictCensus: RequestCensus = {
   page: '/predict',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
     isl: { from: ['isl'] },
@@ -161,7 +161,7 @@ const recommendCensus: RequestCensus = {
   page: '/recommend',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
     isl: { from: ['isl'] },
@@ -198,7 +198,7 @@ const hybridSavingsCensus: RequestCensus = {
   page: '/hybrid-savings',
   request: {
     model_path: { from: ['model'] },
-    system: { notShareable: 'the page sizes each supported GPU system, not a user-selected accelerator' },
+    system: { from: ['testedOnly'] },
     backend: { from: ['backend'] },
     simulator: { from: ['simulator'] },
     search_strategy: { notShareable: 'comes from the selected simulator capability metadata' },
@@ -231,7 +231,7 @@ const kvCacheCensus: RequestCensus = {
   page: '/kv-cache',
   request: {
     model_path: { from: ['model'] },
-    system: { from: ['system'] },
+    system: { from: ['system', 'testedOnly'] },
     simulator: { from: ['simulator'] },
     backend: { from: ['backend'] },
     backend_version: { from: ['backendVersion'] },
