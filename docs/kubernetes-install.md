@@ -11,12 +11,14 @@ flowchart LR
   route["Route configiq"]
   site["configiq-site<br/>:3000"]
   aisi["configiq-aisimulators<br/>:7860"]
+  aim["configiq-aimanifests<br/>:8080"]
   aic["configiq-aicostings<br/>:8080"]
   vk["configiq-valkey<br/>:6379"]
   dash["Dashboard<br/>optional"]
 
   user --> route --> site
   site -- "AISIMULATORS_GATEWAY_URL" --> aisi
+  site -- "AIMANIFESTS_GATEWAY_URL" --> aim
   site -- "AICOSTINGS_GATEWAY_URL" --> aic
   aic -- "VALKEY_URL" --> vk
   dash -- "iframe + postMessage" --> route
@@ -41,6 +43,8 @@ model deployment from the page, check
 | Route `configiq` | Optional. Edge TLS by default. |
 | Deployment `configiq-aisimulators` | The sizing service. CPU only: it runs the simulator and never needs a GPU. |
 | Service `configiq-aisimulators` | Port 7860, used as `AISIMULATORS_GATEWAY_URL` by the site. |
+| Deployment `configiq-aimanifests` | The service that renders the deployment artifact behind Download and Deploy, and serves the published recipe catalog behind the Recipes page. CPU only and read-only: it holds no token, the chart creates no RBAC for it, and it makes no outbound request. |
+| Service `configiq-aimanifests` | Port 8080, used as `AIMANIFESTS_GATEWAY_URL` by the site. |
 | Deployment `configiq-aicostings` | The pricing service. CPU only; it scrapes provider catalogues on a schedule (`aicostings.scrapers`), caches them in its store and serves them from there. |
 | Service `configiq-aicostings` | Port 8080, used as `AICOSTINGS_GATEWAY_URL` by the site. |
 | Deployment `configiq-valkey` | The store behind the pricing service. An in-memory cache with no volume. |
@@ -93,7 +97,11 @@ for it.
 | `image.digest` | unset | When set, `tag` is ignored. |
 | `site.aisimulatorsUrl` | the release's own Service | Point at a shared AISimulators instead of running one. |
 | `aisimulators.enabled` | `true` | `false` renders no sizing service; pair with `site.aisimulatorsUrl`. |
-| `aisimulators.resources` | limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. |
+| `site.aimanifestsUrl` | the release's own Service | Point at a shared deployment service instead of running one. |
+| `aimanifests.enabled` | `true` | `false` renders no deployment or recipes service; pair with `site.aimanifestsUrl`, or with `AIMANIFESTS_GATEWAY_URL` from `site.existingSecret`; with none of the three the site offers no deployment artifact. |
+| `aimanifests.resources` | `100m` CPU and `128Mi` request, `512Mi` limit | Idle it is about 90 MiB, and rendering every target peaked at 124 MiB. |
+| `aisimulators.resources` | CPU request `1`, limits `8Gi` memory, `512Mi` request | A Pareto sweep needs the headroom; at `2Gi` it answers with no evaluated candidates. A BLIS sweep is about fifty CPU-seconds of short simulator runs, so give the pod two or more CPUs. A CPU *limit* is honoured: sweeps run no more processes at once than it allows, and on one CPU a BLIS sweep stops at its time budget with a partial frontier. |
+| `aisimulators.pareto.*` | BLIS: 60 s budget, 16 at once, 640 runs, screening `on`. AISim: 80 trials, 16 at once | How much a Pareto sweep may do. These are the cluster defaults and assume more room than the public site's image defaults (30 s, 8 at once, 400 runs, 30 or 40 trials). Parallelism is a ceiling that the pod's CPU and memory limits lower. Set `blisScreening: "off"` to run every point that can be busy when the CPU is there for it: the chart's 640-run cap covers the 574 of a one-node grid, and `blisBudgetSeconds` must allow the time. Setting a value to `0` leaves the image default. |
 | `site.embedOrigins` | `[]` | Exact Dashboard origins. Empty means standalone. |
 | `site.costingsUrl` | the release's own Service | Point pricing at a shared service instead of running one. |
 | `aicostings.enabled` | `true` | `false` renders no pricing service and no store; pair with `site.costingsUrl` or accept `COSTINGS_UNCONFIGURED`. |
@@ -157,6 +165,16 @@ a Dashboard that already owns it, server-side apply reports a field conflict
 with `kubectl-create`; that is the signal to use the path above, not to force
 the apply.
 
+### The recipes service
+
+The plugin chart can also install a read-only service that matches published
+recipes to hardware you have approved. It is off by default and needs a ConfigMap
+you supply, an image tag or digest you name, and permissions you grant: see
+[the chart](../plugin/chart/README.md#recipes) for the values and
+[Kubernetes prerequisites](kubernetes-prerequisites.md#matching-recipes-to-approved-hardware)
+for what the cluster must provide. Mirror its image for an air-gapped install
+(see below). It carries the recipe catalog from when it was built.
+
 The full install order — site, registration, dashboard rollout — and the failure
 modes are in [community plugin](community-plugin.md). What the cluster needs
 before a deployment from the page can become Ready is in
@@ -176,10 +194,14 @@ and merges them over the chart's defaults, so an upgrade gains new defaults and
 new workloads without dropping anything the release set. `--reuse-values` alone
 is refused: it discards the chart's defaults, which last worked while every
 value the templates read was already in the release. A release installed before
-`route.timeout` or, in chart 0.2.0, the pricing workloads is the case that fails
-first. An install that must not run the pricing service passes
+`route.timeout`, the pricing workloads (chart 0.2.0) or the deployment service is
+the case that fails first. An install that must not run the pricing service passes
 `--set aicostings.enabled=false`; one whose pricing lives elsewhere passes
-`site.costingsUrl` as well.
+`site.costingsUrl` as well. The same holds for the deployment service:
+`--set aimanifests.enabled=false`, with `site.aimanifestsUrl` when another one
+serves the site. Rendering a deployment artifact moved from the sizing service to
+this one, so a site that is upgraded needs it. A render request can fail while the
+site and service pods roll, and works on retry once they are ready.
 
 Removing the release deletes the site, the sizing service and, when rendered,
 the pricing service and its store. The plugin release is separate: its Service
@@ -234,12 +256,28 @@ helm upgrade configiq-fleet deploy/fleet -n configiq --reset-then-reuse-values \
   --set plugin.valuesConfigMap=configiq-plugin-values
 ```
 
+The updater can manage a plugin release that has the recipes service on: its
+Role covers the objects that service adds. It does not move the service's image,
+because the install names it (`recipes.image.tag` or `digest`) and the updater
+keeps what the release stores. Change that value to move it, and see the
+[fleet README](../deploy/fleet/README.md#the-plugin-release). Upgrade the fleet
+release before you turn the service on in the plugin values: an older release's
+Role cannot create the service's NetworkPolicy, and the plugin upgrade would fail
+and roll back.
+
 `release` then follows the newest `plugin-v*` tag as well as `vX.Y.Z`, and the
 plugin chart must leave `registration.manage=false`: the registration ConfigMap
 lives in the Dashboard's namespace, which the updater's Role does not cover, so
 it refuses a chart that renders one. A new bundle is served after the Dashboard
-restarts; the run prints the command, because that is outside its namespace
-too.
+restarts. By default the run prints the command, because that is outside its
+namespace; `plugin.restartDashboard=true` lets it do the restart itself, through
+one `patch` permission on the Dashboard Deployment, and `selfUpgrade.enabled=true`
+lets it keep its own release current on the `release` channel.
+
+`deploy/fleet/bootstrap.sh` sets a cluster up this way in one step — Dashboard,
+registration, the updater, the site and the plugin — and can be run again to
+change only what differs. See
+[Bootstrapping a cluster](../deploy/fleet/README.md#bootstrapping-a-cluster).
 
 [deploy/fleet/README.md](../deploy/fleet/README.md) lists the values, the
 permissions and the air-gapped workflow. Upgrading the site chart by hand is
@@ -250,6 +288,19 @@ still supported; the updater is a convenience, not a second contract.
 Mirror the images and pin them by digest, then point the optional features at
 in-cluster services or leave them unset:
 
+- The optional recipes service (`ghcr.io/redhat-performance/aimanifests`, installed
+  by the [plugin chart](../plugin/chart/README.md#recipes)) needs only its image.
+  It carries the published recipe catalog from when it was built and reads nothing
+  from the network at run time. Mirror it, set `recipes.image.repository`, and name
+  a tag or digest.
+- `AIMANIFESTS_GATEWAY_URL` names the service that renders the artifact behind
+  Download and Deploy. The release sets it to its own Service. Its image carries
+  the SDK, the pinned llm-d tree, `kustomize` and the model configs it reads, all
+  fetched when it was built, so it needs no egress; mirror it like the others.
+  With neither the release's Service nor `site.aimanifestsUrl`, the variable is
+  omitted so that `site.existingSecret` can still supply it. With no source at
+  all the site offers no deployment artifact rather than asking the sizing
+  service.
 - `AISIMULATORS_GATEWAY_URL` is always required for sizing. The release sets it
   to its own Service; an air-gapped install that uses a shared one sets
   `site.aisimulatorsUrl`. With neither, it is left unset and sizing reports

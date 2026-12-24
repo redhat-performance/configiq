@@ -24,15 +24,13 @@ does not import).
 | GET | `/backends` | Backend/engine versions and memory defaults (per `simulator`) |
 | GET | `/networks` | Network fabrics (per `simulator`; empty when it models none) |
 | GET | `/simulators` | Simulator identity, label, description, version, and revision |
-| GET | `/deploy/targets` | Deployment targets, their pins, and whether this deployment can render them |
-| POST | `/deploy` | Deployable artifact rendered from an evaluated `engine` section |
 
 `/recommend`, `/predict`, and `/estimate` accept an `include` query parameter for
 optional sections (`config`, `memory`, `engine`, `model_info`, `debug`);
 `/memory` accepts `debug`. See [Engine limits](#engine-limits-includeengine) for
 `engine`, [model architecture facts](#model-architecture-facts-includemodel_info)
-for `model_info`, [deployment artifacts](#deployment-artifacts-deploy) for
-`/deploy`, and [Replay artifacts](#replay-artifacts-includedebug) for `debug`.
+for `model_info`, [deployment artifacts](#deployment-artifacts-moved) for
+how an `engine` section becomes a deployment, and [Replay artifacts](#replay-artifacts-includedebug) for `debug`.
 
 Full spec: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 
@@ -54,14 +52,11 @@ curl http://localhost:7860/systems
 Use `--platform linux/arm64` on an arm64 host (or to emulate it on an amd64
 host).
 
-The image also exposes the simulator CLIs at stable paths, plus the inputs the
-deployment render gate needs:
+The image also exposes the simulator CLIs at stable paths:
 
 ```text
 /usr/local/bin/aisimulate
 /usr/local/bin/blis
-/usr/local/bin/kustomize        # 5.7.1, pinned release
-/opt/llm-d/<revision>/guides/   # pinned llm-d subtrees (AISIMULATORS_LLM_D_VENDOR_DIR)
 ```
 
 BLIS is copied from its published multi-arch release image, pinned by tag and
@@ -190,6 +185,37 @@ value is a 422. A value equal to the model's own checkpoint format (the catalog'
 out of the scenario, because the engine already prices the checkpoint in that
 format; only a different format is applied.
 
+`POST /memory` can also size a pool from an engine section a previous run
+reported instead of from the sizing fields. Send the section as `engine` (a
+sweep row's `candidates[].engine` or a result's `engine`), the `role` to size
+(`agg`, `prefill` or `decode`) and, optionally, the workload's `isl` and `osl`:
+
+- The role's parallelism, quantization and KV dtype, `max_num_seqs`, and memory
+  fraction are read from the section, so a client forwards what it saved and
+  never translates a limit into a memory-request field. A fraction the section
+  does not state falls back to the backend's documented default for AISim and to
+  the engine's own for BLIS.
+- A disaggregated section is sized one role per request, so a client asks once
+  per pool and reads each answer's `role`. A disaggregated section with no `role`
+  is a 422.
+- Sizing fields sent beside `engine` (`backend`, `backend_version`,
+  `max_num_tokens`, `max_batch_size`, the memory fraction, the parallel widths, the
+  quantization modes and `tolerance_fraction`) are a 422, as is a `model_path` that
+  is not the section's model. `tensor_parallel_size` and `max_num_seqs` must be stated, and
+  the served context is the section's `max_model_len` or else `isl + osl`; a
+  limit the section leaves unmodeled is never guessed. A pipeline or data width it
+  does not model is one, and the two MoE widths are forwarded only as a pair.
+- `isl` and `osl` together add `kv_per_request_bytes` to the answer:
+  `kv_size_per_token_bytes` (one rank's bytes per token) times `isl + osl`, so it
+  is one GPU's share of one request's KV cache.
+- The answer names the `simulator` and the `role` it sized, and a simulator
+  without the memory capability is refused as below.
+
+A Pareto sweep's `candidates[]` carry no memory block of their own (`configs[]`
+reports pool memory only for the rows it sizes, under `include=memory`); a client
+that needs a candidate's memory asks `POST /memory` with that candidate's
+`engine`, when it needs it.
+
 A request that names a simulator without a memory capability returns 422 instead
 of borrowing another simulator's answer. A simulator that reports no per-pool
 record answers with an empty `pools` list, and `warnings` carries anything the
@@ -237,6 +263,16 @@ answer, not the ones that did not. A GPU window the search skipped because the
 model did not fit is dropped the same way, so `run.sh` never stops before the
 window that answered.
 
+Candidate ids name what a row measured, not the order the simulator recorded it
+in: the deployment shape and the load it ran at. An aggregate row reads
+`agg-tp2-r8-sstep-c268` (tensor shards, then the widths that differ from their
+default — pipeline, attention data parallel, expert widths — replicas, strategy,
+concurrent requests); a prefill/decode row reads `pd-p2x1-d4x1-c16` (each pool's
+tensor shards and replica count, then the load). Both simulators use the same
+grammar; a dimension a simulator does not model is absent rather than defaulted,
+a row that never ran far enough to record a load omits the load segment, and a
+repeated shape gets a short numeric suffix in ledger order.
+
 
 ## Engine limits (`include=engine`)
 
@@ -275,97 +311,21 @@ evaluated. Its `max_model_len` is the per-sequence context capacity was sized
 for, not the model's larger native window, so one replica can hold it. A
 candidate the ledger kept no config for reports `engine: null`.
 
-This section is the sole input to `POST /deploy`, so the deployment is rendered
-from the same numbers the prediction reported.
+This section is the sole input to the render service's `POST /deploy`, so the
+deployment is rendered from the same numbers the prediction reported.
 
 
-## Deployment artifacts (`/deploy`)
+## Deployment artifacts moved
 
-`GET /deploy/targets` lists the targets this service can render; `POST /deploy`
-renders one. The request carries an `engine` section from `include=engine` and
-nothing else that changes sizing: the artifact is a deployment of the evaluated
-configuration, not a starting point for a new one.
+Rendering a deployment artifact from an evaluated `engine` section is not done by
+this service. `GET /deploy/targets` and `POST /deploy` are served by the
+[aimanifests service](../aimanifests/README.md#deployment-artifacts), which takes
+the same request and returns the same artifact, and the `engine` section this
+service returns with `include=engine` is the input. A caller that used to post to
+this service's `/deploy` posts to aimanifests instead:
+[migrating a direct caller](../aimanifests/README.md#migrating-from-aisimulators).
 
-| Target | Layout | Renders |
-|---|---|---|
-| `dynamo-dgd` | NVIDIA Dynamo | One `DynamoGraphDeployment` (aggregated: `VllmWorker`; disaggregated: `VllmPrefillWorker` + `VllmDecodeWorker`) |
-| `llm-d` | llm-d well-lit path | A Kustomize overlay over the pinned llm-d v1.0.0 guide base: `Deployment` when aggregated, `DisaggregatedSet` when disaggregated, plus the pinned router Helm release |
-| `llminferenceservice` | Serving resource | One `serving.kserve.io/v1alpha2` `LLMInferenceService`: `spec.template` when aggregated, `spec.template` + `spec.prefill` when disaggregated |
-
-`llm-d` is the service default: its catalog entry carries `is_default: true`
-so a client with no saved choice does not have to infer one from catalog order.
-A default the deployment marks unavailable is not usable, and a client falls
-back to the first available target.
-
-### Serving resources (`llminferenceservice`)
-
-This target renders the platform's own serving resource instead of a bundle. It
-needs no vendored tree and no `kustomize`, so it is available wherever the
-service runs. Its catalog entry states what a client must check before offering
-it, instead of hard-coding a product or a release:
-
-- `requires` names the API the target creates the resource with
-  (`serving.kserve.io/v1alpha2` `llminferenceservices`). A client resolves it by
-  discovery; an unresolvable one makes the target unavailable there.
-- `model_sources` lists the accepted model uri schemes with their acquisition
-  class. `pvc://` and `oci://` are mounted, `s3://` and `hf://` are copied in at
-  startup, and only `pvc` is `verifiable` — a preflight can confirm the claim
-  exists, never that the path inside it does.
-
-Two values are deliberately not invented:
-
-- **The image is left unset.** The target pins no engine release, so the
-  platform's serving template selects the image and the artifact reports that
-  the runtime version is unknown at render time. An `image` override is refused
-  unless `allow_engine_version_mismatch` is set, because this service cannot
-  check that the image runs the evaluated release. A requested image is
-  rendered on every pool.
-- **The startup probe is derived, or omitted.** With `model.weight_bytes` the
-  budget is twice the weight read at a conservative 100 MiB/s, floored at 60 s
-  and capped at 3600 s; `startup_probe_seconds` overrides it and is recorded as
-  caller-supplied. A rendered probe checks the model server's own `/health`
-  endpoint on port 8000 at the platform's probe cadence, because a budget alone
-  is not a probe a container can run. Without a weight size no probe is
-  rendered, and the artifact says startup is unbounded rather than guessing a
-  budget.
-
-The rendered resource always states `resources.requests` and `limits` for the
-accelerator: one `nvidia.com/gpu` per tensor-parallel rank. The serving
-controller does not derive a GPU request from `spec.parallelism`, so omitting it
-produces a pod that starts without a device.
-
-CPU, host memory and node placement are different: they are deployment
-decisions, not simulator estimates. `cpu_cores`, `memory_gib` and
-`node_selector` are rendered verbatim onto every pool when the caller states
-them, and left unset — for the platform's serving template to decide — when they
-are omitted. The checks and provenance report which of the two happened, so a
-reader can tell an assumption from a measurement.
-
-Request shapes this target refuses, with a reason, rather than approximating:
-
-- an evaluated backend that is not the one the target renders, whose argument
-  vocabulary the rendered flags belong to;
-- no `model.uri`, or a scheme it does not advertise;
-- `pipeline_parallel_size`, `data_parallel_size`, or a context-parallel width
-  beyond 1 (it places tensor parallelism on one pod per replica);
-- expert tensor parallelism that differs from tensor parallelism, or expert
-  parallelism beyond 1;
-- a replica count or topology the run marks `not-modeled`, which the target must
-  state (serving limits marked `not-modeled` are omitted so the engine's own
-  default applies);
-- an `extra_args` flag that restates a limit the section already states, or an
-  `env` entry that sets `VLLM_ADDITIONAL_ARGS`;
-- a stated `router` policy: the resource leaves routing to the platform's
-  serving template, so a policy the run routed with would not be installed;
-- `model` or `startup_probe_seconds` sent to a target that resolves the model
-  from the engine section, and `node_selector`, `cpu_cores` or `memory_gib` sent
-  to a target that renders its own pod template.
-
-`manifest` in the response is the object itself, alongside the same YAML in
-`files`. A client applies the object it was given; it never parses the file to
-rebuild one.
-
-### Model architecture facts (`include=model_info`)
+## Model architecture facts (`include=model_info`)
 
 `POST /recommend` and `POST /predict` accept `include=model_info`. The answer
 then carries a `model_info` section resolved from the same normalized model
@@ -425,103 +385,6 @@ expert metadata to zero is a complete dense checkpoint.
 The section is reported once, beside the evaluated answer, for every objective
 and for a Pareto sweep; it describes the request's model, not each candidate.
 Omitting the include leaves the field null.
-
-An llm-d bundle is self-contained: it carries the subtrees of llm-d v1.0.0
-(`378b42d18dabe0b9c4ced4e6f3670d93b52db08e`) that the overlay references,
-under `llm-d/` at their repository-relative paths, so the overlay's
-`../../../../../recipes/...` references resolve without a network fetch. The
-bundle-root `kustomization.yaml` is post-processed to set the install namespace,
-and, for a P/D layout, to replace the upstream base's moving `nightly` routing
-sidecar with the pinned
-`ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.0.0`.
-
-### The render gate
-
-Nothing is returned unverified. Every artifact is assembled in a scratch
-directory and checked before the response is written:
-
-| Check | What it proves |
-|---|---|
-| `kustomize-build` | A Kustomize target builds with the pinned tree, exactly as an installer would (skipped for a single-manifest target, whose assertions read the manifest directly). |
-| `resources` | The expected kinds rendered (`DynamoGraphDeployment`, `Deployment`, or `DisaggregatedSet`). |
-| `engine-limits` | Every evaluated limit and replica count appears in the rendered argv. |
-| `images` | The model-server image is the pinned one, and a P/D layout also pins the routing sidecar. |
-| `placeholders` | No upstream `REPLACE_*` placeholder survives. |
-| `install-references` | Every file `install.sh` passes to Helm with `-f` is in the bundle (Kustomize targets only). |
-| `router-config` | The router values the bundle installs embed the configuration text the evaluated run routed with. |
-
-A failed check is a 500 naming the check, not a bundle that breaks on apply.
-
-### Pins and refusals
-
-A target renders limits, not a simulator: the same `engine` section is
-renderable whichever simulator evaluated it, and `GET /deploy/targets` does not
-name one. A limit the run left to the pinned engine (`backend-default` with no
-value) is left to that engine: the artifact omits the flag when the generator
-can, and warns in the bundle that no evaluated value backs it. A setting whose
-deployment cannot be reproduced that way is refused.
-
-The `engine` section must be reproducible by the target. A target refuses with
-422 when:
-
-- a limit it must render is `not-modeled` or is a `backend-default` with no
-  value for a field the deployment cannot leave out (re-run the prediction, or
-  choose a target that models it);
-- the evaluated run states a limit the pinned generator does not render into the
-  model server's argv (`enable_chunked_prefill`, `kv_cache_dtype`, or
-  `quantization` when the source is `evaluated`), so deploying it would apply a
-  backend default the prediction did not use. Re-run the prediction without that
-  override;
-- its pinned image runs a different engine release than the evaluated one. Set
-  `allow_engine_version_mismatch: true` (and `image` when overriding the image)
-  to accept the difference: it is recorded in `PROVENANCE.md` and printed by
-  `preflight.sh`.
-- the generator refuses the evaluated topology (for example a token budget that
-  is not a multiple of 64).
-
-A target whose pinned inputs are absent from this deployment answers 503, and
-`GET /deploy/targets` reports `available: false` with the reason. Unknown target
-ids answer 404 with the list of ids.
-
-### Bundle contents
-
-`README.md`, `PROVENANCE.md` (every pin, the evaluated limits, the gate's
-checks, accepted warnings), `install.sh`, `preflight.sh`, and `verify.sh`, plus
-the manifests or overlay. The overlay's own files are the ones the rendered
-`kustomization.yaml` names — itself, the configurations it loads, and the
-patches it applies — so a file the overlay references cannot be left behind
-when a generator release adds one. `preflight.sh` is read-only and fails rather than
-installing into a cluster whose CRDs, GPUs, or Helm are missing; `verify.sh`
-waits for the rollout and queries `/v1/models`. `format=zip` returns the same
-files with executable modes preserved.
-
-The generator also produces benchmark artifacts (`k8s_bench.yaml`,
-`bench_run.sh`, `sflow.yaml`, `cli_args_*`, `run_0.sh`). They reproduce the
-measurement rather than deploy it, so they are left out and the artifact's
-warnings say so.
-
-### Running the render gate outside the container
-
-The gate needs kustomize (or `kubectl`) and the pinned llm-d tree. Fetch the tree
-once, then point the service at it:
-
-```bash
-export AISIMULATORS_LLM_D_VENDOR_DIR=/tmp/llm-d-vendor
-scripts/fetch-llm-d-vendor.sh          # vendors <dir>/378b42d1.../guides/...
-export AISIMULATORS_KUSTOMIZE_BIN=/usr/local/bin/kustomize   # optional
-```
-
-`AISIMULATORS_KUSTOMIZE_BIN` pins the binary when several are on `PATH`;
-otherwise the service prefers `kustomize` and falls back to `kubectl kustomize`.
-Without either, an llm-d render answers 503 rather than shipping unbuilt
-manifests. The image vendors the tree at `/opt/llm-d` and installs kustomize
-`5.7.1`; CI does the same before running the tests.
-
-`scripts/smoke_deploy_gate.py` renders both layouts with the pair the gate
-really uses, through the service's own command builder. CI runs it inside the
-arm64 image, which is the only job that starts that image: `/systems` answers
-whether or not the gate can build the vendored tree, so a missing vendor path or
-an unusable kustomize would otherwise reach a deployment host unnoticed.
 
 
 ## AISim backend versions
@@ -1138,11 +1001,11 @@ simulator.
 ### Pareto frontier provenance and availability
 
 Both simulators report `objective=pareto` in `/backends`. AISim samples the
-frontier. BLIS enumerates topology and closed-loop concurrency combinations,
-runs each through BLIS, and computes the measured non-dominated set over
+frontier. BLIS plans which topology and closed-loop concurrency combinations
+to run, runs them through BLIS, and computes the measured non-dominated set over
 throughput per user and throughput per GPU from those Results. That measured
 frontier is authoritative, and the response records `simulator="blis"` and
-`sweep.algorithm="enumerate"`. Neither simulator ever falls back to the other,
+`sweep.algorithm="screened_enumeration"`. Neither simulator ever falls back to the other,
 because a frontier computed by another simulator would be misattributed.
 
 BLIS additionally carries its fitted decision stage over the same Results. When
@@ -1153,9 +1016,53 @@ The prediction is rendered beside the measured frontier and never replaces it.
 `blis front` reads existing Results rather than running or measuring
 candidates; a model or chip outside the artifact's case context, or a figure
 the stage cannot fill, makes the whole report unavailable. The service then
-returns `front.available=false` with the named reason rather than a substituted
-or fabricated prediction. A point the simulator did not simulate can still be
-placed by the artifact's fallback and is marked `estimated`.
+returns `front.available=false` with a `reason_code` and a one-sentence
+`reason` rather than a substituted or fabricated prediction. A point the
+simulator did not simulate can still be placed by the artifact's fallback and is
+marked `estimated`.
+
+`front.reason_code` is a closed set, and `reason` is plain language for it with
+no command-line flags (the command's own diagnostic is logged, never returned):
+
+| `reason_code` | Meaning |
+|---|---|
+| `case_not_covered` | The artifact holds no figures for this model or this chip. The service does not supply them: the stage was fitted on those figures, so any value given for a model it never saw would be an invented extrapolation. |
+| `no_candidates` | The sweep produced no Result to predict from. |
+| `out_of_budget` | No time remained in the sweep's budget for the prediction. |
+| `timeout` | The prediction ran past its time limit. |
+| `failed` | The prediction could not be produced or read. |
+
+`reason_code` is null when the report is available, and a client that receives
+a code it does not know treats it as `failed`. The decision-stage artifact in the
+pinned BLIS build (commit `93da4b49`, `substrate/decision/artifact/artifact.json`)
+covers these catalog model names, on the chips `b200`, `b300`, `gb200`
+(`gb200-nvl72`), `gb300`, `h100`, and `h200`:
+
+| Family | Model names |
+|---|---|
+| DeepSeek-R1 | `deepseek-r1-0528`, `deepseek-r1-0528-fp4-v2`, `deepseek-r1-0528-nvfp4-v2` |
+| DeepSeek-V4-Pro | `deepseek-v4-pro`, `deepseek-v4-pro-0813`, `deepseek-v4-pro-nvfp4` |
+| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` |
+| GLM-5 | `glm-5`, `glm-5-nvfp4` |
+| GLM-5.1 | `glm-5.1-fp8`, `glm-5.1-nvfp4` |
+| GLM-5.2 | `glm-5.2`, `glm-5.2-fp8`, `glm-5.2-nvfp4`, `glm-5.2-nvfp4-fp8` |
+| GLM-5.3 | `glm-5.3`, `glm-5.3-mxfp4`, `glm-5.3-nvfp4` |
+| GLM-5.3-Flash | `glm-5.3-flash`, `glm-5.3-flash-nvfp4` |
+| gpt-oss-120b | `gpt-oss-120b` |
+| Kimi-K2.5 | `kimi-k2.5`, `kimi-k2.5-nvfp4` |
+| Kimi-K3 | `kimi-k3`, `kimi-k3-dspark` |
+| Kimi-K3.1 | `kimi-k3.1`, `kimi-k3.1-dspark` |
+| MiniMax-M2.5 | `minimax-m2.5`, `minimax-m2.5-nvfp4` |
+| MiniMax-M3 | `minimax-m3`, `minimax-m3-eagle3`, `minimax-m3-eagle3-gqa`, `minimax-m3-mxfp8`, `minimax-m3-nvfp4` |
+| MiniMax-M3.1-Flash | `minimax-m3.1-flash`, `minimax-m3.1-flash-dspark` |
+| Muse Spark | `muse-spark-open-816b-a42b`, `muse-spark-open-816b-a42b-nvfp4`, `muse-spark-open-dflash2`, `muse-spark-open-dspark` |
+| Qwen3.5-397B | `qwen3.5-397b-a17b`, `qwen3.5-397b-a17b-fp8`, `qwen3.5-397b-a17b-nvfp4`, `qwen3.5-397b-a17b-nvfp4-v2` |
+
+Every other model (Llama, Gemma, Qwen3-32B, and so on) and every other chip
+reports `case_not_covered`. A covered case can still be `extrapolated`: the
+artifact's certification coverage for it is then low, and a client must say so.
+Regenerate the table from the artifact's `case_context.models[*].names` when the
+pinned BLIS commit changes.
 
 The decision-stage artifact records the configuration dimensions its training
 varied.
@@ -1211,7 +1118,7 @@ For a Pareto result:
   (throughput per user vs throughput per GPU). Clients may recompute dominance
   only for a different axis or orientation, and must say so in the UI.
 - `front` is the optional decision-stage prediction over the same Results
-  (`available`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
+  (`available`, `reason_code`, `reason`, `points`, `certification`, `artifact`, `extrapolated`,
   `dimensions`, `front_basis`). Its `front_score` ranks points within one report
   and is not a probability. Read `basis` on each point before presenting a
   placement: `estimated` means the artifact's fallback answered because the
@@ -1234,8 +1141,36 @@ For a Pareto result:
   means the trial budget was spent. Exhaustion never means the search was
   exhaustive. `BLIS_PARETO_CONCURRENCY_LEVELS` overrides the
   closed-loop load grid.
+- A BLIS Pareto sweep plans which points of its topology-by-load grid to run
+  and reports `sweep.algorithm="screened_enumeration"`. `max_trials` is the full
+  grid and `evaluated` what ran. The rest are accounted for by `skipped_exact`
+  (points that cannot change the frontier: a pool with more workers than
+  requests in flight, or a load above one that clearly missed a latency bound),
+  `skipped_screened` (points of topologies another topology beat at every
+  anchor load, which is a heuristic) and `skipped_unrun` (the run cap or the
+  time budget stopped the plan); `anchor_concurrency` names the anchor loads and
+  `parallelism` how many simulator processes ran at once. The sizing goals'
+  own BLIS searches are unchanged and still report `enumerate`. See
+  [docs/pareto-validation.md](../../docs/pareto-validation.md#blis-sweeps) for
+  the rules and how they were validated.
 
-Pareto sweeps use `PARETO_MAX_TRIALS` (default 20), `PARETO_PARALLELISM`
+A BLIS sweep is deterministic: parallelism comes from configuration (the
+setting, lowered to the container's CPU quota and to what half its memory limit
+holds), never from the machine's load or core count, and the ledger comes back
+in the grid's order. It takes `BLIS_PARETO_BUDGET_SECONDS` (default 30; the
+request's `search_budget_seconds` and 60 are also ceilings),
+`BLIS_PARETO_PARALLELISM` (default 8), `BLIS_PARETO_MAX_RUNS` (default 400),
+`BLIS_PARETO_SCREENING` (`on`, or `off` to stop screening topologies out; the run
+cap and time budget still apply, so raise both to run every point that can be busy) and
+`BLIS_PARETO_SCREEN_TOLERANCE` (default 0.10). A plan is about 250 simulator
+runs, roughly fifty CPU-seconds, so a container limited to one CPU cannot finish
+one in the default budget: it returns the anchor loads only, with
+`budget_exhausted=true` and the points it did not reach in `skipped_unrun`. Give
+the pod at least two CPUs, or raise the budget.
+
+Pareto sweeps use `PARETO_MAX_TRIALS` (default 30 when the request enforces a
+latency bound, about 24 seconds; 40 when it does not, about 30 seconds, in waves of
+eight trials), `PARETO_PARALLELISM`
 (default 8), `PARETO_CANDIDATE_TIMEOUT_S` (default 8), and
 `PARETO_MAX_CONCURRENCY` (default 2 concurrent sweeps per worker, returning 429
 when exceeded). `PARETO_ALGORITHM` selects `random` (default) or `bayesian`; the

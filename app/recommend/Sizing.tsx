@@ -27,11 +27,14 @@ import { FrontierPanel } from '@/components/frontier/FrontierPanel';
 import { CapacityOptionsPanel } from '@/components/capacity/CapacityOptionsPanel';
 import { useCatalog, engineVersionSupport } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
-import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { TestedGpuEmptyState } from '@/components/ui/TestedGpuEmptyState';
+import { useTestedSystemRestore } from '@/lib/hooks/useTestedSystemRestore';
+import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
 import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
-import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useDeploymentPricer } from '@/lib/hooks/useDeploymentPricer';
+import { describeDeploymentCost, HARDWARE_SCOPE_NOTE } from '@/lib/deployment-cost/presentation';
 import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
@@ -51,15 +54,16 @@ import { isSizingProjection } from '@/lib/pareto/recommendation';
 import { statusForModel, type ModelCheckStatus, type ModelStatusCheck } from '@/lib/model-status';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton, DeploymentDialog } from '@/components/deploy/ClusterDeployButton';
 import { DeployArtifactDialog } from '@/components/deploy/DeployArtifactDialog';
 import { useEmbed } from '@/contexts/EmbedContext';
 import type { Candidate } from '@/lib/types/pareto';
 import { buildRecommendEntry, sizingGoalFrom } from '@/lib/comparison/recommend-entry';
-import { buildCandidateEntry } from '@/lib/comparison/candidate-entry';
+import { buildCandidateEntry, candidateDeploymentShape } from '@/lib/comparison/candidate-entry';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { FABRIC_NONE } from '@/lib/deep-links/common';
 import { recommendLink, type RecommendLinkValues } from '@/lib/deep-links/pages';
 import { defineAccessors } from '@/lib/deep-links/shared-view';
@@ -69,7 +73,7 @@ import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { Term } from '@/app/predict/performanceHelpers';
 import { FieldHelp } from '@/components/ui/FieldHelp';
-import { AMORT_MONTHS_5YR, HOURS_PER_MONTH, formatLatencyBound } from '@/lib/utils/format';
+import { formatLatencyBound } from '@/lib/utils/format';
 
 /** Offered rate a demand run starts from; the UI labels it as the default. */
 const DEFAULT_DEMAND_RATE = 10;
@@ -238,16 +242,16 @@ function useCountUp(target: number, duration = 750, decimals = 0) {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Sizing() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, pricingSource, preferredCloudProvider, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
-  // A framed deployment follows the dashboard's capability reply; a standalone
-  // one follows the experimental setting. Every deployment action on the page
-  // uses this one value so the header, the rows and the dialogs cannot disagree.
-  const deployEnabled = canDeploy || deploymentEnabled;
-  const costings = useCostings(costingsEnabled, pricingSource);
   const capabilities = useCapabilities();
+  // A framed deployment follows the dashboard's capability reply; a standalone
+  // one follows whether this deployment can render artifacts. Every deployment
+  // action on the page uses this one value so the header, the rows and the
+  // dialogs cannot disagree.
+  const deployEnabled = canDeploy || capabilities.deploy.available;
   const { modelOptions: allCatalogModels, gpuOptions: allCatalogGpus, modelSpecs, networkOptions, simulatorSupport, simulators, objectives: catalogObjectives, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
   // A simulator may price only a subset of the catalog. Its override narrows
   // the pickers; no override means the top-level catalog is its support.
@@ -278,7 +282,7 @@ export default function Sizing() {
     inferenceBackend === 'vllm' ? 'vLLM' : inferenceBackend,
     backendVersion || engineBackend?.defaultVersion,
   ].filter(Boolean).join(' ');
-  const { pairs: testedPairs, validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
+  const { pairs: testedPairs, validatedModelIds, isLoading: testedModelsLoading, isAvailable: testedModelsAvailable } = useTestedModels();
   const MODEL_OPTIONS = catalogModels;
   const [networkFabric, setNetworkFabric] = React.useState<string | null>(null);
   const availableNetworks = support?.networks ?? networkOptions;
@@ -292,6 +296,7 @@ export default function Sizing() {
 
   // Input state
   const [model, setModel] = React.useState('');
+  const [testedOnly, setTestedOnly] = React.useState(false);
   // Persist the model only after a pick in this tool. Filter-driven
   // replacements must not overwrite the cross-tool default.
   const modelTouched = React.useRef(false);
@@ -304,12 +309,12 @@ export default function Sizing() {
   // Track readiness separately from the value: an intentionally empty saved
   // default is a valid, settled state.
   const modelFromSettings = React.useRef(false);
-  const [modelFromSettingsApplied, setModelFromSettingsApplied] = React.useState(false);
+  const [settingsDefaultsApplied, setSettingsDefaultsApplied] = React.useState(false);
   React.useEffect(() => {
     if (!hydrated || modelFromSettings.current) return;
     modelFromSettings.current = true;
     setModel(settingsDefaultModel);
-    setModelFromSettingsApplied(true);
+    setSettingsDefaultsApplied(true);
   }, [hydrated, settingsDefaultModel]);
   const [gpuSystem, setGpuSystem] = React.useState('');
   const [gpuReady, setGpuReady] = React.useState(false);
@@ -320,11 +325,19 @@ export default function Sizing() {
     () => new Set(testedPairs.filter(pair => pair.modelId === model).map(pair => pair.systemId)),
     [testedPairs, model],
   );
+  const validatedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel({ pairs: testedPairs }, model)),
+    [testedPairs, model],
+  );
   const selectableGpus = React.useMemo(
-    () => testedSystemsFirst(catalogGpus, testedSystemsForModel),
-    [catalogGpus, testedSystemsForModel],
+    () => testedOnly
+      ? catalogGpus.filter(gpu => validatedSystemsForModel.has(gpu.systemId))
+      : testedSystemsFirst(catalogGpus, testedSystemsForModel),
+    [catalogGpus, testedSystemsForModel, testedOnly, validatedSystemsForModel],
   );
 
+  const gpuOptionsLoading = catalogLoading || (testedOnly && testedModelsLoading);
+  const testedGpuEmpty = testedOnly && !gpuOptionsLoading && selectableGpus.length === 0;
   // Start from the system remembered across tools. A saved system the current
   // simulator cannot offer falls back to the first selectable one without
   // replacing the stored preference.
@@ -526,6 +539,12 @@ export default function Sizing() {
   const markInputsDirty = () => {
     if (primaryResult || isLoading || frontier.status !== 'idle') setInputsDirty(true);
   };
+  const { onTestedOnlyChange, forgetPreviousSystem } = useTestedSystemRestore({
+    system: gpuSystem,
+    catalog: catalogGpus,
+    setTestedOnly,
+    restoreSystem: value => { setGpuSystem(value); markInputsDirty(); },
+  });
 
   // Clearing a pinned mode must narrow nothing, the fabric included: a
   // remembered "None" is the aggregate-only choice being left behind, and
@@ -661,7 +680,11 @@ export default function Sizing() {
 
   // Fetch live pricing
 
+  const selectedGpuIsSelectable = selectableGpus.some(gpu => gpu.systemId === gpuSystem);
   const currentGpuOption = selectableGpus.find(g => g.systemId === gpuSystem) ?? selectableGpus[0] ?? null;
+  const resultSystemId = params?.system ?? gpuSystem;
+  const resultGpuLabel = allCatalogGpus.find(gpu => gpu.systemId === resultSystemId)?.label
+    ?? (resultSystemId || currentGpuOption?.label || 'GPU system');
 
   // The failure explains the request that was submitted, not whatever the form
   // holds after the user edits it. Spell the submitted values for display, and
@@ -674,25 +697,32 @@ export default function Sizing() {
   }), [params, allCatalogGpus]);
 
   React.useEffect(() => {
-    if (!gpuReady || selectableGpus.length === 0) return;
-    if (!selectableGpus.some(gpu => gpu.systemId === gpuSystem)) {
-      setGpuSystem(selectableGpus[0].systemId);
+    if (!gpuReady || gpuOptionsLoading || (!testedOnly && selectableGpus.length === 0)) return;
+    const nextSystem = selectableGpus.some(gpu => gpu.systemId === gpuSystem)
+      ? gpuSystem
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextSystem !== gpuSystem) {
+      setGpuSystem(nextSystem);
+      if (primaryResult || isLoading || frontier.status !== 'idle') setInputsDirty(true);
     }
-  }, [gpuReady, gpuSystem, selectableGpus]);
+  }, [gpuReady, gpuOptionsLoading, gpuSystem, selectableGpus, testedOnly, primaryResult, isLoading, frontier.status]);
+
+  const restoreLinkedSystem = React.useEffectEvent((pending: string) => {
+    if (gpuSystem === pending) return;
+    setGpuSystem(pending);
+    markInputsDirty();
+  });
 
   // Accepting a shared simulator narrows the catalog, and the effect above
   // replaces a system that simulator does not offer. Put the linked system back
   // once it is selectable; declare this after the replacement so it wins.
   React.useEffect(() => {
     const pending = pendingLinkedSystem.current;
-    if (!pending) return;
+    if (!pending || gpuOptionsLoading) return;
     if (!selectableGpus.some(option => option.systemId === pending)) return;
     pendingLinkedSystem.current = null;
-    setGpuSystem(pending);
-    markInputsDirty();
-    // The catalog narrowing is what matters here, not a keystroke.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectableGpus]);
+    restoreLinkedSystem(pending);
+  }, [gpuOptionsLoading, selectableGpus]);
 
   const classifierInput = React.useMemo<CanonicalClassifierInput | null>(() => {
     if (!result || !params) return null;
@@ -806,6 +836,7 @@ export default function Sizing() {
       },
     },
     system: { read: () => gpuSystem || undefined, write: setGpuSystem },
+    testedOnly: { read: () => testedOnly ? 'on' : undefined, write: value => setTestedOnly(value === 'on') },
     goal: { read: () => goal, write: setGoal },
     isl: {
       read: () => isl,
@@ -913,10 +944,10 @@ export default function Sizing() {
   // the session by `useLinkProvenance` instead of by this form.
   const shared = useSharedView(recommendLink, {
     fields: linkFields,
-    ready: hydrated && gpuReady && modelFromSettingsApplied && !catalogLoading,
+    ready: hydrated && gpuReady && settingsDefaultsApplied && !catalogLoading,
     defaults: RECOMMEND_LINK_DEFAULTS,
     // A link that predates the system-prompt default described a cold request.
-    absent: { prefix: 0 },
+    absent: { prefix: 0, testedOnly: 'off' },
     provenance: {
       simulator: simulator || undefined,
       backend: inferenceBackend,
@@ -924,6 +955,7 @@ export default function Sizing() {
     },
     // A retained result no longer matches the form the link just described.
     onApplied: () => {
+      forgetPreviousSystem();
       // A new link supersedes any system still waiting on an accepted
       // simulator; carrying it over would rewrite a different view.
       pendingLinkedSystem.current = null;
@@ -937,10 +969,11 @@ export default function Sizing() {
   // applies the shared backend and version to this view only.
   const { sharedSimulator, acceptSharedSimulator } = useLinkProvenance(
     () => shared.parsed?.values ?? null,
-    hydrated && gpuReady && modelFromSettingsApplied && !catalogLoading,
+    hydrated && gpuReady && settingsDefaultsApplied && !catalogLoading,
   );
 
   const useSharedSimulator = () => {
+    forgetPreviousSystem();
     // The catalog narrows to the shared simulator on the next render, which
     // replaces a system that simulator does not offer. Keep the linked system
     // to re-apply once it is selectable again, and mark any visible output
@@ -968,7 +1001,7 @@ export default function Sizing() {
     && servingModeChoice != null
     && reportedServingMode !== servingModeChoice;
   React.useEffect(() => {
-    if (!hydrated || !modelFromSettingsApplied || catalogLoading || !params || !hasDisplayedResult) return;
+    if (!hydrated || !settingsDefaultsApplied || catalogLoading || !params || !hasDisplayedResult) return;
     if (checkedSubmittedParams.current === params) return;
     checkedSubmittedParams.current = params;
     const currentObjective = isCapacity
@@ -1001,7 +1034,7 @@ export default function Sizing() {
       servingMode,
     });
     if (!matches) setInputsDirty(true);
-  }, [hydrated, modelFromSettingsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, goal, fabricRequired, disaggSupported, fabricSelectionInput]);
+  }, [hydrated, settingsDefaultsApplied, catalogLoading, params, hasDisplayedResult, model, gpuSystem, isl, osl, ttft, tpot, targetConcurrency, demandRate, prefix, maxSeqLen, prefillMaxSeqLen, decodeMaxSeqLen, servingMode, disaggregatedView, requestLatency, isCapacity, isDemand, goal, fabricRequired, disaggSupported, fabricSelectionInput]);
 
   const sizingObjective: RecommendObjective = isCapacity
     ? 'concurrency_capacity'
@@ -1070,7 +1103,16 @@ export default function Sizing() {
     startSizing(buildRecommendParams());
   };
 
+  const paretoBlockedReason = paretoDisabledReason
+    ?? (isLoading ? 'Wait for the current calculation to finish.' : null)
+    ?? (gpuOptionsLoading ? 'Wait for the GPU catalog to load.' : null)
+    ?? (!selectedGpuIsSelectable ? 'Choose an available GPU system to run a Pareto sweep.' : null)
+    ?? (simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL ||
+      invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) ||
+      invalidParetoInputs ? 'Review the sizing inputs before running a Pareto sweep.' : null);
+
   const handlePareto = () => {
+    if (paretoBlockedReason) return;
     setInputsDirty(false);
     // A sweep rejects the mode field, so it reads only the fabric the selected
     // view submits; the response reports which deployments the search covered.
@@ -1093,18 +1135,20 @@ export default function Sizing() {
     ? demandConcurrencySummary
     : measuredConcurrency != null ? `${measuredConcurrency} concurrent users` : 'concurrency not measured';
 
-  const hwCost = costings.gpuHardwareCosts.get(gpuSystem)?.new_usd ?? null;
-  const amortizedHwPerHour = hwCost != null ? hwCost / (AMORT_MONTHS_5YR * HOURS_PER_MONTH) : null;
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(gpuSystem), preferredCloudProvider);
-  const pricePerHour = resolvedCloudRate?.rate ?? amortizedHwPerHour ?? null;
-  const rateBasis = resolvedCloudRate
-    ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
-    : amortizedHwPerHour != null ? 'amortized hardware (5-year)'
-    : '';
-  // Cost is for the whole deployment, so use the aggregate GPU total
-  // (replicas × gpus/replica), not per-replica/per-worker.
-  const numGpus = result?.recommendation.gpusNeeded ?? 0;
-  const monthlyCost = pricePerHour != null ? numGpus * pricePerHour * HOURS_PER_MONTH : null;
+  // Cost is for the whole deployment: whole replicas billed as whole rented
+  // instances or bought as whole servers, from the same offers Hybrid savings uses.
+  const costingAvailable = costingsEnabled && capabilities.costings.available;
+  const pricer = useDeploymentPricer(costingAvailable);
+  const costShape = result
+    ? {
+      systemId: resultSystemId,
+      gpusPerReplica: result.recommendation.gpusPerReplica,
+      replicas: result.recommendation.replicasNeeded,
+    }
+    : null;
+  const costTdp = allCatalogGpus.find(option => option.systemId === resultSystemId)?.tdpWatts ?? null;
+  const deploymentCost = costShape ? pricer.price(costShape, costTdp) : null;
+  const costTiles = deploymentCost ? describeDeploymentCost(deploymentCost) : null;
   const demandOutputTokPerSecond = isDemand ? demandRate * osl : 0;
   // Capacity reserves the peak context a resident sequence can reach. Prefix
   // caching does not shrink that, so it is not subtracted.
@@ -1178,15 +1222,11 @@ export default function Sizing() {
     });
   };
 
-  const pricingFor = (systemId: string) => ({
-    cloudRate: resolveCloudRate(costings.gpuCloudRates.get(systemId), preferredCloudProvider)?.rate ?? null,
-    hardwareCostUsd: costings.gpuHardwareCosts.get(systemId)?.new_usd ?? null,
-  });
+  const systemTdp = (systemId: string) => allCatalogGpus.find(option => option.systemId === systemId)?.tdpWatts ?? null;
 
   const buildResultEntry = (): ComparisonEntry | null => {
     if (result == null || params == null || isLoading || inputsDirty) return null;
     const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     return buildRecommendEntry({
       link: savedRunLink(result.simulator),
       model: params.model_path,
@@ -1195,8 +1235,11 @@ export default function Sizing() {
       backend: params.backend ?? inferenceBackend,
       backendVersion: params.backend_version ?? null,
       goal: sizingGoalFrom(params),
-      cloudRatePerHour: cloudRate,
-      hardwareCostUsd,
+      costing: pricer.costing({
+        systemId: params.system,
+        gpusPerReplica: result.recommendation.gpusPerReplica,
+        replicas: result.recommendation.replicasNeeded,
+      }, systemTdp(params.system)),
       result,
       modelInfo: result.modelInfo ?? null,
       deploymentModelConfigData: params.model_config ?? null,
@@ -1209,7 +1252,6 @@ export default function Sizing() {
     const gpus = candidate.used_gpus;
     if (gpus == null) return null;
     const systemOption = selectableGpus.find(option => option.systemId === params.system);
-    const { cloudRate, hardwareCostUsd } = pricingFor(params.system);
     const runBackend = candidate.engine?.backend ?? params.backend ?? inferenceBackend;
     return buildCandidateEntry({
       link: savedRunLink(candidate.simulator, runBackend),
@@ -1220,8 +1262,7 @@ export default function Sizing() {
       backendVersion: params.backend_version ?? null,
       workload: { isl: params.isl, osl: params.osl },
       gpus,
-      cloudRatePerHour: cloudRate,
-      hardwareCostUsd,
+      costing: pricer.costing(candidateDeploymentShape(candidate, params.system, gpus), systemTdp(params.system)),
       candidate,
       modelInfo: frontier.status === 'ready' ? frontier.modelInfo ?? null : null,
       deploymentModelConfigData: params.model_config ?? null,
@@ -1241,46 +1282,42 @@ export default function Sizing() {
   return (
     <div className={styles.page}>
       {/* ─── Header ─── */}
+      <PageActions>
+        <SaveToComparisonButton
+          buildEntry={buildSavedEntry}
+          disabledReason={save.disabledReason}
+          accessibleName={save.accessibleName ?? undefined}
+        />
+        {canDeploy
+          ? <ClusterDeployButton
+            engine={deploy.target?.engine ?? null}
+            system={deploy.target?.system ?? ''}
+            isl={deploy.target?.isl ?? 0}
+            osl={deploy.target?.osl ?? 0}
+            concurrency={deploy.target?.concurrency ?? null}
+            disabledReason={deploy.disabledReason}
+            modelConfigData={deploy.target?.modelConfigData ?? null}
+            accessibleName={deploy.target?.accessibleName ?? undefined}
+          />
+          : deployEnabled && <DownloadManifestButton
+            engine={deploy.target?.engine ?? null}
+            system={deploy.target?.system ?? ''}
+            isl={deploy.target?.isl ?? 0}
+            osl={deploy.target?.osl ?? 0}
+            concurrency={deploy.target?.concurrency ?? null}
+            modelConfigData={deploy.target?.modelConfigData ?? null}
+            disabledReason={deploy.disabledReason}
+            accessibleName={deploy.target?.accessibleName ?? undefined}
+          />
+        }
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-          <div>
-            <h1 className="gc-page-title">Recommend sizing</h1>
-            <p className={styles.subtitle}>
-              Start with just a model name — we fill the rest, then let you tune every assumption.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-            <SaveToComparisonButton
-              buildEntry={buildSavedEntry}
-              disabledReason={save.disabledReason}
-              accessibleName={save.accessibleName ?? undefined}
-            />
-            {canDeploy
-              ? <ClusterDeployButton
-                engine={deploy.target?.engine ?? null}
-                system={deploy.target?.system ?? ''}
-                isl={deploy.target?.isl ?? 0}
-                osl={deploy.target?.osl ?? 0}
-                concurrency={deploy.target?.concurrency ?? null}
-                disabledReason={deploy.disabledReason}
-                modelConfigData={deploy.target?.modelConfigData ?? null}
-                accessibleName={deploy.target?.accessibleName ?? undefined}
-              />
-              : deploymentEnabled && <DeployArtifactButton
-                engine={deploy.target?.engine ?? null}
-                system={deploy.target?.system ?? ''}
-                isl={deploy.target?.isl ?? 0}
-                osl={deploy.target?.osl ?? 0}
-                concurrency={deploy.target?.concurrency ?? null}
-                modelConfigData={deploy.target?.modelConfigData ?? null}
-                disabledReason={deploy.disabledReason}
-                accessibleName={deploy.target?.accessibleName ?? undefined}
-              />
-            }
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">Recommend sizing</h1>
+        <p className={styles.subtitle}>
+          Start with just a model name — we fill the rest, then let you tune every assumption.
+        </p>
       </div>
 
       {linkWarnings.length > 0 && <WarningPanel warnings={linkWarnings} />}
@@ -1306,13 +1343,30 @@ export default function Sizing() {
               items={modelItems}
               placeholder="e.g. meta-llama/Llama-3.1-70B-Instruct"
               allowCustom
-                supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+              supportedModels={testedModelsAvailable || testedOnly ? validatedModelIds : undefined}
+              testedOnly={testedOnly}
+              onTestedOnlyChange={onTestedOnlyChange}
               hfToken={hfToken}
             />
           </div>
 
-          <GpuSystemInput id="adv-gpu" value={gpuSystem} onChange={(value) => { setGpuSystem(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} />
+          <GpuSystemInput
+            id="adv-gpu"
+            value={gpuSystem}
+            onChange={value => {
+              pendingLinkedSystem.current = null;
+              forgetPreviousSystem();
+              setGpuSystem(value);
+              markInputsDirty();
+              if (value) setDefaultSystem(value);
+            }}
+            gpuOptions={selectableGpus}
+            testedSystemIds={[...validatedSystemsForModel]}
+            preferredSystemIds={[...testedSystemsForModel]}
+            emptyLabel={testedGpuEmpty ? 'No tested GPU systems for this model.' : undefined}
+          />
         </div>
+        {testedGpuEmpty && <TestedGpuEmptyState registryAvailable={testedModelsAvailable} />}
 
         {simulatorUnavailable && (
           <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
@@ -1432,28 +1486,14 @@ export default function Sizing() {
           <Button
             variant="secondary"
             onClick={handlePareto}
-            isDisabled={
-              isLoading ||
-              simulatorUnavailable ||
-              !paretoSupported ||
-              isCapacity ||
-              modelUnsupported ||
-              !model.includes('/') ||
-              invalidISL ||
-              invalidOSL ||
-              invalidPrefix ||
-              invalidMaxSeqLen ||
-              (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) ||
-              catalogLoading ||
-              invalidParetoInputs
-            }
+            isDisabled={paretoBlockedReason != null}
           >
             {isLoading && runMode === 'pareto' ? 'Running Pareto...' : 'Pareto frontier'}
           </Button>
           <Button
             variant="primary"
             onClick={handleCalculate}
-            isDisabled={isLoading || simulatorUnavailable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || catalogLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
+            isDisabled={isLoading || simulatorUnavailable || !selectedGpuIsSelectable || modelUnsupported || !model.includes('/') || invalidISL || invalidOSL || invalidPrefix || invalidMaxSeqLen || (disaggregatedView && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen)) || gpuOptionsLoading || (isDemand ? invalidDemandRate : isCapacity ? invalidConcurrency : (invalidTTFT || invalidTpot || invalidConcurrency || invalidLatency))}
           >
             {isLoading && runMode === 'sizing' ? 'Calculating...' : 'Calculate'}
           </Button>
@@ -1463,7 +1503,7 @@ export default function Sizing() {
             Shared prefix cannot exceed the input length or context limit.
           </div>
         )}
-        {paretoDisabledReason && (
+        {settingsDefaultsApplied && !catalogLoading && paretoDisabledReason && (
           <div style={{ fontSize: 13, color: 'var(--gc-text-2)', marginTop: 6, textAlign: 'right' }}>
             {paretoDisabledReason}
           </div>
@@ -1940,7 +1980,7 @@ export default function Sizing() {
                     </Label>
                   </span>
                   <span className={styles.tileValue} data-testid="recommend-gpus">
-                    {gpuCount}<span className={styles.tileUnit}>× {currentGpuOption.label}</span>
+                    {gpuCount}<span className={styles.tileUnit}>× {resultGpuLabel}</span>
                   </span>
                   <span className={styles.tileSub}>
                     {result.mode === 'disagg'
@@ -2274,34 +2314,39 @@ export default function Sizing() {
               }
             />}
 
-            {/* Est. monthly cost — only when costings is enabled, the deployment
-                has a pricing service, and a rate is available */}
-            {costingsEnabled && capabilities.costings.available && monthlyCost != null && pricePerHour != null && (
-              <FlipTile
-                front={
-                  <>
-                    <span className={styles.tileLabel}><DollarSignIcon /> Est. monthly cost</span>
-                    <span className={styles.tileValue}>
-                      ${Math.round(monthlyCost).toLocaleString()}<span className={styles.tileUnit}>/mo</span>
-                    </span>
-                    <span className={styles.tileSub}>
-                      {numGpus} × ${pricePerHour.toFixed(2)}/hr{rateBasis && ` · ${rateBasis}`}
-                    </span>
-                  </>
-                }
-                back={
-                  <>
-                    <div className={styles.backTitle}>Monthly cost</div>
-                    <div className={styles.formula}>
-                      GPUs: <span className={styles.em}>{numGpus}</span><br />
-                      rate: <span className={styles.em}>${pricePerHour.toFixed(2)}/GPU-hr</span><br />
-                      hours/mo: <span className={styles.em}>{HOURS_PER_MONTH}</span><br />
-                      total = <span className={styles.em}>${Math.round(monthlyCost).toLocaleString()}/mo</span>
-                    </div>
-                  </>
-                }
-              />
-            )}
+            {/* Hardware cost — only when costings is enabled and the deployment has
+                a pricing service. Each path is a whole-unit price from the offer
+                catalogue; a path with no price says why below the tiles. */}
+            {costTiles && (['rented', 'owned'] as const).map(path => {
+              const tile = costTiles[path];
+              if (tile.status !== 'priced' || tile.monthlyUsd == null) return null;
+              const label = path === 'rented' ? 'Rented GPU cost' : 'Purchased hardware cost';
+              return (
+                <FlipTile
+                  key={path}
+                  front={
+                    <>
+                      <span className={styles.tileLabel}><DollarSignIcon /> {label}</span>
+                      <span className={styles.tileValue}>
+                        ${Math.round(tile.monthlyUsd).toLocaleString()}<span className={styles.tileUnit}>/mo</span>
+                      </span>
+                      <span className={styles.tileSub}>{tile.basis}</span>
+                    </>
+                  }
+                  back={
+                    <>
+                      <div className={styles.backTitle}>{label}</div>
+                      <div className={styles.formula}>
+                        {tile.detail.map(line => <React.Fragment key={line}>{line}<br /></React.Fragment>)}
+                        {tile.fiveYearUsd != null && <>5-year total: <span className={styles.em}>${Math.round(tile.fiveYearUsd).toLocaleString()}</span><br /></>}
+                        {tile.priceNotes.map(note => <React.Fragment key={note}>{note}<br /></React.Fragment>)}
+                        <br />{HARDWARE_SCOPE_NOTE}
+                      </div>
+                    </>
+                  }
+                />
+              );
+            })}
           </div>
 
           {result.mode === 'disagg' && (result.phases.prefill || result.phases.decode || result.phases.encode) && (
@@ -2326,11 +2371,23 @@ export default function Sizing() {
             </div>
           )}
 
-          {costingsEnabled && capabilities.costings.available && monthlyCost == null && (
-            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-3)' }}>
-              <DollarSignIcon /> Cloud rate and hardware cost unavailable for this GPU —
-              pick a provider on the Cost sources page or choose a GPU with published rates
-              to see the estimated monthly cost.
+          {costingAvailable && pricer.isLoading && (
+            <div className={styles.card} role="status" style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Loading hardware prices…
+            </div>
+          )}
+
+          {costingAvailable && !pricer.isLoading && pricer.error != null && !pricer.ready && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon /> Hardware prices could not be loaded: {pricer.error}
+            </div>
+          )}
+
+          {costTiles && (costTiles.rented.status === 'unavailable' || costTiles.owned.status === 'unavailable') && (
+            <div className={styles.card} style={{ marginBottom: 24, fontSize: '13px', color: 'var(--gc-text-2)' }}>
+              <DollarSignIcon />{' '}
+              {costTiles.rented.status === 'unavailable' && <>Rented GPU cost unavailable: {costTiles.rented.unavailableReason} </>}
+              {costTiles.owned.status === 'unavailable' && <>Purchased hardware cost unavailable: {costTiles.owned.unavailableReason}</>}
             </div>
           )}
 
@@ -2415,7 +2472,7 @@ export default function Sizing() {
         <CapacityOptionsPanel
           options={capacityOptions}
           selectedOptionId={selectedCapacityOption?.optionId ?? null}
-          gpuLabel={currentGpuOption?.label ?? gpuSystem}
+          gpuLabel={resultGpuLabel}
           onSelect={setSelectedCapacityOptionId}
         />
       )}
@@ -2424,16 +2481,13 @@ export default function Sizing() {
       {runMode === 'pareto' && (
         <FrontierPanel
           state={frontier}
-          gpuLabel={
-            selectableGpus.find(option => option.systemId === params?.system)?.label
-            ?? params?.system
-            ?? currentGpuOption?.label
-            ?? gpuSystem
-          }
+          gpuLabel={resultGpuLabel}
           onRetry={handlePareto}
+          retryDisabledReason={paretoBlockedReason}
           elapsed={elapsed}
           timeoutSeconds={gatewayTimeout}
           deployEnabled={deployEnabled}
+          deployAction={canDeploy ? 'deploy' : 'download'}
           onDeploy={setDeployCandidate}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}

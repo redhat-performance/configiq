@@ -1,5 +1,6 @@
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
+import type { ComparisonCostBasis } from '../deployment-cost/basis'
 
 /**
  * The comparison set: result snapshots a reader chose to keep.
@@ -21,7 +22,7 @@ export const COMPARISON_SCHEMA_VERSION = 3 as const
 /** The schema version this build can still read. */
 export const COMPARISON_READABLE_VERSIONS = [1, 2, 3] as const
 
-/** Browser-local storage key. Nothing is sent to a ConfigIQ service. */
+/** Browser-local storage key. The set is never stored by a ConfigIQ service. */
 export const COMPARISON_STORAGE_KEY = 'gc-comparison-set'
 
 /** At most this many entries; a save that would exceed it is refused. */
@@ -135,6 +136,12 @@ export interface ComparisonEntryBase {
    * none; the comparison offers a deploy action only for entries that carry it.
    */
   deployment?: ComparisonDeployment | null
+  /**
+   * How the cost figures were priced: the offer, whole units, source and
+   * assumptions. Absent on an entry saved before it existed, which is read as a
+   * legacy per-GPU estimate and never presented as a whole-unit price.
+   */
+  costBasis?: ComparisonCostBasis | null
 }
 
 /** A snapshot of a sizing recommendation or a standalone prediction. */

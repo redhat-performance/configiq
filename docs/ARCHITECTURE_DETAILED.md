@@ -18,6 +18,7 @@ Next.js App Router
   |-- same-origin /api route handlers
   |     |-- AISimulators proxy and response adapters
   |     |-- aicostings proxies
+  |     |-- deployment artifact proxies
   |     |-- model config lookup (configured model source)
   |     `-- application metrics, capabilities, and health
   |
@@ -26,6 +27,10 @@ Next.js App Router
 
 Next.js server routes --> aicostings REST service
                           `-- cloud GPU, hardware, and hosted-model pricing
+
+Next.js server routes --> aimanifests REST service
+                          `-- deployment artifacts rendered from an evaluated
+                              engine section
 ```
 
 In production, deployment is managed outside this repository for the public
@@ -73,6 +78,7 @@ flowchart LR
   plugin["configiq-plugin<br/>static bundle"]
   site["configiq-site<br/>Next.js"]
   aisi["configiq-aisimulators"]
+  aim["configiq-aimanifests"]
   aic["configiq-aicostings"]
   vk["configiq-valkey"]
   k8s["Kubernetes API"]
@@ -83,6 +89,7 @@ flowchart LR
   console -- "renders" --> frame
   frame --> site
   site --> aisi
+  site --> aim
   site --> aic
   aic --> vk
   frame -. "capabilities, navigation, deploy" .-> console
@@ -97,13 +104,13 @@ flowchart LR
 | Plugin entries | `plugin/src/tools.ts`, `plugin/extensions.ts` | One navigation entry and one route per site path |
 | Parent adapter | `plugin/src/adapter.ts` | Frame and origin checks, capability reply, navigation offer, operation dispatch |
 | Kubernetes operations | `plugin/src/operations.ts` | Discovery, projects, access reviews, dry-run review, create, status |
-| Deploy UI | `components/deploy/` | Review dialog and standalone artifact download |
+| Deploy UI | `components/deploy/` | Review dialog and standalone manifest download |
 
 The site imports nothing from `plugin/` in shipped code; its embed tests import
 the adapter on purpose, to prove the seam without a dashboard. The plugin
 imports `shared/` and its own `src/`. The deployment gate is `canDeploy` from the
-pinned capability reply, not the standalone Deployment artifacts setting. The
-object to create is rendered by `POST /deploy` in AISimulators, reviewed through
+pinned capability reply, not whether the deployment can render a download. The
+object to create is rendered by `POST /deploy` in the aimanifests service, reviewed through
 the dashboard proxy, and submitted unchanged. See
 [embedded-deployment.md](./embedded-deployment.md) for the message contract and
 [community-plugin.md](./community-plugin.md) for install and operations.
@@ -139,6 +146,20 @@ the dashboard proxy, and submitted unchanged. See
 3. The page renders the size one rank (one GPU) holds, labels the result with
    the simulator that answered, and never accepts a response that names a
    different simulator than the request.
+
+### Saved candidate memory
+
+1. A Pareto row is saved with no memory, because a sweep reports none. The
+   entry keeps the engine section the row was evaluated with.
+2. When the saved results page opens, `lib/comparison/memory-backfill.ts` sends
+   each unsized candidate's section, role, simulator, and workload to
+   `/api/memory/engine`, once per role of the deployment.
+3. `lib/api/engine-memory.ts` forwards them to AISimulators `/memory`, which
+   reads the limits from the section, and refuses an answer that names another
+   simulator or role.
+4. The page fills only the figures still missing from the stored set, matched by
+   entry id, and shows "Estimating…" or "Not estimated" with the reason in the
+   meantime. Decision: [2026-12-23-saved-candidate-memory.md](decisions/2026-12-23-saved-candidate-memory.md).
 
 ### Recommend sizing
 
@@ -275,6 +296,12 @@ the dashboard proxy, and submitted unchanged. See
 2. Model pickers treat only registry-validated models as tested. Approved models
    and measured-only pairs remain selectable but never claim a validated
    envelope.
+   With Tested only off, the GPU picker keeps the full active catalog. Predict
+   and Recommend prioritize systems with measurements and badge only validated
+   pairings as Tested. Turning on Tested only limits GPU choices or Hybrid
+   Savings candidates to systems with a validated pairing for the current
+   model. A shared view carries the filter when it is active. Older links
+   open with the filter off.
 3. Before a prediction result is shown, the sizing pages call
    `/api/tested-models/classify`. A pair that fails the gate returns
    `measured_no_envelope` with no verdict; a backend the pair was not measured
@@ -293,12 +320,15 @@ the dashboard proxy, and submitted unchanged. See
 | `/api/predict` | POST | AISimulators `/predict` |
 | `/api/estimate` | POST | Compatibility alias for predict |
 | `/api/memory` | POST | AISimulators `/memory` |
+| `/api/memory/engine` | POST | AISimulators `/memory` sized from one role of a saved engine section |
 | `/api/catalog` | GET | Combined simulator list with each simulator's systems, models, backends, fabrics, and objectives |
 | `/api/validation/benchmark` | GET | Resolved benchmark filters, repairs, options, and source-specific aggregated measurements from Red Hat and InferenceX measured datasets |
 | `/api/tested-models` | GET | Host-mounted tested-model registry (schema v1/v2, gate, statuses) |
 | `/api/tested-models/classify` | POST | Gate-aware envelope classification; no verdict for non-validated pairs or a backend the pair was not measured on |
 | `/api/tested-models/dashboard/[pairId]` | GET | Sanitized measured graph data for one model/system pair |
 | `/api/gpus` | GET | AISimulators systems transformed to the legacy GPU shape |
+| `/api/deploy` | POST | aimanifests `/deploy`, as JSON or `?format=zip`; 503 `AIMANIFESTS_NOT_CONFIGURED` when the deployment has no render service |
+| `/api/deploy/targets` | GET | aimanifests `/deploy/targets` |
 | `/api/hf-config` | GET | Model configuration lookup against the configured model source; reports `unconfigured` when the deployment has none |
 | `/api/costings/models` | GET | aicostings hosted-model pricing |
 | `/api/costings/systems` | GET | aicostings GPU cloud and hardware pricing |
@@ -321,16 +351,31 @@ services/
   configiq-py/       Shared Python library: catalog, OpenTelemetry, MCP
   aisimulators/      FastAPI wrapper around the aisim SDK
   aicostings/        FastAPI pricing service with scheduled scrapers and Valkey
+  aimanifests/       Read-only FastAPI service: matches published recipes to approved
+                     hardware, renders deployment artifacts from an evaluated engine
+                     section, and returns the manifest to review
 ```
 
 The aisimulators wrapper does not reimplement GPU math. The SDK is installed as
-an external wheel in the service container. The aicostings service uses the
+an external wheel in the service container, and the same wheels are pinned by
+aicostings and aimanifests (CI checks they are identical). aimanifests uses the SDK
+only for the generator and model facts its deployment renderer calls, never to
+size. The aicostings service uses the
 shared `configiq` package for GPU system identity and display names.
+
+The aimanifests service is different in kind. It is cluster-local, has no write
+access and is reached through the dashboard's service proxy as the signed-in user,
+never through the site's anonymous Route. It reports what it can do as
+capabilities, each available or unavailable with a reason, and it imports the
+hardware adapter in one module. See its
+[README](../services/aimanifests/README.md) and the
+[decision](decisions/2026-12-22-aimanifests-service.md).
 
 ## Design constraints
 
 - Keep sizing and performance formulas in AISimulators.
 - Keep pricing collection and normalization in aicostings.
+- Keep recipe matching and manifest review in aimanifests, and never give it write access.
 - Keep browser calls same-origin; resolve gateway URLs on the server.
 - Define request and response interfaces in `lib/api/` rather than using `any`.
 - Use server components by default and add client components only for browser

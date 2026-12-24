@@ -11,6 +11,7 @@ import {
   type ComparisonEntry,
   type ComparisonFigures,
 } from './types'
+import { MEMORY_FIELDS } from './memory-backfill'
 
 const nullableNumber = z.number().finite().nullable()
 const positiveNumber = z.number().finite().positive()
@@ -94,6 +95,70 @@ const modelInfoSchema = z.object({
   reason: z.string().nullable(),
 })
 
+const costBasisSourceSchema = z.object({
+  label: z.string(),
+  url: z.string().nullable(),
+  date: z.string().nullable(),
+  collectionKind: z.enum(['automated', 'curated']),
+  stale: z.boolean(),
+})
+
+const costBasisUnavailableSchema = z.object({
+  status: z.literal('unavailable'),
+  reason: z.enum(['invalid-deployment', 'no-offer', 'no-compatible-offer', 'power-unknown']),
+  detail: z.string(),
+})
+
+const costBasisSchema = z.object({
+  method: z.literal('whole-units'),
+  scope: z.literal('deployment'),
+  pricedAt: z.string().min(1),
+  assumptions: z.object({
+    hoursPerMonth: positiveNumber,
+    analysisMonths: positiveNumber,
+    hardwareLifeYears: positiveNumber,
+    hardwareResidualPct: z.number().finite().nonnegative(),
+    annualCostOfCapitalPct: z.number().finite().nonnegative(),
+    annualMaintenancePct: z.number().finite().nonnegative(),
+    electricityPerKwh: z.number().finite().nonnegative(),
+    pue: positiveNumber,
+    ownedBaseSystemPowerWattsPerServer: z.number().finite().nonnegative(),
+    ownedFacilityMonthlyPerServer: z.number().finite().nonnegative(),
+    ownedInstallationPerServer: z.number().finite().nonnegative(),
+  }),
+  rented: z.union([
+    z.object({
+      status: z.literal('priced'),
+      offerId: z.string().min(1),
+      provider: z.string().min(1),
+      providerRegion: z.string().min(1),
+      instanceName: z.string().min(1),
+      rateKind: z.enum(['on_demand', 'spot', 'capacity_block']),
+      instances: positiveInt,
+      gpusPerInstance: positiveInt,
+      billedGpus: positiveInt,
+      hourlyInstanceCost: positiveNumber,
+      source: costBasisSourceSchema,
+    }),
+    costBasisUnavailableSchema,
+  ]),
+  owned: z.union([
+    z.object({
+      status: z.literal('priced'),
+      configurationId: z.string().min(1),
+      servers: positiveInt,
+      gpusPerServer: positiveInt,
+      billedGpus: positiveInt,
+      pricePerServer: positiveNumber,
+      installationPerServer: z.number().finite().nonnegative(),
+      indicative: z.boolean(),
+      tdpWattsPerGpu: nullableNumber,
+      source: costBasisSourceSchema,
+    }),
+    costBasisUnavailableSchema,
+  ]),
+})
+
 const topologySchema = z.object({
   tp: positiveInt.nullable(),
   pp: positiveInt.nullable(),
@@ -139,6 +204,8 @@ const sharedEntryFields = {
   // the run requested none or reported them unavailable.
   modelInfo: modelInfoSchema.nullable().optional(),
   deployment: deploymentSchema.nullable().optional(),
+  // Absent from an entry saved before cost bases were recorded.
+  costBasis: costBasisSchema.nullable().optional(),
 }
 
 const resultEntrySchema = z.object({
@@ -379,7 +446,9 @@ export function writeComparison(document: ComparisonDocument): ComparisonWrite {
  * is a different result and stays a second entry.
  *
  * Cost figures are left out: a run saved with costings off and the same run
- * opened later with price data filled in are one result, not two.
+ * opened later with price data filled in are one result, not two. A sweep
+ * candidate's memory is left out for the same reason: it is completed when the
+ * saved results are opened, so a row saved again afterwards is the same row.
  */
 export function snapshotKey(entry: ComparisonEntry): string {
   const measured: Partial<ComparisonFigures> = { ...entry.figures }
@@ -387,11 +456,24 @@ export function snapshotKey(entry: ComparisonEntry): string {
   delete measured.cloudFiveYearUsd
   delete measured.selfHostedMonthlyUsd
   delete measured.selfHostedFiveYearUsd
+  if (entry.kind === 'candidate') {
+    for (const field of MEMORY_FIELDS) delete measured[field]
+  }
   // A sweep can measure several configurations through one link and one
   // simulator, so the candidate identifier is part of a candidate's identity.
   return entry.kind === 'candidate'
     ? JSON.stringify(['candidate', entry.link, entry.simulator, entry.candidateId, measured])
     : JSON.stringify(['result', entry.link, entry.simulator, entry.engineVersion, measured, entry.demandReplay ?? null])
+}
+
+function keptMemory(existing: ComparisonEntry, saved: ComparisonEntry): Partial<ComparisonFigures> {
+  const kept: Partial<ComparisonFigures> = {}
+  for (const field of MEMORY_FIELDS) {
+    if (saved.figures[field] == null && existing.figures[field] != null) {
+      kept[field] = existing.figures[field]
+    }
+  }
+  return kept
 }
 
 /** Add a snapshot, or refresh the existing one with the same identity. */
@@ -405,9 +487,14 @@ export function upsertComparisonEntry(entry: ComparisonEntry): ComparisonWrite {
   const key = snapshotKey(entry)
   const existing = current.document.entries.find(candidate => snapshotKey(candidate) === key)
   const rest = current.document.entries.filter(candidate => candidate.id !== existing?.id)
+  // A refreshed candidate keeps the memory it was already completed with; the
+  // snapshot being saved never carries any.
+  const refreshed: ComparisonEntry = existing?.kind === 'candidate' && entry.kind === 'candidate'
+    ? { ...entry, figures: { ...entry.figures, ...keptMemory(existing, entry) } }
+    : entry
   const next: ComparisonDocument = {
     ...current.document,
-    entries: [{ ...entry, id: existing?.id ?? entry.id }, ...rest],
+    entries: [{ ...refreshed, id: existing?.id ?? entry.id }, ...rest],
   }
   return writeComparison(next)
 }

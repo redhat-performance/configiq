@@ -48,11 +48,16 @@ read from the response, not inferred from your settings, because the service is
 the only place that decides which simulator ran. Treat it as provenance: two
 results with the same inputs and different badges are not expected to match.
 
-## Deployment artifacts
+## Deployment target
 
-**Deployment artifacts** is an experimental switch. When it is on, a completed
-standalone result offers **Deploy artifact**, which downloads the bundle the
-AISimulators deployment service renders from that result.
+A completed standalone result offers **Download**, which saves the bundle the
+deployment service renders from that result. There is no switch: the control
+appears whenever the deployment can render an artifact. When it cannot, because
+no rendering service is configured, the control is absent and this section says
+what is missing.
+
+**Deployment target** chooses which target the Download and Deploy dialogs start
+on. Leave it on the default to use the deployment's own, or the service's.
 
 The service, not the browser, decides what the bundle contains. It renders from
 the evaluated engine section and the deployment target's pins; a target that
@@ -62,11 +67,21 @@ unavailable target says why rather than disappearing.
 
 Inside a dashboard, the control is **Deploy**: it reviews and creates the serving
 resource through the dashboard's own Kubernetes proxy, as you, after a pinned
-handshake. That control does not depend on this switch. The dialog still offers
-**Download files**, so a framed reader can apply the same bundle themselves.
+handshake. That control follows the dashboard's reply, not whether this
+deployment can render a download. The dialog still offers **Download files**, so
+a framed reader can apply the same bundle themselves.
 
 See [Using ConfigIQ in a dashboard](dashboard-plugin.md) for the framed flow and
 the [REST API](api.md#deployment-artifacts) for the request the service accepts.
+
+## Recipes
+
+Where a dashboard offers [Recipes](recipes.md), **Recipes** in Settings chooses
+whether the page also lists recipes for releases **older** or **newer** than your
+cluster's. Both are off, and each is saved in this browser only. A recipe for
+another release can be read, and a newer one downloaded as published, but neither
+can be deployed from the page. A shared link never carries these choices, and the
+section is absent where there is no Recipes page.
 
 ## Sharing a view
 

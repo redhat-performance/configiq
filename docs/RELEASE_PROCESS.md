@@ -6,11 +6,14 @@ ConfigIQ uses semantic versioning with git tags to version the UI and its
 container images. The image build workflows are stored in this repository under
 `.github/workflows/`.
 
-The deployment contract consists of seven container images:
+The deployment contract consists of eight container images:
 
 - `ghcr.io/redhat-performance/configiq` (Next.js webapp)
 - `ghcr.io/redhat-performance/aisimulators` (GPU sizing / estimation API)
 - `ghcr.io/redhat-performance/aicostings` (GPU / LLM pricing API)
+- `ghcr.io/redhat-performance/aimanifests` (read-only recipe matching and manifest
+  review, installed by the plugin chart; carries the published recipe catalog as of
+  its build)
 - `ghcr.io/redhat-performance/configiq-mcp` (MCP gateway for the assistant)
 - `ghcr.io/redhat-performance/configiq-fleet` (in-cluster upgrade Job for the
   site release; see [Keeping a cluster current](kubernetes-install.md#keeping-a-cluster-current))
@@ -59,9 +62,9 @@ merge commit. The tag builds the images; the hosts pick them up by themselves.
 
 3. Build, publish, and deploy the images using the workflows in
    `.github/workflows/build.yml` and `.github/workflows/tritonserver.yml`.
-   A release tag builds matching tags for the five `build.yml` images:
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:X.Y.Z`
-   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,configiq-mcp,configiq-fleet}:latest`
+   A release tag builds matching tags for the six `build.yml` images:
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:X.Y.Z`
+   - `ghcr.io/redhat-performance/{configiq,aisimulators,aicostings,aimanifests,configiq-mcp,configiq-fleet}:latest`
 
 4. **Confirm the release site rolled.** The release hosts follow `:latest` with
    `podman auto-update` and do not move at the same moment. The version checker
@@ -155,17 +158,41 @@ Published containers:
 - https://github.com/redhat-performance/configiq/pkgs/container/configiq
 - https://github.com/redhat-performance/configiq/pkgs/container/aisimulators
 - https://github.com/redhat-performance/configiq/pkgs/container/aicostings
+- https://github.com/redhat-performance/configiq/pkgs/container/aimanifests
 - https://github.com/redhat-performance/configiq/pkgs/container/tritonserver
+
+## The recipe catalog and the hardware adapter
+
+The `aimanifests` image fetches the recipe catalog that Inference Playbooks
+publishes while it builds, so **two builds of the same commit can carry different
+catalogs**. The image's `/capabilities` reports the catalog revision. CI passes
+that revision to the build so a new catalog is never masked by a cached layer, and
+the build fails, with no fallback, if the catalog is unreachable, does not match
+its provenance, comes from a modified tree or fails its digests. A release rebuilds
+with whatever is published at that moment. To ship a particular catalog, pass
+`--build-arg CATALOG_REVISION=<sha>`.
+
+The plugin chart's `recipes.image` names an image tag or digest and has no default.
+A release's `X.Y.Z` tag is the one to name. The plugin's own `plugin-v*` tags do not
+move it.
+
+The service pins the hardware adapter to one release asset with its hash in
+`services/aimanifests/pyproject.toml`. To move to a newer adapter, change the pin,
+update `DEPLOYABLE_TARGETS` in `tools/api_service/hardware.py` to the releases that
+adapter renders, and run the service tests, where the golden snapshot fails first if
+the adapter's snapshot format changed. Details are in the
+[service README](../services/aimanifests/README.md#the-adapter-seam).
 
 ## Bumping the simulation SDK
 
-The `aisimulators` and `aicostings` services install the **aisim** SDK from the
+The `aisimulators`, `aicostings` and `aimanifests` services install the **aisim** SDK from the
 Red Hat `redhat-performance/aisim` fork's GitHub Release assets — not PyPI. (The
 fork was named `redhat-performance/aisimulate` until upstream renamed the
 project; GitHub redirects the old name, which older release tags still pin.)
 The distribution is named `aisim`, and the services import its canonical
 `aisim` / `aisim_core` packages (`aisim_core` directly for sizing; `aicostings`
-indirectly via `configiq.systems` for the GPU catalog). Upstream keeps
+indirectly via `configiq.systems` for the GPU catalog; `aimanifests` for the
+generator and model facts its deployment renderer uses). Upstream keeps
 `aisimulate` / `aisimulate_core` only as compatibility aliases, and some
 submodules no longer exist under them, so do not import through the aliases.
 Each service lists one requirement per
@@ -185,19 +212,23 @@ skip the SDK, and musl-based Linux (Alpine) matches the marker but cannot
 install a manylinux wheel; all of those must use the container.
 
 To move to a new SDK build, update both `aisim @ …` wheel URLs — keep them
-**identical in both files** — in `[project.dependencies]`, then regenerate each
+**identical in all three files** — in `[project.dependencies]`, then regenerate each
 `uv.lock` (`uv lock`):
 
 1. `services/aisimulators/pyproject.toml`
 2. `services/aicostings/pyproject.toml`
+3. `services/aimanifests/pyproject.toml`
+
+`services/scripts/check-aisim-pins.py` runs in CI and fails when the services pin
+different wheels, naming the one that differs, so a partial bump cannot merge.
 
 The URLs point at specific `deploy-api-v<version>+<hash>` release assets (the
 `+` in the tag is URL-encoded as `%2B`); never the rolling `deploy-api-latest`,
 so rebuilds are reproducible. The wheels are produced by the fork's
 `deploy-api-wheels.yml` workflow on its `deploy/api` branch, which builds
 `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64` and refuses to publish
-unless both are present. Bump the two URLs in the same commit whenever the
-release changes, so the architectures never drift.
+unless both are present. Bump every URL in the same commit whenever the
+release changes, so the services and the architectures never drift.
 
 `deploy/api` is deleted and recreated for each SDK bump rather than merged
 forward: start from the upstream `main`, then merge the open upstream pull
@@ -215,10 +246,12 @@ memory-estimation tests that pass on the pinned range.
 > 0.16 those are optional extras upstream, so the locks no longer carry them and
 > both service images shrink accordingly. Nothing in the services imports them.
 
-After bumping the SDK, rebuild the `aisimulators` image before assuming the new
-model configs are live. BLIS does not read the wheel's model configs: it prices
-only models in the pinned blis-catalog, so an SDK model absent from the catalog
-is an explicit unsupported response rather than a build-time import.
+After bumping the SDK, rebuild the `aisimulators` and `aimanifests` images before
+assuming the new model configs are live. Each fetches its own copy of the configs
+the SDK reads. BLIS does not read the wheel's model configs: it prices only models
+in the pinned blis-catalog, so an SDK model absent from the catalog is an
+explicit unsupported response rather than a build-time import. BLIS is carried
+by `aisimulators` only.
 
 ## Bumping BLIS
 
@@ -336,6 +369,15 @@ checkout of the tag, so it needs no publishing step — and `release`-channel
 upgrades clone the same tag for the site chart they apply. A cluster where the
 plugin release is installed also follows the newest `plugin-v*` tag for it;
 that tag, not a merge, is what carries a plugin fix to it.
+
+A fleet with `selfUpgrade.enabled` moves itself to the newest site tag, so a
+site release is also a fleet release for those clusters. It can do that only
+while the new chart asks for no more permission than the old one granted:
+Kubernetes refuses the rest. When a release changes
+`deploy/fleet/templates/rbac.yaml`, say so in the release notes, and rerun
+`deploy/fleet/bootstrap.sh` on each cluster once. Do not release a change to the
+fleet script or image without `scripts/fleet-update.test.mjs` passing: a broken
+updater cannot repair itself.
 
 A push to `main` that touches `plugin/**` or `shared/embed-protocol/**` only
 builds a candidate and moves the moving `dev` tag; it publishes no chart and no

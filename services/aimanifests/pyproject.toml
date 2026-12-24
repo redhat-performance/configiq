@@ -1,0 +1,49 @@
+[project]
+name = "aimanifests"
+version = "0.1.0"
+description = "Read-only manifests API: matches published recipes to approved hardware and renders deployment artifacts, and returns manifests to review"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    # The aisim SDK, which the deployment renderer calls for model facts and the
+    # generator. One unified wheel per Linux architecture, exactly as the other
+    # services pin it; `scripts/check-aisim-pins.py` fails CI if they differ. The
+    # markers skip the SDK elsewhere, since the wheels are manylinux.
+    "aisim @ https://github.com/redhat-performance/aisim/releases/download/deploy-api-v0.16.0%2Bd095c7f9/aisim-0.16.0-cp311-abi3-manylinux_2_28_x86_64.whl ; platform_system == 'Linux' and platform_machine == 'x86_64'",
+    "aisim @ https://github.com/redhat-performance/aisim/releases/download/deploy-api-v0.16.0%2Bd095c7f9/aisim-0.16.0-cp311-abi3-manylinux_2_28_aarch64.whl ; platform_system == 'Linux' and platform_machine == 'aarch64'",
+    # Shared ConfigIQ utilities (observability). Installed from the source tree.
+    "configiq",
+    # The hardware adapter does the matching and the adaptation of a manifest to
+    # approved hardware. It is a prerelease, so it is pinned to one exact release
+    # asset with its hash, and `tools/api_service/hardware.py` is the only module
+    # that imports it. Moving to a newer release is a deliberate change that has
+    # to pass the snapshot contract tests; see the README.
+    "inference-hardware-adapter @ https://github.com/openshift-psap/inference-hardware-adapter/releases/download/v0.1.0-alpha.5/inference_hardware_adapter-0.1.0a5-py3-none-any.whl#sha256=942a55acf43aaf1bc8220c68e2f9c0641172f24b9c94ee5846160ec1d93a7eb8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "ruff>=0.8",
+]
+# Opt-in observability, provided by the shared configiq package. The app's guarded
+# import lights up /metrics and tracing only when this is installed.
+otel = ["configiq[otel]"]
+
+# configiq is developed in-tree as a path dependency so local edits are picked up
+# without reinstalling. The container build installs it from ./configiq-py first.
+[tool.uv.sources]
+configiq = { path = "../configiq-py", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120

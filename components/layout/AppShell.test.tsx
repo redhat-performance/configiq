@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => ({
   costings: { available: true, reason: null as string | null },
+  recipes: { available: false, reason: null as string | null },
 }));
 
 const settings = vi.hoisted(() => ({ costingsEnabled: false }));
@@ -26,6 +27,7 @@ const settings = vi.hoisted(() => ({ costingsEnabled: false }));
 const embed = vi.hoisted(() => ({
   paths: [] as string[],
   pluginVersion: null as string | null,
+  recipes: null as object | null,
 }));
 
 const catalog = vi.hoisted(() => ({
@@ -47,6 +49,7 @@ vi.mock('@/contexts/EmbedContext', () => ({
   useEmbed: () => ({
     paths: embed.paths,
     pluginVersion: embed.pluginVersion,
+    recipes: embed.recipes,
     answered: true,
     canDeploy: false,
     request: async () => { throw new Error('unavailable in this test'); },
@@ -59,7 +62,7 @@ vi.mock('@/lib/hooks/useCatalog', () => ({
 }));
 
 vi.mock('@/lib/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ costings: capabilities.costings }),
+  useCapabilities: () => ({ costings: capabilities.costings, recipes: capabilities.recipes }),
 }));
 
 vi.mock('@/lib/version', () => ({
@@ -94,9 +97,11 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   capabilities.costings = { available: true, reason: null };
+  capabilities.recipes = { available: false, reason: null };
   settings.costingsEnabled = false;
   embed.paths = [];
   embed.pluginVersion = null;
+  embed.recipes = null;
   catalog.simulators = [];
   host = document.createElement('div');
   document.body.append(host);
@@ -140,6 +145,35 @@ describe('sidebar tools', () => {
   });
 });
 
+describe('Recipes in the sidebar', () => {
+  const offer = { match: { available: true, reason: null }, liveReview: { available: false, reason: 'x' }, deployableTargets: [] };
+
+  it('is offered only when the console said it has recipes, and right after Recommend sizing', async () => {
+    embed.recipes = offer;
+    await render();
+
+    const labels = navLabels();
+    expect(labels).toContain('Recipes');
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+  });
+
+  it('is offered when this deployment has a recipes service to browse, with no console at all', async () => {
+    capabilities.recipes = { available: true, reason: null };
+    await render();
+
+    const labels = navLabels();
+    expect(labels.indexOf('Recipes')).toBe(labels.indexOf('Recommend sizing') + 1);
+    expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
+  });
+
+  it('is not a link to nowhere anywhere else', async () => {
+    await render();
+
+    expect(navLabels()).not.toContain('Recipes');
+    expect(host.querySelector('a[href="/recipes"]')).toBeNull();
+  });
+});
+
 describe('version footer', () => {
   it('keeps the site version in the sidebar, with no plugin line standalone', async () => {
     await render();
@@ -160,23 +194,20 @@ describe('version footer', () => {
       .toContain('Plugin 0.3.0');
   });
 
-  it('draws the compact strip only once the console routes the page', async () => {
+  it('does not add a second version strip when the console routes the page', async () => {
     embed.pluginVersion = '0.3.0';
-    await render();
-
-    // No offered path: the dashboard is not owning navigation, so the sidebar
-    // (and its footer) is the one that shows, and a second strip would repeat it.
-    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
-
     embed.paths = ['/'];
     catalog.simulators = [{
       id: 'aisim', label: 'AISim', version: '1.2.3', revision: 'abcdef1234',
     }];
     await render();
 
-    const strip = host.querySelector('[data-testid="version-strip"]');
-    expect(strip?.textContent).toContain('ConfigIQ test · deadbee');
-    expect(strip?.textContent).toContain('Plugin 0.3.0');
-    expect(strip?.textContent).toContain('AISim 1.2.3 · abcdef1');
+    // The versions are listed on the Documentation page; the sidebar footer is
+    // the only version element in the shell itself.
+    expect(host.querySelector('[data-testid="version-strip"]')).toBeNull();
+    const footer = host.querySelector('[data-testid="version-footer"]');
+    expect(footer?.textContent).toContain('ConfigIQ test · deadbee');
+    expect(footer?.textContent).toContain('Plugin 0.3.0');
+    expect(footer?.textContent).toContain('AISim 1.2.3 · abcdef1');
   });
 });

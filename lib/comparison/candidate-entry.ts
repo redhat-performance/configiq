@@ -2,7 +2,8 @@ import type { EngineField, EngineRole } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 import { displayCandidateName } from '../pareto/format'
 import type { Candidate, CandidateTopology } from '../types/pareto'
-import { comparisonCost } from './cost'
+import type { DeploymentShape } from '../deployment-cost/deployment'
+import { costingFigures, deploymentShapeOf, type EntryCosting } from './cost'
 import { finite, newComparisonId } from './entry-common'
 import { quantizationLabel } from './recommend-entry'
 import type {
@@ -18,6 +19,10 @@ import type {
  * the limits, latency, and objectives it evaluated and no goal, memory block,
  * or resident concurrency. Every absent figure stays null so the saved row says
  * "not reported" instead of borrowing the sizing target or filling a zero.
+ *
+ * Memory is the one figure that is still obtainable: the saved engine limits
+ * are enough for the memory endpoint to size the pool. That happens when the
+ * saved results are opened (see `memory-backfill.ts`), not at save time.
  */
 
 function dimension(value: unknown): number | null {
@@ -96,6 +101,15 @@ function precisionFromEngine(candidate: Candidate): { weightPrecision: string; k
   }
 }
 
+/**
+ * The deployment a sweep row describes, for pricing it. The replica count and
+ * width come from the topology the sweep reported; a row that does not report
+ * them is priced as one replica of every GPU it used.
+ */
+export function candidateDeploymentShape(candidate: Candidate, system: string, gpus: number): DeploymentShape | null {
+  return deploymentShapeOf({ system, topology: comparisonTopology(candidate), figures: { gpus } as ComparisonFigures })
+}
+
 export interface CandidateEntryInput {
   /** Shared-view link of the sweep that produced the row. */
   link: string
@@ -110,8 +124,8 @@ export interface CandidateEntryInput {
   workload: { isl: number; osl: number }
   /** GPUs the candidate reported using; the caller checks it is positive. */
   gpus: number
-  cloudRatePerHour: number | null
-  hardwareCostUsd: number | null
+  /** How the deployment was priced; null when no costing was available. */
+  costing?: EntryCosting | null
   candidate: Candidate
   /** Architecture facts the sweep reported for this model, when requested. */
   modelInfo?: ModelInfo | null
@@ -131,8 +145,7 @@ export function buildCandidateEntry({
   backendVersion,
   workload,
   gpus,
-  cloudRatePerHour,
-  hardwareCostUsd,
+  costing = null,
   candidate,
   modelInfo = null,
   deploymentModelConfigData = null,
@@ -150,12 +163,14 @@ export function buildCandidateEntry({
     tokensPerSecond: metric(candidate, 'output_throughput_tok_s', 'tokens_per_second'),
     tokensPerSecondPerGpu: finite(candidate.objectives?.throughput_per_gpu),
     tokensPerSecondPerUser: finite(candidate.objectives?.throughput_per_user),
-    // A candidate records no memory block; these stay unavailable.
+    // The sweep reports no memory; the saved-results page completes the
+    // weights and per-request KV from the saved engine limits. The rest need a
+    // load the sweep does not report.
     weightMemoryGb: null,
     kvCachePerRequestMb: null,
     kvCacheUsedGb: null,
     totalVramGb: null,
-    ...comparisonCost({ gpus, cloudRatePerHour, hardwareCostUsd }),
+    ...costingFigures(costing),
   }
 
   const modelName = model.split('/').filter(Boolean).pop() ?? model
@@ -183,6 +198,7 @@ export function buildCandidateEntry({
     },
     topology: comparisonTopology(candidate),
     figures,
+    costBasis: costing?.basis ?? null,
     modelInfo,
     deployment: candidate.engine
       ? { engine: candidate.engine, modelConfigData: deploymentModelConfigData ?? null }

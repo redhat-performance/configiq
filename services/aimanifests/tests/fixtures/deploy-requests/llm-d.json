@@ -1,0 +1,82 @@
+{
+  "engine": {
+    "agg": {
+      "block_size": {
+        "source": "evaluated",
+        "value": 64
+      },
+      "context_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "data_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "decode_context_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "enable_chunked_prefill": {
+        "source": "not-modeled",
+        "value": null
+      },
+      "enable_prefix_caching": {
+        "source": "evaluated",
+        "value": false
+      },
+      "gpu_memory_utilization": {
+        "source": "evaluated",
+        "value": 0.9
+      },
+      "kv_cache_dtype": {
+        "source": "backend-default",
+        "value": "auto"
+      },
+      "max_model_len": {
+        "source": "evaluated",
+        "value": 5056
+      },
+      "max_num_batched_tokens": {
+        "source": "evaluated",
+        "value": 8192
+      },
+      "max_num_seqs": {
+        "source": "evaluated",
+        "value": 128
+      },
+      "moe_expert_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "moe_tensor_parallel_size": {
+        "source": "evaluated",
+        "value": 2
+      },
+      "pipeline_parallel_size": {
+        "source": "evaluated",
+        "value": 1
+      },
+      "quantization": {
+        "source": "backend-default",
+        "value": null
+      },
+      "replicas": {
+        "source": "evaluated",
+        "value": 2
+      },
+      "tensor_parallel_size": {
+        "source": "evaluated",
+        "value": 2
+      }
+    },
+    "backend": "vllm",
+    "backend_version": "0.31.0",
+    "mode": "agg",
+    "model": "Qwen/Qwen3-32B"
+  },
+  "isl": 4000,
+  "osl": 1000,
+  "system": "h200_sxm",
+  "target": "llm-d"
+}

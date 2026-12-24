@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { modelStatus, parseRegistry, systemStatus, testedSystemsFirst, validatedModelIds } from '../tested-models/registry-types'
+import { modelStatus, parseRegistry, systemStatus, testedSystemsFirst, validatedModelIds, validatedSystemIdsForModel } from '../tested-models/registry-types'
 import { testedModelsFilterHref, testedPairHref } from '../tested-models/links'
 
 const gate = { minRecords: 100, minTestAuc: 0.7, minTestF1: 0.3, minConcurrencyLevels: 5 }
@@ -161,6 +161,19 @@ describe('registry status helpers', () => {
     expect(systemStatus('h200_sxm', registry.pairs, 'org/model')).toBe('validated')
     expect(systemStatus('b200_sxm', registry.pairs, 'org/model')).toBe('measured_no_envelope')
     expect(systemStatus('mi355x', registry.pairs, 'org/model')).toBe('untested')
+  })
+
+  it('lists distinct validated systems for the requested model in registry order', () => {
+    const [validated, measured] = registry.pairs
+    const pairs = [
+      validated,
+      measured,
+      { ...validated, id: 'duplicate' },
+      { ...validated, id: 'second', systemId: 'a100_sxm' },
+      { ...validated, id: 'other-model', modelId: 'org/other', systemId: 'mi355x' },
+    ]
+    expect(validatedSystemIdsForModel({ pairs }, 'org/model')).toEqual(['h200_sxm', 'a100_sxm'])
+    expect(validatedSystemIdsForModel({ pairs }, 'org/unknown')).toEqual([])
   })
 
   it('keeps untested systems selectable and sorts tested ones first', () => {

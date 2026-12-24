@@ -19,10 +19,21 @@ ConfigMap {{ .Values.valuesConfigMap }}/{{ .Values.valuesKey }}, and never with
 the values stored in the release.
 It upgrades {{ .Values.plugin.releaseName }} the same way whenever that release
 exists, using the values the release already stores{{ if .Values.plugin.valuesConfigMap }} (or ConfigMap {{ .Values.plugin.valuesConfigMap }}/{{ .Values.plugin.valuesKey }}, which is set){{ end }}.
+{{- if .Values.plugin.restartDashboard }}
+A new plugin bundle is served only after the Dashboard restarts. This release
+restarts {{ .Values.plugin.dashboardNamespace }}/rhods-dashboard itself, through the Role that
+deploy/fleet/bootstrap.sh applies there; without that Role the run fails with a
+permission error on the Deployment.
+{{- else }}
 A new plugin bundle is served only after the Dashboard restarts, which this
-release cannot do across namespaces; the run prints the command:
+release is not allowed to do; the run prints the command:
 
   oc -n {{ .Values.plugin.dashboardNamespace }} rollout restart deploy/rhods-dashboard
+{{- end }}
+{{- if .Values.selfUpgrade.enabled }}
+The updater upgrades itself last on every run, from the release tag it follows.
+{{- end }}
+
 Watch a run with:
 
   kubectl -n {{ .Release.Namespace }} logs job/<name>

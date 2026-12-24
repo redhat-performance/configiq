@@ -14,6 +14,8 @@ Import name: `configiq`. Distribution name: `configiq`.
 | `configiq.otel` | `otel` | OpenTelemetry tracing + dual Prometheus/OTLP-JSON metric providers. |
 | `configiq.metrics` | `otel` | Generic HTTP + process instruments, `record_http_request`, `MetricsMiddleware`, and `get_meter` for domain instruments. |
 | `configiq.observability` | `otel` | One call — `enable(app, ...)` — to wire tracing + metrics + middleware, plus `metrics_response(accept)` for a `/metrics` endpoint. |
+| `configiq.engine` | `engine` | The engine-limit contract (`EngineSection` and its parts): what a run evaluated and how each value is known. The simulator service produces it and the deployment service consumes it, so neither owns it. `contracts/engine-section.schema.json` is the committed schema both services are tested against; rewrite it with `python -m configiq.engine contracts/engine-section.schema.json` from this directory. |
+| `configiq.model_facts` | none | Whether a model has expert layers and what its architecture is, classified from the model's normalized config with the SDK's own verdict. The simulator reports it with `include=model_info` and the deployment renderer feeds it to the generator, and the two must classify a model identically, so neither owns it. The SDK is imported when a fact is asked for, so the package imports without it. The tests that reach the real SDK are in `services/aimanifests/tests/unit/test_model_facts.py`. |
 | `configiq.mcp` | `mcp` | `mount(app, ...)` to expose a FastAPI app as MCP tools — SSE at `/mcp`, streamable HTTP at `/mcp/http`. Call it after the last route. |
 
 The `otel`/`metrics`/`observability`/`mcp` modules import their dependencies at

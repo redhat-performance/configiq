@@ -13,7 +13,8 @@ configuration; substitute your own names where a placeholder appears.
 | Requirement | Why | If it is missing |
 | --- | --- | --- |
 | A namespace and a reachable Route or Ingress | The site and the framed page load from it | The dashboard frame is blank |
-| The AISimulators service (`AISIMULATORS_GATEWAY_URL`) | Sizing, prediction, memory, catalogs and `/deploy` all run there | Every sizing request reports the service unavailable; nothing falls back to a public host |
+| The AISimulators service (`AISIMULATORS_GATEWAY_URL`) | Sizing, prediction, memory and catalogs run there | Every sizing request reports the service unavailable; nothing falls back to a public host |
+| The aimanifests service (`AIMANIFESTS_GATEWAY_URL`) | `/deploy` runs there, and the site's Download and Deploy controls depend on it | The site offers no deployment artifact and says why; it never asks the AISimulators service |
 | `CONFIGIQ_EMBED_ORIGINS` with the dashboard origin | Tells the site which dashboard may frame it and drive deployment | The page sizes normally and shows no deployment control |
 | OpenShift AI Dashboard with community plugin support | Loads the Module Federation remote | The plugin has nowhere to register |
 | `community-plugins-config` in `redhat-ods-community-plugins` | The only registration the dashboard reads | No ConfigIQ entries appear |
@@ -31,16 +32,47 @@ The site and plugin charts are described in
 [Installing ConfigIQ on Kubernetes](kubernetes-install.md) and
 [plugin/chart/README.md](../plugin/chart/README.md).
 
+## Matching recipes to approved hardware
+
+The optional recipes service ([aimanifests](../services/aimanifests/README.md),
+installed by the [plugin chart](../plugin/chart/README.md#recipes)) is a fourth,
+separate capability. It runs inside the cluster and is reached only through the
+Dashboard's own service proxy, as the signed-in user, so each requirement below
+is something the cluster or the platform's administrator provides. Nothing here
+is needed to size, to download a manifest or to create a deployment.
+
+| Requirement | Why | If it is missing |
+| --- | --- | --- |
+| An approved-hardware export in a ConfigMap you own (`recipes.inputs`) | The service matches recipes only to hardware an operator approved; ConfigIQ does not scan the cluster | Matching reports itself unavailable, and the reply says the export is missing or in a format the pinned adapter does not read |
+| For live review: the adapter's shared inventory, and an existing read-only reviewer account in the release namespace | Live review checks the adapted manifest against the inventory | Recipes are shown as published and none is offered for deployment; the reply says why |
+| `get` and `create` on `services/proxy` in the release namespace, for the recipes Service's exact name and `:8080` (read it from `site.json` or `kubectl get svc`), for each user who may match | The Dashboard proxies the call as that user, and a POST needs `create` | The call is refused with 403 |
+| A Dashboard that proxies to Services in the release namespace | The browser never reaches the service directly | The call fails at the proxy |
+| A NetworkPolicy peer that matches how your network plugin presents the API server | The service admits only that traffic, because it does not authenticate callers | Calls through the proxy time out |
+| The serving CRD, as for any deployment | A reviewed recipe is created like any other | As for [creating a deployment](#creating-a-deployment-from-a-result) |
+
+The chart creates no RBAC, so the user permission and the reviewer account are
+yours to grant. The reviewer account holds only read access, and its token is in
+the pod only when live review is on. The NetworkPolicy ships with the OpenShift
+host-network selector; change it for another network plugin. Both the proxy path
+and the policy depend on the cluster, so confirm them with a restricted user
+before relying on them, including that a direct call to the Service from another
+pod is refused. See
+[the roadmap](community-plugin/README.md) for what is verified.
+
+The plugin relays the framed site's requests to the service, as the signed-in
+user, and tells the site the service is available only when it answered that
+user. The site page that uses it is a separate change.
+
 ## Creating a deployment from a result
 
-The dialog asks the AISimulators deployment service for an object, then posts it
+The dialog asks the aimanifests service for an object, then posts it
 through the dashboard's own `/api/k8s` proxy. The target catalog
 (`GET /deploy/targets`) is the authority on what that service can render; the
 cluster decides whether the object becomes Ready.
 
 ```mermaid
 flowchart TB
-  dialog["Deploy to OpenShift AI"] --> render["AISimulators POST /deploy"]
+  dialog["Deploy to OpenShift AI"] --> render["aimanifests POST /deploy"]
   render --> manifest["Rendered LLMInferenceService"]
   manifest --> proxy["Dashboard /api/k8s<br/>signed-in user"]
   proxy --> controller["KServe / LLMInferenceService controller"]
@@ -64,7 +96,7 @@ Check the platform before blaming the plugin:
 
 ```bash
 # The target the deployment service offers.
-curl -s "$AISIMULATORS_GATEWAY_URL/deploy/targets" | jq '.targets[] | {id, available, unavailable_reason}'
+curl -s "$AIMANIFESTS_GATEWAY_URL/deploy/targets" | jq '.targets[] | {id, available, unavailable_reason}'
 
 # The serving CRD and the user-facing API the dashboard proxies to.
 kubectl api-resources | grep -i llminferenceservice

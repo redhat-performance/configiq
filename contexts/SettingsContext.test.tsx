@@ -334,10 +334,10 @@ describe('Default system persistence', () => {
 
 /** The settings a deployment's embedded profile can change. */
 function EmbeddedConsumer() {
-  const { hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget,
+  const { hydrated, simulator, backendVersion, deploymentTarget,
     defaultDeploymentTarget } = useSettings()
   return <output>{JSON.stringify({
-    hydrated, simulator, backendVersion, deploymentEnabled, deploymentTarget, defaultDeploymentTarget,
+    hydrated, simulator, backendVersion, deploymentTarget, defaultDeploymentTarget,
   })}</output>
 }
 
@@ -346,13 +346,11 @@ async function renderEmbedded() {
 }
 
 describe('Embedded defaults', () => {
-  const DEPLOYMENT_ENABLED_KEY = 'settings_deployment_enabled'
   const DEPLOYMENT_TARGET_KEY = 'settings_deployment_target'
 
   beforeEach(() => {
     configuration.embeddedDefaults = {
       simulator: 'blis',
-      deploymentEnabled: true,
       deploymentTarget: 'llminferenceservice',
     }
   })
@@ -366,11 +364,9 @@ describe('Embedded defaults', () => {
 
     expect(state()).toMatchObject({
       simulator: 'blis',
-      deploymentEnabled: true,
       defaultDeploymentTarget: 'llminferenceservice',
     })
     expect(localStorage.getItem(SIMULATOR_KEY)).toBeNull()
-    expect(localStorage.getItem(DEPLOYMENT_ENABLED_KEY)).toBeNull()
     expect(localStorage.getItem(DEPLOYMENT_TARGET_KEY)).toBeNull()
   })
 
@@ -379,7 +375,6 @@ describe('Embedded defaults', () => {
 
     expect(state()).toMatchObject({
       simulator: 'aisim',
-      deploymentEnabled: false,
       defaultDeploymentTarget: null,
     })
   })
@@ -387,7 +382,6 @@ describe('Embedded defaults', () => {
   it('keeps what the reader saved', async () => {
     frame.framed = true
     localStorage.setItem(SIMULATOR_KEY, 'aisim')
-    localStorage.setItem(DEPLOYMENT_ENABLED_KEY, 'false')
     localStorage.setItem(DEPLOYMENT_TARGET_KEY, 'llm-d')
     await renderEmbedded()
 
@@ -395,10 +389,17 @@ describe('Embedded defaults', () => {
     // default when a dialog resolves one, but does not erase it.
     expect(state()).toMatchObject({
       simulator: 'aisim',
-      deploymentEnabled: false,
       deploymentTarget: 'llm-d',
       defaultDeploymentTarget: 'llminferenceservice',
     })
+  })
+
+  it('removes a value the retired deployment switch saved', async () => {
+    // Availability is a capability now, so a saved switch is only stale state.
+    localStorage.setItem('settings_deployment_enabled', 'true')
+    await renderEmbedded()
+
+    expect(localStorage.getItem('settings_deployment_enabled')).toBeNull()
   })
 
   it('drops a profile simulator the catalogue does not offer', async () => {
@@ -432,5 +433,55 @@ describe('Simulator/backend compatibility', () => {
     // No explicit choice or no catalog entry: do not invent a restriction.
     expect(simulatorSupportsBackend('', 'sglang', undefined)).toBe(true)
     expect(simulatorSupportsBackend('unknown', 'sglang', undefined)).toBe(true)
+  })
+})
+
+function RecipesConsumer() {
+  const { hydrated, recipesIncludeOlder, recipesIncludeNewer, setRecipesIncludeOlder, setRecipesIncludeNewer } = useSettings()
+  return <>
+    <output>{JSON.stringify({ hydrated, recipesIncludeOlder, recipesIncludeNewer })}</output>
+    <button onClick={() => setRecipesIncludeOlder(true)}>Older on</button>
+    <button onClick={() => setRecipesIncludeNewer(true)}>Newer on</button>
+    <button onClick={() => setRecipesIncludeNewer(false)}>Newer off</button>
+  </>
+}
+
+async function renderRecipes() {
+  await act(async () => root.render(<SettingsProvider><RecipesConsumer /></SettingsProvider>))
+}
+
+const press = (label: string) => act(async () => {
+  ;[...host.querySelectorAll('button')].find(button => button.textContent === label)!.click()
+})
+
+describe('Recipes preferences', () => {
+  it('start off, so nothing a reader could deploy by mistake is added', async () => {
+    await renderRecipes()
+
+    expect(state()).toEqual({ hydrated: true, recipesIncludeOlder: false, recipesIncludeNewer: false })
+  })
+
+  it('are saved in this browser, one at a time, and restored on the next visit', async () => {
+    await renderRecipes()
+    await press('Older on')
+    expect(localStorage.getItem('settings_recipes_include_older')).toBe('true')
+    expect(localStorage.getItem('settings_recipes_include_newer')).toBeNull()
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await renderRecipes()
+    expect(state()).toEqual({ hydrated: true, recipesIncludeOlder: true, recipesIncludeNewer: false })
+
+    await press('Newer on')
+    await press('Newer off')
+    expect(localStorage.getItem('settings_recipes_include_newer')).toBe('false')
+  })
+
+  it('treat anything but an explicit true as off', async () => {
+    localStorage.setItem('settings_recipes_include_older', 'yes')
+    localStorage.setItem('settings_recipes_include_newer', '')
+    await renderRecipes()
+
+    expect(state()).toMatchObject({ recipesIncludeOlder: false, recipesIncludeNewer: false })
   })
 })

@@ -1,0 +1,48 @@
+{
+  "cards": [
+    {
+      "family": "Chat",
+      "hardware": [
+        "H200"
+      ],
+      "hub": "org/chat",
+      "id": "chat",
+      "name": "Chat",
+      "precision": [
+        "fp8"
+      ],
+      "recipes": 1,
+      "runs": 0
+    }
+  ],
+  "gpus": [
+    "H200"
+  ],
+  "platforms": [
+    "rhoai 3.6"
+  ],
+  "recipes": [
+    {
+      "benchmarks": [],
+      "checkpoint": "org/chat",
+      "configuration": "precision: fp8\nengine: 0.31.0\nparallelism:\n  tensor: 8\nresources: null",
+      "entryId": "[\"chat\",\"chat-h200-tp8\",\"rhoai\",\"3.6\"]",
+      "gpu": "H200",
+      "manifest": {
+        "available": true,
+        "reason": null
+      },
+      "maturity": "validated",
+      "model": "chat",
+      "notes": "",
+      "path": "models/chat/recipes/chat-h200-tp8/recipe.yaml",
+      "platform": "rhoai 3.6",
+      "precision": "fp8",
+      "recipe": "chat-h200-tp8",
+      "scope": "single-node",
+      "servingArgs": "- flag: --dtype\n  value: bf16",
+      "sourceSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

@@ -6,8 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const settings = vi.hoisted(() => ({ costingsEnabled: false }));
 
+const embed = vi.hoisted(() => ({ recipes: null as object | null }));
+
+vi.mock('@/contexts/EmbedContext', () => ({ useEmbed: () => ({ recipes: embed.recipes }) }));
+
 const capabilities = vi.hoisted(() => ({
   costings: { available: true, reason: null as string | null },
+  recipes: { available: false, reason: null as string | null },
 }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
@@ -15,7 +20,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
 }));
 
 vi.mock('@/lib/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ costings: capabilities.costings }),
+  useCapabilities: () => ({ costings: capabilities.costings, recipes: capabilities.recipes }),
 }));
 
 import HomePage from './page';
@@ -27,8 +32,10 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   settings.costingsEnabled = false;
+  embed.recipes = null;
   // The default mirrors the unknown answer: every service counts as available.
   capabilities.costings = { available: true, reason: null };
+  capabilities.recipes = { available: false, reason: null };
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -60,6 +67,29 @@ describe('home page tools', () => {
       'Hybrid savings',
       'GPU explorer',
     ]);
+  });
+
+  it('adds Recipes right after Recommend sizing when the console offered recipes', async () => {
+    embed.recipes = { match: { available: true, reason: null } };
+    await render();
+
+    expect(cardTitles()).toEqual([
+      'Recommend sizing',
+      'Recipes',
+      'Predict performance',
+      'KV cache calculator',
+      'Hybrid savings',
+      'GPU explorer',
+    ]);
+    expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
+  });
+
+  it('adds Recipes when this deployment has a recipes service to browse, framed or not', async () => {
+    capabilities.recipes = { available: true, reason: null };
+    await render();
+
+    expect(cardTitles().slice(0, 2)).toEqual(['Recommend sizing', 'Recipes']);
+    expect(host.querySelector('a[href="/recipes"]')).not.toBeNull();
   });
 
   it('keeps costings tools in sidebar order when they are enabled', async () => {

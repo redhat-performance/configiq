@@ -19,9 +19,10 @@ beforeEach(() => {
   localStorage.clear()
   vi.mocked(useSettings).mockReturnValue({
     hydrated: true, defaultModel: '', defaultSystem: '', hfToken: '', backendVersion: '', inferenceBackend: 'vllm', simulator: 'aisim',
-    costingsEnabled: false, deploymentEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null, preferredCloudProvider: null, pricingSource: 'merged',
+    costingsEnabled: false, deploymentTarget: null, defaultDeploymentTarget: null, preferredCloudProvider: null, pricingSource: 'merged',
     setDefaultModel: vi.fn(), setDefaultSystem: vi.fn(), setHfToken: vi.fn(), setInferenceBackend: vi.fn(), setSimulator: vi.fn(), setBackendVersion: vi.fn(),
-    setCostingsEnabled: vi.fn(), setDeploymentEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(), setPricingSource: vi.fn(),
+    setCostingsEnabled: vi.fn(), setDeploymentTarget: vi.fn(), setPreferredCloudProvider: vi.fn(), setPricingSource: vi.fn(),
+    recipesIncludeOlder: false, recipesIncludeNewer: false, setRecipesIncludeOlder: vi.fn(), setRecipesIncludeNewer: vi.fn(),
     applyViewForSession: vi.fn(),
   })
   vi.mocked(useCostings).mockReturnValue({

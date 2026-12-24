@@ -10,7 +10,7 @@ import httpx
 from configiq import mcp as mcp_support
 from configiq import observability
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 DEFAULT_AISIMULATORS_URL = "http://host.containers.internal"
@@ -69,6 +69,24 @@ class MemoryRequest(BaseModel):
     tp_size: int = 1
     pp_size: int = 1
     attention_dp_size: int = 1
+    engine: dict | None = Field(
+        default=None,
+        description=(
+            "An `engine` section a prediction or recommendation returned with "
+            "`include=engine`. The pool is sized from one role of it, so the sizing "
+            "fields above are not sent unless set, and the service refuses any that "
+            "are set beside it."
+        ),
+    )
+    role: Literal["agg", "prefill", "decode"] | None = Field(
+        default=None,
+        description="Which role of `engine` to size; a disaggregated section needs one.",
+    )
+    isl: int | None = Field(
+        default=None,
+        description="Input tokens per request. With `osl`, adds `kv_per_request_bytes` to the answer.",
+    )
+    osl: int | None = Field(default=None, description="Output tokens per request; see `isl`.")
 
 
 class DeployRequest(BaseModel):
@@ -97,16 +115,38 @@ class DeployRequest(BaseModel):
 
 
 class GatewayClients:
-    def __init__(self, client: httpx.AsyncClient, aisimulators_url: str, aicostings_url: str):
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        aisimulators_url: str,
+        aicostings_url: str,
+        aimanifests_url: str | None = None,
+    ):
         self.client = client
         self.aisimulators_url = aisimulators_url.rstrip("/")
         self.aicostings_url = aicostings_url.rstrip("/")
+        # No default: a host that has not set it has no render service, and the
+        # deployment tools say so rather than asking the simulator service.
+        self.aimanifests_url = aimanifests_url.rstrip("/") if aimanifests_url else None
+
+
+def render_not_configured() -> Response:
+    return JSONResponse(
+        {
+            "detail": (
+                "This gateway has no service that renders deployment artifacts "
+                "(AIMANIFESTS_GATEWAY_URL is unset)."
+            ),
+        },
+        status_code=503,
+    )
 
 
 def create_app(
     *,
     aisimulators_url: str | None = None,
     aicostings_url: str | None = None,
+    aimanifests_url: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     resolved_aisimulators_url = aisimulators_url or os.getenv(
@@ -116,11 +156,13 @@ def create_app(
         "AICOSTINGS_GATEWAY_URL", DEFAULT_AICOSTINGS_URL,
     )
 
+    resolved_aimanifests_url = aimanifests_url or os.getenv("AIMANIFESTS_GATEWAY_URL") or None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0), transport=transport) as client:
             app.state.gateway_clients = GatewayClients(
-                client, resolved_aisimulators_url, resolved_aicostings_url,
+                client, resolved_aisimulators_url, resolved_aicostings_url, resolved_aimanifests_url,
             )
             yield
 
@@ -144,10 +186,16 @@ def create_app(
         body: BaseModel | None = None,
         include_as_query: bool = False,
         forced_params: dict[str, str] | None = None,
+        only_set_fields: bool = False,
+        omit: set[str] | None = None,
     ) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
         params = dict(request.query_params)
-        payload = body.model_dump(mode="json") if body is not None else None
+        payload = (
+            body.model_dump(mode="json", exclude_unset=only_set_fields, exclude=omit)
+            if body is not None
+            else None
+        )
         if include_as_query and payload is not None:
             include = payload.pop("include", None)
             if include is not None and "include" not in params:
@@ -193,7 +241,17 @@ def create_app(
     @app.post("/memory", operation_id="memory", tags=["inference"])
     async def memory(request: Request, body: MemoryRequest) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
-        return await proxy(request, base_url=clients.aisimulators_url, path="/memory", body=body)
+        # A pool described by an engine section takes every sizing limit from it.
+        # The defaults above would arrive as limits the caller chose, and the
+        # service refuses a limit sent beside the section, so only what the caller
+        # set is forwarded. Without a section the defaults are sent as before.
+        return await proxy(
+            request, base_url=clients.aisimulators_url, path="/memory", body=body,
+            only_set_fields=body.engine is not None,
+            # The engine-mode fields are optional additions: a request that does
+            # not use them is forwarded exactly as it was before they existed.
+            omit={name for name in ("engine", "role", "isl", "osl") if getattr(body, name) is None},
+        )
 
     @app.get("/backends", operation_id="backends", tags=["catalog"])
     async def backends(request: Request) -> Response:
@@ -213,16 +271,20 @@ def create_app(
     @app.get("/deploy/targets", operation_id="deploy_targets", tags=["deployment"])
     async def deploy_targets(request: Request) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
-        return await proxy(request, base_url=clients.aisimulators_url, path="/deploy/targets")
+        if clients.aimanifests_url is None:
+            return render_not_configured()
+        return await proxy(request, base_url=clients.aimanifests_url, path="/deploy/targets")
 
     @app.post("/deploy", operation_id="deploy", tags=["deployment"])
     async def deploy(request: Request, body: DeployRequest) -> Response:
         clients: GatewayClients = request.app.state.gateway_clients
+        if clients.aimanifests_url is None:
+            return render_not_configured()
         # A tool result is JSON, so the gateway always asks for the file list.
         # The binary zip form stays a REST-only convenience.
         return await proxy(
             request,
-            base_url=clients.aisimulators_url,
+            base_url=clients.aimanifests_url,
             path="/deploy",
             body=body,
             forced_params={"format": "json"},

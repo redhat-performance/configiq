@@ -20,6 +20,7 @@ import EyeSlashIcon from '@patternfly/react-icons/dist/esm/icons/eye-slash-icon'
 import styles from './Performance.module.css';
 import { Term, FlipTile, Sparkline, useCountUp } from './performanceHelpers';
 import { TourButton } from '@/components/help/TourButton';
+import { PageActions } from '@/components/layout/PageActions';
 import { DebugPanel } from '@/components/DebugPanel/DebugPanel';
 import { exchangeRuns } from '@/lib/debug/types';
 import type { GlossaryId } from '@/lib/help/glossary';
@@ -30,7 +31,7 @@ import { FieldHelp } from '@/components/ui/FieldHelp';
 import { WarningPanel } from '@/components/ui/WarningPanel';
 import { ApiErrorAlert } from '@/components/ui/ApiErrorAlert';
 import { backendDisplayLabel } from '@/lib/backend-labels';
-import { gpuSystemDisplayLabel } from '@/lib/tested-models/display';
+import { gpuSystemDisplayLabel, gpuSystemLabel } from '@/lib/tested-models/display';
 import type { ApiErrorSubject } from '@/lib/utils/api-error';
 import { ModelInput, type ModelStatus } from '@/components/ui/ModelInput';
 import { ComboBox, type ComboBoxItem } from '@/components/ModelComboBox/ModelComboBox';
@@ -40,11 +41,15 @@ import { ResultProvenance } from '@/components/ui/ResultProvenance'
 import { TestedPerformanceFeedback } from '@/components/ui/TestedPerformanceFeedback';
 import { useCatalog, systemMemoryFraction, engineVersionSupport, type ModelSpec } from '@/lib/hooks/useCatalog';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
-import { testedSystemsFirst } from '@/lib/tested-models/registry-types';
+import { TestedGpuEmptyState } from '@/components/ui/TestedGpuEmptyState';
+import { useTestedSystemRestore } from '@/lib/hooks/useTestedSystemRestore';
+import { testedSystemsFirst, validatedSystemIdsForModel } from '@/lib/tested-models/registry-types';
 import { GpuChipLoader } from '@/components/GpuChipLoader/GpuChipLoader';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useRememberDefaultModel } from '@/lib/hooks/useRememberedDefaults';
-import { useCostings, resolveCloudRate } from '@/lib/hooks/useCostings';
+import { useDeploymentPricer } from '@/lib/hooks/useDeploymentPricer';
+import { describeDeploymentCost, HARDWARE_SCOPE_NOTE } from '@/lib/deployment-cost/presentation';
+import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { getAppConfig } from '@/lib/app-config';
 import { DEFAULT_WORKLOAD, matchWorkloadPreset, workloadPresetOptions, type WorkloadPreset } from '@/lib/workload-presets';
 import { matchConcurrencyPresetKey, type ConcurrencyPreset } from '@/lib/concurrency-presets';
@@ -52,7 +57,6 @@ import type { EstimatePhase, InferenceConfigResult } from '@/lib/gpu-math/infere
 import { useTestedClassifier } from '@/lib/hooks/useTestedClassifier';
 import type { CanonicalClassifierInput, ClassifierPhaseInput } from '@/lib/tested-models/types';
 import { useSearchParams } from 'next/navigation';
-import { HOURS_PER_MONTH, AMORT_MONTHS_5YR } from '@/lib/utils/format';
 import {
   DEFAULT_MOE_QUANT_MODE,
   MAX_REQUESTS_PER_LOAD_UNIT,
@@ -71,7 +75,7 @@ import { useLinkProvenance } from '@/lib/deep-links/useLinkProvenance';
 import { SharedViewProvenance } from '@/components/ui/SharedViewProvenance';
 import { CopyLinkButton } from '@/components/help/CopyLinkButton';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
-import { DeployArtifactButton } from '@/components/deploy/DeployArtifactButton';
+import { DownloadManifestButton } from '@/components/deploy/DownloadManifestButton';
 import { ClusterDeployButton } from '@/components/deploy/ClusterDeployButton';
 import { useEmbed } from '@/contexts/EmbedContext';
 import { buildPredictEntry } from '@/lib/comparison/predict-entry';
@@ -232,12 +236,22 @@ interface AccordionSection {
   onOverrideToggle?: () => void;
 }
 
+interface PredictionOverrides {
+  maxNumSeqs?: number;
+  chunkedPrefill?: boolean;
+  gpuMemUtil?: number;
+  contextLimit?: number;
+}
+
 export default function Performance() {
-  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, deploymentEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
+  const { hydrated, hfToken, defaultModel: settingsDefaultModel, defaultSystem: settingsDefaultSystem, inferenceBackend, backendVersion, simulator, costingsEnabled, preferredCloudProvider, pricingSource, setDefaultSystem } = useSettings();
   // Framed, one Deploy control creates the resource; standalone, the same
   // position holds the artifact download. They never render together.
   const { canDeploy } = useEmbed();
-  const costings = useCostings(costingsEnabled, pricingSource);
+  const pricer = useDeploymentPricer(costingsEnabled);
+  // The standalone Download control follows whether this deployment can render
+  // artifacts; the framed Deploy control follows the dashboard's reply.
+  const capabilities = useCapabilities();
   const { gpuOptions: allCatalogGpus, modelOptions: allCatalogModels, modelSpecs, backendOptions, networkOptions, simulatorSupport, simulators, timeoutSeconds: gatewayTimeout, isLoading: catalogLoading } = useCatalog();
 
   // A simulator may price only a subset of the catalog. Its override narrows
@@ -262,19 +276,28 @@ export default function Performance() {
   // The catalog reports whether a P/D run needs a fabric, so the control
   // follows that capability instead of assuming a topology.
   const fabricRequired = engineBackend?.disaggregationRequiresFabric ?? false;
-  const { pairs: testedPairs, validatedModelIds, isAvailable: testedModelsAvailable } = useTestedModels();
+  const { pairs: testedPairs, validatedModelIds, isLoading: testedModelsLoading, isAvailable: testedModelsAvailable } = useTestedModels();
 
   const [model, setModel] = React.useState('');
   const [gpu, setGpu] = React.useState('');
   const [gpuReady, setGpuReady] = React.useState(false);
+  const [testedOnly, setTestedOnly] = React.useState(false);
   const testedSystemsForModel = React.useMemo(
     () => new Set(testedPairs.filter(pair => pair.modelId === model).map(pair => pair.systemId)),
     [testedPairs, model],
   );
-  const selectableGpus = React.useMemo(
-    () => testedSystemsFirst(catalogGpus, testedSystemsForModel),
-    [catalogGpus, testedSystemsForModel],
+  const validatedSystemsForModel = React.useMemo(
+    () => new Set(validatedSystemIdsForModel({ pairs: testedPairs }, model)),
+    [testedPairs, model],
   );
+  const selectableGpus = React.useMemo(
+    () => testedOnly
+      ? catalogGpus.filter(option => validatedSystemsForModel.has(option.systemId))
+      : testedSystemsFirst(catalogGpus, testedSystemsForModel),
+    [catalogGpus, testedSystemsForModel, testedOnly, validatedSystemsForModel],
+  );
+  const gpuOptionsLoading = catalogLoading || (testedOnly && testedModelsLoading);
+  const testedGpuEmpty = testedOnly && !gpuOptionsLoading && selectableGpus.length === 0;
   const [prefillChecked, setPrefillChecked] = React.useState(false);
   const modelWasPrefilled = React.useRef(false);
   const gpuWasPrefilled = React.useRef(false);
@@ -287,22 +310,24 @@ export default function Performance() {
   // `useSearchParams` so a pasted link opened on this page applies too.
   const searchParams = useSearchParams();
   const search = searchParams.toString();
+  const { parsedLink, canonicalSearch } = React.useMemo(() => {
+    const parsedLink = parsePredictLink(search);
+    const canonicalSearch = parsedLink.unsupportedVersion ? null : buildPredictLink(parsedLink.values, '');
+    return { parsedLink, canonicalSearch };
+  }, [search]);
+  // Rewriting the address bar to its canonical form keeps the same link.
+  const linkKey = canonicalSearch ?? `?${search}`;
   const deepLink = React.useRef<ParsedPredictLink | null>(null);
   const [linkWarnings, setLinkWarnings] = React.useState<string[]>([]);
-  // Values the manual vLLM override panel owns: a pinned max_num_seqs and a
-  // chunked-prefill choice. Both need the panel switched on as well, and the
-  // panel is cleared by the model/GPU reset below, so they are parked here and
-  // applied after that reset rather than in the link pass.
-  const parkedOverrides = React.useRef<{
-    maxNumSeqs?: number;
-    chunkedPrefill?: boolean;
-    gpuMemUtil?: number;
-    contextLimit?: number;
-  } | null>(null);
-  const [parkedOverridesVersion, setParkedOverridesVersion] = React.useState(0);
-  const parkOverride = (patch: NonNullable<typeof parkedOverrides.current>) => {
-    parkedOverrides.current = { ...parkedOverrides.current, ...patch };
-    setParkedOverridesVersion(version => version + 1);
+  // The registry can settle in the same render as navigation to a new link.
+  // Only the current link can use its queued overrides.
+  const [parkedOverrides, setParkedOverrides] = React.useState<{ linkKey: string; values: PredictionOverrides } | null>(null);
+  const parkedOverridesForLink = parkedOverrides?.linkKey === linkKey ? parkedOverrides : null;
+  const parkOverride = (patch: PredictionOverrides) => {
+    setParkedOverrides(current => ({
+      linkKey,
+      values: { ...(current?.linkKey === linkKey ? current.values : undefined), ...patch },
+    }));
   };
 
   // The linked system the shared simulator did not offer yet. It is re-applied
@@ -311,17 +336,11 @@ export default function Performance() {
   // The overrides in force when the reader accepted a shared simulator.
   // Restoring the linked system re-runs the model/GPU reset, which clears them;
   // they are re-parked afterwards so the reader's view survives the switch.
-  const pendingLinkedOverrides = React.useRef<{
-    maxNumSeqs?: number;
-    chunkedPrefill?: boolean;
-    gpuMemUtil?: number;
-    contextLimit?: number;
-  } | null>(null);
+  const pendingLinkedOverrides = React.useRef<PredictionOverrides | null>(null);
 
   React.useEffect(() => {
-    const parsed = parsePredictLink(search ? `?${search}` : '');
-    deepLink.current = parsed;
-    const { model: linkedModel, system: linkedSystem } = parsed.values;
+    deepLink.current = parsedLink;
+    const { model: linkedModel, system: linkedSystem } = parsedLink.values;
     modelWasPrefilled.current = Boolean(linkedModel);
     gpuWasPrefilled.current = Boolean(linkedSystem);
     if (linkedModel) {
@@ -330,23 +349,20 @@ export default function Performance() {
       setModel(linkedModel);
     }
     if (linkedSystem) setGpu(linkedSystem);
-    setLinkWarnings(parsed.warnings);
+    setLinkWarnings(parsedLink.warnings);
     setPrefillChecked(true);
     // A previous link's deferred values must not leak into this one.
-    parkedOverrides.current = null;
+    setParkedOverrides(current => current?.linkKey === linkKey ? current : null);
     pendingLinkedSystem.current = null;
     pendingLinkedOverrides.current = null;
 
     // Rewrite the address bar to the canonical link: unknown and invalid
     // parameters are dropped, and `v=1` marks what this build understood. A
     // link from an unknown format version is left as written.
-    if (!parsed.unsupportedVersion) {
-      const canonical = buildPredictLink(parsed.values, window.location.pathname);
-      if (window.location.search !== canonical.slice(canonical.indexOf('?'))) {
-        window.history.replaceState(window.history.state, '', canonical);
-      }
+    if (canonicalSearch !== null && window.location.search !== canonicalSearch) {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${canonicalSearch}`);
     }
-  }, [search]);
+  }, [parsedLink, canonicalSearch, linkKey]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrated gates config.json readiness
   const modelItems: ComboBoxItem[] = React.useMemo(() => buildModelItems(catalogModels, modelSpecs, validatedModelIds), [catalogModels, modelSpecs, validatedModelIds, hydrated]);
@@ -372,33 +388,6 @@ export default function Performance() {
     setGpu(next);
     setGpuReady(true);
   }, [hydrated, prefillChecked, catalogLoading, gpuReady, gpu, settingsDefaultSystem, selectableGpus]);
-
-  React.useEffect(() => {
-    if (!gpuReady || selectableGpus.length === 0) return;
-    if (!selectableGpus.some(option => option.systemId === gpu)) {
-      setGpu(selectableGpus[0].systemId);
-    }
-  }, [gpuReady, gpu, selectableGpus]);
-
-  // Accepting a shared simulator narrows the catalog, and the effect above
-  // replaces a system that simulator does not offer. Put the linked system back
-  // once it is selectable; declare this after the replacement so it wins.
-  React.useEffect(() => {
-    const pending = pendingLinkedSystem.current;
-    if (!pending) return;
-    if (!selectableGpus.some(option => option.systemId === pending)) return;
-    pendingLinkedSystem.current = null;
-    setGpu(pending);
-    // Restoring the system changes the model/GPU pair, so the reset below runs
-    // and clears the reader's overrides. Park them again for the reset to carry
-    // out, exactly as a link's own overrides are parked.
-    const overrides = pendingLinkedOverrides.current;
-    pendingLinkedOverrides.current = null;
-    if (overrides) parkOverride(overrides);
-    markInputsDirty();
-    // The narrowing is what matters here, not a keystroke.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectableGpus]);
 
   const [expanded, setExpanded] = React.useState<string[]>(['perf']);
 
@@ -564,6 +553,45 @@ export default function Performance() {
   const markInputsDirty = () => {
     if (testResult || isCalculating) setInputsDirty(true);
   };
+  const { onTestedOnlyChange, forgetPreviousSystem } = useTestedSystemRestore({
+    system: gpu,
+    catalog: catalogGpus,
+    setTestedOnly,
+    restoreSystem: value => { setGpu(value); markInputsDirty(); },
+  });
+  const gpuSelectionReady = gpuReady && !gpuOptionsLoading && selectableGpus.some(option => option.systemId === gpu);
+
+  React.useEffect(() => {
+    if (!gpuReady || gpuOptionsLoading || (!testedOnly && selectableGpus.length === 0)) return;
+    const nextGpu = selectableGpus.some(option => option.systemId === gpu)
+      ? gpu
+      : selectableGpus[0]?.systemId ?? '';
+    if (nextGpu !== gpu) {
+      setGpu(nextGpu);
+      if (testResult || isCalculating) setInputsDirty(true);
+    }
+  }, [gpuReady, gpuOptionsLoading, gpu, selectableGpus, testedOnly, testResult, isCalculating]);
+
+  const restoreLinkedSystem = React.useEffectEvent((pending: string) => {
+    setGpu(pending);
+    // The model/GPU reset runs after restoration. Park the overrides so
+    // they can be reapplied after the reset.
+    const overrides = pendingLinkedOverrides.current;
+    pendingLinkedOverrides.current = null;
+    if (overrides) parkOverride(overrides);
+    if (pending !== gpu) markInputsDirty();
+  });
+
+  // Accepting a shared simulator narrows the catalog, and the effect above
+  // replaces a system that simulator does not offer. Put the linked system back
+  // once it is selectable; declare this after the replacement so it wins.
+  React.useEffect(() => {
+    const pending = pendingLinkedSystem.current;
+    if (!pending || gpuOptionsLoading) return;
+    if (!selectableGpus.some(option => option.systemId === pending)) return;
+    pendingLinkedSystem.current = null;
+    restoreLinkedSystem(pending);
+  }, [gpuOptionsLoading, selectableGpus]);
 
   const handleIslChange = (raw: string) => {
     const digits = raw.replace(/[^0-9]/g, '');
@@ -712,9 +740,10 @@ export default function Performance() {
         // other overrides. The banner still offers the sender's simulator,
         // and accepting it restores this system.
         write: (value) => {
-          if (selectableGpus.some(option => option.systemId === value)) setGpu(value);
+          if (catalogGpus.some(option => option.systemId === value)) setGpu(value);
         },
       },
+      testedOnly: { read: () => testedOnly ? 'on' : undefined, write: value => setTestedOnly(value === 'on') },
       isl: {
         read: () => parseInt(islInput, 10) || undefined,
         write: (value) => handleIslChange(String(value)),
@@ -776,7 +805,7 @@ export default function Performance() {
       // parked for that reset to carry out rather than written in place.
       maxNumSeqs: {
         read: () => vllmManualMaxNumSeqs ?? undefined,
-        write: (value) => { setVllmManualMaxNumSeqs(value); setVllmOverride(true) },
+        write: (value) => parkOverride({ maxNumSeqs: value }),
       },
       chunkedPrefill: {
         read: () => (
@@ -842,7 +871,7 @@ export default function Performance() {
     // A link that predates the system-prompt default described a cold request.
     // One written before the panel offered Auto left `moePrecision` out and
     // meant the scheme the panel started on then.
-    absent: { prefix: 0, moePrecision: MOE_QUANT_LEGACY_DEFAULT },
+    absent: { prefix: 0, moePrecision: MOE_QUANT_LEGACY_DEFAULT, testedOnly: 'off' },
     provenance: {
       backend: inferenceBackend,
       backendVersion: backendVersion || undefined,
@@ -853,6 +882,7 @@ export default function Performance() {
     // was showing: omission means one total request, so keeping 4 would
     // submit a reuse the link never asked for.
     onApplied: (values) => {
+      forgetPreviousSystem();
       if (!('requestsPerLoadUnit' in values)) {
         setRequestsPerLoadUnit(null);
         setRequestsPerLoadUnitInput('');
@@ -870,6 +900,7 @@ export default function Performance() {
   );
 
   const handleUseSharedSimulator = () => {
+    forgetPreviousSystem();
     const values = deepLink.current?.values;
     // Keep the reader's overrides across the switch: restoring the linked
     // system runs the model/GPU reset, which would otherwise clear them.
@@ -881,6 +912,7 @@ export default function Performance() {
         ? { contextLimit: servingManualContextLimit }
         : {}),
     };
+    markInputsDirty();
     acceptSharedSimulator();
     // The catalog narrows to the shared simulator on the next render, which
     // replaces a system that simulator does not offer. Keep the linked system
@@ -938,8 +970,8 @@ export default function Performance() {
   // Auto-run calculation when inputs change — calls AISimulators /recommend API
   React.useEffect(() => {
     const catalogGpu = catalogGpus.find(g => g.systemId === gpu);
-    const systemId = catalogGpu?.systemId ?? null;
-    if (!systemId || !model || catalogLoading) return;
+    if (!catalogGpu || !model || catalogLoading) return;
+    const systemId = catalogGpu.systemId;
 
     if (calcTrigger === 0) return; // don't auto-run on mount
 
@@ -948,7 +980,9 @@ export default function Performance() {
     const isStale = () => cancelled || calcGenRef.current !== gen;
     setIsCalculating(true);
     setElapsed(0);
-    const elapsedTimer = setInterval(() => setElapsed(e => e + 1), 1000);
+    const elapsedTimer = setInterval(() => {
+      if (!isStale()) setElapsed(e => e + 1);
+    }, 1000);
 
     const timer = setTimeout(async () => {
       try {
@@ -977,7 +1011,7 @@ export default function Performance() {
           prefix: testPrefix > 0 ? testPrefix : undefined,
           // Omitted means the simulator runs one total request.
           ...(requestsPerLoadUnit != null ? { requests_per_load_unit: requestsPerLoadUnit } : {}),
-          vram_gb: currentCatalogGpu?.vramGb ?? null,
+          vram_gb: catalogGpu.vramGb ?? null,
           backend_version: backendVersion || undefined,
           hf_model_config: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
           kvcache_quant_mode: testKVCachePrecision === 'FP8' ? 'fp8' :
@@ -1072,7 +1106,7 @@ export default function Performance() {
           // same values the request above carried, even if the form changes.
           setTestErrorSubject({
             model,
-            system: gpuSystemDisplayLabel(systemId, selectableGpus),
+            system: gpuSystemDisplayLabel(systemId, allCatalogGpus),
             backend: inferenceBackend ? backendDisplayLabel(inferenceBackend) : null,
           })
           if (error instanceof EstimateError) {
@@ -1117,14 +1151,12 @@ export default function Performance() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, gpu]);
 
-  // Apply a linked override once the reset above has run. The reset clears
-  // these whenever the model or GPU changes, which is exactly what a link
-  // often does; the version also covers a link that changes neither, where
-  // that reset never fires at all.
+  // A linked GPU can be replaced after the catalog or tested registry settles.
+  // Apply the overrides after that eligible selection and its reset have run.
   React.useEffect(() => {
-    const parked = parkedOverrides.current;
-    if (!gpuReady || !parked) return;
-    parkedOverrides.current = null;
+    if (!gpuSelectionReady || !parkedOverridesForLink) return;
+    setParkedOverrides(current => current === parkedOverridesForLink ? null : current);
+    const parked = parkedOverridesForLink.values;
     if (parked.maxNumSeqs !== undefined) setVllmManualMaxNumSeqs(parked.maxNumSeqs);
     if (parked.chunkedPrefill !== undefined) setVllmManualChunkedPrefill(parked.chunkedPrefill);
     // The body only carries these while the override panel is on.
@@ -1145,7 +1177,7 @@ export default function Performance() {
       setServingManualContextLimit(parked.contextLimit);
       setServingPolicyOverride(true);
     }
-  }, [gpuReady, model, gpu, parkedOverridesVersion]);
+  }, [gpuSelectionReady, parkedOverridesForLink]);
 
   const toggleAcc = (id: string) => {
     setExpanded((e) => (e.includes(id) ? e.filter((x) => x !== id) : [...e, id]));
@@ -1216,24 +1248,26 @@ export default function Performance() {
   const spec = modelSpecs.get(model)
   const isMoe = detectMoe(spec, hfConfig)
 
-  // Use live pricing if available, fallback to estimated pricing from hardware cost
-  const currentCatalogGpu = selectableGpus.find(g => g.systemId === gpu);
+  // A result is priced from the system its request named, not from a later
+  // form edit, and in the shape its saved snapshot records.
+  const resultSystem = testClassifierInput?.effective.system_id ?? gpu;
+  const resultGpuLabel = resultSystem ? gpuSystemLabel(resultSystem, allCatalogGpus) : '';
   const { prediction: classifierPrediction, isLoading: classifierLoading } = useTestedClassifier(testClassifierInput);
-  const hwCostEntry = costings.gpuHardwareCosts.get(gpu)
-  const catalogGpuForPricing = hwCostEntry?.new_usd != null
-    ? { hardware_cost_usd: hwCostEntry.new_usd, name: currentCatalogGpu?.label ?? gpu }
-    : null
-
-  const resolvedCloudRate = resolveCloudRate(costings.gpuCloudRates.get(gpu), preferredCloudProvider)
-  const gpuPricePerHour: number | null = resolvedCloudRate?.rate ?? null;
-  const cloudRateLabel = resolvedCloudRate
-    ? `${resolvedCloudRate.provider.replace('.', ' · ')} ${resolvedCloudRate.kind === 'spot' ? 'spot' : 'on-demand'}`
-    : '';
-
-  const realMonthlyCost = testResult && gpuPricePerHour != null ?
-    realGpuCount * gpuPricePerHour * HOURS_PER_MONTH :
-    null;
-  const realMonthlyCostForDisplay = realMonthlyCost ?? 0;
+  // One result is one replica of `realGpuCount` GPUs, billed as whole rented
+  // instances or bought as whole servers from the offer catalogue. An
+  // aggregated result keeps its replica count so the page and a saved entry
+  // price the same deployment shape.
+  const aggregateReplicas = !isDisagg && testResult &&
+    testResult.memory_analysis.replicas > 1 &&
+    realGpuCount % testResult.memory_analysis.replicas === 0
+    ? testResult.memory_analysis.replicas
+    : 1;
+  const costShape = testResult
+    ? { systemId: resultSystem, gpusPerReplica: realGpuCount / aggregateReplicas, replicas: aggregateReplicas }
+    : null;
+  const costTdp = allCatalogGpus.find(option => option.systemId === resultSystem)?.tdpWatts ?? null;
+  const deploymentCost = costShape ? pricer.price(costShape, costTdp) : null;
+  const costTiles = deploymentCost ? describeDeploymentCost(deploymentCost) : null;
 
   // A saved comparison is a result snapshot, so it is only offered while the
   // displayed result still matches the inputs that produced it.
@@ -1266,8 +1300,8 @@ export default function Performance() {
     return buildPredictEntry({
       link: shared.build(),
       model,
-      system: gpu,
-      systemLabel: currentCatalogGpu?.label ?? gpu,
+      system: resultSystem,
+      systemLabel: resultGpuLabel,
       backend: inferenceBackend || null,
       backendVersion: backendVersion || null,
       workload: {
@@ -1280,8 +1314,7 @@ export default function Performance() {
         kvPrecision: testKVCachePrecision,
       },
       gpus: realGpuCount,
-      cloudRatePerHour: gpuPricePerHour,
-      hardwareCostUsd: catalogGpuForPricing?.hardware_cost_usd ?? null,
+      costing: pricer.costing(costShape, costTdp),
       result: testResult,
       modelInfo: testResult.modelInfo ?? null,
       deploymentModelConfigData: needsHfConfig(model, catalogModels) ? (hfConfig as Record<string, unknown> | null) : null,
@@ -1291,7 +1324,6 @@ export default function Performance() {
   const gpus = useCountUp(realGpuCount);
   const weight = useCountUp(realWeightGB);
   const kv = useCountUp(realKVPerReqMB);
-  const cost = useCountUp(realMonthlyCostForDisplay);
 
   // Validation warnings for manual overrides
   const getValidationWarnings = (): string[] => {
@@ -1690,41 +1722,37 @@ export default function Performance() {
   return (
     <div className={styles.page}>
       {/* ---------- header ---------- */}
+      <PageActions>
+        <SaveToComparisonButton
+          buildEntry={buildComparisonEntry}
+          disabledReason={comparisonDisabledReason}
+        />
+        {canDeploy
+          ? <ClusterDeployButton
+            engine={testResult?.engine ?? null}
+            system={gpu}
+            isl={testISL}
+            osl={testOSL}
+            concurrency={testConcurrentUsers}
+            disabledReason={deployDisabledReason}
+            modelConfigData={deployModelConfigData}
+          />
+          : capabilities.deploy.available && <DownloadManifestButton
+            engine={testResult?.engine ?? null}
+            system={gpu}
+            isl={testISL}
+            osl={testOSL}
+            concurrency={testConcurrentUsers}
+            modelConfigData={deployModelConfigData}
+            disabledReason={deployDisabledReason}
+          />
+        }
+        <CopyLinkButton getUrl={shared.build} />
+        <TourButton />
+      </PageActions>
       <div className={styles.header}>
-        <div className={styles.headRow}>
-          <div>
-            <h1 className="gc-page-title">Predict performance</h1>
-            <p className={styles.subtitle}>See time to first token, throughput, and memory estimates in seconds — refine as needed.</p>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <SaveToComparisonButton
-              buildEntry={buildComparisonEntry}
-              disabledReason={comparisonDisabledReason}
-            />
-            {canDeploy
-              ? <ClusterDeployButton
-                engine={testResult?.engine ?? null}
-                system={gpu}
-                isl={testISL}
-                osl={testOSL}
-                concurrency={testConcurrentUsers}
-                disabledReason={deployDisabledReason}
-                modelConfigData={deployModelConfigData}
-              />
-              : deploymentEnabled && <DeployArtifactButton
-                engine={testResult?.engine ?? null}
-                system={gpu}
-                isl={testISL}
-                osl={testOSL}
-                concurrency={testConcurrentUsers}
-                modelConfigData={deployModelConfigData}
-                disabledReason={deployDisabledReason}
-              />
-            }
-            <CopyLinkButton getUrl={shared.build} />
-            <TourButton />
-          </div>
-        </div>
+        <h1 className="gc-page-title">Predict performance</h1>
+        <p className={styles.subtitle}>See time to first token, throughput, and memory estimates in seconds — refine as needed.</p>
       </div>
 
 
@@ -1745,19 +1773,45 @@ export default function Performance() {
             <ComboBox
               id="predict-performance-model"
               value={model}
-              onChange={(value, source) => { modelTouched.current = source === 'user'; setModel(value); markInputsDirty(); }}
+              onChange={(value, source) => {
+                modelTouched.current = source === 'user';
+                if (source === 'user' && value !== model) {
+                  setParkedOverrides(null);
+                  pendingLinkedOverrides.current = null;
+                }
+                setModel(value);
+                markInputsDirty();
+              }}
               items={modelItems}
               placeholder="Type model name or select from dropdown..."
               allowCustom
-               supportedModels={testedModelsAvailable ? validatedModelIds : undefined}
+              supportedModels={testedModelsAvailable || testedOnly ? validatedModelIds : undefined}
+              testedOnly={testedOnly}
+              onTestedOnlyChange={onTestedOnlyChange}
               hfToken={hfToken}
             />
           </div>
 
           {/* Column 2: GPU target */}
-              <GpuSystemInput id="predict-performance-gpu" value={gpu} onChange={(value) => { setGpu(value); markInputsDirty(); if (value) setDefaultSystem(value); }} gpuOptions={selectableGpus} testedSystemIds={[...testedSystemsForModel]} />
-
+          <GpuSystemInput
+            id="predict-performance-gpu"
+            value={gpu}
+            onChange={value => {
+              pendingLinkedSystem.current = null;
+              pendingLinkedOverrides.current = null;
+              setParkedOverrides(null);
+              forgetPreviousSystem();
+              setGpu(value);
+              markInputsDirty();
+              if (value) setDefaultSystem(value);
+            }}
+            gpuOptions={selectableGpus}
+            testedSystemIds={[...validatedSystemsForModel]}
+            preferredSystemIds={[...testedSystemsForModel]}
+            emptyLabel={testedGpuEmpty ? 'No tested GPU systems for this model.' : undefined}
+          />
         </div>
+        {testedGpuEmpty && <TestedGpuEmptyState registryAvailable={testedModelsAvailable} />}
 
         {simulatorUnavailable && (
           <div style={{ marginTop: 12, fontSize: 13, color: 'var(--gc-danger)' }}>
@@ -1777,7 +1831,7 @@ export default function Performance() {
           <Button
             variant="primary"
             onClick={() => { setInputsDirty(false); setTestResult(null); setTestClassifierInput(null); setTestError(null); setTestErrorCode(null); setTestErrorSubject(null); setCalcTrigger(t => t + 1); }}
-            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpu || !model || modelUnsupported || catalogLoading || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
+            isDisabled={!hydrated || isCalculating || simulatorUnavailable || !gpuSelectionReady || parkedOverridesForLink != null || !model || modelUnsupported || invalidISL || invalidOSL || invalidPrefix || invalidUsers || invalidRequestsPerLoadUnit || invalidParallelism || invalidMaxSeqLen || (servingMode === 'disagg' && (invalidPrefillMaxSeqLen || invalidDecodeMaxSeqLen || !disaggSupported || (fabricRequired && !selectedNetworkFabric)))}
           >
             {isCalculating ? 'Calculating...' : 'Calculate'}
           </Button>
@@ -1968,7 +2022,7 @@ export default function Performance() {
                   {isDisagg ? 'disagg' : 'agg'}
                 </Label>
               </span>
-              <span className={styles.tileValue}>{Math.round(gpus)}<span className={styles.tileUnit}>× {currentCatalogGpu?.label || gpu}</span></span>
+              <span className={styles.tileValue}>{Math.round(gpus)}<span className={styles.tileUnit}>× {resultGpuLabel}</span></span>
               <span className={styles.tileSub}>
                 {testResult ? (
                   isDisagg ? (
@@ -2140,80 +2194,70 @@ export default function Performance() {
       </div>
       )}
 
-        {testResult && costingsEnabled && gpuPricePerHour == null && !costings.isLoading && (
-          <div style={{
+        {testResult && !inputsDirty && costingsEnabled && pricer.isLoading && (
+          <div role="status" style={{
             border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
-            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-3)',
+            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-2)',
           }}>
-            <DollarSignIcon /> Cloud rate unavailable for this GPU — pick a
-            provider on the Cost sources page or choose a GPU with published rates to
-            see the cost comparison.
+            <DollarSignIcon /> Loading hardware prices…
           </div>
         )}
 
-        {testResult && costingsEnabled && gpuPricePerHour != null && (
-        <div className={styles.costTilesGrid}>
-          <div data-testid="cloud-cost-tile">
-            <FlipTile
-              front={
-                <>
-                  <span className={styles.tileLabel}><DollarSignIcon /> Cloud cost <Term k="cloudPricing" /></span>
-                  <span className={styles.tileValue}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH) / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
-                  <span className={styles.tileSub}>
-                    {cloudRateLabel && `${cloudRateLabel} · `}${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH * AMORT_MONTHS_5YR) / 1000).toFixed(0)}K over 5yr
-                  </span>
-                </>
-              }
-              back={
-                <>
-                  <div className={styles.backTitle}>Cloud cost</div>
-                  <div className={styles.formula}>
-                    {Math.round(gpus)} GPUs × <span className={styles.em}>${gpuPricePerHour.toFixed(2)}/gpu-hr</span> × <span className={styles.em}>730 hrs</span><br />
-                    = <span className={styles.em}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH) / 1000).toFixed(1)}K/mo</span><br /><br />
-                    5-year total: <span className={styles.em}>${((Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH * AMORT_MONTHS_5YR) / 1000).toFixed(0)}K</span>
-                  </div>
-                </>
-              }
-            />
+        {testResult && !inputsDirty && costingsEnabled && !pricer.isLoading && pricer.error != null && !pricer.ready && (
+          <div style={{
+            border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
+            fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--gc-text-2)',
+          }}>
+            <DollarSignIcon /> Hardware prices could not be loaded: {pricer.error}
           </div>
+        )}
 
-          {catalogGpuForPricing && (
-          <div data-testid="self-hosted-cost-tile">
-            <FlipTile
-              front={
-                <>
-                  <span className={styles.tileLabel}><MemoryIcon /> On-prem cost <Term k="selfHosted" /></span>
-                  <span className={styles.tileValue}>${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / AMORT_MONTHS_5YR / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
-                  <span className={styles.tileSub}>
-                    5yr amort · ${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / 1000).toFixed(0)}K total
-                  </span>
-                  {(() => {
-                    const cloudMonthly = Math.round(gpus) * gpuPricePerHour * HOURS_PER_MONTH
-                    const selfHostedMonthly = (catalogGpuForPricing.hardware_cost_usd * Math.round(gpus)) / AMORT_MONTHS_5YR
-                    const diff = cloudMonthly - selfHostedMonthly
-                    const cheaper = diff >= 0 ? 'On-prem' : 'Cloud'
-                    const color = diff >= 0 ? 'var(--gc-success)' : '#8250df'
-                    return (
-                      <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-display)', fontWeight: 600, color, marginTop: '8px' }}>
-                        {cheaper} saves ${(Math.abs(diff) / 1000).toFixed(1)}K/mo
+        {testResult && !inputsDirty && costingsEnabled && costTiles && (
+        <div className={styles.costTilesGrid}>
+          {(['rented', 'owned'] as const).map(path => {
+            const tile = costTiles[path];
+            const rented = path === 'rented';
+            const label = rented ? 'Rented GPU cost' : 'Purchased hardware cost';
+            const testId = rented ? 'cloud-cost-tile' : 'self-hosted-cost-tile';
+            if (tile.status !== 'priced' || tile.monthlyUsd == null) {
+              return (
+                <div key={path} data-testid={`${testId}-unavailable`} style={{
+                  border: '1px solid var(--gc-border)', borderRadius: '6px', padding: '14px',
+                  fontSize: '13px', color: 'var(--gc-text-2)',
+                }}>
+                  <DollarSignIcon /> {label} unavailable: {tile.unavailableReason}
+                </div>
+              );
+            }
+            return (
+              <div key={path} data-testid={testId}>
+                <FlipTile
+                  front={
+                    <>
+                      <span className={styles.tileLabel}>
+                        {rented ? <DollarSignIcon /> : <MemoryIcon />} {label} <Term k={rented ? 'cloudPricing' : 'selfHosted'} />
                       </span>
-                    )
-                  })()}
-                </>
-              }
-              back={
-                <>
-                  <div className={styles.backTitle}>On-prem cost</div>
-                  <div className={styles.formula}>
-                    ${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / 1000).toFixed(0)}K ÷ <span className={styles.em}>60 months</span><br />
-                    = <span className={styles.em}>${(catalogGpuForPricing.hardware_cost_usd * Math.round(gpus) / AMORT_MONTHS_5YR / 1000).toFixed(1)}K/mo</span><br /><br />
-                    Hardware only. Excludes power, cooling, staff, and networking.
-                  </div>
-                </>
-              }
-            />
-          </div>
-          )}
+                      <span className={styles.tileValue}>${(tile.monthlyUsd / 1000).toFixed(1)}K<span className={styles.tileUnit}>/mo</span></span>
+                      <span className={styles.tileSub}>{tile.basis}</span>
+                      {tile.fiveYearUsd != null && (
+                        <span className={styles.tileSub}>${(tile.fiveYearUsd / 1000).toFixed(0)}K over 5yr</span>
+                      )}
+                    </>
+                  }
+                  back={
+                    <>
+                      <div className={styles.backTitle}>{label}</div>
+                      <div className={styles.formula}>
+                        {tile.detail.map(line => <React.Fragment key={line}>{line}<br /></React.Fragment>)}
+                        {tile.priceNotes.map(note => <React.Fragment key={note}>{note}<br /></React.Fragment>)}
+                        <br />{HARDWARE_SCOPE_NOTE}
+                      </div>
+                    </>
+                  }
+                />
+              </div>
+            );
+          })}
         </div>
         )}
 
@@ -2695,7 +2739,14 @@ export default function Performance() {
                           id="predict-network-fabric"
                           value={networkFabric ?? ''}
                           isDisabled={availableNetworks.length === 0}
-                          onChange={(_, value) => { setNetworkFabric(value || null); setTestResult(null); setTestClassifierInput(null); setInputsDirty(false); }}
+                          onChange={(_, value) => {
+                            calcGenRef.current += 1;
+                            setIsCalculating(false);
+                            setNetworkFabric(value || null);
+                            setTestResult(null);
+                            setTestClassifierInput(null);
+                            setInputsDirty(false);
+                          }}
                         >
                           <FormSelectOption
                             value=""

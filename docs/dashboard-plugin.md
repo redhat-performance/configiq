@@ -7,7 +7,7 @@ who supplies the navigation and whether the page can reach a cluster.
 ## Navigation
 
 The dashboard owns the navigation. ConfigIQ appears under **Community plugins →
-ConfigIQ**, with one entry per tool: Home, Recommend sizing, Predict
+ConfigIQ**, with one entry per tool: Home, Recommend sizing, Recipes, Predict
 performance, KV cache calculator, Saved results, Simulator scorecard, Hybrid
 savings, GPU explorer, Settings, Cost sources and Documentation.
 
@@ -59,9 +59,9 @@ result; the framing page asks the service when you press **Review deployment**.
 A renderer that is down or refuses the layout therefore looks different: you get
 the Deploy control, and the dialog says why it cannot continue.
 
-The standalone **Deploy artifact** setting does not turn the framed control on
-or off. It controls the download offered when ConfigIQ runs on its own; the
-dashboard's reply controls the cluster action.
+Whether the deployment can render a download does not turn the framed control
+on or off. That decides the **Download** offered when ConfigIQ runs on its own;
+the dashboard's reply controls the cluster action.
 
 ## Starting values and saved preferences
 

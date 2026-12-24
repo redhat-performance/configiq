@@ -23,6 +23,7 @@ import {
   type ComparisonEntry,
   type ComparisonResultEntry,
 } from './types'
+import { costingFor } from './__fixtures__/costing'
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
 
@@ -161,6 +162,41 @@ describe('parseComparisonDocument', () => {
 
     expect(parsed.ok).toBe(true)
     if (parsed.ok) expect(parsed.document.entries).toHaveLength(1)
+  })
+
+  it('round-trips the record of how an entry was priced', () => {
+    const costBasis = costingFor('h200_sxm', 8, 1).basis
+    const parsed = parseComparisonDocument(JSON.parse(JSON.stringify(document([entry({ costBasis })]))))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].costBasis).toEqual(costBasis)
+  })
+
+  it('reads an entry saved before cost bases existed as one with none', () => {
+    const parsed = parseComparisonDocument(document([entry()]))
+
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.document.entries[0].costBasis ?? null).toBeNull()
+  })
+
+  it('records an unavailable path with its reason', () => {
+    const costBasis = costingFor('b300_sxm', 8, 1).basis
+    const parsed = parseComparisonDocument(document([entry({ costBasis })]))
+
+    expect(costBasis.rented).toMatchObject({ status: 'unavailable', reason: 'no-offer' })
+    expect(parsed.ok).toBe(true)
+  })
+
+  it.each([
+    ['an unknown method', (basis: Record<string, unknown>) => ({ ...basis, method: 'per-gpu' })],
+    ['a zero instance count', (basis: Record<string, unknown>) => ({ ...basis, rented: { ...(basis.rented as object), instances: 0 } })],
+    ['a missing assumption', (basis: Record<string, unknown>) => ({ ...basis, assumptions: {} })],
+    ['an unknown unavailable reason', (basis: Record<string, unknown>) => ({ ...basis, owned: { status: 'unavailable', reason: 'because', detail: '' } })],
+  ])('refuses a cost basis with %s', (_name, damage) => {
+    const costBasis = damage(JSON.parse(JSON.stringify(costingFor('h200_sxm', 8, 1).basis)))
+    const parsed = parseComparisonDocument(JSON.parse(JSON.stringify(document([entry({ costBasis: costBasis as never })]))))
+
+    expect(parsed.ok).toBe(false)
   })
 
   it('reads older demand snapshots without presenting their derived figures as measured', () => {
@@ -488,6 +524,22 @@ describe('upsertComparisonEntry', () => {
     expect(saved[0].id).toBe('first')
   })
 
+  it('keeps the memory a candidate was completed with when the same row is saved again', () => {
+    const sized = candidateEntry({ id: 'first' })
+    sized.figures = { ...sized.figures, weightMemoryGb: 40, kvCachePerRequestMb: 500 }
+    upsertComparisonEntry(sized)
+
+    const again = candidateEntry({ id: 'second' })
+    again.figures = { ...again.figures, weightMemoryGb: null, kvCachePerRequestMb: null }
+    upsertComparisonEntry(again)
+
+    const saved = loadComparison().document.entries
+    expect(saved).toHaveLength(1)
+    expect(saved[0].id).toBe('first')
+    expect(saved[0].figures.weightMemoryGb).toBe(40)
+    expect(saved[0].figures.kvCachePerRequestMb).toBe(500)
+  })
+
   it('keeps two candidates from one sweep as separate entries', () => {
     upsertComparisonEntry(candidateEntry({ id: 'a' }))
     upsertComparisonEntry(candidateEntry({ id: 'b', candidateId: 'candidate-000002' }))
@@ -504,6 +556,21 @@ describe('snapshotKey', () => {
     expect(snapshotKey(entry({ simulator: 'blis' }))).not.toBe(base)
     expect(snapshotKey(entry({ engineVersion: '0.15.0' }))).not.toBe(base)
     expect(snapshotKey(entry({ figures: { ...entry().figures, ttftMs: 1 } }))).not.toBe(base)
+  })
+
+  it('leaves a candidate\'s memory out of its identity, as it is completed after saving', () => {
+    const sized = candidateEntry()
+    sized.figures = { ...sized.figures, weightMemoryGb: 1, kvCachePerRequestMb: 2 }
+    const unsized = candidateEntry()
+    unsized.figures = { ...unsized.figures, weightMemoryGb: null, kvCachePerRequestMb: null }
+
+    expect(snapshotKey(sized)).toBe(snapshotKey(unsized))
+  })
+
+  it('still separates results by their memory', () => {
+    const other = entry({ figures: { ...entry().figures, weightMemoryGb: 1 } })
+
+    expect(snapshotKey(other)).not.toBe(snapshotKey(entry()))
   })
 
   it('separates candidates measured through one link by their identifier', () => {

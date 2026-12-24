@@ -84,6 +84,18 @@ spec:
               # exist. Routes report AISIM_NOT_CONFIGURED.
               value: ""
               {{- end }}
+            {{- if .Values.site.aimanifestsUrl }}
+            - name: AIMANIFESTS_GATEWAY_URL
+              value: {{ .Values.site.aimanifestsUrl | quote }}
+            {{- else if .Values.aimanifests.enabled }}
+            - name: AIMANIFESTS_GATEWAY_URL
+              value: {{ printf "http://%s:%v" (include "configiq.aimanifestsName" .) .Values.aimanifests.service.port | quote }}
+            {{- else }}
+            # No render service is rendered and no shared one is configured, so
+            # the variable is omitted rather than set empty: site.existingSecret
+            # may still supply AIMANIFESTS_GATEWAY_URL, and with neither the
+            # site offers no deployment artifact.
+            {{- end }}
             - name: CONFIGIQ_EMBED_ORIGINS
               value: {{ join "," .Values.site.embedOrigins | quote }}
             {{- if .Values.site.costingsUrl }}

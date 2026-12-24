@@ -91,3 +91,10 @@ plain sizing run that named a mode keeps it.
 - Adding a third entry kind is additive only if existing readers can keep
   ignoring it; changing the meaning of an existing field still requires a
   version bump and a migration.
+
+## Amendment (2026-12-23)
+
+A candidate's memory figures are no longer permanently null. They stay null when
+the row is saved, because the sweep reports none, and the saved results page
+completes the weights and per-request KV from the engine the row kept. See
+[2026-12-23-saved-candidate-memory.md](2026-12-23-saved-candidate-memory.md).

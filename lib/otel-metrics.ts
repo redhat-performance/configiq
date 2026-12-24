@@ -39,6 +39,10 @@ const helpTourCompleted = meter.createCounter('configiq.help.tour.completed', {
 });
 
 const ERROR_CATEGORIES = new Set([
+  'AIMANIFESTS_INVALID_RESPONSE',
+  'AIMANIFESTS_NOT_CONFIGURED',
+  'AIMANIFESTS_TIMEOUT',
+  'AIMANIFESTS_UNAVAILABLE',
   'AISIM_ERROR',
   'AISIM_INVALID_RESPONSE',
   'AISIM_BUSY',
@@ -54,8 +58,10 @@ const ERROR_CATEGORIES = new Set([
   'gated',
   'INTERNAL_ERROR',
   'internal_error',
+  'RECIPES_FAILED',
   'INVALID_REQUEST',
   'invalid_model_id',
+  'MANIFEST_UNAVAILABLE',
   'MODEL_NOT_FOUND',
   'MOE_PARAMS_REQUIRED',
   'network_error',

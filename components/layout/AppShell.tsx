@@ -52,7 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { simulators } = useCatalog();
   const capabilities = useCapabilities();
   const { canControlTheme } = useTheme();
-  const { paths, pluginVersion } = useEmbed();
+  const { pluginVersion, recipes } = useEmbed();
 
   const masthead = (
     <Masthead display={{ default: 'inline' }} style={{ backgroundColor: "#1a1a1a", borderBottom: "1px solid #2d2d2d" }}>
@@ -193,6 +193,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               href="/recommend"
               isActive={pathname === "/recommend"}
             />
+            {/* Only a deployment that can show recipes has a page to go to: a console
+                that offered matching, or one with a recipes service to browse. A
+                reader anywhere else is not shown a link that leads nowhere. */}
+            {(recipes || capabilities.recipes.available) && (
+              <NavItemWithIcon
+                icon={BookOpenIcon}
+                label="Recipes"
+                href="/recipes"
+                isActive={pathname === "/recipes"}
+              />
+            )}
             <NavItemWithIcon
               icon={BoltIcon}
               label="Predict performance"
@@ -294,7 +305,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </Nav>
 
         <VersionFooter
-          variant="sidebar"
           simulators={simulators}
           pluginVersion={pluginVersion}
         />
@@ -313,17 +323,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className={canControlTheme ? undefined : "gc-embedded"}
       >
         {children}
-        {/* The sidebar carries this standalone, but a dashboard hides it. The
-            strip appears only with an offered path, which is the same condition
-            that keeps the site's own chrome hidden: no offer means the footer
-            comes back and a second version line would duplicate it. */}
-        {paths.length > 0 && (
-          <VersionFooter
-            variant="framed"
-            simulators={simulators}
-            pluginVersion={pluginVersion}
-          />
-        )}
       </Page>
     </PageTourProvider>
   );

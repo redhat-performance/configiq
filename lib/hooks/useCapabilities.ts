@@ -37,14 +37,19 @@ export function resetCapabilitiesCache(): void {
   inFlight = null
 }
 
-export function useCapabilities(): Capabilities {
-  const [capabilities, setCapabilities] = useState<Capabilities>(
-    () => cached ?? UNKNOWN_CAPABILITIES,
+/**
+ * The capabilities, and whether the probe has answered or failed. A page that
+ * exists only because a service does has to tell "not asked yet" from "asked, and
+ * no": the first must not show it, nor say it is missing.
+ */
+export function useCapabilityProbe(): { capabilities: Capabilities; settled: boolean } {
+  const [state, setState] = useState<{ capabilities: Capabilities; settled: boolean }>(
+    () => ({ capabilities: cached ?? UNKNOWN_CAPABILITIES, settled: cached !== null }),
   )
 
   useEffect(() => {
     if (cached) {
-      setCapabilities(cached)
+      setState({ capabilities: cached, settled: true })
       return
     }
 
@@ -56,7 +61,7 @@ export function useCapabilities(): Capabilities {
     })
 
     void inFlight.then(value => {
-      if (active && value) setCapabilities(value)
+      if (active) setState({ capabilities: value ?? UNKNOWN_CAPABILITIES, settled: true })
     })
 
     return () => {
@@ -64,5 +69,9 @@ export function useCapabilities(): Capabilities {
     }
   }, [])
 
-  return capabilities
+  return state
+}
+
+export function useCapabilities(): Capabilities {
+  return useCapabilityProbe().capabilities
 }

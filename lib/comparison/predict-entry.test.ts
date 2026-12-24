@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { InferenceConfigResult } from '../gpu-math/inference-config/types'
 import type { EngineSection } from '../api/engine'
 import type { ModelInfo } from '../api/model-info'
+import { costingFor } from './__fixtures__/costing'
 import { buildPredictEntry } from './predict-entry'
 
 /** An evaluated engine section, as `include=engine` reports one. */
@@ -85,7 +86,7 @@ function result(overrides: Partial<InferenceConfigResult> = {}): InferenceConfig
 const base = {
   link: '/predict?model=meta-llama/Llama-3.1-70B&system=h200',
   model: 'meta-llama/Llama-3.1-70B',
-  system: 'h200',
+  system: 'h200_sxm',
   systemLabel: 'H200',
   backend: 'vllm',
   backendVersion: '0.9.0',
@@ -97,8 +98,7 @@ const base = {
     kvPrecision: 'FP16',
   },
   gpus: 8,
-  cloudRatePerHour: 2.5,
-  hardwareCostUsd: 30_000,
+  costing: costingFor('h200_sxm', 8, 1),
   now: new Date('2026-11-21T00:00:00.000Z'),
   id: 'entry-1',
 }
@@ -124,15 +124,20 @@ describe('buildPredictEntry', () => {
       kvCacheUsedGb: 80,
       kvCachePerRequestMb: 2500,
       totalVramGb: 640,
-      cloudMonthlyUsd: 8 * 2.5 * 730,
+      cloudMonthlyUsd: 40 * 730,
+    })
+    expect(entry.figures.selfHostedMonthlyUsd).toBeCloseTo(costingFor('h200_sxm', 8, 1).figures.selfHostedMonthlyUsd!, 6)
+    expect(entry.costBasis).toMatchObject({
+      method: 'whole-units',
+      rented: { status: 'priced', offerId: 'aws-p5e-48xlarge', instances: 1, billedGpus: 8 },
+      owned: { status: 'priced', configurationId: 'h200_sxm:server:8', servers: 1 },
     })
   })
 
   it('reports an unreported metric as unavailable instead of zero', () => {
     const entry = buildPredictEntry({
       ...base,
-      cloudRatePerHour: null,
-      hardwareCostUsd: null,
+      costing: null,
       result: result({ performance: undefined, memory_available: false }),
     })
 
@@ -142,6 +147,7 @@ describe('buildPredictEntry', () => {
     expect(entry.figures.weightMemoryGb).toBeNull()
     expect(entry.figures.kvCachePerRequestMb).toBeNull()
     expect(entry.figures.cloudMonthlyUsd).toBeNull()
+    expect(entry.costBasis).toBeNull()
   })
 
   it('records both pools of a disaggregated run', () => {

@@ -219,13 +219,13 @@ const ENTRIES = {
     tags: ['memory', 'vram'],
   },
   selfHosted: {
-    title: 'Self-hosted (hardware only)',
-    body: 'Hardware amortization only — excludes power, cooling, staff, and networking. Typical full TCO adds 40–80% to this number.',
+    title: 'Purchased hardware cost',
+    body: 'Whole servers bought for this deployment: depreciation, cost of capital, installation, maintenance, power and facilities. Excludes staff, implementation and shared platform costs; Hybrid savings shows the full cost.',
     tags: ['cost', 'tco', 'on premises'],
   },
   cloudPricing: {
-    title: 'Cloud pricing',
-    body: 'GPU instance pricing only — excludes egress, storage, and managed service fees.',
+    title: 'Rented GPU cost',
+    body: 'Whole cloud instances billed for the full month, from the cheapest listed on-demand offer. Excludes egress, storage, managed service fees and platform costs.',
     tags: ['cost', 'rented'],
   },
   kvCategory: {

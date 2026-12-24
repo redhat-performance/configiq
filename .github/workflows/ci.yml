@@ -179,6 +179,16 @@ jobs:
           print("the plugin chart renders the ports, image, entry and site it documents")
           PY
 
+      # The recipes service is optional, so none of this renders by default. When
+      # it does, the chart must create no RBAC, give the pod a token only for live
+      # review, keep its ingress limited, and pass scheduling and pull secrets
+      # through. Each is a safety property of a read-only service, so each is a
+      # failing assertion rather than a review comment.
+      - name: Assert the recipes service chart's rendered invariants
+        run: |
+          pip install --quiet pyyaml
+          python3 plugin/scripts/check-recipes-chart.py
+
       # The site chart has its own invariants: the workload names stay distinct
       # at the name limit, the probes outlast the health handler's upstream
       # budget, and an install without a service is not pointed at one it never
@@ -311,10 +321,6 @@ jobs:
   aisimulators:
     name: aisimulators API — lint and test
     runs-on: ubuntu-latest
-    env:
-      # The deployment render gate builds the pinned llm-d overlay, so the job
-      # needs both the vendored tree and kustomize. The same pin the image uses.
-      AISIMULATORS_LLM_D_VENDOR_DIR: ${{ github.workspace }}/.vendor/llm-d
 
     steps:
       - uses: actions/checkout@v4
@@ -324,22 +330,6 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.12"
-
-      - name: Install kustomize
-        run: |
-          # kustomize publishes one tarball per platform, named by GOARCH, and
-          # this job runs on whatever architecture the runner is.
-          case "$(uname -m)" in
-            x86_64) arch=amd64 ;;
-            aarch64|arm64) arch=arm64 ;;
-            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
-          esac
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin kustomize
-          kustomize version
-
-      - name: Vendor the pinned llm-d tree
-        run: services/aisimulators/scripts/fetch-llm-d-vendor.sh
 
       - name: Sync dependencies
         working-directory: services/aisimulators
@@ -449,25 +439,8 @@ jobs:
           docker exec smoke-aisimulators-arm64 /usr/local/bin/blis catalog list --json \
             | docker exec --interactive smoke-aisimulators-arm64 /opt/venv/bin/python -c \
                 'import json, sys; document = json.load(sys.stdin); assert document["models"] and document["chips"]'
-          docker exec smoke-aisimulators-arm64 /usr/local/bin/kustomize version
           docker exec smoke-aisimulators-arm64 /opt/venv/bin/python -c \
             'import aisim, aisim_core; print("SDK modules import")'
-
-      # The deployment gate renders by shelling out to the image's own kustomize
-      # over the tree it vendors at build time. `kustomize version` proves the
-      # binary runs; this proves the pair the gate really uses renders both
-      # pinned layouts, through the service's own constants and command builder.
-      # This is the only job that starts the image, so it is the only place the
-      # image's gate can be checked.
-      - name: Render the pinned overlays with the image's gate
-        run: |
-          set -euo pipefail
-          docker cp services/aisimulators/scripts/smoke_deploy_gate.py \
-            smoke-aisimulators-arm64:/tmp/smoke_deploy_gate.py
-          # The script is not in the image, so its own directory is on `sys.path`
-          # and not the image's `/app`, where the service package lives.
-          docker exec --env PYTHONPATH=/app smoke-aisimulators-arm64 \
-            /opt/venv/bin/python /tmp/smoke_deploy_gate.py
 
       - name: Container logs
         if: always()
@@ -512,6 +485,190 @@ jobs:
       - name: Test
         working-directory: services/aicostings
         run: uv run pytest
+
+  aimanifests:
+    name: aimanifests API — lint and test
+    runs-on: ubuntu-latest
+    env:
+      # The deployment render gate builds the pinned llm-d overlay, so the job
+      # needs both the vendored tree and kustomize. The same pin the image uses.
+      LLM_D_VENDOR_DIR: ${{ github.workspace }}/.vendor/llm-d
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install kustomize
+        run: |
+          # kustomize publishes one tarball per platform, named by GOARCH, and
+          # this job runs on whatever architecture the runner is.
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "::error::kustomize publishes no pinned build for $(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_${arch}.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kustomize
+          kustomize version
+
+      - name: Vendor the pinned llm-d tree
+        run: services/aimanifests/scripts/fetch-llm-d-vendor.sh
+
+      # Three services install the SDK, and a service on another build would
+      # evaluate, render and cost with different code than the others.
+      - name: Check the services pin the same aisim wheels
+        run: python3 services/scripts/check-aisim-pins.py
+
+      - name: Sync dependencies
+        working-directory: services/aimanifests
+        run: uv sync --extra dev --extra otel
+
+      - name: Lint
+        working-directory: services/aimanifests
+        run: uv run ruff check .
+
+      - name: Test
+        working-directory: services/aimanifests
+        run: uv run pytest
+
+  # Build the image the release builds and start it the way the chart runs it.
+  # The release workflow builds this image only after a merge, and the catalog is
+  # fetched during that build, so without this job a broken Containerfile, an
+  # unreachable or rejected catalog or an adapter that does not install would
+  # first show up on main.
+  aimanifests-image:
+    name: aimanifests API — image
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # The same resolution the release does, so the build is pinned to one
+      # published revision and a cached layer can never hide a newer catalog.
+      - name: Resolve the published catalog revision
+        id: catalog
+        run: |
+          set -euo pipefail
+          revision="$(curl --fail --silent --show-error --max-time 30 \
+            https://openshift-psap.github.io/inference-playbooks/build-provenance.json \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"]["source_sha"])')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No catalog revision published"; exit 1; }
+          echo "Catalog revision: $revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      # Build only, nothing is pushed. The build stops if the catalog does not
+      # match its provenance or any manifest fails its recorded digest.
+      - name: Build the image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/aimanifests/Containerfile
+          load: true
+          tags: aimanifests:ci
+          build-args: |
+            CATALOG_REVISION=${{ steps.catalog.outputs.revision }}
+          cache-from: type=gha,scope=aimanifests-ci
+          cache-to: type=gha,mode=max,scope=aimanifests-ci
+
+      # Run it as the chart does: non-root, a read-only root filesystem and a
+      # writable /tmp only, with the golden hardware snapshot mounted where the
+      # chart mounts the operator's export. /health alone would pass with
+      # matching switched off, so this reads what the service says it can do.
+      - name: Smoke test the image
+        env:
+          REVISION: ${{ steps.catalog.outputs.revision }}
+        run: |
+          set -euo pipefail
+          docker run --detach --name smoke-aimanifests --network host \
+            --read-only --tmpfs /tmp --user 1001:0 \
+            -e HARDWARE_SNAPSHOT_PATH=/inputs/capabilities.yaml \
+            -v "$PWD/services/aimanifests/tests/fixtures/hardware-snapshot.yaml:/inputs/capabilities.yaml:ro" \
+            aimanifests:ci
+          url="http://127.0.0.1:8080/health"
+          for attempt in $(seq 1 60); do
+            if ! docker inspect --format '{{.State.Running}}' smoke-aimanifests 2>/dev/null | grep -q true; then
+              echo "::error::the image exited before it answered $url"
+              docker logs smoke-aimanifests || true
+              exit 1
+            fi
+            if curl --fail --silent --show-error --max-time 5 "$url" >/dev/null; then
+              echo "the image answered $url after ${attempt} attempt(s)"
+              break
+            fi
+            sleep 2
+            if [ "$attempt" = 60 ]; then
+              echo "::error::the image never answered $url"
+              docker logs smoke-aimanifests || true
+              exit 1
+            fi
+          done
+          curl --fail --silent --show-error http://127.0.0.1:8080/capabilities | python3 -c '
+          import json, os, sys
+          capabilities = json.load(sys.stdin)
+          catalog = capabilities["inputs"]["catalog"]
+          assert catalog["revision"] == os.environ["REVISION"], catalog
+          assert catalog["entries"] > 0, catalog
+          assert catalog["dirty"] is False, catalog
+          assert capabilities["match"] == {"available": True, "reason": None}, capabilities["match"]
+          # No inventory is configured here, so live review must say why it is off.
+          assert capabilities["liveReview"]["available"] is False and capabilities["liveReview"]["reason"]
+          assert capabilities["deployableTargets"], capabilities
+          assert capabilities["render"] == {"available": True, "reason": None}, capabilities["render"]
+          print("the image reports catalog", catalog["revision"][:12], "with", catalog["entries"], "entries and matching on")
+          '
+          curl --fail --silent --show-error http://127.0.0.1:8080/recipes/options | python3 -c '
+          import json, sys
+          options = json.load(sys.stdin)
+          assert options["classes"] and options["models"], options
+          '
+
+      # /health proves the process started, not that it can render. This posts one
+      # evaluated engine section per deployment target to the running image, so the
+      # SDK, its offline model configs, the vendored llm-d tree and kustomize are
+      # shown to work together on the architecture the image was built for.
+      - name: Render every deployment target with the image
+        run: python3 services/aimanifests/scripts/smoke_render.py http://127.0.0.1:8080
+
+      # Live review reads the shared inventory by running `oc`, and every review
+      # refuses without it while /capabilities still says live review is available.
+      # The fake API stands in for the cluster, so this runs the real client, as the
+      # chart's pod does: non-root, a read-only filesystem and a token-style kubeconfig.
+      - name: Check the image can read an inventory
+        run: |
+          set -euo pipefail
+          python3 services/aimanifests/tests/fake_kube_api.py 18099 &
+          api=$!
+          trap 'kill "$api"' EXIT
+          sleep 1
+          cat > "$RUNNER_TEMP/kubeconfig" <<'EOF'
+          apiVersion: v1
+          kind: Config
+          clusters: [{name: c, cluster: {server: "http://127.0.0.1:18099"}}]
+          users: [{name: u, user: {token: abc}}]
+          contexts: [{name: x, context: {cluster: c, user: u}}]
+          current-context: x
+          EOF
+          docker run --rm --network host --read-only --tmpfs /tmp --user 1001:0 \
+            -v "$RUNNER_TEMP/kubeconfig:/etc/k/kubeconfig:ro" aimanifests:ci \
+            python -c "
+          from pathlib import Path
+          from inference_hardware_adapter import Kubernetes
+          reply = Kubernetes(Path('/etc/k/kubeconfig')).get('/api/v1/nodes?limit=1')
+          assert reply['kind'] == 'NodeList', reply
+          print('the image read the API with oc')
+          "
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke-aimanifests || true
 
   mcp-gateway:
     name: MCP gateway — lint and test

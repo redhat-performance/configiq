@@ -249,9 +249,18 @@ there so the updater never writes the registration entry. See
 | `registration.remoteName` | `configiq` | ConfigMap key, remote name and route prefix |
 | `registration.remoteEntryPath` | `/remoteEntry.js` | Bundle path inside the image |
 | `registration.authorize` | `false` | Forward the caller's token to the static pod |
+| `recipes.enabled` | `false` | Install the recipes service beside the bundle |
+| `recipes.image.repository` | `ghcr.io/redhat-performance/aimanifests` | Mirror this for an air-gapped install |
+| `recipes.image.tag`, `recipes.image.digest` | — (one required) | The release this console may offer deployments from; a digest wins |
+| `recipes.inputs` | — (required) | Your ConfigMap holding `capabilities.yaml` |
+| `recipes.catalogFromInputs` | `false` | Read `catalog.json.gz` from that ConfigMap instead of the image |
+| `recipes.inventoryNamespace`, `recipes.targetProject`, `recipes.reviewerServiceAccount` | — | Set all three, or none: they turn live review on |
+| `recipes.additionalProjects` | `[]` | Further projects live review may serve |
+| `recipes.networkPolicy.ingressFrom` | OpenShift host-network peers | Who may call the Service; cannot be empty |
 
 `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`,
-`podLabels`, `podSecurityContext` and `imagePullSecrets` are passed through.
+`podLabels`, `podSecurityContext` and `imagePullSecrets` are passed through to the
+plugin pod and, when it is enabled, the recipes pod.
 
 ## Checks
 
@@ -266,3 +275,160 @@ shape: the container port stays 8080 when `service.port` moves, the registration
 entry names the port the Service answers on, a digest pins the image,
 `registration.manage=false` renders no registration ConfigMap, and the site is
 mounted from a required `siteUrl` rather than a default.
+
+When the recipes service is enabled, `plugin/scripts/check-recipes-chart.py`
+asserts that the chart renders no RBAC at all, gives the pod a token only for live
+review, keeps the NetworkPolicy present and non-empty, passes scheduling and pull
+secrets through, requires the install to name the image, and writes the Service
+name that `site.json` points at:
+
+```bash
+python3 plugin/scripts/check-recipes-chart.py   # needs helm and PyYAML
+```
+## Recipes
+
+An optional second workload: the [aimanifests](../../services/aimanifests/README.md)
+service, which matches published deployment recipes to the hardware you have
+approved and returns the manifest to review. It is read-only and holds no write
+access to any cluster. The plugin itself stays a tokenless static bundle; this is
+a separate Deployment, Service and NetworkPolicy beside it.
+
+The image is the same one the site chart runs to render deployment artifacts, so
+it also carries the aisim SDK, `kustomize` and the pinned llm-d tree, and is about
+2.2 GB. The plugin never forwards `/deploy`: its relay is an allow-list of the
+three recipe operations, so that capability is present in the container but not
+reachable through the dashboard. The pod's limits are unchanged, because the
+service holds about 90 MiB idle.
+
+The recipes experience belongs on the ConfigIQ site, not in this bundle, and this
+service is its back end. The plugin relays: it reads the service's namespace and
+name from `site.json`, forwards the framed site's recipe requests through the
+dashboard's own service proxy as the signed-in user, checks each answer, and tells
+the site the service is available only when it answered that user. The site page
+that uses it is a separate change, so installing this adds no page and no
+navigation entry yet.
+
+```yaml
+recipes:
+  enabled: true
+  image:
+    tag: 0.1.0               # or digest: sha256:...; one of them is required
+  inputs: recipes-inputs     # your ConfigMap, see below
+```
+
+| Object | Created when | Purpose |
+| --- | --- | --- |
+| Deployment `<fullname>-recipes` | `recipes.enabled` | The aimanifests container, non-root with a read-only root filesystem |
+| Service `<fullname>-recipes` | `recipes.enabled` | Port 8080, reached only through the dashboard's service proxy |
+| NetworkPolicy | `recipes.enabled` | Limits ingress to the API server's proxy traffic and the probes |
+| ConfigMap `<fullname>-recipes-kubeconfig` | Live review | Points the pod at its own read-only token |
+| `site.json` key `recipes` | `recipes.enabled` | The namespace and Service name the plugin relays to |
+
+The chart creates **no RBAC**. CI asserts that, along with the other properties in
+[Checks](#checks).
+
+**Turning it on for an existing release.** `helm upgrade --reuse-values` keeps only
+the values the release stored and does not add the chart's newer defaults, so
+setting just `recipes.enabled` fails to render, with an error about a missing key
+that is not the cause. Use `--reset-then-reuse-values` (Helm 3.14 or later), which
+applies the new defaults and keeps what you set:
+
+```bash
+helm upgrade configiq-plugin oci://ghcr.io/redhat-performance/charts/configiq-plugin \
+  --version <chart version> -n configiq --reset-then-reuse-values \
+  --set recipes.enabled=true \
+  --set recipes.image.tag=<aimanifests release> \
+  --set recipes.inputs=recipes-inputs
+```
+
+A release that never enables it is unaffected: an upgrade with `--reuse-values`
+still renders, with the service off.
+
+### Inputs
+
+Two inputs, both supplied by you:
+
+- **The image.** There is no default tag: the install names a release tag or a
+  digest, because a moving tag would change what the console offers to deploy
+  without any change to the install. For an air-gapped install, mirror the image
+  and set `recipes.image.repository`. The recipe catalog is inside the image, so
+  nothing else needs mirroring.
+- **The approved hardware.** Export it with the
+  [inference hardware adapter](https://github.com/openshift-psap/inference-hardware-adapter/blob/v0.1.0-alpha.5/docs/shared-inventory.md#export-capabilities-for-offline-matching)
+  and put it in a ConfigMap you own. Do not package raw node inventory.
+
+```sh
+oc -n "$NS" create configmap recipes-inputs --from-file=capabilities.yaml
+```
+
+The ConfigMap is limited to 1 MiB. It is read when the pod starts, so give an
+updated export a new name and upgrade the release to load it. The service
+refuses an export in a format its pinned adapter does not read, and says so in its
+`/capabilities` reply instead of failing.
+
+To use your own catalog in place of the one in the image, add a `catalog.json.gz`
+key and set `recipes.catalogFromInputs=true`. The catalog is an
+[Inference Playbooks](https://github.com/openshift-psap/inference-playbooks)
+site build; the service verifies every manifest against its recorded digest.
+
+Check an export against a catalog before installing, without touching the cluster:
+
+```sh
+cd services/aimanifests
+uv run python -m tools.check_catalog catalog.json.gz capabilities.yaml "$PROJECT"
+```
+
+### Live review
+
+Without live review the service matches recipes and shows the manifest as
+published. Live review adds the adapted manifest for one project, checked against
+the shared inventory. For it, set all three of:
+
+```yaml
+recipes:
+  inventoryNamespace: inventory       # where the adapter publishes the shared inventory
+  targetProject: team                 # the default project, and the one it is fixed to
+  reviewerServiceAccount: recipes-reader
+  additionalProjects: [other]         # optional; only group projects whose users
+                                      # may share one read-only service
+```
+
+The account must already exist in the release namespace with the adapter's
+read-only reviewer rights for that inventory and project, including platform
+discovery. The chart grants nothing and mounts that account's token only in this
+mode. Without live review the pod holds no token.
+
+The dashboard checks the caller's create permission for the project they choose,
+and strict dry run and creation are the signed-in user's, through the dashboard's
+`/api/k8s` proxy. Grant only the intended project's readers `get` and `create` on
+`services/proxy` in the release namespace, for the exact resource name
+the Service's exact name followed by `:8080`, and confirm the dashboard permits
+those proxy requests. The name is the chart's full name with `-recipes` added. The
+full name is the release name, with the chart name added unless the release name
+already contains it, or `fullnameOverride` when that is set. Do not work it out:
+read it from `site.json` or `kubectl -n <namespace> get svc`.
+
+### Network access
+
+Calling the Service directly skips the dashboard's proxy and the authorization
+check on it, and the service does not authenticate callers. The NetworkPolicy
+therefore admits only host-network peers (the API server's proxy traffic and the
+kubelet's probes), using the OpenShift selector
+`policy-group.network.openshift.io/host-network`. On another network plugin
+replace `recipes.networkPolicy.ingressFrom`; an empty list is refused, because it
+would admit every pod. Egress is not restricted, so live review can reach the
+Kubernetes API.
+
+A cluster whose network plugin does not enforce NetworkPolicy still gets a
+service that is safe by construction: it returns the same read-only data to every
+caller. See the [security model](../../services/aimanifests/README.md#security-model).
+
+### Troubleshooting
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| `helm` refuses to render | No image tag or digest, no `recipes.inputs`, only some of the live-review values, or an empty `ingressFrom` | The message names the value |
+| Pod runs, matching is off | The export is missing, or in a format the pinned adapter does not read | `GET /capabilities` through the proxy: `match.reason` says which |
+| Pod runs, live review is off | A live-review value is unset, or the account cannot read the inventory | `liveReview.reason`; the pod log; the reviewer account's rights |
+| Proxy requests time out | The NetworkPolicy does not match this network plugin's source for the API server | Replace `recipes.networkPolicy.ingressFrom` |
+| `403` from the proxy | The user lacks `get` and `create` on `services/proxy` for this Service | Grant them for the exact resource name |

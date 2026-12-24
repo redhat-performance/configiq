@@ -41,9 +41,22 @@ plugin:
   chartRef: ""
   chartVersion: ""
   # Where the Dashboard runs. A new bundle is served after the Dashboard
-  # restarts, which the updater cannot do from its namespace, so it prints the
-  # command with this namespace.
+  # restarts, which the updater cannot do from its namespace unless it is
+  # allowed to; by default it prints the command with this namespace.
   dashboardNamespace: redhat-ods-applications
+  # Restart the Dashboard itself whenever the plugin release changes. It needs
+  # a Role in `dashboardNamespace` that this chart does not render, because a
+  # release that writes another namespace cannot be upgraded by an updater that
+  # holds a Role in its own: deploy/fleet/bootstrap.sh applies it once.
+  restartDashboard: false
+
+# Let the updater upgrade its own release, last, on the release channel: the
+# same release tag that moves the site moves this chart and its image. The
+# Role it gets names this release's own CronJob, ServiceAccount, Role and
+# RoleBinding, so a chart that needs more permission than it has is refused and
+# upgraded once by hand instead.
+selfUpgrade:
+  enabled: false
 
 # Override the channel's schedule. dev polls every five minutes, release
 # hourly, and manual is suspended whatever this says.
@@ -91,6 +104,8 @@ dev:
       valuesKey: aisimulators.image
     - repository: ghcr.io/redhat-performance/aicostings
       valuesKey: aicostings.image
+    - repository: ghcr.io/redhat-performance/aimanifests
+      valuesKey: aimanifests.image
 
 image:
   repository: ghcr.io/redhat-performance/configiq-fleet

@@ -12,6 +12,7 @@ import { useCapabilities } from '@/lib/hooks/useCapabilities';
 import { useDeployTargets } from '@/lib/hooks/useDeployTargets';
 import { useTestedModels } from '@/lib/hooks/useTestedModels';
 import { FieldHelp } from '@/components/ui/FieldHelp';
+import { useEmbed } from '@/contexts/EmbedContext';
 import styles from './Settings.module.css';
 
 export function Settings() {
@@ -20,16 +21,24 @@ export function Settings() {
     inferenceBackend, setInferenceBackend, backendVersion, setBackendVersion,
     simulator, setSimulator,
     costingsEnabled, setCostingsEnabled,
-    deploymentEnabled, setDeploymentEnabled,
     deploymentTarget, setDeploymentTarget, defaultDeploymentTarget,
+    recipesIncludeOlder, setRecipesIncludeOlder, recipesIncludeNewer, setRecipesIncludeNewer,
   } = useSettings();
+  // Only a console that offered recipes has a page these apply to, so a reader
+  // anywhere else sees no section instead of a setting that changes nothing.
+  const { recipes: recipesOffer } = useEmbed();
   const { backendOptions, simulatorSupport, simulators, isLoading: catalogLoading } = useCatalog();
   const capabilities = useCapabilities();
+  // Until the capability probe answers, `deploy` is unknown, which this module
+  // treats as available (see `lib/api/capabilities.ts`). The target request may
+  // therefore start beside the probe. That keeps the list from waiting a round
+  // trip on every visit, and costs one refused request when no renderer exists.
+  // Once the deployment is known to be unable, the request stops being made.
   const {
     targets: deployTargets,
     isLoading: deployTargetsLoading,
     error: deployTargetsError,
-  } = useDeployTargets(deploymentEnabled);
+  } = useDeployTargets(capabilities.deploy.available);
   // The service owns its default. Only a target it marks as the default may be
   // called one; catalog order is never presented as a service choice.
   const serviceDefaultDeployTargetName = React.useMemo(
@@ -131,6 +140,8 @@ export function Settings() {
   const [costingsOpen, setCostingsOpen] = React.useState(false);
   const [deploymentSaved, setDeploymentSaved] = React.useState(false);
   const [deploymentOpen, setDeploymentOpen] = React.useState(false);
+  const [recipesSaved, setRecipesSaved] = React.useState(false);
+  const [recipesOpen, setRecipesOpen] = React.useState(false);
   const [validatedOpen, setValidatedOpen] = React.useState(false);
 
   const saveModelAsDefault = (modelId: string) => {
@@ -441,7 +452,7 @@ export function Settings() {
             </div>
           )}
         </div>
-        {/* ── Deployment artifacts ── */}
+        {/* ── Deployment target ── */}
         <div className={styles.section}>
           <button
             type="button"
@@ -452,32 +463,20 @@ export function Settings() {
           >
             <div className={styles.sectionText}>
               <div className={styles.sectionTitle}>
-                Deployment artifacts
+                Deployment target
                 <span style={{ fontSize: '11px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
                   {deploymentOpen ? '▲' : '▼'}
                 </span>
               </div>
               <div className={styles.sectionDesc}>
-                Experimental. Adds a deploy action to results; the service renders a pinned, verified Kubernetes bundle from the evaluated limits.
+                Which target the Download and Deploy dialogs start on. The service renders a pinned, verified bundle from the evaluated limits.
               </div>
             </div>
             {deploymentSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
           </button>
           {deploymentOpen && (
             <div className={styles.fieldWrap} id="deployment-settings-panel">
-              <div className={styles.toggle}>
-                <Switch
-                  id="settings-deployment-enabled"
-                  label={deploymentEnabled ? 'Enabled' : 'Disabled'}
-                  isChecked={deploymentEnabled}
-                  onChange={(_e, checked) => {
-                    setDeploymentEnabled(checked);
-                    setDeploymentSaved(true);
-                    setTimeout(() => setDeploymentSaved(false), 2000);
-                  }}
-                />
-              </div>
-              {deploymentEnabled && (
+              {capabilities.deploy.available && (
                 <div className={styles.backendField}>
                   <label className={styles.fieldLabel} htmlFor="settings-deployment-target">
                     Deployment target
@@ -549,9 +548,64 @@ export function Settings() {
                   )}
                 </div>
               )}
+              {!capabilities.deploy.available && (
+                <div className={styles.helperText}>
+                  {capabilities.deploy.reason
+                    ?? 'This deployment has no service that renders deployment artifacts.'}
+                </div>
+              )}
             </div>
           )}
         </div>
+        {/* ── Recipes ── */}
+        {recipesOffer && (
+          <div className={styles.section}>
+            <button
+              type="button"
+              className={`${styles.sectionHead} ${styles.sectionToggle}`}
+              onClick={() => setRecipesOpen(o => !o)}
+              aria-expanded={recipesOpen}
+              aria-controls="recipes-settings-panel"
+            >
+              <div className={styles.sectionText}>
+                <div className={styles.sectionTitle}>
+                  Recipes
+                  <span style={{ fontSize: '11.5px', fontWeight: 400, marginLeft: '8px', color: 'var(--gc-text-3)' }}>
+                    {recipesOpen ? '▲' : '▼'}
+                  </span>
+                </div>
+                <div className={styles.sectionDesc}>
+                  Which releases the Recipes page lists beyond the one this cluster runs.
+                </div>
+              </div>
+              {recipesSaved && <Label color="green" icon={<CheckCircleIcon />}>Saved</Label>}
+            </button>
+            {recipesOpen && (
+              <div className={styles.fieldWrap} id="recipes-settings-panel">
+                {([
+                  ['older', 'Show recipes for older releases', recipesIncludeOlder, setRecipesIncludeOlder,
+                    'Recipes written for an earlier release than the cluster runs. They are shown with the adapter\'s warnings and cannot be deployed from this page.'],
+                  ['newer', 'Show recipes for newer releases', recipesIncludeNewer, setRecipesIncludeNewer,
+                    'Recipes written for a later release than the cluster runs. You can read them and download the manifest as published, but it has not been adapted to this cluster and cannot be deployed from this page.'],
+                ] as const).map(([id, label, checked, set, help]) => (
+                  <div key={id} className={styles.toggle}>
+                    <Switch
+                      id={`settings-recipes-${id}`}
+                      label={label}
+                      isChecked={checked}
+                      onChange={(_e, value) => {
+                        set(value);
+                        setRecipesSaved(true);
+                        setTimeout(() => setRecipesSaved(false), 2000);
+                      }}
+                    />
+                    <FieldHelp label={label} body={help} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

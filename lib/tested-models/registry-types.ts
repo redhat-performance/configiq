@@ -382,9 +382,21 @@ export function validatedModelIds(registry: Pick<TestedModelsRegistry, 'pairs'>)
   return [...new Set(registry.pairs.filter(pair => pair.status === 'validated').map(pair => pair.modelId))]
 }
 
+/** The validated subset of systemStatus for one model, in registry order. */
+export function validatedSystemIdsForModel(
+  { pairs }: Pick<TestedModelsRegistry, 'pairs'>,
+  modelId: string,
+): string[] {
+  return [...new Set(
+    pairs
+      .filter(pair => pair.status === 'validated' && pair.modelId === modelId)
+      .map(pair => pair.systemId),
+  )]
+}
+
 /**
- * Keep every catalog option selectable but list options with tested
- * measurements first. Tested hardware is an annotation, never a filter.
+ * Order the full catalog by whether each option has measurements. The optional
+ * Tested only filter instead uses validatedSystemIdsForModel for eligibility.
  */
 export function testedSystemsFirst<T extends { systemId: string }>(
   options: T[],

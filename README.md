@@ -128,7 +128,7 @@ npm test             # Vitest test suite
 |-------|-----------|
 | Framework | Next.js 16 App Router + TypeScript |
 | UI | PatternFly v6 |
-| Backend APIs | [AISimulators](https://aisimulators.configiq.dev/docs) for multi-simulator sizing, estimation, and capabilities; aicostings for pricing |
+| Backend APIs | [AISimulators](https://aisimulators.configiq.dev/docs) for multi-simulator sizing, estimation, and capabilities; aicostings for pricing; aimanifests (read-only) for matching published recipes to approved hardware |
 | Dashboard plugin | Module Federation remote (React 18 + PatternFly 6) served by its own chart; shared protocol in `shared/embed-protocol/` |
 
 ## Project structure
@@ -141,7 +141,7 @@ lib/                  API clients, shared-view contracts, embed bridge, docs
 deploy/chart/         Helm chart: the site, its Route and the AISimulators service
 plugin/               Module Federation remote, adapter, operations and chart
 shared/embed-protocol/ Channel schemas and origin rule, imported by both sides
-services/             Python services: configiq-py, aisimulators, aicostings
+services/             Python services: configiq-py, aisimulators, aicostings, aimanifests
 e2e/embedded/         Two-origin browser harness for the embed seam
 docs/                 Guides, architecture docs and ADRs
 scripts/tested_models/ Tested-model dataset, classifier, and artifact pipeline

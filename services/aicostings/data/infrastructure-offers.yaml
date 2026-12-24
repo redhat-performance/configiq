@@ -105,7 +105,7 @@ rented:
     system_id: a100_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a2-ultragpu-1g
+    instance_name: a2-ultragpu-1g
     gpu_count: 1
     hourly_cost: 5.06879789
     rate_kind: on_demand
@@ -121,7 +121,7 @@ rented:
     system_id: a100_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a2-ultragpu-2g
+    instance_name: a2-ultragpu-2g
     gpu_count: 2
     hourly_cost: 10.137595781
     rate_kind: on_demand
@@ -137,7 +137,7 @@ rented:
     system_id: a100_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a2-ultragpu-4g
+    instance_name: a2-ultragpu-4g
     gpu_count: 4
     hourly_cost: 20.275191562
     rate_kind: on_demand
@@ -153,7 +153,7 @@ rented:
     system_id: a100_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a2-ultragpu-8g
+    instance_name: a2-ultragpu-8g
     gpu_count: 8
     hourly_cost: 40.550383123
     rate_kind: on_demand
@@ -233,7 +233,7 @@ rented:
     system_id: h100_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a3-highgpu-8g
+    instance_name: a3-highgpu-8g
     gpu_count: 8
     hourly_cost: 88.490000119
     rate_kind: on_demand
@@ -297,7 +297,7 @@ rented:
     system_id: h200_sxm
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP a3-ultragpu-8g
+    instance_name: a3-ultragpu-8g
     gpu_count: 8
     hourly_cost: 84.806908493
     rate_kind: on_demand
@@ -425,7 +425,7 @@ rented:
     system_id: rtx_pro_6000_server
     provider: gcp
     provider_region: gcp.public-reference
-    instance_name: GCP g4-standard-48
+    instance_name: g4-standard-48
     gpu_count: 1
     hourly_cost: 4.49993
     rate_kind: on_demand

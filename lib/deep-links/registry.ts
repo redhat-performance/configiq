@@ -84,6 +84,15 @@ export const PAGE_REGISTRY: readonly SharedViewRoute[] = [
     sharedView: { kind: 'link', fields: Object.keys(testedModelLink.fields) },
   },
   {
+    path: '/recipes',
+    name: 'Recipes',
+    sharedView: {
+      kind: 'none',
+      reason:
+        'matching reads this cluster\'s approved hardware and projects, so a link would name things that mean nothing on another cluster; it links out to Recommend sizing for a checkpoint instead. The catalog view (model, GPU model, platform release) is shareable in principle and has no link contract yet',
+    },
+  },
+  {
     path: '/compare',
     name: 'Saved results',
     sharedView: {

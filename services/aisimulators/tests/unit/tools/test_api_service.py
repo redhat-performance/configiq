@@ -117,6 +117,7 @@ MOCK_SYSTEM_SPEC = {
 
 @dataclass
 class MockCandidate:
+    candidate_id: str = "candidate-000001"
     used_gpus: int = 2
     metrics: dict = field(default_factory=lambda: {
         "ttft_ms": 471.378,
@@ -1490,6 +1491,35 @@ class TestParetoAutoWindow:
         # evaluated aggregate candidates.
         assert sweep.modes_searched == ["agg"]
 
+    def test_a_latency_bounded_sweep_draws_its_load_on_a_log_scale(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        request = app_module.RecommendRequest.model_validate(
+            {**VALID_PARETO_BODY, "sla_mode": "enforce", "ttft": 1000, "tpot": 30}
+        )
+        config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
+
+        fraction = config.traffic.load.fraction.range
+        assert (fraction.min, fraction.max, fraction.scale) == (0.002, 0.9, "log")
+        assert config.optimizer.max_trials == 30
+
+    def test_a_sweep_with_no_bound_draws_its_load_uniformly(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        request = app_module.RecommendRequest.model_validate(VALID_PARETO_BODY)
+        config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
+
+        fraction = config.traffic.load.fraction.range
+        assert (fraction.min, fraction.max, fraction.scale) == (0.1, 0.9, "linear")
+        assert config.optimizer.max_trials == 40
+
+    def test_the_load_ranges_are_not_shared_between_requests(self):
+        enforced = app_module.RecommendRequest.model_validate(
+            {**VALID_PARETO_BODY, "sla_mode": "enforce", "ttft": 1000, "tpot": 30}
+        )
+        app_module._aisimulate_recommendation_config(enforced, window=(4, 16))
+
+        assert app_module._PARETO_SLA_LOAD == {"range": {"min": 0.002, "max": 0.9, "scale": "log"}}
+        assert app_module._PARETO_LOAD == {"range": {"min": 0.1, "max": 0.9}}
+
     def test_window_searches_both_deployment_modes(self):
         request = app_module.RecommendRequest.model_validate(VALID_PARETO_BODY)
         config = app_module._aisimulate_recommendation_config(request, window=(4, 16))
@@ -1512,6 +1542,118 @@ class MockParetoResult:
     views: object = field(
         default_factory=lambda: types.SimpleNamespace(pareto_front=[], top_n=[])
     )
+
+
+@dataclass
+class LedgerRecord:
+    """One SDK candidate record: what the sweep boundary renames."""
+
+    candidate_id: str
+    topology: dict
+    prediction_config: dict | None = None
+    status: str = "feasible"
+    used_gpus: int = 4
+    metrics: dict = field(default_factory=lambda: {"ttft_ms": 100.0, "tpot_ms": 20.0})
+    objectives: dict = field(default_factory=lambda: {"throughput_per_gpu": 1.0, "throughput_per_user": 2.0})
+    reason_category: object = None
+    provenance: object = None
+
+    def __post_init__(self):
+        self.provenance = types.SimpleNamespace(topology=self.topology, performance_data=[])
+
+
+def _ledger_result(records: list[LedgerRecord], *, views: tuple[list[str], list[str]]):
+    return types.SimpleNamespace(
+        candidates=records,
+        selected_candidates=records[:1],
+        counts=types.SimpleNamespace(
+            evaluated=len(records), feasible=len(records), timed_out=0
+        ),
+        provenance=types.SimpleNamespace(run_id="run-1"),
+        views=types.SimpleNamespace(pareto_front=views[0], top_n=views[1]),
+    )
+
+
+class TestParetoCandidateIds:
+    """Rows are named by what they measured; every id in the response follows."""
+
+    def _post(self, records, views=([], [])):
+        with (
+            patch("tools.api_service.app._run_pareto_recommendation") as mock_run,
+            patch("tools.api_service.app._aisimulate_candidate_config") as mock_config,
+        ):
+            mock_run.return_value = (_ledger_result(records, views=views), (1, 16))
+            mock_config.return_value = app_module.RecommendConfig(total_gpus_needed=4)
+            return client.post("/recommend", json=VALID_PARETO_BODY).json()
+
+    def test_rows_are_named_by_shape_and_load(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "replicas": 8, "strategy": "step"},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 268}}},
+            ),
+            LedgerRecord(
+                "candidate-000002",
+                {"deployment_mode": "disagg", "prefill_tp": 2, "prefill_replicas": 1,
+                 "decode_tp": 4, "decode_replicas": 1},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 16}}},
+            ),
+        ]
+
+        body = self._post(records, views=(["candidate-000001"], ["candidate-000002"]))
+
+        ids = [row["candidate_id"] for row in body["candidates"]]
+        assert ids == ["agg-tp2-r8-sstep-c268", "pd-p2x1-d4x1-c16"]
+        # The views the SDK computed against its ledger ids follow the rows.
+        assert body["views"]["pareto_front"] == ["agg-tp2-r8-sstep-c268"]
+        assert body["views"]["top_n"] == ["pd-p2x1-d4x1-c16"]
+
+    def test_a_repeated_shape_gets_a_suffix_in_ledger_order(self):
+        shape = {"deployment_mode": "agg", "tp": 1, "replicas": 1}
+        load = {"traffic": {"load": {"type": "concurrency", "concurrency": 4}}}
+        records = [LedgerRecord(f"candidate-{i:06d}", shape, load) for i in (1, 2, 3)]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == [
+            "agg-tp1-r1-c4",
+            "agg-tp1-r1-c4-2",
+            "agg-tp1-r1-c4-3",
+        ]
+
+    def test_a_row_without_a_recorded_load_omits_the_load_segment(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "replicas": 1},
+                # A failed trial: the SDK kept no resolved configuration.
+                None,
+                status="failed",
+                metrics={},
+                objectives=None,
+            ),
+        ]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == ["agg-tp2-r1"]
+
+    def test_non_default_widths_are_named_and_defaults_are_not(self):
+        records = [
+            LedgerRecord(
+                "candidate-000001",
+                {"deployment_mode": "agg", "tp": 2, "pp": 2, "attention_dp": 2,
+                 "moe_tp": 1, "moe_ep": 4, "replicas": 2},
+                {"traffic": {"load": {"type": "concurrency", "concurrency": 32}}},
+            ),
+        ]
+
+        body = self._post(records)
+
+        assert [row["candidate_id"] for row in body["candidates"]] == [
+            "agg-tp2-pp2-dp2-mep4-r2-c32"
+        ]
 
 
 class TestParetoEndpointWindow:
@@ -2245,6 +2387,63 @@ class TestRunDemandWindows:
         assert windows == [(1, 8)]
         assert sweep.budget_exhausted is True
         assert sweep.window_max_gpus == 8
+
+
+class TestParetoTrialBudget:
+    """A Pareto sweep's trial budget, and that it leaves the other goals' budgets alone."""
+
+    def test_the_default_is_five_waves_of_eight_trials(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        monkeypatch.delenv("PARETO_PARALLELISM", raising=False)
+        monkeypatch.delenv("PARETO_CANDIDATE_TIMEOUT_S", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 16) == (40, 8, 8)
+
+    def test_a_latency_bounded_sweep_needs_fewer_trials(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+        monkeypatch.delenv("PARETO_PARALLELISM", raising=False)
+        monkeypatch.delenv("PARETO_CANDIDATE_TIMEOUT_S", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 16, sla_enforced=True) == (30, 8, 8)
+
+    def test_the_env_budget_applies_whether_or_not_a_bound_is_enforced(self, monkeypatch):
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "80")
+
+        for enforced in (True, False):
+            assert app_module._recommendation_trial_budget("pareto", 16, sla_enforced=enforced)[0] == 80
+
+    def test_the_budget_is_env_configurable(self, monkeypatch):
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "80")
+        monkeypatch.setenv("PARETO_PARALLELISM", "16")
+        monkeypatch.setenv("PARETO_CANDIDATE_TIMEOUT_S", "10")
+
+        assert app_module._recommendation_trial_budget("pareto", 16) == (80, 16, 10)
+
+    def test_a_one_gpu_window_needs_one_trial(self, monkeypatch):
+        monkeypatch.delenv("PARETO_MAX_TRIALS", raising=False)
+
+        assert app_module._recommendation_trial_budget("pareto", 1)[:2] == (1, 1)
+
+    def test_the_pareto_settings_do_not_change_the_other_goals(self, monkeypatch):
+        for name in (
+            "MIN_GPUS_MAX_TRIALS", "MIN_GPUS_PARALLELISM", "MIN_GPUS_CANDIDATE_TIMEOUT_S",
+            "DEMAND_MAX_TRIALS", "DEMAND_PARALLELISM", "DEMAND_CANDIDATE_TIMEOUT_S",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        before = {
+            objective: app_module._recommendation_trial_budget(objective, 16)
+            for objective in ("min_gpus", "throughput_demand", "concurrency_capacity")
+        }
+        monkeypatch.setenv("PARETO_MAX_TRIALS", "77")
+        monkeypatch.setenv("PARETO_PARALLELISM", "3")
+        monkeypatch.setenv("PARETO_CANDIDATE_TIMEOUT_S", "2")
+
+        after = {
+            objective: app_module._recommendation_trial_budget(objective, 16)
+            for objective in ("min_gpus", "throughput_demand", "concurrency_capacity")
+        }
+
+        assert after == before
 
 
 class TestMinGpusTrialBudget:

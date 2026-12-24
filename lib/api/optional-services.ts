@@ -34,6 +34,11 @@ export function costingsGatewayUrl(): string | null {
   return configuredBaseUrl('AICOSTINGS_GATEWAY_URL');
 }
 
+/** The service that renders deployment artifacts, or null when unset. */
+export function deployGatewayUrl(): string | null {
+  return configuredBaseUrl('AIMANIFESTS_GATEWAY_URL');
+}
+
 export function hfHubBaseUrl(): string | null {
   return configuredBaseUrl('HF_BASE_URL');
 }
@@ -45,6 +50,27 @@ export function costingsAvailability(): ServiceAvailability {
     reason:
       'This deployment has no pricing service configured (AICOSTINGS_GATEWAY_URL is unset), '
       + 'so cloud rates, hardware costs and hosted-model prices cannot be fetched.',
+  };
+}
+
+export function deployAvailability(): ServiceAvailability {
+  if (deployGatewayUrl()) return AVAILABLE;
+  return {
+    available: false,
+    reason:
+      'This deployment has no service that renders deployment artifacts configured '
+      + '(AIMANIFESTS_GATEWAY_URL is unset), so a manifest cannot be generated here.',
+  };
+}
+
+/** Browsing the published recipe catalog needs the same service as rendering. */
+export function recipesAvailability(): ServiceAvailability {
+  if (deployGatewayUrl()) return AVAILABLE;
+  return {
+    available: false,
+    reason:
+      'This deployment has no recipes service configured (AIMANIFESTS_GATEWAY_URL is unset), '
+      + 'so the published recipes cannot be browsed here.',
   };
 }
 
@@ -77,8 +103,10 @@ export function capabilities(): Capabilities {
   const assistant = assistantConfig();
   return {
     costings: costingsAvailability(),
+    deploy: deployAvailability(),
     hfConfig: hfConfigAvailability(),
     inferencex: inferencexAvailability(),
+    recipes: recipesAvailability(),
     assistant: { available: assistant.enabled, reason: assistant.reason },
   };
 }

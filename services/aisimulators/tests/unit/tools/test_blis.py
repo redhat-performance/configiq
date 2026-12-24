@@ -2882,8 +2882,9 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
         strict_sla=True,
     ))
 
-    assert calls == [(1, 1), (2, 1), (1, 8), (2, 8)]
-    assert result.search_summary["strategy"] == "enumerated_topology_and_concurrency_grid"
+    # The runs go to worker threads, so their order is not the ledger's order.
+    assert sorted(calls) == [(1, 1), (1, 8), (2, 1), (2, 8)]
+    assert result.search_summary["strategy"] == "anchored_screening"
     assert result.search_summary["candidate_configurations"] == 4
     assert result.search_summary["evaluated_configurations"] == 4
     assert result.search_summary["modes_searched"] == ["agg"]
@@ -2891,7 +2892,7 @@ def test_recommend_pareto_enumerates_topologies_and_concurrency(
     assert all(candidate["status"] == "feasible" for candidate in result.candidates)
     assert all(candidate["simulator"] == "blis" for candidate in result.candidates)
     # Higher load wins both axes, so the c8 shapes dominate the c1 shapes.
-    assert set(result.views["pareto_front"]) == {"agg-tp1-c8", "agg-tp2-c8"}
+    assert set(result.views["pareto_front"]) == {"agg-tp1-r1-c8", "agg-tp2-r1-c8"}
     assert len(result.configs) == 4
     assert all(config["simulator"] == "blis" for config in result.configs)
 
@@ -2962,8 +2963,8 @@ def test_recommend_pareto_folds_the_decision_front_into_its_response(
     # The stage reads the sweep's own Results, named as the ledger names them,
     # with the request's full workload lengths.
     assert {name for name, _document in captured["results"]} == {
-        "agg-tp1-c1",
-        "agg-tp2-c1",
+        "agg-tp1-r1-c1",
+        "agg-tp2-r1-c1",
     }
     assert captured["isl"] == 2048
     assert captured["osl"] == 128
@@ -2973,8 +2974,8 @@ def test_recommend_pareto_folds_the_decision_front_into_its_response(
     assert outcome.front is not None
     assert outcome.front["available"] is True
     assert {point["name"] for point in outcome.front["points"]} == {
-        "agg-tp1-c1",
-        "agg-tp2-c1",
+        "agg-tp1-r1-c1",
+        "agg-tp2-r1-c1",
     }
 
 

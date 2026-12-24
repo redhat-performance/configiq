@@ -1,0 +1,4 @@
+{
+  "code": "manifest_unavailable",
+  "message": "The recipe's image is a private pre-release placeholder, so its manifest is neither offered for download nor deployable."
+}

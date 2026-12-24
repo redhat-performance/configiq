@@ -32,8 +32,8 @@ the browser ignores TLS errors in this suite.
 
 The site's `/api/*` endpoints are fulfilled by Playwright, exactly as
 `e2e/smoke.spec.ts` does. `deploy-artifact.json` is a **captured** response: it
-was produced by calling the service's own `render_llmisvc` with the request this
-suite's dialog sends, not written by hand, and
+was produced by posting the request this suite's dialog sends to the render
+service's own app, not written by hand, and
 `capture-deploy-artifact.py` regenerates it. The renderer is Python and this
 suite is JavaScript, so its output is captured and replayed rather than
 re-rendered in the test.
@@ -49,6 +49,16 @@ cross-tool link moves the console, that a link the console has no entry for
 stays inside the frame, and that a second genuine ConfigIQ frame in the same
 document cannot move the console. `?entries=/` narrows the advertised list for
 that second case.
+
+`embedded-recipes.spec.ts` adds the recipes relay. The console runs the plugin's
+real relay when the page is opened with `?recipes=1`, and the stub answers the
+service proxy from the service's own captured responses
+(`services/aimanifests/tests/fixtures/responses`, kept current by a test in that
+service). The stub reproduces one thing exactly: through the dashboard's proxy a
+service's refusal reaches the browser with status 200, so a refusal is only
+recognisable by its body. The suite proves that the offer arrives after the
+handshake, that the object created is the one the service produced, and that
+nothing is created when what the reviewer saw has changed.
 
 ## Running
 

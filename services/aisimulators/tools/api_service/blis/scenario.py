@@ -82,6 +82,28 @@ _SGLANG_CACHE_DTYPE = {
 }
 
 
+#: The inverse of the maps above for the spellings an engine section reports.
+#: A scenario states the engine's own names, and the API takes its own, so a
+#: limit read back from a section is translated before it is sent as a request.
+#: A name the API also takes is left as it is.
+_API_FROM_ENGINE_CACHE_DTYPE = {"bfloat16": "bf16", "float16": "fp16"}
+_API_FROM_ENGINE_WEIGHT_QUANTIZATION = {"modelopt_fp4": "nvfp4"}
+
+
+def api_kv_cache_dtype(engine_value: str | None) -> str | None:
+    """The API spelling of a KV-cache dtype an engine section reported."""
+    if engine_value is None:
+        return None
+    return _API_FROM_ENGINE_CACHE_DTYPE.get(engine_value.strip().lower(), engine_value)
+
+
+def api_weight_quantization(engine_value: str | None) -> str | None:
+    """The API spelling of a weight quantization an engine section reported."""
+    if engine_value is None:
+        return None
+    return _API_FROM_ENGINE_WEIGHT_QUANTIZATION.get(engine_value.strip().lower(), engine_value)
+
+
 @dataclass(frozen=True)
 class ScenarioPoolRequest:
     role: str

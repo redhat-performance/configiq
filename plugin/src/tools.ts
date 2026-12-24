@@ -25,6 +25,7 @@ export const CONSOLE_BASE = '/configiq';
 export const TOOLS: readonly ConfigiqTool[] = [
   { label: 'Overview', path: '/' },
   { label: 'Recommend sizing', path: '/recommend' },
+  { label: 'Recipes', path: '/recipes' },
   { label: 'Predict performance', path: '/predict' },
   { label: 'KV cache calculator', path: '/kv-cache' },
   { label: 'Saved results', path: '/compare' },

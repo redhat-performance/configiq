@@ -23,13 +23,17 @@ import {
 } from '@patternfly/react-charts/victory';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import CubesIcon from '@patternfly/react-icons/dist/esm/icons/cubes-icon';
+import DownloadIcon from '@patternfly/react-icons/dist/esm/icons/download-icon';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
+import { FieldHelp } from '@/components/ui/FieldHelp';
 import { SaveToComparisonButton } from '@/components/comparison/SaveToComparisonButton';
 import type { ComparisonEntry } from '@/lib/comparison/types';
 import { isFeasibleCandidate } from '@/lib/pareto/candidate';
 import { candidateDeployBlock } from '@/lib/pareto/deploy-target';
 import { displayedFrontier } from '@/lib/pareto/frontier';
-import { displayCandidateName } from '@/lib/pareto/format';
+import { defaultTableRows } from '@/lib/pareto/table-rows';
+import { describeCandidateId, displayCandidateName } from '@/lib/pareto/format';
 import { candidateSaveBlock } from '@/lib/pareto/save-target';
 import { RECOMMENDED_CANDIDATE_ID, isSizingProjection, resolveSelection, sweepCandidates } from '@/lib/pareto/recommendation';
 import { describeFrontierDeployments, describeSweepCoverage } from '@/lib/pareto/sweep-caption';
@@ -50,17 +54,25 @@ interface FrontierPanelProps {
   gpuLabel: string;
   /** Re-run only the Pareto sweep. */
   onRetry: () => void;
+  retryDisabledReason?: string | null;
   /** Seconds elapsed since the sweep started, while it is loading. */
   elapsed?: number;
   /** Gateway timeout the sweep must finish inside, when known. */
   timeoutSeconds?: number | null;
   /**
-   * Show the per-row deploy action. The page decides: framed by a dashboard
-   * whose capability reply allows a deployment, or standalone with the
-   * experimental setting on. False means no column at all.
+   * Show the per-row action. The page decides: framed by a dashboard whose
+   * capability reply allows a deployment, or standalone where the deployment can
+   * render a manifest. False means no column at all.
    */
   deployEnabled?: boolean;
-  /** Open the deployment action for a row. */
+  /**
+   * What the row action does. `deploy` creates the serving resource in a
+   * dashboard; `download` offers the rendered manifest where there is no cluster
+   * to create into. The page passes the same choice its header control follows,
+   * so a row and the header never name different actions.
+   */
+  deployAction?: DeployAction;
+  /** Open the row's action for a candidate. */
   onDeploy?: (candidate: Candidate) => void;
   /**
    * Build the comparison snapshot for a row. The save control lives here so a
@@ -361,14 +373,37 @@ function FrontierChart({ candidates, frontierIds, axisMode, selectedId, onSelect
   );
 }
 
+export type DeployAction = 'deploy' | 'download';
+
+const ROW_ACTION = {
+  deploy: {
+    column: 'Deploy',
+    icon: <CubesIcon />,
+    label: (name: string) => `Deploy ${name}`,
+    unavailable: (name: string, reason: string) => `Deploy unavailable for ${name}. ${reason}`,
+    tooltip: "Deploy from this candidate's evaluated limits.",
+    noHandler: 'Deployment is unavailable here.',
+  },
+  download: {
+    column: 'Download',
+    icon: <DownloadIcon />,
+    // The header control's accessible name, so one action has one name.
+    label: (name: string) => `Download manifest for ${name}`,
+    unavailable: (name: string, reason: string) => `Download manifest unavailable for ${name}. ${reason}`,
+    tooltip: "Download this candidate's manifest, rendered from its evaluated limits.",
+    noHandler: 'Download is unavailable here.',
+  },
+} as const;
+
 interface CandidateTableProps {
   candidates: Candidate[];
   frontierIds: Set<string>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   caption: string;
-  /** Show the deploy column when the page offers a deployment action here. */
+  /** Show the action column when the page offers a deployment action here. */
   deployEnabled?: boolean;
+  deployAction?: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   /** Build a comparison snapshot for a row; the control decides when it saves. */
   buildEntryFor?: (candidate: Candidate) => ComparisonEntry | null;
@@ -378,21 +413,26 @@ interface CandidateTableProps {
    */
   deployBlockedReason?: string | null;
   saveBlockedReason?: string | null;
+  /** Expand a collapsed table before a sort applies to every row. */
+  onSortExpand?: () => void;
 }
 
 function DeployControl({
   candidate,
+  action,
   onDeploy,
   blockedReason,
 }: {
   candidate: Candidate;
+  action: DeployAction;
   onDeploy?: (candidate: Candidate) => void;
   blockedReason?: string | null;
 }) {
   const name = displayCandidateName(candidate);
+  const words = ROW_ACTION[action];
   const reason = blockedReason
     ?? candidateDeployBlock(candidate)
-    ?? (onDeploy == null ? 'Deployment is unavailable here.' : null);
+    ?? (onDeploy == null ? words.noHandler : null);
 
   if (reason != null) {
     return (
@@ -400,21 +440,21 @@ function DeployControl({
         <span
           className={styles.actionUnavailable}
           tabIndex={0}
-          aria-label={`Deploy unavailable for ${name}. ${reason}`}
+          aria-label={words.unavailable(name, reason)}
         >
-          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={<CubesIcon />} />
+          <Button variant="plain" size="sm" isDisabled aria-hidden="true" icon={words.icon} />
         </span>
       </Tooltip>
     );
   }
 
   return (
-    <Tooltip content="Deploy from this candidate's evaluated limits.">
+    <Tooltip content={words.tooltip}>
       <Button
         variant="plain"
         size="sm"
-        aria-label={`Deploy ${name}`}
-        icon={<CubesIcon />}
+        aria-label={words.label(name)}
+        icon={words.icon}
         onClick={event => {
           event.stopPropagation();
           onDeploy?.(candidate);
@@ -456,6 +496,21 @@ function SaveControl({
   );
 }
 
+type SortKey = 'gpus' | 'user' | 'gpu' | 'ttft' | 'tpot' | 'topology'
+type SortDir = 'asc' | 'desc'
+
+/** The value one sort key compares rows by; null sorts after every value. */
+function sortValue(candidate: Candidate, key: SortKey): number | string | null {
+  switch (key) {
+    case 'gpus': return candidate.used_gpus
+    case 'user': return throughputPerUser(candidate)
+    case 'gpu': return throughputPerGpu(candidate)
+    case 'ttft': return ttftOf(candidate)
+    case 'tpot': return tpotOf(candidate)
+    case 'topology': return topologySummary(candidate)
+  }
+}
+
 function CandidateTable({
   candidates,
   frontierIds,
@@ -463,24 +518,80 @@ function CandidateTable({
   onSelect,
   caption,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason,
   saveBlockedReason,
+  onSortExpand,
 }: CandidateTableProps) {
-  const sorted = React.useMemo(
-    () =>
-      [...candidates].sort((a, b) => {
-        const feasibleDiff = Number(!isFeasibleCandidate(a)) - Number(!isFeasibleCandidate(b));
-        if (feasibleDiff !== 0) return feasibleDiff;
-        const gpuDiff = (a.used_gpus ?? Number.MAX_SAFE_INTEGER) - (b.used_gpus ?? Number.MAX_SAFE_INTEGER);
-        if (gpuDiff !== 0) return gpuDiff;
-        return a.candidate_id.localeCompare(b.candidate_id);
-      }),
-    [candidates],
-  );
+  // The default order — feasible rows first, then by GPUs — is what a reader
+  // scans before asking for a specific column, so sorting only takes over once
+  // a header is clicked. Sorting a collapsed table would rank a subset, so the
+  // first sort expands it; the parent remounts the table when it re-collapses,
+  // which restores this default order.
+  const [sort, setSort] = React.useState<{ key: SortKey; dir: SortDir } | null>(null)
 
-  if (sorted.length === 0) return null;
+  const applySort = (key: SortKey) => {
+    onSortExpand?.()
+    setSort(current =>
+      current?.key === key
+        ? current.dir === 'asc' ? { key, dir: 'desc' } : null
+        : { key, dir: 'asc' },
+    )
+  }
+
+  const sorted = React.useMemo(() => {
+    const ordered = [...candidates].sort((a, b) => {
+      const feasibleDiff = Number(!isFeasibleCandidate(a)) - Number(!isFeasibleCandidate(b));
+      if (feasibleDiff !== 0) return feasibleDiff;
+      const gpuDiff = (a.used_gpus ?? Number.MAX_SAFE_INTEGER) - (b.used_gpus ?? Number.MAX_SAFE_INTEGER);
+      if (gpuDiff !== 0) return gpuDiff;
+      // Shape-named ids carry unpadded numbers (c16, r10), so compare them
+      // numerically or c16 sorts before c4.
+      return a.candidate_id.localeCompare(b.candidate_id, undefined, { numeric: true });
+    })
+    if (sort == null) return ordered
+    const { key, dir } = sort
+    const flip = dir === 'asc' ? 1 : -1
+    ordered.sort((a, b) => {
+      const av = sortValue(a, key)
+      const bv = sortValue(b, key)
+      if (av == null && bv == null) return a.candidate_id.localeCompare(b.candidate_id, undefined, { numeric: true })
+      if (av == null) return 1
+      if (bv == null) return -1
+      if (typeof av === 'string' || typeof bv === 'string') {
+        return flip * String(av).localeCompare(String(bv), undefined, { numeric: true })
+      }
+      return flip * (av - bv)
+    })
+    return ordered
+  }, [candidates, sort])
+
+  if (sorted.length === 0) return null
+
+  const sortHeader = (key: SortKey, label: string, numeric = false) => {
+    const active = sort?.key === key
+    const dir = active ? sort.dir : null
+    return (
+      <th
+        scope="col"
+        className={numeric ? styles.numeric : undefined}
+        aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      >
+        <button
+          type="button"
+          className={styles.sortButton}
+          onClick={() => applySort(key)}
+        >
+          {label}
+          <span aria-hidden="true" className={styles.sortArrow}>
+            {active ? (dir === 'asc' ? '\u2191' : '\u2193') : '\u2195'}
+          </span>
+        </button>
+      </th>
+    )
+  }
 
   return (
     <div className={styles.tableScroll}>
@@ -488,16 +599,40 @@ function CandidateTable({
         <caption className={styles.tableCaption}>{caption}</caption>
         <thead>
           <tr>
-            <th scope="col">Candidate</th>
+            <th scope="col">
+              <span className={styles.candidateHeader}>Candidate</span>
+              <FieldHelp
+                label="Candidate"
+                title="Candidate ids"
+                body={
+                  <>
+                    <p>
+                      A row is named by what it measured: the deployment shape, then the
+                      load it ran at. An aggregate id reads{' '}
+                      <code>agg-tp2-r8-sstep-c268</code> — tensor shards, the widths that
+                      differ from their default, replicas, strategy, concurrent requests.
+                      A prefill/decode id reads <code>pd-p2x1-d4x1-c16</code>: each
+                      pool&apos;s shards and replicas, then the load.
+                    </p>
+                    <p>
+                      A row that never ran far enough to record a load omits the load
+                      segment, and a repeated shape carries a numeric copy suffix. The
+                      load is what the simulator was asked to hold in flight, not a
+                      measured maximum.
+                    </p>
+                  </>
+                }
+              />
+            </th>
             <th scope="col">Status</th>
-            <th scope="col" className={styles.numeric}>GPUs</th>
-            <th scope="col" className={styles.numeric}>tok/s/user</th>
-            <th scope="col" className={styles.numeric}>tok/s/GPU</th>
-            <th scope="col" className={styles.numeric}>TTFT</th>
-            <th scope="col" className={styles.numeric}>TPOT</th>
-            <th scope="col">Topology</th>
+            {sortHeader('gpus', 'GPUs', true)}
+            {sortHeader('user', 'tok/s/user', true)}
+            {sortHeader('gpu', 'tok/s/GPU', true)}
+            {sortHeader('ttft', 'TTFT', true)}
+            {sortHeader('tpot', 'TPOT', true)}
+            {sortHeader('topology', 'Topology')}
             {buildEntryFor != null && <th scope="col">Save</th>}
-            {deployEnabled && <th scope="col">Deploy</th>}
+            {deployEnabled && <th scope="col">{ROW_ACTION[deployAction].column}</th>}
           </tr>
         </thead>
         <tbody>
@@ -511,21 +646,29 @@ function CandidateTable({
                 onClick={() => onSelect(candidate.candidate_id)}
               >
                 <td>
-                  <button
-                    type="button"
-                    className={styles.rowButton}
-                    aria-pressed={selected}
-                    onClick={event => {
-                      event.stopPropagation();
-                      onSelect(candidate.candidate_id);
-                    }}
-                  >
-                    {displayCandidateName(candidate)}
-                    {onFrontier && <Label isCompact color="blue" className={styles.frontierLabel}>frontier</Label>}
-                    {candidate.recommended && candidate.candidate_id !== RECOMMENDED_CANDIDATE_ID && (
-                      <Label isCompact color="purple" className={styles.frontierLabel}>recommended</Label>
-                    )}
-                  </button>
+                  {(() => {
+                    const nameButton = (
+                      <button
+                        type="button"
+                        className={styles.rowButton}
+                        aria-pressed={selected}
+                        onClick={event => {
+                          event.stopPropagation();
+                          onSelect(candidate.candidate_id);
+                        }}
+                      >
+                        {displayCandidateName(candidate)}
+                        {onFrontier && <Label isCompact color="blue" className={styles.frontierLabel}>frontier</Label>}
+                        {candidate.recommended && candidate.candidate_id !== RECOMMENDED_CANDIDATE_ID && (
+                          <Label isCompact color="purple" className={styles.frontierLabel}>recommended</Label>
+                        )}
+                      </button>
+                    )
+                    const description = describeCandidateId(candidate.candidate_id)
+                    return description
+                      ? <Tooltip content={description} position="top">{nameButton}</Tooltip>
+                      : nameButton
+                  })()}
                 </td>
                 <td>
                   {isFeasibleCandidate(candidate) ? (
@@ -553,6 +696,7 @@ function CandidateTable({
                   <td className={styles.actionCell}>
                     <DeployControl
                       candidate={candidate}
+                      action={deployAction}
                       onDeploy={onDeploy}
                       blockedReason={deployBlockedReason}
                     />
@@ -669,6 +813,54 @@ function DecisionFrontCell({ membership }: { membership: DecisionFrontMembership
   )
 }
 
+const DEFAULT_NOT_COVERED_NOTE = 'The predicted frontier does not cover this model on this GPU.';
+
+/**
+ * A prediction that is unavailable is a quiet line under the measured frontier,
+ * not a card: the measured frontier is the answer and nothing here changes it.
+ * A case the stage does not cover is neutral and explained in a popover; any
+ * other reason keeps a warning tone because something could have been shown.
+ */
+function DecisionFrontUnavailable({ front }: { front: DecisionFrontReport }) {
+  if (front.reason_code === 'case_not_covered') {
+    return (
+      <p className={styles.decisionUnavailable} data-reason-code="case_not_covered">
+        <InfoCircleIcon className={styles.decisionUnavailableIcon} aria-hidden="true" />
+        <span>{front.reason ?? DEFAULT_NOT_COVERED_NOTE}</span>
+        <FieldHelp
+          label="predicted frontier coverage"
+          title="Predicted frontier coverage"
+          body={(
+            <>
+              <p>
+                The predicted frontier comes from a stage that was fitted on a fixed set of models and GPUs. This
+                model or GPU is outside that set, and the stage does not estimate figures for cases it was not
+                fitted on.
+              </p>
+              <p>
+                The measured frontier above is not affected: it comes from the simulated sweep of this
+                configuration.
+              </p>
+            </>
+          )}
+        />
+      </p>
+    );
+  }
+  return (
+    <p
+      className={`${styles.decisionUnavailable} ${styles.decisionUnavailableWarn}`}
+      data-reason-code={front.reason_code ?? 'failed'}
+    >
+      <ExclamationTriangleIcon className={styles.decisionUnavailableWarnIcon} aria-hidden="true" />
+      <span>
+        <strong>Predicted frontier unavailable.</strong>{' '}
+        {front.reason ?? 'The service reported no reason for the missing prediction.'}
+      </span>
+    </p>
+  );
+}
+
 function DecisionFrontSection({
   front,
   candidates,
@@ -678,6 +870,7 @@ function DecisionFrontSection({
   candidates: Candidate[]
   gpuLabel: string
 }) {
+  if (!front.available) return <DecisionFrontUnavailable front={front} />
   const nameFor = (point: DecisionFrontPoint): string => {
     const candidate = candidates.find(row => row.candidate_id === point.name)
     return candidate == null ? point.name : displayCandidateName(candidate)
@@ -710,14 +903,14 @@ function DecisionFrontSection({
           never certified.
         </p>
 
-        {front.available && front.front_basis === 'simulator' && (
+        {front.front_basis === 'simulator' && (
           <p className={styles.decisionNote}>
             These fronts are the simulator’s own prediction from the objectives it models, because the points
             differ only along dimensions its upstream code carries.
           </p>
         )}
 
-        {front.available && front.extrapolated && (
+        {front.extrapolated && (
           <p className={styles.decisionNote}>
             <strong>Extrapolated placement.</strong>{' '}
             {untrained.length > 0
@@ -727,17 +920,7 @@ function DecisionFrontSection({
           </p>
         )}
 
-        {!front.available ? (
-          <div className={styles.notice}>
-            <ExclamationTriangleIcon className={styles.noticeIcon} />
-            <div>
-              <div className={styles.noticeTitle}>Predicted frontier unavailable</div>
-              <div className={styles.noticeBody}>
-                {front.reason ?? 'The service reported no reason for the missing prediction.'}
-              </div>
-            </div>
-          </div>
-        ) : front.points.length === 0 ? (
+        {front.points.length === 0 ? (
           <EmptyState>
             <EmptyStateBody>The decision stage reported no points for this sweep.</EmptyStateBody>
           </EmptyState>
@@ -814,9 +997,11 @@ export function FrontierPanel({
   state,
   gpuLabel,
   onRetry,
+  retryDisabledReason = null,
   elapsed = 0,
   timeoutSeconds = null,
   deployEnabled = false,
+  deployAction = 'deploy',
   onDeploy,
   buildEntryFor,
   deployBlockedReason = null,
@@ -827,6 +1012,11 @@ export function FrontierPanel({
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [selectionExplicit, setSelectionExplicit] = React.useState(false);
   const [showFailures, setShowFailures] = React.useState(false);
+  const [showAllRows, setShowAllRows] = React.useState(false);
+  // Bumped only when the table is re-collapsed: the table remounts on it, which
+  // restores the default row order. Expanding keeps the instance, so a sort
+  // chosen on a collapsed table survives into the full list.
+  const [collapseEpoch, setCollapseEpoch] = React.useState(0);
 
   const selectCandidate = React.useCallback((id: string) => {
     setSelectionExplicit(true);
@@ -882,6 +1072,19 @@ export function FrontierPanel({
 
   const selected = candidates.find(candidate => candidate.candidate_id === selectedId) ?? null;
 
+  // A sweep returns every point it measured and most are dominated, so the table
+  // opens on the frontier, the best-N, the recommendation, and the selected row.
+  // The chart still plots every feasible point and the rest are one click away.
+  const tableRows = React.useMemo(
+    () => defaultTableRows(feasible, {
+      frontierIds,
+      topIds: views?.top_n ?? null,
+      selectedId,
+    }),
+    [feasible, frontierIds, views, selectedId],
+  );
+  const collapsed = tableRows.hidden > 0 && !showAllRows;
+
   const statusSummary = React.useMemo(
     // `sweep.evaluated` counts tries, so the added sizing row must not inflate
     // the feasible count; a matched row is an evaluated try and stays.
@@ -890,6 +1093,21 @@ export function FrontierPanel({
   );
 
   if (state.status === 'idle') return null;
+
+  const retry = (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        className={styles.retryButton}
+        onClick={onRetry}
+        isDisabled={retryDisabledReason != null}
+      >
+        Retry Pareto sweep
+      </Button>
+      {retryDisabledReason && <div className={styles.noticeBody}>{retryDisabledReason}</div>}
+    </>
+  );
 
   const failuresDisclosure = failed.length > 0 && (
     <div className={styles.failuresBlock}>
@@ -909,6 +1127,7 @@ export function FrontierPanel({
           onSelect={selectCandidate}
           caption={`Failed attempts for ${gpuLabel}. Kept for transparency; they are not plotted.`}
           deployEnabled={deployEnabled}
+          deployAction={deployAction}
           onDeploy={onDeploy}
           buildEntryFor={buildEntryFor}
           deployBlockedReason={deployBlockedReason}
@@ -958,9 +1177,7 @@ export function FrontierPanel({
               <div>
                 <div className={styles.noticeTitle}>The Pareto sweep did not complete</div>
                 <div className={styles.noticeBody}>{state.message}</div>
-                <Button variant="secondary" size="sm" className={styles.retryButton} onClick={onRetry}>
-                  Retry Pareto sweep
-                </Button>
+                {retry}
               </div>
             </div>
           )}
@@ -981,9 +1198,7 @@ export function FrontierPanel({
                   No candidate configuration met the workload constraints. Try a different model, GPU system, or
                   workload context.
                 </div>
-                <Button variant="secondary" size="sm" className={styles.retryButton} onClick={onRetry}>
-                  Retry Pareto sweep
-                </Button>
+                {retry}
               </EmptyStateBody>
             </EmptyState>
           )}
@@ -1042,17 +1257,41 @@ export function FrontierPanel({
               </div>
 
               <CandidateTable
-                candidates={feasible}
+                key={collapseEpoch}
+                candidates={collapsed ? tableRows.shown : feasible}
                 frontierIds={frontierIds}
                 selectedId={selectedId}
                 onSelect={selectCandidate}
-                caption={`Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`}
+                caption={
+                  collapsed
+                    ? `Frontier, best and recommended candidates for ${gpuLabel}: ${tableRows.shown.length} of ${feasible.length} feasible. Select a row to inspect it on the chart.`
+                    : `Feasible candidates for ${gpuLabel}. Select a row to inspect it on the chart.`
+                }
                 deployEnabled={deployEnabled}
+                deployAction={deployAction}
                 onDeploy={onDeploy}
                 buildEntryFor={buildEntryFor}
                 deployBlockedReason={deployBlockedReason}
                 saveBlockedReason={saveBlockedReason}
+                onSortExpand={() => setShowAllRows(true)}
               />
+              {tableRows.hidden > 0 && (
+                <div className={styles.failuresBlock}>
+                  <Button
+                    variant="link"
+                    isInline
+                    onClick={() => {
+                      if (showAllRows) setCollapseEpoch(epoch => epoch + 1);
+                      setShowAllRows(!showAllRows);
+                    }}
+                    aria-expanded={showAllRows}
+                  >
+                    {showAllRows
+                      ? 'Show only the frontier, best and recommended candidates'
+                      : `Show ${tableRows.hidden} other evaluated ${tableRows.hidden === 1 ? 'candidate' : 'candidates'}`}
+                  </Button>
+                </div>
+              )}
 
               {failuresDisclosure}
             </>

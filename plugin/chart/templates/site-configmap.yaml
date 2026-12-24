@@ -1,4 +1,8 @@
 {{- $site := include "configiq-plugin.siteUrl" . -}}
+{{- $config := dict "url" $site -}}
+{{- if (.Values.recipes).enabled -}}
+{{- $_ := set $config "recipes" (dict "namespace" .Release.Namespace "service" (include "configiq-plugin.recipes" .)) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,4 +13,4 @@ data:
   # Read by the bundle on every page load, through the path the Dashboard
   # proxies to this Service, and served no-store so a moved install is not
   # pinned to the site it used to frame.
-  site.json: {{ dict "url" $site | toJson | quote }}
+  site.json: {{ $config | toJson | quote }}

@@ -110,7 +110,7 @@ for (const [channel, want] of Object.entries(expected)) {
   assert.match(cron, /readOnlyRootFilesystem: true/)
 
   const rules = docs.get('Role')
-  for (const resource of ['deployments', 'services', 'routes', 'replicasets', 'pods']) {
+  for (const resource of ['deployments', 'services', 'routes', 'routes/custom-host', 'replicasets', 'pods']) {
     assert.ok(rules.includes(`resources: ["${resource}"]`), `${channel}: Role cannot read ${resource}`)
   }
 
@@ -129,7 +129,7 @@ for (const [channel, want] of Object.entries(expected)) {
   const devImages = JSON.parse(env('DEV_IMAGES'))
   assert.deepEqual(
     devImages.map((image) => image.valuesKey),
-    ['image', 'aisimulators.image', 'aicostings.image'],
+    ['image', 'aisimulators.image', 'aicostings.image', 'aimanifests.image'],
     `${channel}: the dev channel does not follow every image the chart builds`,
   )
   for (const image of devImages) {
@@ -198,6 +198,69 @@ assert.deepEqual(
   'the plugin values ConfigMap rendered another kind',
 )
 
+// Neither extra is on by default: restarting the Dashboard and upgrading the
+// updater each need a permission an install grants on purpose.
+const defaults = documents(render([...VALUES, '--set', 'channel=release']))
+assert.ok(!defaults.get('CronJob').includes('RESTART_DASHBOARD'), 'the Dashboard restart is on by default')
+assert.ok(!defaults.get('CronJob').includes('SELF_UPGRADE'), 'self-upgrade is on by default')
+for (const resource of ['cronjobs', 'serviceaccounts', 'roles', 'rolebindings']) {
+  assert.ok(
+    !defaults.get('Role').includes(`"${resource}"`),
+    `the default Role can write ${resource}`,
+  )
+}
+
+// The restart is an environment switch only. The Role that allows it lives in
+// the Dashboard's namespace, which this release must not render: a release that
+// writes there cannot be upgraded by an updater that holds a Role in its own.
+const restart = documents(
+  render([...VALUES, '--set', 'channel=release', '--set', 'plugin.restartDashboard=true']),
+)
+assert.equal(envOf(restart.get('CronJob'), 'RESTART_DASHBOARD'), 'true')
+assert.deepEqual(
+  [...restart.keys()].sort(),
+  ['CronJob', 'Role', 'RoleBinding', 'ServiceAccount'],
+  'the Dashboard restart rendered another kind',
+)
+for (const [kind, doc] of restart) {
+  assert.match(doc, /^  namespace: configiq$/m, `restart: ${kind} is not namespaced here`)
+}
+
+// Self-upgrade: the grant names this release's own four objects, may only
+// read and update them, and needs the one channel where a tag is the answer.
+for (const channel of ['dev', 'manual']) {
+  assert.match(
+    render([...VALUES, '--set', `channel=${channel}`, '--set', 'selfUpgrade.enabled=true'], {
+      throws: true,
+    }),
+    /selfUpgrade\.enabled needs channel=release/,
+    `${channel}: self-upgrade was accepted`,
+  )
+}
+const selfDocs = documents(
+  render([...VALUES, '--set', 'channel=release', '--set', 'selfUpgrade.enabled=true']),
+)
+const selfCron = selfDocs.get('CronJob')
+const selfRole = selfDocs.get('Role')
+assert.equal(envOf(selfCron, 'SELF_UPGRADE'), 'true')
+assert.equal(envOf(selfCron, 'FLEET_RELEASE_NAME'), 'configiq-fleet')
+assert.equal(envOf(selfCron, 'FLEET_IMAGE_REPOSITORY'), 'ghcr.io/redhat-performance/configiq-fleet')
+const ownName = /^  name: (\S+)$/m.exec(selfDocs.get('Role'))?.[1]
+for (const resource of ['cronjobs', 'serviceaccounts', 'roles", "rolebindings']) {
+  const at = selfRole.indexOf(`resources: ["${resource}"]`)
+  assert.ok(at >= 0, `self-upgrade: Role cannot reach ${resource}`)
+  const rule = selfRole.slice(at, selfRole.indexOf('verbs:', at))
+  assert.ok(rule.includes(`resourceNames: ["${ownName}"]`), `self-upgrade: ${resource} is not limited to ${ownName}`)
+  const verbs = /verbs: (\[.*\])/.exec(selfRole.slice(at))?.[1]
+  assert.equal(verbs, '["get", "update", "patch"]', `self-upgrade: ${resource} verbs are ${verbs}`)
+}
+assert.ok(!selfRole.includes('"escalate"') && !selfRole.includes('"bind"'), 'self-upgrade may grant itself more')
+assert.deepEqual(
+  [...selfDocs.keys()].sort(),
+  ['CronJob', 'Role', 'RoleBinding', 'ServiceAccount'],
+  'self-upgrade rendered another kind',
+)
+
 // `activeDeadlineSeconds` bounds the Job; `timeout` bounds each upgrade and
 // `--atomic` spends the same budget again on each rollback, so a run that moves
 // both releases must cover four times the timeout.
@@ -255,5 +318,57 @@ assert.match(code, /if has\("image"\) then/)
 // Managing what is installed must not install it: the plugin upgrade path may
 // not create a release.
 assert.ok(!/upgrade "\$plugin_release"/.test(code), 'a plugin upgrade can create the release')
+
+// The Dashboard restart is idempotent and retried: it compares the revision the
+// Dashboard last restarted for with the plugin release's, and never moves a
+// Dashboard that is not there. The updater upgrades itself last, only to a tag
+// whose image exists, and never past the one it has.
+assert.match(code, /configiq\.io\/plugin-revision/)
+assert.match(code, /no \$dashboard_deployment in \$dashboard_namespace; nothing to restart/)
+assert.match(code, /is not published; staying at/)
+assert.ok(
+  code.indexOf('upgrade_self\n') > code.indexOf('sync_dashboard\nfi'),
+  'the updater must upgrade itself after the releases it moves',
+)
+
+// The updater also upgrades the plugin chart, and that chart renders more when
+// its recipes service is on. A kind the Role cannot write fails the upgrade half
+// way, so render the largest case (live review on, which adds a kubeconfig) and
+// require a rule for every kind. An unknown kind fails here too, so a new kind
+// cannot be added to the chart without deciding what the updater may do with it.
+const WRITABLE = new Map([
+  ['ConfigMap', 'configmaps'],
+  ['Deployment', 'deployments'],
+  ['NetworkPolicy', 'networkpolicies'],
+  ['Service', 'services'],
+])
+const pluginRender = execFileSync(
+  'helm',
+  [
+    'template', 'configiq-plugin', 'plugin/chart', '--namespace', 'configiq',
+    '--set', 'siteUrl=https://configiq.example.com',
+    '--set', 'registration.manage=false',
+    '--set', 'recipes.enabled=true',
+    '--set', 'recipes.inputs=recipes-inputs',
+    '--set', 'recipes.image.tag=0.1.0',
+    '--set', 'recipes.inventoryNamespace=inventory',
+    '--set', 'recipes.targetProject=team',
+    '--set', 'recipes.reviewerServiceAccount=reviewer',
+  ],
+  { encoding: 'utf8', stdio: 'pipe' },
+)
+const pluginKinds = new Set(
+  [...pluginRender.matchAll(/^kind: (\S+)$/gm)].map((match) => match[1]),
+)
+const fleetRole = documents(render(VALUES)).get('Role')
+for (const kind of pluginKinds) {
+  const resource = WRITABLE.get(kind)
+  assert.ok(resource, `the plugin chart renders a ${kind}, which this check has no rule for`)
+  assert.ok(
+    fleetRole.includes(`resources: ["${resource}"]`),
+    `the updater's Role cannot write ${resource}, which the plugin chart renders with recipes on`,
+  )
+}
+assert.ok(pluginKinds.has('NetworkPolicy'), 'the recipes service no longer renders its NetworkPolicy')
 
 console.log('the fleet chart renders one namespace and the channels it documents')

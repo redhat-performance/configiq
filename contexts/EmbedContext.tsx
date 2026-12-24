@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { embedConfigSchema } from '@/shared/embed-protocol/config';
 import type { EmbedCapabilities, DeploymentOperation } from '@/shared/embed-protocol/protocol';
+import type { RecipesCapabilities, RecipesOperation } from '@/shared/embed-protocol/recipes';
 
 /**
  * The dashboard this page is embedded in, when there is one.
@@ -12,21 +13,30 @@ import type { EmbedCapabilities, DeploymentOperation } from '@/shared/embed-prot
  * anything before that pin exists. `navigate` moves the console only to a page
  * it offered; a page with no entries keeps its links inside the frame.
  * `answered` says whether the dashboard has replied at all, which is what tells
- * a framed page whether its hidden chrome should come back.
+ * a framed page whether its hidden chrome should come back. `recipes` is what the
+ * console offered about the recipes service, or null when it offered nothing: a
+ * page with null shows no recipes control, and `requestRecipes` refuses.
  */
 const EmbedContext = createContext<{
   canDeploy: boolean;
   paths: readonly string[];
   pluginVersion: string | null;
   answered: boolean;
+  /** Whether a dashboard replied. A page that is not framed has no console to wait for. */
+  framed: boolean;
+  recipes: RecipesCapabilities | null;
   request: (operation: DeploymentOperation) => Promise<unknown>;
+  requestRecipes: (operation: RecipesOperation) => Promise<unknown>;
   navigate: (path: string) => void;
 }>({
   canDeploy: false,
   paths: [],
   pluginVersion: null,
   answered: false,
+  framed: false,
+  recipes: null,
   request: async () => { throw new Error('Dashboard adapter is unavailable.'); },
+  requestRecipes: async () => { throw new Error('Dashboard adapter is unavailable.'); },
   navigate: () => {},
 });
 
@@ -87,12 +97,23 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
     // was announced", which is not the same as the site's version.
     pluginVersion: session?.capabilities.pluginVersion ?? null,
     answered: state.answered,
+    framed: session !== null,
+    recipes: session?.capabilities.recipes ?? null,
     request: async (operation: DeploymentOperation) => {
       if (!session || !session.capabilities.deploy) {
         throw new Error('Dashboard adapter is unavailable.');
       }
       const { requestDeployment } = await import('@/lib/embed/bridge');
       return requestDeployment(session.origin, operation);
+    },
+    requestRecipes: async (operation: RecipesOperation) => {
+      // Only after the console offered recipes: a request to a console that did
+      // not is a request nobody will answer.
+      if (!session || !session.capabilities.recipes) {
+        throw new Error('Dashboard adapter is unavailable.');
+      }
+      const { requestRecipes } = await import('@/lib/embed/bridge');
+      return requestRecipes(session.origin, operation);
     },
     navigate: (path: string) => {
       if (!session || !paths.includes(path)) return;

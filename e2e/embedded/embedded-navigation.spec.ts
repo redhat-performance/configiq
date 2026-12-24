@@ -132,25 +132,38 @@ test('keeps its own navigation when the console advertises no entries', async ({
   await expect(site.locator('html')).toHaveAttribute('data-standalone-chrome', '1')
   await expect(site.locator('.pf-v6-c-page__sidebar')).toBeVisible()
   await expect(site.locator('html')).not.toHaveAttribute('data-console-nav', '1')
-  // The sidebar footer carries the versions; the framed strip would repeat it.
+  // The sidebar footer carries the standalone versions; the framed page never
+  // pins a separate strip across its tools.
+  await expect(site.getByTestId('version-footer')).toBeVisible()
   await expect(site.getByTestId('version-strip')).toHaveCount(0)
 })
 
-test('shows the site and plugin versions in the frame, and not standalone', async ({ page }) => {
+test('shows the site and plugin versions in Documentation, and the plugin only when embedded', async ({ page }) => {
   await stubSite(page, harness.siteOrigin)
   await page.goto(harness.parentOrigin)
   await openOverview(page)
 
-  // The dashboard hides the sidebar that carries the footer, so the bundle and
-  // the site it frames are named by a strip outside it.
-  const strip = siteFrame(page).getByTestId('version-strip')
-  await expect(strip).toBeVisible()
-  await expect(strip).toContainText('ConfigIQ')
-  await expect(strip).toContainText(`Plugin ${pluginVersion}`)
+  const site = siteFrame(page)
+  await expect(site.getByTestId('version-strip')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Documentation', exact: true }).click()
+  await expect(page).toHaveURL(`${harness.parentOrigin}/configiq/docs`)
+  const panel = site.getByTestId('versions-panel')
+  await panel.scrollIntoViewIfNeeded()
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('ConfigIQ')
+  await expect(panel).toContainText('Plugin')
+  await expect(panel).toContainText(pluginVersion)
+  await expect(site.getByTestId('version-strip')).toHaveCount(0)
 
   // A top-level visit has no plugin to name; the sidebar footer is enough.
-  await page.goto(`${harness.siteOrigin}/`)
-  await expect(page.getByTestId('version-strip')).toHaveCount(0)
+  await page.goto(`${harness.siteOrigin}/docs`)
+  const standalone = page.getByTestId('versions-panel')
+  await standalone.scrollIntoViewIfNeeded()
+  await expect(standalone).toBeVisible()
+  await expect(standalone).toContainText('ConfigIQ')
+  await expect(standalone).not.toContainText('Plugin')
+  await expect(page.getByTestId('version-footer')).toBeVisible()
 })
 
 test('ignores a navigation from a frame it does not own', async ({ page }) => {

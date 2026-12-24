@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect, test, type Page } from '@playwright/test'
+import type { ClassifierPrediction } from '@/lib/tested-models/types'
 
 // Synthetic catalog values for local smoke tests; they do not come from a live service.
 const smokeCatalog = {
@@ -96,6 +100,14 @@ async function stubApi(page: Page, responses: Record<string, unknown> = {}): Pro
       payload = smokeCatalog
     } else if (pathname === '/api/tested-models') {
       payload = { available: true, pairs: [], approvedModels: [] }
+    } else if (pathname === '/api/tested-models/classify' && responses[pathname] === undefined) {
+      payload = {
+        status: 'no_measurements',
+        confidence: null,
+        pair_id: null,
+        classifier: null,
+        reasons: ['No measurements are available for this model and GPU system.'],
+      } satisfies ClassifierPrediction
     } else if (pathname === '/api/costings/offers') {
       payload = { schema_version: 1, rented: [], purchased: [], sources: {} }
     } else if (pathname.endsWith('/models')) {
@@ -264,6 +276,41 @@ for (const route of secondaryPages) {
   })
 }
 
+test('Recipes browses the published catalog with no cluster, and offers Download, never Deploy', async ({ page }) => {
+  // The service's own committed answer, so the page is held to what it really returns.
+  const catalog = JSON.parse(readFileSync(
+    join(process.cwd(), 'services/aimanifests/tests/fixtures/responses/catalog.json'), 'utf8',
+  ))
+  await stubApi(page, {
+    '/api/capabilities': { recipes: { available: true, reason: null } },
+    '/api/recipes/catalog': catalog,
+  })
+
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Recipes' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Recipes', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: 'View recipes for Chat' }).click()
+
+  const download = page.getByRole('link', { name: 'Download manifest for chat-h200-tp8' })
+  await expect(download).toBeVisible()
+  await expect(download).toHaveAttribute('href', /^\/api\/recipes\/manifest\?entryId=/)
+  await expect(download).toHaveAttribute('download', '')
+  await expect(page.getByRole('button', { name: /Deploy/ })).toHaveCount(0)
+  await expect(page.getByText('Approved hardware')).toHaveCount(0)
+})
+
+test('Recipes is neither linked nor browsable where no recipes service is configured', async ({ page }) => {
+  await stubApi(page, {
+    '/api/capabilities': { recipes: { available: false, reason: 'This deployment has no recipes service configured.' } },
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: 'Recipes' })).toHaveCount(0)
+  await page.goto('/recipes')
+  await expect(page.getByText('Recipes are not available here')).toBeVisible()
+  await expect(page.getByText('This deployment has no recipes service configured.')).toBeVisible()
+})
+
 test('Simulator scorecard says plainly when no snapshot is published', async ({ page }) => {
   await stubApi(page)
   // The page reads a published artifact; an unpublished channel is a 404, not
@@ -387,6 +434,8 @@ test('Predict forwards the simulator and backend chosen in Settings', async ({ p
     simulator: 'blis',
     backend: 'sglang',
   })
+  // Wait for classification so the badge check exercises the settled result.
+  await expect(page.getByText('No measurements yet', { exact: true })).toBeVisible()
   // The badge reports the simulator that answered, not the profile default.
   await expect(page.getByText('BLIS', { exact: true })).toBeVisible()
   await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
@@ -440,6 +489,81 @@ test('Predict submits selected workload inputs and renders the mocked estimate',
   await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
   await expect(page.getByTestId('predict-tpot')).toHaveText('24.0 ms')
   await expect(page.getByTestId('predict-throughput')).toContainText('37.8 tok/s')
+})
+
+const downloadEstimate = {
+  status: 'success',
+  simulator: 'aisim',
+  memory_breakdown: {
+    weights_bytes: 16 * 1_073_741_824,
+    kv_cache_bytes: 2 * 1_073_741_824,
+  },
+  ttft: 640,
+  tpot: 24,
+  tokens_per_second: 37.8,
+  serving_config: {
+    tensor_parallel_size: 1,
+    max_model_len: 864,
+    max_num_seqs: 32,
+    gpu_memory_utilization: 0.9,
+    enable_chunked_prefill: false,
+    enable_prefix_caching: false,
+    quantization: 'auto',
+  },
+}
+
+async function calculatePredict(page: Page): Promise<void> {
+  await page.goto('/predict')
+  await selectModel(page, 'predict-performance-model')
+  await selectSystem(page, 'predict-performance-gpu')
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/predict' && response.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Calculate', exact: true }).click()
+  await responsePromise
+  await expect(page.getByTestId('predict-ttft')).toHaveText('640.0 ms')
+}
+
+test('Predict offers Download when this deployment can render an artifact', async ({ page }) => {
+  await stubApi(page, {
+    '/api/predict': downloadEstimate,
+    '/api/capabilities': { deploy: { available: true, reason: null } },
+  })
+  await calculatePredict(page)
+
+  // One word on screen; the accessible name says what is downloaded. This mocked
+  // estimate reports no engine limits, so the control is present but disabled.
+  const download = page.getByRole('button', { name: /^Download manifest/ })
+  await expect(download).toHaveCount(1)
+  await expect(download).toHaveText('Download')
+})
+
+test('Predict shows no Download when no service can render an artifact', async ({ page }) => {
+  await stubApi(page, {
+    '/api/predict': downloadEstimate,
+    '/api/capabilities': {
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
+    },
+  })
+  await calculatePredict(page)
+
+  // Absent, not disabled: this deployment cannot do it at all.
+  await expect(page.getByRole('button', { name: /Download manifest/ })).toHaveCount(0)
+  await expect(page.getByText('Deploy artifact')).toHaveCount(0)
+})
+
+test('Settings has no deployment switch and says why a deployment cannot render', async ({ page }) => {
+  await stubApi(page, {
+    '/api/capabilities': {
+      deploy: { available: false, reason: 'No render service is configured (AIMANIFESTS_GATEWAY_URL is unset).' },
+    },
+  })
+  await page.goto('/settings')
+
+  await expect(page.getByText('Deployment artifacts')).toHaveCount(0)
+  await page.getByRole('button', { name: /Deployment target/ }).click()
+  await expect(page.getByText('AIMANIFESTS_GATEWAY_URL is unset')).toBeVisible()
+  await expect(page.locator('#settings-deployment-target')).toHaveCount(0)
 })
 
 test('Saved and copy feedback keeps each control where it was', async ({ page, context }) => {

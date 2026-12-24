@@ -67,6 +67,18 @@ jobs:
             smoke-path: /health
             smoke-valkey: true
             smoke-env: "-e VALKEY_URL=valkey://127.0.0.1:6379/1"
+          # The catalog is fetched while the image builds, and Docker caches a
+          # layer by its inputs, so the published revision is resolved first and
+          # passed in. Starting with no snapshot is a supported state, so the
+          # smoke test proves the service and its baked-in catalog load.
+          - name: aimanifests
+            context: .
+            file: services/aimanifests/Containerfile
+            image: ghcr.io/redhat-performance/aimanifests
+            build-args: ""
+            catalog-revision: true
+            smoke-port: 8080
+            smoke-path: /health
           - name: mcp-gateway
             context: .
             file: services/mcp-gateway/Containerfile
@@ -118,6 +130,18 @@ jobs:
             type=semver,pattern=latest
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
 
+      - name: Resolve the published catalog revision
+        id: catalog
+        if: matrix.catalog-revision
+        run: |
+          set -euo pipefail
+          revision="$(curl --fail --silent --show-error --max-time 30 \
+            https://openshift-psap.github.io/inference-playbooks/build-provenance.json \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"]["source_sha"])')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No catalog revision published"; exit 1; }
+          echo "Catalog revision: $revision"
+          echo "args=CATALOG_REVISION=$revision" >> "$GITHUB_OUTPUT"
+
       - name: Build and push candidate
         uses: docker/build-push-action@v5
         with:
@@ -126,7 +150,9 @@ jobs:
           push: true
           tags: ${{ matrix.image }}:${{ steps.candidate.outputs.tag }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: ${{ matrix.build-args }}
+          build-args: |
+            ${{ matrix.build-args }}
+            ${{ steps.catalog.outputs.args }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 

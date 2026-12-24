@@ -22,9 +22,10 @@ them; absent means unavailable, never zero.
 | GET | `/backends` | List supported serving backends and engine versions |
 | GET | `/networks` | List network fabrics reported by the serving simulator |
 | GET | `/simulators` | List simulators this deployment can run, and the default |
-| GET | `/deploy/targets` | List the deployment targets this service can render, with their pins |
-| POST | `/deploy` | Render a deployable Kubernetes bundle from an evaluated engine section |
 | GET | `/metrics` | Service metrics via content negotiation |
+
+Deployment artifacts are rendered by a different service. See
+[Deployment artifacts](#deployment-artifacts).
 
 Which tool to use for which ask is covered in
 [user scenarios](user-scenarios.md#which-tool-to-use-when).
@@ -80,6 +81,13 @@ an explicit single-request run. `/recommend` accepts `prefix` but not
 answers it from its own memory model; a simulator that does not model memory
 rejects the request rather than returning an empty breakdown.
 
+`POST /memory` can also size one role of an `engine` section a previous run
+reported, instead of hand-written sizing fields. Send the section, the `role`
+(`agg`, `prefill` or `decode`), and optionally `isl` and `osl` to get
+`kv_per_request_bytes`. The service reads the limits from the section and
+refuses sizing fields sent beside it; a disaggregated deployment is two
+requests. See the AISimulators README for the rules.
+
 Webapp workload presets are not API defaults. Preset names and values come from
 the deployment's `config.json`, so a preset is a convenience for filling the
 form, not a statement about the API contract.
@@ -132,39 +140,100 @@ curl -X POST https://aisimulators.configiq.dev/memory \
 
 ## Deployment artifacts
 
-`POST /deploy` renders a pinned Kubernetes bundle from a configuration the
-service already evaluated. It does not size anything: pass the `engine` section
-a prediction or recommendation returned with `include=engine`, the workload it
-was measured against (`isl`, `osl`, optionally `concurrency`), and the catalog
-`system`. The artifact reproduces those limits or the request fails. A limit the
-pinned generator cannot render — such as an explicit KV-cache dtype or
-quantization mode — is refused rather than silently replaced by a backend
-default.
+`POST /deploy` and `GET /deploy/targets` are served by the **aimanifests**
+service, not by AISimulators. They render a pinned Kubernetes bundle from a
+configuration a simulator already evaluated. They size nothing: pass the `engine`
+section a prediction or recommendation returned with `include=engine`, the
+workload it was measured against (`isl`, `osl`, optionally `concurrency`), and the
+catalog `system`. The artifact reproduces those limits or the request fails. A
+limit the pinned generator cannot render, such as an explicit KV-cache dtype or
+quantization mode, is refused rather than silently replaced by a backend default.
+
+The request and the artifact are the same ones AISimulators served. The response
+now also carries `review`, which holds what a reviewer must see before applying
+the object. The contract, the targets, the render gate and the refusals are in the
+service README (`services/aimanifests/README.md`, section "Deployment artifacts"), and
+the OpenAPI document is
+[`services/aimanifests/docs/api/openapi.json`](../services/aimanifests/docs/api/openapi.json).
+
+Most callers need no change, because they go through ConfigIQ:
+
+| You call | It reaches the render service through |
+|---|---|
+| The site's `POST /api/deploy`, `GET /api/deploy/targets` | `AIMANIFESTS_GATEWAY_URL`. Unset, they answer 503 `AIMANIFESTS_NOT_CONFIGURED` |
+| The MCP tools `deploy` and `deploy_targets` | The gateway's `AIMANIFESTS_GATEWAY_URL`. Unset, they answer 503 and name it |
+
+Nothing falls back to AISimulators, which no longer has these routes.
+
+### Calling the service directly
+
+Before, a client called the simulator service:
 
 ```bash
-curl -X POST https://aisimulators.configiq.dev/deploy \
+# No longer served there
+curl -X POST https://aisimulators.configiq.dev/deploy ...
+```
+
+Now it calls the render service, which is not published under a public host. On a
+hosted environment, call the site on the same environment instead, where
+`CONFIGIQ_URL` is the site's own origin:
+
+```bash
+curl -X POST "$CONFIGIQ_URL/api/deploy" \
   -H "Content-Type: application/json" \
   -d '{
-    "target": "llm-d",
+    "target": "llminferenceservice",
     "system": "h200_sxm",
     "isl": 2048,
     "osl": 128,
+    "model": { "uri": "pvc://models/qwen3-32b" },
     "engine": { "...": "the include=engine section" }
   }'
 ```
+
+On your own installation, call the render service's base URL, which is whatever
+`AIMANIFESTS_GATEWAY_URL` names for the site. The paths, the request, the artifact,
+`?format=zip` and the `{"detail": ...}` error bodies are unchanged. Bodies over
+1 MiB are refused with 413. The README
+section "Migrating from AISimulators" has the full list.
 
 `GET /deploy/targets` reports each target's release pins and whether this
 deployment can render it. A target does not name a simulator: it renders limits,
 and the same `engine` section is accepted whichever simulator evaluated it. An
 unavailable target states why rather than disappearing, and `is_default` names
-the target a client with no saved choice uses when it is available; otherwise
-the client selects the first available target. A limit the evaluated run left to
-the pinned engine (`source: "backend-default"` with no value) is left to that
-engine: the artifact omits the setting where the generator can, and the bundle
-warns that no evaluated value backs it. A successful render returns the files,
+the target a client with no saved choice uses when it is available; otherwise the
+client selects the first available target. A successful render returns the files,
 the render-gate checks that verified them, and any accepted departure (such as a
 deliberate engine release mismatch). Add `?format=zip` for the same bundle as an
 archive with the scripts' executable bit preserved.
+
+A validated recipe often needs settings no engine limit names: an attention
+backend, a tool-call parser, an environment variable. Each role's `extra_args`
+and `env` carry them, and the artifact appends them verbatim to that role's
+model server. The render gate checks they arrive as given, and the bundle warns
+that the simulator did not evaluate them. To keep one source for every setting,
+a flag that names a limit the role states, a value the engine section already
+names (`--model`, `--served-model-name`), or one the target already renders is
+refused, as is a short alias such as `-tp`; to pass such a limit as a flag,
+leave its field's value null. Model identity is refused on every target, whether
+the target spells it as a flag or as a positional argument. A variable in `env`
+takes precedence over one the target sets, except one the target fills from a
+secret, which is refused. Only the names of these settings are recorded in
+`PROVENANCE.md`; values are omitted there because they are caller input.
+
+An `engine` section also reports the router configuration the run routed with
+(`router`: the policy, its file in the simulator's pinned build, and the digest
+of the text). When it is present, the render gate compares that digest with the
+configuration text the artifact's own router values embed. If they differ the
+render fails: the artifact would deploy a router the prediction never priced. A
+section that reports no router, or a target that installs none, skips the check
+with the reason instead of pretending the artifact matches.
+
+The browser never assembles manifests. The page offers **Download** whenever the
+deployment has a render service configured, and `/api/capabilities` reports that
+as `deploy`; the REST and MCP endpoints do not depend on it.
+
+## Model architecture facts
 
 `POST /recommend` and `POST /predict` accept `include=model_info`, which reports
 whether a model has expert layers using the same model config and MoE check the
@@ -199,31 +268,6 @@ the section reports its dense or MoE verdict and does not reinterpret raw expert
 counts to overturn it. Omitting the include leaves the field null, and a service
 image that predates it reports no section; clients must state that capability
 gap rather than infer an architecture.
-
-A validated recipe often needs settings no engine limit names: an attention
-backend, a tool-call parser, an environment variable. Each role's `extra_args`
-and `env` carry them, and the artifact appends them verbatim to that role's
-model server. The render gate checks they arrive as given, and the bundle warns
-that the simulator did not evaluate them. To keep one source for every setting,
-a flag that names a limit the role states, a value the engine section already
-names (`--model`, `--served-model-name`), or one the target already renders is
-refused, as is a short alias such as `-tp`; to pass such a limit as a flag,
-leave its field's value null. Model identity is refused on every target, whether
-the target spells it as a flag or as a positional argument. A variable in `env`
-takes precedence over one the target sets, except one the target fills from a
-secret, which is refused. Only the names of these settings are recorded in
-`PROVENANCE.md`; values are omitted there because they are caller input.
-
-An `engine` section also reports the router configuration the run routed with
-(`router`: the policy, its file in the simulator's pinned build, and the digest
-of the text). When it is present, the render gate compares that digest with the
-configuration text the artifact's own router values embed. If they differ the
-render fails: the artifact would deploy a router the prediction never priced. A
-section that reports no router, or a target that installs none, skips the check
-with the reason instead of pretending the artifact matches.
-
-The browser never assembles manifests and the UI toggle only hides the deploy
-action; the REST and MCP endpoints are always available.
 
 ## Run the service locally
 
