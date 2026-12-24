@@ -1,9 +1,9 @@
 apiVersion: v2
 name: configiq
-description: ConfigIQ site, the AISimulators service it sizes against, and the pricing service it costs against
+description: ConfigIQ site, the AISimulators service it sizes against, the deployment service that renders its artifacts, and the pricing service it costs against
 type: application
-version: 0.3.0
-appVersion: "0.5.4"
+version: 0.4.0
+appVersion: "0.6.0"
 home: https://configiq.io
 sources:
   - https://github.com/redhat-performance/configiq
