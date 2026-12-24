@@ -61,6 +61,30 @@ class TestCapability:
         assert http.get("/deploy/targets").status_code == 200
         assert state.catalog is None  # the input is not reported as serving anything
 
+    def test_a_catalog_whose_entries_lack_the_shape_the_routes_read_is_refused(self):
+        # The loader's envelope checks pass and the id indexes, but the routes
+        # read identity and scope for every entry: one without them must not be
+        # able to 500 a browse. The whole capability turns off with a reason.
+        for broken in (
+            {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [{"id": "x"}]},
+            {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [
+                {"id": "x", "identity": ["m", "r", "rhoai"], "scope": "single-node"},
+            ]},
+            {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [], "entries": [
+                {"id": "x", "identity": ["m", "r", "rhoai", "3.6"], "scope": "single-node", "serving": "no"},
+            ]},
+            {"schema_version": 2, "build": {"source_sha": b.SHA}, "models": [{}], "entries": [
+                {"id": "x", "identity": ["m", "r", "rhoai", "3.6"], "scope": "single-node"},
+            ]},
+        ):
+            state = State(settings=Settings(), catalog=broken)
+            http = TestClient(create_app(state, observe=False))
+
+            body = http.get("/capabilities").json()["catalog"]
+            assert body["available"] is False and "could not be used" in body["reason"], broken
+            assert http.get("/recipes/catalog").status_code == 404, broken
+            assert http.get("/health").json()["status"] == "ok"
+
     def test_the_capability_payload_names_it(self):
         assert capabilities_payload(State(settings=Settings(), catalog=CATALOG))["catalog"]["available"] is True
 

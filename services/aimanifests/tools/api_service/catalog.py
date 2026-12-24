@@ -34,6 +34,51 @@ PRIVATE_IMAGE_REASON = (
 )
 
 
+def validate(catalog: dict[str, Any]) -> None:
+    """The shape the catalog routes read, or one clear error naming the offender.
+
+    The loader checks the catalog's own envelope; this checks what a single entry
+    must carry for the routes to describe it. A catalog is fixed input baked into
+    the image, so a malformed entry means the whole catalog cannot be browsed:
+    the caller turns the capability off with this reason rather than serving 500s
+    from routes that trust the shape. The image build runs the same check, so a
+    bad catalog stops the build instead of reaching a deployment.
+    """
+    entries = catalog.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("the catalog has no entries")
+    for entry in entries:
+        where = f"catalog entry {entry.get('id')!r}" if isinstance(entry, dict) else f"catalog entry {entry!r}"
+        if not isinstance(entry, dict):
+            raise TypeError(f"{where} must be an object")
+        if not isinstance(entry.get("id"), str) or not entry["id"]:
+            raise ValueError(f"{where} has no id")
+        identity = entry.get("identity")
+        if (
+            not isinstance(identity, (list, tuple))
+            or len(identity) < 4
+            or not all(isinstance(part, str) for part in identity[:4])
+        ):
+            raise ValueError(f"{where} has no identity of model, recipe, platform and release")
+        if not isinstance(entry.get("scope"), str):
+            raise TypeError(f"{where} has no scope")
+        for key in ("serving", "source", "engine", "hardware"):
+            if key in entry and entry[key] is not None and not isinstance(entry[key], dict):
+                raise TypeError(f"{where} has a {key} that is not an object")
+        for key in ("evidence", "specs"):
+            if key in entry and entry[key] is not None and (
+                not isinstance(entry[key], list) or not all(isinstance(item, dict) for item in entry[key])
+            ):
+                raise TypeError(f"{where} has {key} that is not a list of objects")
+    models = catalog.get("models")
+    if models is not None:
+        if not isinstance(models, list):
+            raise ValueError("the catalog's models are not a list")
+        for model in models:
+            if not isinstance(model, dict) or not isinstance(model.get("id"), str) or not model["id"]:
+                raise ValueError(f"the catalog's model {model!r} has no id")
+
+
 @dataclass(frozen=True)
 class Source:
     """A recipe's manifest as published, once verified, or why there is none."""
@@ -116,6 +161,7 @@ def model_cards(catalog: dict[str, Any], entries_by_id: dict[str, dict[str, Any]
 
 class Catalog:
     def __init__(self, catalog: dict[str, Any]) -> None:
+        validate(catalog)
         self.catalog = catalog
         self.entries = {entry["id"]: entry for entry in catalog["entries"]}
         self._sources: dict[str, Source] = {}

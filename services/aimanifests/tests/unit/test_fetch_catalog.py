@@ -106,6 +106,28 @@ def test_an_entry_that_is_not_an_object_is_rejected_not_skipped():
         validate(raw, provenance)
 
 
+def test_an_entry_the_service_cannot_read_stops_the_build():
+    # The service's own shape check runs at build time, so a catalog that would
+    # turn the browsing capability off at run time never ships.
+    catalog = b.make_catalog()
+    del catalog["entries"][0]["identity"]
+    raw, provenance = publish(catalog)
+
+    with pytest.raises(CatalogRejected, match="has no identity"):
+        validate(raw, provenance)
+
+
+def test_a_blocked_entry_must_still_have_the_shape_the_routes_read():
+    catalog = b.make_catalog()
+    catalog["entries"][0]["blocked"] = True
+    del catalog["entries"][0]["scope"]
+    raw, provenance = publish(catalog)
+
+    with pytest.raises(CatalogRejected, match="has no scope"):
+
+        validate(raw, provenance)
+
+
 def test_a_blocked_entry_is_not_verified_because_it_is_never_offered():
     catalog = b.make_catalog(b.entry("a"), b.entry("b"))
     broken = deepcopy(catalog["entries"][1])
