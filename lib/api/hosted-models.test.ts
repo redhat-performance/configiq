@@ -54,3 +54,11 @@ describe('hosted pricing API contract', () => {
     }] })).toThrow()
   })
 })
+
+describe('snapshot records', () => {
+  it('are readable, with the source and date the pricing service gives a bundled record', () => {
+    const record = { ...model, source: 'snapshot', updated_at: '2026-12-22', hugging_face_id: 'owner/Model',
+      billing: { currency: 'USD', request_price: 0, input_cache_read_per_million: 0.1, overrides: [], unsupported: [] } }
+    expect(parseHostedModels({ models: [record] }).models[0]).toEqual(record)
+  })
+})

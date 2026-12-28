@@ -38,8 +38,9 @@ function slug(value: string): string {
 
 function stripServingFormat(value: string): string {
   return value
-    .replace(/-(?:nvfp4|bf16)$/i, '')
-    .replace(/-fp8(?:-static-pertensor)?$/i, '')
+    .replace(/-nvfp4-fp8$/i, '')
+    .replace(/-(?:nvfp4|mxfp4|bf16|int4)$/i, '')
+    .replace(/-fp8(?:-(?:static-pertensor|dynamic|block))?$/i, '')
 }
 
 /**
@@ -101,7 +102,8 @@ export function hostedPricingAliases(modelId: string): string[] {
     add('mistralai/mistral-medium-3-5')
   }
 
-  if (owner === 'nvidia') {
+  // Organisations that republish another lab's checkpoint in a serving format.
+  if (owner === 'nvidia' || owner === 'redhatai') {
     if (base.startsWith('deepseek-')) {
       add(`deepseek/${base === 'deepseek-v3.1' ? 'deepseek-chat-v3.1' : base}`)
     }
@@ -109,6 +111,8 @@ export function hostedPricingAliases(modelId: string): string[] {
     if (base.startsWith('gemma-')) add(`google/${base}`)
     if (base.startsWith('kimi-')) add(`moonshotai/${base}`)
     if (base.startsWith('llama-3.1-')) add(`meta-llama/${base}`)
+    if (base.startsWith('llama-4-maverick-')) add('meta-llama/llama-4-maverick')
+    if (base.startsWith('llama-4-scout-')) add('meta-llama/llama-4-scout')
     if (base.startsWith('minimax-')) add(`minimax/${base}`)
     if (base.startsWith('qwen')) add(`qwen/${base}`)
 

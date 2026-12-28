@@ -30,7 +30,7 @@ export const hostedModelSchema = z.object({
   price_per_m_output: rate,
   context_window: tokenLimit,
   updated_at: z.string().nullable().optional(),
-  source: z.enum(['openrouter', 'litellm', 'override']).optional(),
+  source: z.enum(['openrouter', 'litellm', 'override', 'snapshot']).optional(),
   hugging_face_id: z.string().nullable().optional(),
   model_author: z.string().optional(),
   serving_provider: z.string().nullable().optional(),

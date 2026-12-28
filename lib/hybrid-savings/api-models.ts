@@ -40,6 +40,7 @@ export function hostedPricingSource(offer: FrontierModel): string {
   if (offer.source === 'openrouter') return 'OpenRouter catalogue'
   if (offer.source === 'litellm') return 'LiteLLM catalogue'
   if (offer.source === 'override') return 'Curated catalogue override'
+  if (offer.source === 'snapshot') return 'Bundled price snapshot'
   return 'aicostings catalogue'
 }
 
@@ -47,6 +48,7 @@ export function hostedOfferLabel(offer: FrontierModel): string {
   // OpenRouter namespaces identify model authors, not necessarily billing hosts.
   if (offer.source === 'openrouter') return `OpenRouter · ${offer.provider}`
   if (offer.source === 'litellm') return `${offer.provider} · LiteLLM catalogue`
+  if (offer.source === 'snapshot') return `${offer.provider} · bundled snapshot`
   const labels: Record<string, string> = { openrouter: 'OpenRouter', ovhcloud: 'OVHcloud', deepinfra: 'DeepInfra', togetherai: 'Together AI' }
   return labels[offer.provider.trim().toLowerCase()] ?? offer.provider
 }

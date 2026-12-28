@@ -284,6 +284,32 @@ describe('hosted pricing resolution', () => {
     ).selected?.provider).toBe('Qwen')
   })
 
+  it('prices a RedHatAI re-quantised checkpoint as the checkpoint it republishes', () => {
+    const prices = [
+      pricedModel('google/gemma-4-26b-a4b-it', 'Google', 0.1, 0.3),
+      pricedModel('z-ai/glm-5.2', 'Z.ai', 1, 3),
+      pricedModel('z-ai/glm-5.3', 'Z.ai', 1.5, 4.5),
+      pricedModel('meta-llama/llama-4-scout', 'Meta', 0.1, 0.3),
+      pricedModel('nvidia/nemotron-3-ultra-550b-a55b', 'NVIDIA', 2, 6),
+    ]
+    const provider = (id: string) => resolveHostedPricing(id, prices, 1_000_000, 1_000_000).selected?.id
+    expect(provider('RedHatAI/gemma-4-26B-A4B-it')).toBe('google/gemma-4-26b-a4b-it')
+    expect(provider('RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic')).toBe('google/gemma-4-26b-a4b-it')
+    expect(provider('RedHatAI/gemma-4-26B-A4B-it-NVFP4')).toBe('google/gemma-4-26b-a4b-it')
+    expect(provider('RedHatAI/GLM-5.2-FP8')).toBe('z-ai/glm-5.2')
+    expect(provider('RedHatAI/GLM-5.2-NVFP4-FP8')).toBe('z-ai/glm-5.2')
+    expect(provider('RedHatAI/GLM-5.3-MXFP4')).toBe('z-ai/glm-5.3')
+    expect(provider('RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic')).toBe('meta-llama/llama-4-scout')
+    expect(provider('RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block')).toBe('nvidia/nemotron-3-ultra-550b-a55b')
+  })
+
+  it('keeps a RedHatAI checkpoint apart from a different version or size of the same family', () => {
+    const prices = [pricedModel('z-ai/glm-5.3', 'Z.ai', 1, 3), pricedModel('google/gemma-4-31b-it', 'Google', 1, 3)]
+    const match = (id: string) => resolveHostedPricing(id, prices, 1_000_000, 1_000_000).selected
+    expect(match('RedHatAI/GLM-5.2-FP8')).toBeNull()
+    expect(match('RedHatAI/gemma-4-26B-A4B-it')).toBeNull()
+  })
+
   it('ignores invalid price records', () => {
     const prices = [
       pricedModel('provider/model-a', 'Invalid', Number.NaN, 1),
